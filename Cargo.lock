@@ -1424,6 +1424,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "fwd-store-convert-0-10"
+version = "0.0.1"
+dependencies = [
+ "ankurah",
+ "ankurah-commons",
+ "ankurah-storage-common",
+ "ankurah-storage-sqlite",
+ "base64 0.22.1",
+ "bincode",
+ "clap",
+ "fwd-core",
+ "libc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 0.8.23",
+ "tracing",
+ "yrs",
+]
+
+[[package]]
+name = "fwd-store-judge-0-10"
+version = "0.0.1"
+dependencies = [
+ "ankurah",
+ "base64 0.22.1",
+ "bincode",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "yrs",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"

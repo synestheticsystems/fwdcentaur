@@ -26,7 +26,7 @@ use fwd_core::durable;
 use fwd_core::intentions::{self, IntentionParts};
 use fwd_core::model::{
     AgentRole, FormerId, FormerIdView, MessagePriority, MessageRoutingView, Migrated, PlacementView, PrincipalKind,
-    RelationKind, TaskView,
+    RelationKind, StoredRelationKind, TaskView,
 };
 use fwd_core::naming;
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
@@ -204,7 +204,9 @@ async fn a_client_asks_the_daemon_once_for_a_cited_record_of_whichever_kind() ->
         (scope, |found| matches!(found, Referent::Scope { title, .. } if title == "Replication")),
         (decision, |found| matches!(found, Referent::Decision { title, .. } if title == "Two seconds at most")),
         (message, |found| matches!(found, Referent::Message { words, .. } if words == "Is it capped?")),
-        (worked, |found| matches!(found, Referent::Relation { kind: RelationKind::WorkedIn })),
+        (worked, |found| {
+            matches!(found, Referent::Relation { kind: StoredRelationKind::Known(RelationKind::WorkedIn) })
+        }),
         (anchor, |found| matches!(found, Referent::Anchor { path, lines: None } if path == "src/net/ws.rs")),
         (ines, |found| matches!(found, Referent::Principal { handle } if handle == "ines")),
         (

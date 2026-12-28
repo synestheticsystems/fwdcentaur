@@ -4,13 +4,12 @@
 //! that they can answer an intention, correct it or cross it out where they read it.
 
 use super::text::{plain, unpaged_block, LINE_LIMIT, TITLE_LIMIT};
-use super::{pane_action, Act, Action, Byline, Input, Person, Row, RowKind, Tag, Tone, NOT_FOUND};
+use super::{action::pane_action, Act, Action, Byline, Input, Person, Row, RowKind, Tag, Tone, NOT_FOUND};
 use crate::decision_log::date;
 use crate::intentions::{self, Assigned, IntentionParts};
 use crate::model::{PlacementView, PrincipalKind, PrincipalView};
 use crate::ops::{and_list, text};
 use crate::project_graph::{Followed, ProjectGraph, ProjectRecord, Whose};
-use crate::subject;
 use crate::working_set::Holding;
 use ankurah::EntityId;
 use ankurah_commons::records::{ClosedView, EditedView};
@@ -21,7 +20,8 @@ use std::collections::HashMap;
 /// holds it, whom its row's "Not for this session" takes it off: read, as the first of them to hold
 /// it reads it, in `there`, the graph of that one's project, `read_in`.
 pub(super) struct HeldIntention {
-    pub(super) id: EntityId,
+    /// The id `intentions::assigned_to` gives for it, which its assignment holds.
+    id: EntityId,
     there: ProjectGraph,
     read_in: ProjectRecord,
     followed: Followed<(PlacementView, IntentionParts)>,
@@ -36,8 +36,7 @@ pub(super) struct HeldIntention {
 /// assigned (`intentions::assigned_to`), read through `graph`, any project's graph of the node.
 pub(super) async fn held_by_own_thread(graph: &ProjectGraph, holdings: &[Holding]) -> Result<Vec<HeldIntention>> {
     let mut held: Vec<HeldIntention> = Vec::new();
-    let own_thread = holdings.iter().filter(|h| h.subject.as_deref().is_some_and(subject::is_main_thread));
-    for h in own_thread {
+    for h in holdings.iter().filter(|h| h.is_own_thread()) {
         let there = graph.graph_of_project(&h.project);
         for Assigned { id, at, intention: followed } in intentions::assigned_to(&there, h.principal).await? {
             match held.iter_mut().find(|i| i.id == id) {
@@ -60,6 +59,16 @@ pub(super) async fn held_by_own_thread(graph: &ProjectGraph, holdings: &[Holding
 }
 
 impl HeldIntention {
+    /// The id of the record it followed, by which the view listens to it: another than the one its
+    /// assignment holds where that is an id the intention had before it was renumbered. For one that
+    /// cannot be followed, the only id there is of it, [`HeldIntention::id`].
+    pub(super) fn record(&self) -> EntityId {
+        match &self.followed {
+            Followed::Held { record, .. } => *record,
+            Followed::NotHeld => self.id,
+        }
+    }
+
     /// The intention's row, for `person`: titled by its title; its description its line, attributed
     /// to the speaker its latest quotation names, by name, and the day those words were written down
     /// (`intentions::whose_words_among`); for one since fulfilled or withdrawn, a line after them
@@ -121,6 +130,7 @@ impl HeldIntention {
             attribution = Some(Byline { by: name, at: date(recorded.created()?.unix_millis()) });
             speaker = Some(said_by);
         }
+        let holders = holders_named(&self.holding, names);
         let mut lines: Vec<String> = unpaged_block(&text(description.description())?).into_iter().collect();
         let closed = there.component_of::<ClosedView>(placement).await?;
         let ended = intentions::outcome(closed.as_ref())?;
@@ -128,7 +138,7 @@ impl HeldIntention {
             let on = closed.closed()?.map(|at| format!(" on {}", date(at.unix_millis()))).unwrap_or_default();
             let why = closed.reason()?.filter(|why| !why.trim().is_empty()).map(|why| format!(": {why}"));
             lines.extend(unpaged_block(&format!("{ended}{on}{}", why.unwrap_or_default())));
-            lines.push(self.still_held(names));
+            lines.push(still_held(&holders));
             tags.push(Tag { tone: Some(Tone::Ended), ..Tag::plain(&ended.to_string()) });
         }
         let edited = there.component_of::<EditedView>(placement).await?;
@@ -148,34 +158,43 @@ impl HeldIntention {
             kind: RowKind::Intention,
             title: plain(&title.title()?, TITLE_LIMIT),
             title_is_cut: false,
+            priority: None,
             about: None,
+            agent: None,
             hold_reason: None,
             tags,
             lines,
             attribution,
+            holders: Some(holders),
             path: None,
             actions,
         })
     }
+}
 
-    /// What the row of an intention that has ended says of it, since it stays among the session's
-    /// active intentions until whoever holds it takes it off: that it stays until the principals of
-    /// the session's own thread that hold it, by their `names`, each name once, take it off; until
-    /// its agent does where none of them is named.
-    fn still_held(&self, names: &HashMap<EntityId, String>) -> String {
-        let mut named: Vec<String> = Vec::new();
-        for name in self.holding.iter().filter_map(|p| names.get(p)) {
-            if !named.contains(name) {
-                named.push(name.clone());
-            }
+/// The principals `holding`, which hold an intention, by their `names`: in their order, each name once
+/// and as plain text on one line; one `names` does not have is left out.
+pub(super) fn holders_named(holding: &[EntityId], names: &HashMap<EntityId, String>) -> Vec<String> {
+    let mut named: Vec<String> = Vec::new();
+    for name in holding.iter().filter_map(|p| names.get(p)) {
+        let name = plain(name, TITLE_LIMIT);
+        if !named.contains(&name) {
+            named.push(name);
         }
-        let said = match named.as_slice() {
-            [] => "It stays on this session until its agent takes it off.".to_string(),
-            [one] => format!("It stays on this session until {one} takes it off."),
-            several => format!("It stays on this session until {} take it off.", and_list(several)),
-        };
-        plain(&said, LINE_LIMIT)
     }
+    named
+}
+
+/// What the row of an intention that has ended says of it, since it stays among the session's
+/// active intentions until whoever holds it takes it off: that it stays until those who hold it,
+/// `named`, take it off; until its agent does where none of them is named.
+fn still_held(named: &[String]) -> String {
+    let said = match named {
+        [] => "It stays on this session until its agent takes it off.".to_string(),
+        [one] => format!("It stays on this session until {one} takes it off."),
+        several => format!("It stays on this session until {} take it off.", and_list(several)),
+    };
+    plain(&said, LINE_LIMIT)
 }
 
 /// The reason a withdrawal records when the person gives none: the choice they made, in plain
@@ -228,8 +247,8 @@ pub(super) fn intention_actions(
         }
         _ => {}
     }
-    let named: Vec<String> = holding.iter().map(EntityId::to_base64).collect();
-    let mut rest: Vec<&str> = named.iter().flat_map(|p| ["--to", p.as_str()]).collect();
+    let principals: Vec<String> = holding.iter().map(EntityId::to_base64).collect();
+    let mut rest: Vec<&str> = principals.iter().flat_map(|p| ["--to", p.as_str()]).collect();
     rest.extend(["--note", "-"]);
     let note = typed("Why it is not for this session (optional)", true);
     actions.push(action(Act::Unassign { from: holding.to_vec() }, "Not for this session", "unassign", &rest, note));

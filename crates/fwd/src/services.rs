@@ -261,7 +261,7 @@ async fn worker(node: NodeGraph, mut rx: mpsc::UnboundedReceiver<Event>, mut sta
             }
         }
         if let Err(e) = handle(&node, event, &mut statuses).await {
-            warn!(error = %e, "routing failed for an event");
+            warn!(error = %format_args!("{e:#}"), "routing failed for an event");
         }
     }
 }

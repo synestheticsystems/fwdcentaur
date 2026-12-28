@@ -1082,7 +1082,7 @@ fn few_words(target: Target) -> String {
 }
 
 /// A task's title as its lozenge shows it, cut short.
-pub fn task_words(title: &str) -> String {
+fn task_words(title: &str) -> String {
     fmt::truncate(title, 44)
 }
 

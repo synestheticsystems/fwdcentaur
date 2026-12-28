@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/fwd-core", "crates/fwd"]
+members = ["crates/fwd-core", "crates/fwd", "crates/fwd-store-convert-0-10", "crates/fwd-store-judge-0-10"]
 # The web UI and the extension host's node target wasm32 only and are their own workspaces
 # (crates/fwd-web/Cargo.toml, crates/fwd-host/Cargo.toml), so the native
 # `cargo build|test|clippy --workspace` never tries to build them for this machine.
@@ -19,6 +19,7 @@ repository = "https://github.com/synestheticsystems/fwdcentaur"
 # until a published Ankurah carries a SQLite engine for Node.js.
 ankurah                = { version = "0.10.2", default-features = false, features = ["core", "derive"] }
 ankurah-storage-sqlite = "0.10.2"
+ankurah-storage-common = "0.10.2"
 ankurah-websocket-server = "0.10.2"
 ankurah-websocket-client = "0.10.2"
 # The shared component definitions fwd's intentions, its messages, a task's parts and the titles of a
@@ -63,6 +64,12 @@ sha2                   = "0.10"
 # `backup` adds SQLite's online backup, which `fwd admin backup` copies the live databases with
 # (crates/fwd-core/src/backup.rs).
 rusqlite               = { version = "0.32", features = ["bundled", "backup"] }
+# What Ankurah stores its events, states and keys in, writes a collaborative text with, and spells an id
+# in, each at the version Ankurah names: the tools that carry a store over and judge it read and write
+# all three themselves (crates/fwd-store-convert-0-10, crates/fwd-store-judge-0-10).
+bincode                = "1.3.3"
+yrs                    = "0.24.0"
+base64                 = "0.22"
 # The Model Context Protocol's official Rust SDK: the daemon serves MCP over Streamable HTTP at
 # `/mcp` (crates/fwd/src/mcp.rs). Only the server and its HTTP transport; the tests add its client.
 rmcp                   = { version = "3.5", default-features = false, features = ["server", "transport-streamable-http-server"] }

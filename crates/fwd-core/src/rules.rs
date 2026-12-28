@@ -1,10 +1,10 @@
 //! The rules: readiness, which list a task stands in and which tasks are put on hold, cycles,
 //! the scope a checkout finds, starting a task, steps and the threads of their highlights, who
 //! takes a step off a checklist and what retiring a highlight moves, acceptance, task transitions,
-//! decision moves and who edits a message. Pure functions over small snapshots, so the same code
-//! runs as a pre-check in the CLI (to explain a refusal before committing) and in the daemon's
-//! validation service (to catch races and misbehaving clients after the fact). See
-//! docs/design/data-model.md, "Rules".
+//! decision moves, who edits a message and who sets a question's priority. Pure functions over
+//! small snapshots, so the same code runs as a pre-check in the CLI (to explain a refusal before
+//! committing) and in the daemon's validation service (to catch races and misbehaving clients after
+//! the fact). See docs/design/data-model.md, "Rules".
 
 use crate::model::{
     DecisionStatus, MessageStatus, PrincipalKind, RelationKind, RelationStatus, ScopeStatus, TaskStatus,
@@ -436,6 +436,19 @@ pub enum RuleError {
         /// edit the message; none when no agent succeeded the author.
         successor: Option<EntityId>,
     },
+    #[error("{}", priority_not_theirs_to_set(
+        &short_id(.asker),
+        .successor.as_ref().map(short_id).as_deref(),
+        .person.as_ref().map(short_id).as_deref()
+    ))]
+    PriorityNotTheirsToSet {
+        asker: EntityId,
+        /// The last of the asker's successors, the agent at work in the asker's place; none when no
+        /// agent succeeded the asker.
+        successor: Option<EntityId>,
+        /// The person the question asks; none for a question to an agent or to no one in particular.
+        person: Option<EntityId>,
+    },
     #[error(
         "only the task's creator ({}) and its assignee ({}) take a step off its checklist",
         short_id(.creator),
@@ -464,6 +477,40 @@ pub fn can_edit_message(author: EntityId, successors: &[EntityId], editor: Entit
     } else {
         Err(RuleError::NeitherAuthorNorSuccessor { author, successor: successors.last().copied() })
     }
+}
+
+/// How soon a question wants its answer is its asker's to say, who knows what waits on it, and the
+/// person's it asks, who knows when they will answer it: the asker sets it, or an agent that
+/// succeeded the asker, as one edits a message ([`can_edit_message`]), and so does the person.
+/// `persons_principals` are those that person acts as where the question is, the one it names first
+/// (`question_priority::set`); none for a question to an agent, which does not lower what it is
+/// asked, or to no one in particular.
+pub fn can_set_question_priority(
+    asker: EntityId,
+    successors: &[EntityId],
+    persons_principals: &[EntityId],
+    by: EntityId,
+) -> Result<(), RuleError> {
+    if persons_principals.contains(&by) || can_edit_message(asker, successors, by).is_ok() {
+        Ok(())
+    } else {
+        let (successor, person) = (successors.last().copied(), persons_principals.first().copied());
+        Err(RuleError::PriorityNotTheirsToSet { asker, successor, person })
+    }
+}
+
+/// The refusal of a priority set by anyone else, naming who may: the asker and, when an agent
+/// succeeded it, the last of its successors, and the person the question asks, each as the caller
+/// names a principal to its reader.
+pub(crate) fn priority_not_theirs_to_set(asker: &str, successor: Option<&str>, person: Option<&str>) -> String {
+    let asked_by = match successor {
+        Some(successor) => format!("{asker}, whom {successor} succeeded,"),
+        None => asker.to_string(),
+    };
+    let asks = person.unwrap_or("no person");
+    format!(
+        "only whoever asked a question, or an agent that succeeded its asker, and the person it asks set its priority: {asked_by} asked this one, and it asks {asks}"
+    )
 }
 
 /// Whose words a write records: its writer's own, or, named with `--said-by`, the person's whose
@@ -1688,6 +1735,41 @@ mod tests {
                 "only its author edits a message, or an agent that succeeded its author, and this one was written by {}, whom {} succeeded; reply to it instead",
                 short_id(&author),
                 short_id(&third)
+            )
+        );
+    }
+
+    #[test]
+    fn its_asker_its_askers_successors_and_the_person_it_asks_set_a_questions_priority() {
+        let (asker, second, third, person, person_here, stranger) = (id(), id(), id(), id(), id(), id());
+        let chain = [second, third];
+        // The person a question names, and the same person where the question has moved to.
+        let asked = [person, person_here];
+        for by in [asker, second, third, person, person_here] {
+            assert_eq!(can_set_question_priority(asker, &chain, &asked, by), Ok(()));
+        }
+        let refused = can_set_question_priority(asker, &chain, &asked, stranger).unwrap_err();
+        assert_eq!(
+            refused,
+            RuleError::PriorityNotTheirsToSet { asker, successor: Some(third), person: Some(person) },
+            "the refusal names the last successor, and the person as the question names them"
+        );
+        assert_eq!(
+            refused.to_string(),
+            format!(
+                "only whoever asked a question, or an agent that succeeded its asker, and the person it asks set its priority: {}, whom {} succeeded, asked this one, and it asks {}",
+                short_id(&asker),
+                short_id(&third),
+                short_id(&person)
+            )
+        );
+        let refused = can_set_question_priority(asker, &[], &[], stranger).unwrap_err();
+        assert_eq!(refused, RuleError::PriorityNotTheirsToSet { asker, successor: None, person: None });
+        assert_eq!(
+            refused.to_string(),
+            format!(
+                "only whoever asked a question, or an agent that succeeded its asker, and the person it asks set its priority: {} asked this one, and it asks no person",
+                short_id(&asker)
             )
         );
     }

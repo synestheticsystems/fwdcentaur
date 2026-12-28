@@ -88,8 +88,12 @@ fn a_store_of_the_former_format_alone_is_refused_with_how_it_is_served_and_conve
     let folder = Folder::new()?;
     folder.put_database(SIGNPOST)?;
     let store = folder.named(SIGNPOST);
-    let said =
-        [store.as_str(), "of the format before Ankurah 0.10", "commit bf9443ec", "the converter is not in this build"];
+    let said = [
+        store.as_str(),
+        "of the format before Ankurah 0.10",
+        "commit bf9443ec",
+        "convert it with fwd-store-convert-0-10",
+    ];
     folder.is_refused(&said)?;
     folder.with_each_foreign_thing(STORE, |found| {
         folder.is_refused(&[&said[..], &[&folder.named(STORE), found]].concat())
@@ -245,7 +249,10 @@ async fn a_file_of_a_database_beside_no_store_is_refused_when_it_holds_something
 fn a_folder_whose_every_project_has_a_store_of_its_own_is_refused_and_left_as_it_was() -> Result<()> {
     let folder = Folder::new()?;
     folder.put_the_projects_own_store()?;
-    let said = ["still in a store of its own", "is of the format before Ankurah 0.10, and is converted after"];
+    let said = [
+        "still in a store of its own",
+        "is of the format before Ankurah 0.10, and fwd-store-convert-0-10 converts it after",
+    ];
     folder.is_refused(&said)?;
     folder.put(STORE, "")?;
     folder.is_refused(&said)
@@ -258,7 +265,7 @@ fn a_store_of_the_former_format_beside_projects_own_stores_is_refused_as_the_for
     let folder = Folder::new()?;
     folder.put_the_projects_own_store()?;
     folder.put_database(SIGNPOST)?;
-    folder.is_refused(&["is a store of the format before Ankurah 0.10", "the converter is not in this build"])
+    folder.is_refused(&["is a store of the format before Ankurah 0.10", "convert it with fwd-store-convert-0-10"])
 }
 
 /// A start that ends between making its store and writing the signpost, or while it writes the

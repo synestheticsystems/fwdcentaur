@@ -13,7 +13,8 @@
 //! - What connects records is read wherever in the node it is. The relations that touch a record
 //!   are read by that record's id ([`ProjectGraph::relations_from`], `relations_to`, `relation`),
 //!   and so are the messages about it ([`ProjectGraph::messages_about`], and
-//!   [`ProjectGraph::messages_about_any`] for several records together), whichever project made
+//!   [`ProjectGraph::messages_about_any`] for several records together) and the notifications of a
+//!   question ([`ProjectGraph::notifications_of_question`]), whichever project made
 //!   them, so a relation made in another project shows on the record it points at, and a command
 //!   that changes a relation runs in the project that made it, as any command that acts on a
 //!   record of another project does. An id a record holds (a relation's
@@ -75,11 +76,14 @@
 
 use crate::messages::MessageParts;
 use crate::model::*;
+use crate::query::with_string;
+use crate::routing::ADDRESSED_GIVES;
 use ankurah::ankql::ast::{Parsed, Predicate, Selection};
 use ankurah::component::Component;
 use ankurah::error::{MutationError, RetrievalError};
 use ankurah::property::{PropertyAccessError, PropertyError};
-use ankurah::{Context, Entity, EntityId, MatchArgs, Ref, Value, View};
+use ankurah::types::ComponentStructDescriptor;
+use ankurah::{BaseComponent, Context, Entity, EntityId, MatchArgs, Ref, Value, View};
 use ankurah_commons::cognition::IntentionView;
 use ankurah_commons::messaging::{Message, MessageView};
 use ankurah_commons::records::{Created, TitleView};
@@ -152,7 +156,14 @@ macro_rules! in_project {
                 record.project()?.set(project)
             }
         }
-    )*};
+    )*
+
+    /// The components whose records each name their project, as a store's catalog describes them. The tool that
+    /// carries a store over (crates/fwd-store-convert-0-10) has a list of its own, which its tests hold to this one.
+    pub fn components_in_project() -> Vec<&'static ComponentStructDescriptor> {
+        vec![$(<$component>::descriptor()),*]
+    }
+    };
 }
 
 in_project!(
@@ -468,6 +479,18 @@ impl ProjectGraph {
         Ok(messages)
     }
 
+    /// The notifications that told someone of the question `message`, whatever their status, each in
+    /// its recipient's project, whose inbox lists it: that of whoever it asks now, that of each who
+    /// answered first for it before (`routing::plan_for_waiting_questions`), and that of each it
+    /// mentions.
+    pub async fn notifications_of_question(&self, message: EntityId) -> anyhow::Result<Vec<NotificationView>> {
+        let telling: Vec<_> = ADDRESSED_GIVES.iter().map(|t| format!("notification_type = '{t}'")).collect();
+        // Guarded by IS NOT NULL for Ankurah task g5M3ZVqe, as `selections::open_questions_by` is.
+        let naming =
+            format!("({}) AND originator.message_id IS NOT NULL AND originator.message_id = ?", telling.join(" OR "));
+        Ok(self.ctx.fetch::<Notification>(with_string(&naming, &message.to_base64())?).await?)
+    }
+
     /// The relation `id`, whichever project made it, as a record's relations hold it
     /// ([`ProjectGraph::relations_from`]): a command that changes it runs in the project that made
     /// it.
@@ -646,7 +669,7 @@ impl ProjectGraph {
             return at(p.project_id(), Referent::Principal { handle: p.handle()? });
         }
         if let Some(r) = self.component_of::<RelationView>(&record).await? {
-            return at(r.project_id(), Referent::Relation { kind: r.kind()? });
+            return at(r.project_id(), Referent::Relation { kind: r.stored_kind()? });
         }
         Ok(None)
     }
@@ -840,8 +863,9 @@ pub enum Referent {
     Principal {
         handle: String,
     },
+    /// A relation, by its kind, which this build may not know.
     Relation {
-        kind: RelationKind,
+        kind: StoredRelationKind,
     },
     /// An intention, by the view of its title, which a reader reads where it names it.
     Intention(TitleView),

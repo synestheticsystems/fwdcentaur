@@ -186,7 +186,7 @@ impl Names for StoreNames {
     }
     fn relation(&self, id: EntityId) -> Option<RelationFacts> {
         let r = store::relation(id)?;
-        Some(RelationFacts { kind: r.kind().ok()?, from: r.from_id().ok()?, to: r.to_id().ok()? })
+        Some(RelationFacts { kind: r.stored_kind().ok()?, from: r.from_id().ok()?, to: r.to_id().ok()? })
     }
 }
 
@@ -413,7 +413,7 @@ pub fn NotificationCard(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fwd_core::model::RelationKind;
+    use fwd_core::model::{RelationKind, StoredRelationKind};
     use serde_json::json;
 
     fn e(id: u32, key: u32, at: i64) -> Entry<u32> {
@@ -479,7 +479,8 @@ mod tests {
             (message == id(6)).then(|| MessageFacts { content: self.opening.clone(), ..Default::default() })
         }
         fn relation(&self, relation: EntityId) -> Option<RelationFacts> {
-            let facts = || RelationFacts { kind: RelationKind::DependsOn, from: id(2), to: id(2) };
+            let kind = StoredRelationKind::Known(RelationKind::DependsOn);
+            let facts = || RelationFacts { kind, from: id(2), to: id(2) };
             (relation == id(7)).then(facts)
         }
     }
@@ -508,7 +509,8 @@ mod tests {
         let names = ByPresentId { names: SmallStore { opening: "it drops".into() }, current };
         assert_eq!(names.scope_name(id(15)).as_deref(), Some("sync"));
         assert_eq!(names.message(id(16)).map(|m| m.content).as_deref(), Some("it drops"));
-        assert_eq!(names.relation(id(17)).map(|r| r.kind), Some(RelationKind::DependsOn));
+        let kind = StoredRelationKind::Known(RelationKind::DependsOn);
+        assert_eq!(names.relation(id(17)).map(|r| r.kind), Some(kind));
     }
 
     #[test]

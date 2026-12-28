@@ -1,16 +1,17 @@
 //! Reading the person's view of a session from a node (`session_view::read`), over two projects of
-//! one store in memory: whose groups it holds and in what order whichever project it is read
-//! through, what it says of a session whose agents have all retired, how it hears one of them name
-//! itself again, the person it is for resolved once and strictly in each project, the questions
-//! they answered, when a question was last touched, which of an agent's sections each of its tasks
-//! stands in, what a subagent is doing while a task of its is on hold, what an agent that retired
-//! left on hold, the reason a task is on hold for, followed as its comment is edited, the task a
-//! question is about, followed through each of its changes, the records a text cites named, never
-//! shown by id, and the session's active intentions, with when each was last touched and what the
-//! view's live reads follow of whose words each holds, and the view of a conversation no command
-//! has recorded, followed on a store too large to read whole, and of a recorded one, followed
-//! through a record that gives the conversation to another session. How a read becomes a document is
-//! tested beside it (src/session_view/tests.rs).
+//! one store in memory: what it holds of a session with principals in both, each section once,
+//! whichever project it is read through, what it says of a session whose agents have all retired,
+//! how it hears one of them name itself again, the person it is for resolved once and strictly in
+//! each project, the questions they answered, the one asked of no one that an agent of the session
+//! answers first for, when a question was last touched, which section each of an agent's tasks
+//! stands in, whose work the active tasks show while a task of a subagent's is on hold, what an
+//! agent that retired left on hold, the reason a task is on hold for, followed as its comment is
+//! edited, the task a question is about, followed through each of its changes, the records a text
+//! cites named, never shown by id, and the session's active intentions, with when each was last
+//! touched and what the view's live reads follow of whose words each holds, and the view of a
+//! conversation no command has recorded, followed on a store too large to read whole, and of a
+//! recorded one, followed through a record that gives the conversation to another session. How a
+//! read becomes a document is tested beside it (src/session_view/tests.rs).
 
 mod active_intentions;
 mod conversations;
@@ -42,6 +43,8 @@ use tokio::sync::mpsc;
 mod common;
 #[path = "../common/message.rs"]
 mod message;
+#[path = "../common/relation_of_a_word.rs"]
+mod relation_of_a_word;
 #[path = "../common/unreadable_message.rs"]
 mod unreadable_message;
 
@@ -124,15 +127,17 @@ fn tags_but_touched(row: &Value) -> Value {
     json!(tags)
 }
 
-/// The rows of the list `section` of the group `g`.
-fn rows<'a>(json: &'a Value, g: usize, section: &str) -> Vec<&'a Value> {
-    json["principals"][g]["sections"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|s| s["section"] == section)
-        .flat_map(|s| s["records"].as_array().into_iter().flatten())
-        .collect()
+/// The section `kind` of the document, null where it has none.
+fn section<'a>(json: &'a Value, kind: &str) -> &'a Value {
+    let mut of_kind = json["sections"].as_array().into_iter().flatten().filter(|s| s["section"] == kind);
+    of_kind.next().unwrap_or(&Value::Null)
+}
+
+/// The rows of the section `kind`, which is not divided by agent.
+fn rows<'a>(json: &'a Value, kind: &str) -> Vec<&'a Value> {
+    let section = section(json, kind);
+    assert!(section["agents"].as_array().is_none_or(Vec::is_empty), "{kind} is divided by agent: {json}");
+    section["records"].as_array().into_iter().flatten().collect()
 }
 
 /// How long a test waits for a live read to call before it fails as one that never came.

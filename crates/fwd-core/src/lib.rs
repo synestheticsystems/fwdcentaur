@@ -45,6 +45,7 @@ pub mod position;
 pub mod project;
 pub mod project_graph;
 pub mod query;
+pub mod question_priority;
 pub mod reason;
 pub mod references;
 pub mod route;

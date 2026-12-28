@@ -1,0 +1,38 @@
+[package]
+name = "fwd-store-convert-0-10"
+description = "fwdcentaur: carries a fwd data folder whose store Ankurah c8df01cc wrote to the stored format of Ankurah 0.10"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ankurah = { workspace = true }
+ankurah-storage-sqlite = { workspace = true }
+# Gives the names that the engine takes from ids for tables and columns, which a store is not to have.
+ankurah-storage-common = { workspace = true }
+# The components that fwd stores its records in beside its own. A run holds their ids to `definitions.tsv` first.
+ankurah-commons = { workspace = true }
+bincode = { workspace = true }
+base64 = { workspace = true }
+clap = { workspace = true }
+# Signals: those that end a run, that which ends a program it started with its whole group, and that which tells of a
+# program's end, without whose default the system need not keep the program until it was waited for.
+libc = { workspace = true }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+# What Ankurah's node runs on, and what it logs its warnings through.
+tokio = { workspace = true }
+# The index of projects in a data folder.
+toml = { workspace = true }
+tracing = { workspace = true }
+yrs = { workspace = true }
+
+[dev-dependencies]
+# What a run writes is held to the code of the fwd that reads it. The tool itself links nothing of fwd's.
+fwd-core = { path = "../fwd-core" }
+tempfile = { workspace = true }

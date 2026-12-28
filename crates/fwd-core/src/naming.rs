@@ -77,6 +77,16 @@ pub fn by_name<'a>(principals: &'a [PrincipalView], name: &str, kind: Option<Pri
         .collect()
 }
 
+/// The person whose name `name` is (its at-sign optional) among `principals`, one project's; none
+/// when no person of the project has it, or several do. It is how one person is told in two projects,
+/// where they have a principal in each: they are the one person of that name in both.
+pub fn one_person_named<'a>(principals: &'a [PrincipalView], name: &str) -> Option<&'a PrincipalView> {
+    match by_name(principals, name, Some(PrincipalKind::Human)).as_slice() {
+        [one] => Some(one),
+        _ => None,
+    }
+}
+
 /// What `name` names among `principals`, of `kind` when one is given, whatever ids the project's
 /// records had before they were renumbered: the principals that have it as their name, one or
 /// several, else the one whose whole id it is. These are the first steps of [`resolve`], and no

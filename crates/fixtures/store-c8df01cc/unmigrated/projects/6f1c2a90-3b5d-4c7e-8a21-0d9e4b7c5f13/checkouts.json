@@ -1,0 +1,11 @@
+[
+  {
+    "root": "/work/harbor",
+    "upstream": "example.com/tidewater/harbor",
+    "branch": "main",
+    "head": "d191910529d202908e81f9a155507275861974a5",
+    "scope": "zXcOCi1zudz5seMWQejnihD4EUVYJJtBtlW-1HnD7mo",
+    "clear_scope": false,
+    "seen": 1798146145881
+  }
+]
