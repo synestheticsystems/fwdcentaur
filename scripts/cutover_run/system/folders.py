@@ -1,5 +1,5 @@
-"""The exchange of two folders, a copy that takes no name from another, what has the disk hold either, and what
-tells whether a file changed."""
+"""The exchange of two folders, whether a path leads into one, a copy that takes no name from another, what has the
+disk hold either, and what tells whether a file changed."""
 
 import ctypes
 import fcntl
@@ -17,6 +17,18 @@ def swap(a, b):
     if libc.renamex_np(os.fsencode(a), os.fsencode(b), RENAME_SWAP) != 0:
         errno = ctypes.get_errno()
         raise OSError(errno, f"exchanging {a} and {b}: {os.strerror(errno)}")
+
+
+def leads_into(path, folder):
+    """Whether a path is this folder or below it, or passes through it on its way to elsewhere, as by a link that lies
+    in it. The same folder can be written in several ways, in another case among them where the disk does not tell
+    cases apart."""
+    folder = folder.resolve()
+    for on_the_way in (path, *path.parents):
+        there = on_the_way.resolve()
+        if there.is_relative_to(folder) or folder.exists() and any(above.exists() and above.samefile(folder) for above in (there, *there.parents)):
+            return True
+    return False
 
 
 def copy_to_a_free_name(source, target):

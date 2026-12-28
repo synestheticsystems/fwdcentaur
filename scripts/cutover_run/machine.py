@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from cutover_run.system import programs, signals
-from cutover_run.system.folders import sha256
+from cutover_run.system.folders import leads_into, sha256
 from cutover_run.system.locks import Lock
 from cutover_run.system.programs import NoAnswer
 from cutover_run.words import Failure, say
@@ -64,9 +64,10 @@ class Machine:
         return path.with_name(f"{path.name}.{pin}")
 
     def moves(self, path, hop):
-        """Whether a path leads into the data folder or into one of the two that rest beside it in this hop."""
+        """Whether a path leads into the data folder or into one of the two that rest beside it in this hop, and so
+        leads elsewhere, or nowhere, once these are exchanged and renamed."""
         folders = (self.data, self.resting(self.data, hop.old), self.resting(self.data, hop.new))
-        return any(path.resolve().is_relative_to(folder.resolve()) for folder in folders)
+        return any(leads_into(path, folder) for folder in folders)
 
     def locks(self):
         """The one that a launcher holds and the one that a daemon does, neither taken yet."""

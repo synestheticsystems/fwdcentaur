@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 
+from cutover_testing.by_hand_file import below
 from cutover_testing.case import CutoverTest
 from cutover_testing.machine import wait_until
 from cutover_testing.states import DIRECTIONS, FORWARD_EXCHANGED, FORWARD_RENAMED, NEW_PAIR
@@ -83,17 +84,26 @@ class RunsRefused(CutoverTest):
                 self.assertIn(f"  {incoming}\n", StepsByHand(self, machine).run("3. Look into each folder"))
 
     def test_a_runtime_folder_or_an_installed_fwd_that_would_move_with_a_folder_is_refused(self):
-        for direction, folder, by_a_link in (
-            ("forward", "data", False), ("forward", "data", True), ("back", "data", False), ("back", "data", True), ("back", "data.old", False),
+        ways = ("by its name", "by a link that leads into it", "by a link that lies in it", "by its name in another case")
+        for direction, folder, leads_there in (
+            *((direction, "data", way) for direction in DIRECTIONS for way in ways), ("back", "data.old", "by its name"),
         ):
             for moves, option in (("runtime", "--runtime-dir"), ("fwd", "--installed")):
-                with self.subTest(direction=direction, moves=moves, folder=folder, by_a_link=by_a_link):
+                with self.subTest(direction=direction, moves=moves, folder=folder, leads_there=leads_there):
                     machine = self.machine("ankurah-0.10", DIRECTIONS[direction][0])
                     inside = machine.path(folder) / "inside"
                     inside.mkdir()
-                    if by_a_link:
+                    if leads_there == "by a link that leads into it":
                         (machine.home / "way-in").symlink_to(inside)
                         inside = machine.home / "way-in"
+                    elif leads_there == "by a link that lies in it":
+                        inside = inside.rename(machine.home / "elsewhere")
+                        machine.path(folder).joinpath("way-out").symlink_to(inside)
+                        inside = machine.path(folder) / "way-out"
+                    elif leads_there == "by its name in another case":
+                        inside = machine.path(folder).with_name(machine.path(folder).name.upper()) / "inside"
+                        if not inside.exists():
+                            continue  # the disk tells cases apart, so that this is no name of the folder
                     if moves == "runtime":
                         machine.runtime = inside
                     else:
@@ -103,7 +113,8 @@ class RunsRefused(CutoverTest):
                     ended = machine.cutover(direction)
                     self.assert_refused_with_the_daemon_at_work(machine, ended, 1, f"{getattr(machine, moves)} lies in a folder that this run moves")
                     self.assert_said_as_the_steps_by_hand_have_it("lies in a folder that this run moves", ended.said)
-                    self.assertIn(option, ended.said)
+                    self.assertIn(f"outside the data folder and the two folders that rest beside it, and name that place with {option}", ended.said)
+                    self.assertIn(f"`{option}`", below("When a run refuses to begin"))
                     self.assertTrue(machine.lock_is_held("daemon.lock"))
 
     def test_a_run_over_what_an_earlier_one_left_has_a_person_look_before_anything_is_moved(self):

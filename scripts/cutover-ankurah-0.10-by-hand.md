@@ -103,8 +103,9 @@ Which build a binary is, its SHA-256 says: `forward` printed those of the instal
 It changed nothing, and the daemon was not stopped. Most of its reasons say themselves what is to be mended:
 that a program `does not run`, that `no daemon answers through` the runtime folder, that this folder or the installed
 `fwd` `lies in a folder that this run moves`, or what is wrong with the folder for the report. Mend that, and run
-the same command again. Where it goes on with `name a folder for the report that does not`, only the `--report` is
-taken: give another.
+the same command again. Where one lies in such a folder, the command is given its new place, outside `$data`,
+`$data.c8df01cc` and `$data.ankurah-0.10`, as the `--runtime-dir` or the `--installed`. Where the script goes on with
+`name a folder for the report that does not`, only the `--report` is taken: give another.
 
 It is another matter where it says that a path `exists already`, or that one
 `is missing, so there is nothing to go back to`. An earlier run has left the names so, and the folder that it

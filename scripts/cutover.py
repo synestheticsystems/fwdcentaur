@@ -147,8 +147,8 @@ def main():
         for path, option in ((machine.runtime, "--runtime-dir"), (machine.installed, "--installed")):
             if machine.moves(path, hop):
                 raise SystemExit(
-                    f"{path} lies in a folder that this run moves, and would move with it: have it outside the data folder, and "
-                    f"name that place with {option}"
+                    f"{path} lies in a folder that this run moves, and would move with it: have it outside the data folder and "
+                    f"the two folders that rest beside it, and name that place with {option}"
                 )
         if args.direction == "forward":
             forward(
