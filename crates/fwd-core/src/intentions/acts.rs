@@ -40,10 +40,10 @@ pub async fn respond(
 
 /// Gives the intention a new title, new words, or both, as `by` rewords it in its speaker's words
 /// (`in_speakers_words`): new words are quoted as theirs, beside the quotations of the words
-/// before. One fulfilled or withdrawn by the time the change is written is not reworded. Its comment
-/// gives the old title and the new, and the new words, then `note`. Whatever is given as it stands changes nothing, and when nothing
-/// changes nothing is written: a note given then is refused rather than dropped. True when it
-/// changed.
+/// before. One found fulfilled or withdrawn, before its comment is prepared or once it is, is not
+/// reworded. Its comment gives the old title and the new, and the new words, then `note`. Whatever is
+/// given as it stands changes nothing, and when nothing changes nothing is written: a note given then
+/// is refused rather than dropped. True when it changed.
 pub async fn reword(
     graph: &ProjectGraph,
     by: EntityId,
@@ -134,9 +134,9 @@ pub async fn withdraw(
 }
 
 /// Ends the intention as `ending` says, with `reason`, trimmed, as its `Closed`'s reason when it
-/// says anything, and a comment saying how it ended and why, then `note`. One that has ended by
-/// the time this one is written is refused. One reopened carries its `Closed` still, every field
-/// cleared, as the Commons reopen a record, so closing it again fills that in.
+/// says anything, and a comment saying how it ended and why, then `note`. One found ended, before
+/// its comment is prepared or once it is, is refused. One reopened carries its `Closed` still, every
+/// field cleared, as the Commons reopen a record, so closing it again fills that in.
 async fn close(
     graph: &ProjectGraph,
     by: EntityId,
@@ -232,8 +232,9 @@ async fn refuse_ended(graph: &ProjectGraph, placement: &PlacementView, so: &str)
 
 /// The graph of the project the intention is in, and its placement read again there, for an act that has
 /// its comment and is to write; refused as [`refuse_ended`] says. What the note names is asked for one
-/// after another, and an ending someone made meanwhile would be written over. An act looks before its
-/// comment too, since reading a note that names a file makes a highlight.
+/// after another, and an ending someone made meanwhile would be written over, as one still is that is
+/// made after this look and before the act's own write. An act looks before its comment too, since
+/// reading a note that names a file makes a highlight.
 async fn read_again(
     graph: &ProjectGraph,
     placement: &PlacementView,

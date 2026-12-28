@@ -119,3 +119,43 @@ pub fn mention_ordinal(r: &RelationView) -> Option<u64> {
     let via: Value = r.via().ok()?.into();
     via.get("ordinal").and_then(Value::as_u64)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::durable;
+    use crate::project_graph::ProjectGraph;
+    use ankurah::{policy::DEFAULT_CONTEXT, View};
+    use ankurah_storage_sqlite::SqliteStorageEngine;
+
+    /// Edits made at once can each write a mention for one reference, alike in its place and its time. Every
+    /// edit then keeps the same one of them, whatever order it finds them in.
+    #[tokio::test]
+    async fn of_mentions_alike_in_place_and_time_every_edit_keeps_the_same_one() -> Result<()> {
+        let node = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+        let ctx = node.context_async(DEFAULT_CONTEXT).await?;
+        let graph = ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "test").await?;
+        let (by, named) = (EntityId::random(), EntityId::random());
+        for reversed in [false, true] {
+            let message = EntityId::random();
+            for _ in 0..2 {
+                let trx = graph.begin();
+                write_mentions(&trx, by, message, &[named], WrittenBy::Post, 1).await?;
+                trx.commit().await?;
+            }
+            let mut before = graph.relations_from(message, Some(RelationKind::Mention)).await?;
+            before.sort_by_key(View::id);
+            let first = before[0].id();
+            if reversed {
+                before.reverse();
+            }
+            let trx = graph.begin();
+            assert!(write_mentions(&trx, by, message, &[named], WrittenBy::Edit { before }, 2).await?);
+            trx.commit().await?;
+            let mut standing = graph.relations_from(message, Some(RelationKind::Mention)).await?;
+            standing.retain(|r| r.status().ok() == Some(RelationStatus::Accepted));
+            assert_eq!(standing.iter().map(View::id).collect::<Vec<_>>(), [first], "found in reverse: {reversed}");
+        }
+        Ok(())
+    }
+}

@@ -2,8 +2,9 @@
 //! acts), on one store in memory holding two projects, alpha and beta: a response is a comment on
 //! the intention, made where it is placed, that names what the project it is written from names;
 //! each change is written with a comment that says what it was, the note its writer adds after it;
-//! a refused act writes neither, one that finds the intention ended meanwhile among them; and routing tells the intention's holders, those an act took it
-//! off and whoever's words it is in, never its writer.
+//! a refused act writes neither, one that finds the intention ended meanwhile among them; and
+//! routing tells the intention's holders, those an act took it off and whoever's words it is in,
+//! never its writer.
 
 #[path = "common/message.rs"]
 mod message;

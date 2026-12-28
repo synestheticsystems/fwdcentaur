@@ -5,12 +5,13 @@
 //! each of the five reads finds it: a list of its project's, a read by its id, one followed from
 //! another project, a live query, and the live read of the records a page names. A message of another
 //! project is neither made nor changed. The Commons' `Edited` and `Closed` come to a message at its
-//! first edit and its first resolving, each once. Two
-//! edits of a message at once leave it the mentions its text holds. What a sentence about a message is made from is read
-//! from whichever of the four holds it. A list of messages ends on the id, since a store hands them out
-//! in no order, the reads by what a message answers hold on a store too large to read whole, and a read of
-//! the messages about many records finds each message, though it asks in parts. That each maker makes a
-//! message by one event is tested with the makers of the other records (record.rs).
+//! first edit and its first resolving, each once. Two edits of a message at once leave it the mentions
+//! its text holds, and an edit that cannot look whether they do says that its text is written. What a
+//! sentence about a message is made from is read from whichever of the four holds it. A list of messages
+//! ends on the id, since a store hands them out in no order, the reads by what a message answers hold on
+//! a store too large to read whole, and a read of the messages about many records finds each message,
+//! though it asks in parts. That each maker makes a message by one event is tested with the makers of
+//! the other records (record.rs).
 
 mod common;
 #[path = "common/highlight.rs"]
@@ -38,11 +39,13 @@ use anyhow::Result;
 use fwd_core::durable;
 use fwd_core::messages::{self, MessageParts};
 use fwd_core::model::{
-    FormerId, MessagePriority, MessageRouting, MessageRoutingView, MessageStatus, PlacementView, PrincipalKind,
-    RelationKind, RelationStatus,
+    FormerId, MessagePriority, MessageRouting, MessageRoutingView, MessageStatus, Placement, PlacementView,
+    PrincipalKind, RelationKind, RelationStatus,
 };
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
-use fwd_core::project_graph::{Followed, NodeGraph, ProjectGraph, ProjectGraphError, RecordViews, IDS_PER_READ};
+use fwd_core::project_graph::{
+    Followed, InProjectView, NodeGraph, ProjectGraph, ProjectGraphError, RecordViews, IDS_PER_READ,
+};
 use fwd_core::reason::MessageFacts;
 use fwd_core::references;
 use nobodys::nobodys;
@@ -50,6 +53,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::future::{poll_fn, Future};
 use std::pin::{pin, Pin};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::Poll;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -337,6 +341,45 @@ async fn an_edit_that_drops_a_reference_another_keeps_at_once_leaves_it_mentione
         done.try_recv()??;
         assert_eq!(named_and_mentioned(&hosted, id).await?, (vec![kept], vec![page]));
     }
+    Ok(())
+}
+
+/// An edit that is made and then cannot look at the message again, here since someone moved it to another
+/// project in between, says that the text is written and that its mentions are what is not known.
+#[tokio::test]
+async fn an_edit_that_cannot_look_at_the_mentions_it_wrote_says_that_its_text_is_written() -> Result<()> {
+    let daemon = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+    let (ctx, uuid) = (daemon.context_async(DEFAULT_CONTEXT).await?, uuid::Uuid::new_v4());
+    let hosted = ProjectGraph::ensure(ctx.clone(), uuid, "test").await?;
+    let elsewhere = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "elsewhere").await?;
+    let ines = ops::ensure_principal(&hosted, "ines", "Ines", PrincipalKind::Human, None).await?;
+    let id = posted(&hosted, ines, "Draw the panel.", None).await?;
+
+    let written = AtomicBool::new(false);
+    let the_look_after_the_edit = move |request: &NodeRequestBody| match request {
+        NodeRequestBody::CommitTransaction { .. } => {
+            written.store(true, Ordering::Relaxed);
+            false
+        }
+        _ => written.load(Ordering::Relaxed),
+    };
+    let to = elsewhere.project();
+    let move_it = async move {
+        let message = ctx.get::<Placement>(id).await?;
+        let trx = ctx.begin();
+        PlacementView::name_project(&*trx.edit::<Placement>(message.entity())?, &to)?;
+        Ok(trx.commit().await?)
+    };
+    let (client, mut moved) = peers::client_with_a_moment(&daemon, the_look_after_the_edit, move_it).await?;
+    let graph = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
+    let failed = ops::edit_message(&graph, ines, id, "Draw the side panel.").await.expect_err("it was moved");
+    moved.try_recv()??;
+    assert_eq!(
+        failed.to_string(),
+        "the message has its new text, but whether its mentions match the text could not be checked"
+    );
+    let (_, (message, ..)): Whole = elsewhere.get(id).await?;
+    assert_eq!(ops::text(message.content())?, "Draw the side panel.");
     Ok(())
 }
 

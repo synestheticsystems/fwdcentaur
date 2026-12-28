@@ -156,7 +156,7 @@ pub(crate) async fn edit(
     trx.commit().await?;
     settle_mentions(graph, message.id(), by, text, named)
         .await
-        .context("the message has its new text, but its mentions could not be brought to it")
+        .context("the message has its new text, but whether its mentions match the text could not be checked")
 }
 
 /// Brings the `mention` relations of the message `id` to the text it has, once `by` has given it `text`,
