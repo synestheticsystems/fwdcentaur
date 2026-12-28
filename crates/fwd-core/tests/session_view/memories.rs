@@ -158,8 +158,9 @@ async fn a_memory_that_cannot_be_read_is_counted_over_those_that_can() -> Result
     attached_at(&t.alpha, EntityId::from_bytes([7; 32]), t.lead, 1_700_000_000_000).await?;
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
     assert_eq!(titles(&json), ["Reads alone are retried"]);
-    let lines = &section(&json, "memories")["lines"];
-    assert_eq!(lines, &json!(["fwd could not read 1 of the memories attached to this session."]));
+    let lines = section(&json, "memories")["lines"].as_array().expect("lines");
+    let said = "fwd could not read 1 of the memories attached to this session.";
+    assert!(lines.iter().any(|line| line == said), "{lines:?}");
     Ok(())
 }
 

@@ -24,7 +24,8 @@ pub struct List {
     pub section: ListKind,
     pub prominence: Prominence,
     pub title: String,
-    /// What is said of the list: records left out, and records that could not be read.
+    /// What is said of the list: how its rows stand, where that is not plain from them, records left
+    /// out, and records that could not be read.
     pub lines: Vec<String>,
     /// How many rows it shows, those under its agents among them, of how many it holds.
     pub shown: usize,

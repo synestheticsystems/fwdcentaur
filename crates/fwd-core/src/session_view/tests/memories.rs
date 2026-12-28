@@ -4,6 +4,9 @@
 use super::memory::{AttachedMemory, SessionPrincipal};
 use super::*;
 
+/// What the section says of the order and the ages of its rows.
+const ORDER_AND_AGES: &str = "Newest first. Each age is since the memory was attached or last touched.";
+
 /// The memory `id(n)` of alpha, attached to `to`, last touched `n` seconds after a fixed moment.
 fn memory(n: u8, to: &[SessionPrincipal]) -> AttachedMemory {
     AttachedMemory {
@@ -33,7 +36,7 @@ fn section_of(memories: Vec<AttachedMemory>) -> List {
 
 /// The memories stand once, for the whole session, after every other section, under a heading that
 /// is not collapsed: the own thread's and a subagent's in one list, in the order they were read,
-/// though the ages beside them run otherwise.
+/// though the ages beside them run otherwise, which a line under the heading says.
 #[test]
 fn the_memories_stand_last_once_for_the_whole_session() {
     let asked = vec![section(SectionKind::YouAsked, vec![ask(10, by(to(30)), 0), ask(11, by(to(1)), 0)])];
@@ -49,7 +52,7 @@ fn the_memories_stand_last_once_for_the_whole_session() {
     assert_eq!(titles(&section["records"]), ["Memory 51", "Memory 53", "Memory 52"]);
     assert_eq!(
         json!([section["title"], section["prominence"], section["shown"], section["of"], section["lines"]]),
-        json!(["Memories", "secondary", 3, 3, []])
+        json!(["Memories", "secondary", 3, 3, [ORDER_AND_AGES]])
     );
 }
 
@@ -121,16 +124,17 @@ fn a_memorys_row_names_its_project_as_a_tasks_does() {
     assert_eq!(projects(several), [json!(["in alpha"]), json!(["in beta"])]);
 }
 
-/// Memories that could not be read are said by count, also where none could.
+/// Memories that could not be read are said by count, also where none could, whose section says nothing
+/// of an order, having no rows.
 #[test]
 fn memories_that_could_not_be_read_are_said_where_none_is_listed() {
     let mut view = Held { unreadable_memories: 2, ..held(Vec::new(), person(&[])) };
-    let said = ["fwd could not read 2 of the memories attached to this session."];
+    let said = "fwd could not read 2 of the memories attached to this session.";
     let section = view.document(PAGE).section(ListKind::Memories).expect("the section").clone();
-    assert_eq!((&section.lines[..], section.of), (&said.map(String::from)[..], 0));
+    assert_eq!((json!(section.lines), section.of), (json!([said]), 0));
     view.memories = vec![memory(50, &[own_thread(0)])];
     let section = view.document(PAGE).section(ListKind::Memories).expect("the section").clone();
-    assert_eq!((&section.lines[..], section.of), (&said.map(String::from)[..], 1));
+    assert_eq!((json!(section.lines), section.of), (json!([ORDER_AND_AGES, said]), 1));
 }
 
 /// A session that no memory is attached to has no section for them.

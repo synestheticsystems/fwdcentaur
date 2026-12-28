@@ -19,6 +19,10 @@ use ankurah::EntityId;
 use anyhow::Result;
 use std::collections::BTreeSet;
 
+/// What the section says of its rows where it has any: how they stand and what their ages count, since
+/// the ages need not run in the rows' order, which would else read as a fault of it.
+const ORDER_AND_AGES: &str = "Newest first. Each age is since the memory was attached or last touched.";
+
 /// An open memory attached to principals of the session.
 #[derive(Debug, Clone)]
 pub(super) struct AttachedMemory {
@@ -109,15 +113,20 @@ impl AttachedMemory {
 
 impl Held {
     /// The section of the memories attached to the session, in the order they were read: their
-    /// rows, and how many could not be read; none for a session with neither.
+    /// rows, under a line on their order and their ages ([`ORDER_AND_AGES`]), and how many could not
+    /// be read; none for a session with neither.
     pub(super) fn attached_memories(&self) -> Option<List> {
         if self.memories.is_empty() && self.unreadable_memories == 0 {
             return None;
         }
-        let lines = match self.unreadable_memories {
-            0 => Vec::new(),
-            n => vec![plain(&format!("fwd could not read {n} of the memories attached to this session."), LINE_LIMIT)],
-        };
+        let mut lines = Vec::new();
+        if !self.memories.is_empty() {
+            lines.push(ORDER_AND_AGES.into());
+        }
+        if self.unreadable_memories > 0 {
+            let n = self.unreadable_memories;
+            lines.push(plain(&format!("fwd could not read {n} of the memories attached to this session."), LINE_LIMIT));
+        }
         let home = one_project(self.memories.iter().flat_map(|m| &m.to).map(|p| &p.project));
         Some(ListKind::Memories.list(lines, self.memories.iter().map(|m| self.memory_row(home, m)).collect()))
     }
