@@ -15,8 +15,9 @@ const ORCHARD: &str = "b24e7d08-95a1-4f36-9c60-7e18d3a2f54b";
 
 /// Longer than a call of the stand-in takes on a busy machine, for what is to be answered.
 const PATIENT: Duration = Duration::from_secs(120);
-/// For what is not.
-const SHORT: Duration = Duration::from_secs(2);
+/// For a daemon that is not to answer. It is waited out, and is long enough on a busy machine for the daemon to be
+/// started and to print something.
+const UNANSWERED: Duration = Duration::from_secs(30);
 
 /// Prints the answer that nothing was changed.
 const NOTHING: &str = r#"echo '{"assigned": [], "renamed": [], "triage": null, "readdressed": [], "visitors": [],
@@ -66,6 +67,17 @@ fn asked_of(folder: &DataFolder, stand_in: StandIn, destination: &Path) -> Resul
 /// Of a stand-in that runs `script` first where it is asked what is left to migrate.
 fn asked(script: &str) -> Checked {
     checked(StandIn::for_the_old_build().on("migrate", script), PATIENT, Stop::NEVER)
+}
+
+/// A copy of the folder `migrated` and the daemon of `stand_in` that answers on it, for a test that gives one call
+/// less time than a daemon can need to start on a busy machine. The daemon is to be dropped before the copy, and that
+/// before the folder it is in.
+fn served(stand_in: &StandIn) -> (TempDir, ServedCopy, Running) {
+    let (scratch, folder) = folder();
+    let copy = ServedCopy::of(&folder, &scratch.path().join("new")).unwrap();
+    let old_build = OldBuild { program: stand_in.program(), limit: PATIENT };
+    let daemon = old_build.serve(&copy, &mut String::new(), Stop::NEVER).unwrap();
+    (scratch, copy, daemon)
 }
 
 /// Whether the process whose id is written at `id` was waited for. Until then it takes a signal, though it has ended.
@@ -121,13 +133,15 @@ fn a_call_that_fails_refuses_the_folder_also_where_it_printed_an_answer() {
     }
 }
 
+/// This is the call alone. That the whole check asks nothing further then and leaves the folder as it was is held by
+/// the tests of a call that fails and of a run that is to end.
 #[test]
 fn a_call_that_hangs_gives_no_answer_whether_or_not_it_printed_one() {
     for script in ["sleep 600".to_owned(), format!("{NOTHING}; sleep 600")] {
         let stand_in = StandIn::for_the_old_build().on("migrate", &script);
-        // The limit is that of the daemon's start too.
-        let Checked { done, stand_in, .. } = checked(stand_in, Duration::from_secs(10), Stop::NEVER);
-        let error = done.unwrap_err();
+        let (_scratch, copy, _daemon) = served(&stand_in);
+        let old_build = OldBuild { program: stand_in.program(), limit: Duration::from_secs(10) };
+        let error = old_build.ask(HARBOR, &copy, &mut String::new(), Stop::NEVER).unwrap_err();
         assert!(matches!(&error, OldBuildError::NoAnswer { project, .. } if project == HARBOR), "{error:?}");
         assert!(error.to_string().ends_with(&format!("gave no answer for project {HARBOR} in 10 seconds")), "{error}");
         assert_eq!(stand_in.calls().len(), 2, "it is not asked again");
@@ -143,8 +157,8 @@ fn no_project_is_asked_for_before_the_daemon_answers_and_none_where_it_does_not(
 
     let silent = "echo opening; sleep 600";
     let Checked { done, told, stand_in } =
-        checked(StandIn::for_the_old_build().on("serve", silent), SHORT, Stop::NEVER);
-    assert!(matches!(done, Err(OldBuildError::DaemonSilent(SHORT))), "{done:?}");
+        checked(StandIn::for_the_old_build().on("serve", silent), UNANSWERED, Stop::NEVER);
+    assert!(matches!(done, Err(OldBuildError::DaemonSilent(UNANSWERED))), "{done:?}");
     assert!(told.contains("the daemon printed:\nopening"), "{told}");
     assert_eq!(stand_in.calls().len(), 1);
 
@@ -164,11 +178,14 @@ fn whether_the_daemon_ended_is_told_by_its_process_and_not_by_what_the_stop_answ
     assert!(told.contains("`fwd daemon stop` ended with status 1\nit said:\nit has not exited within 10s"), "{told}");
 
     let stand_in = StandIn::for_the_old_build().on("stop", "echo stopped; exit 0");
-    let Checked { done, told, .. } = checked(stand_in, Duration::from_secs(10), Stop::NEVER);
-    let error = done.unwrap_err();
+    let (_scratch, copy, daemon) = served(&stand_in);
+    let old_build = OldBuild { program: stand_in.program(), limit: Duration::from_secs(10) };
+    let mut told = String::new();
+    let error = old_build.stop(daemon, &copy, &mut told, Stop::NEVER).unwrap_err();
     assert!(matches!(error, OldBuildError::DaemonStays(_)), "{error:?}");
     assert!(error.to_string().ends_with("did not end in 10 seconds after it was asked to"), "{error}");
     assert!(told.contains("`fwd daemon stop` printed:\nstopped"), "{told}");
+    assert!(!stand_in.daemon_runs());
 }
 
 #[test]
