@@ -333,6 +333,22 @@ fn an_agent_assigns_itself_an_intention_of_another_project_and_unassigns_it_once
     Ok(())
 }
 
+/// `me` is whoever runs the command: the person in `--said-by`, whose words the intention quotes, and
+/// impl-sam in the `--to` that assigns it and in the one that takes it off.
+#[test]
+fn me_names_whoever_runs_the_command() -> Result<()> {
+    let s = Scratch::new()?;
+    s.json(&s.alpha, Some("main"), &["principal", "add", "impl-sam", "--role", "implementer"])?;
+    let create = ["intention", "create", "Readers keep their place", "--words", "it jumps", "--said-by", "me"];
+    let it = s.made(&s.alpha, None, &create, "")?;
+    assert_eq!(s.json(&s.alpha, None, &["intention", "show", &it])?["speaker_handle"], "tester");
+    s.json(&s.alpha, Some("main"), &["intention", "assign", &it, "--to", "me"])?;
+    let off = ["--format", "text", "intention", "unassign", &it, "--to", "me"];
+    let said = String::from_utf8(s.run(&s.alpha, Some("main"), &off, "")?.stdout)?;
+    assert!(said.ends_with(": no longer assigned to @impl-sam\n"), "{said}");
+    Ok(())
+}
+
 /// The person takes an intention off the agent's principals of two projects, naming them by their
 /// ids, and retitles it, each with `--note`: each change writes a comment on the intention, where
 /// it is placed, saying what it was, the note after it, which tells whoever holds it. Taken off one
