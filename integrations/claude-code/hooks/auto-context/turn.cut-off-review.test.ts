@@ -69,6 +69,17 @@ for (const [rewind, isLeft, follows] of [
   })
 }
 
+test('where the last answer of a turn cut off was the hand-over, and the person rewinds past it in a session whose next turn has grown larger again by the first size read, the review is asked for again', OPTIONS, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 560_000, since: [] }
+  const { seen, end, beginReview } = await session($, on, engine)
+  await end('ok')
+  await beginReview()
+  await end(HAND_OVER, 'aborted')
+  engine.tokens = 565_000
+  await end('An answer to the person.')
+  expect(seen).toEqual({ reviews: [expect.any(String), expect.any(String)], compactions: [], prompts: [] })
+})
+
 test('where the last answer of a turn cut off was the hand-over, the context has shrunk since and what the session wrote cannot be read, the review is asked for again', OPTIONS, async ($, on) => {
   const engine: EngineBehavior = { tokens: 560_000, rowsSince: 'refused' }
   const { seen, end, beginReview } = await session($, on, engine)
