@@ -67,13 +67,14 @@ def told_after_a_run_undone():
     return " ".join(below("When a run undid itself").partition("| It says |")[0].split())
 
 
-def told_after_a_kill(direction, change, side, in_the_undo):
-    """What a person is to do after a run in `direction`, or its undo, was cut off on that side of a change: what the
-    row for it says, and what the row says to which that one sends on."""
+def told_after_a_kill(direction, change, in_the_undo):
+    """What a person is to do after a run in `direction`, or its undo, was cut off before a change, or as it went on
+    after its last one: what the row for it says, and what the row says to which that one sends on. The last change of
+    a run is `answer`, whose row is the same on either side; that of an undo is followed by its `end`."""
     rows = table(f"A kill during `{direction}`")
     if in_the_undo:
         _, left_behind, done = rows[-1]
-        words = SENTENCES_ON_THE_UNDO[direction]["end" if side == "after" else change]
+        words = SENTENCES_ON_THE_UNDO[direction][change]
         (sentence,) = [part for part in re.split(r"(?<=[.;]) ", f"{left_behind} {done}") if part.startswith(words)]
         told = sentence if sentence in done else f"{sentence} {done}"
     else:

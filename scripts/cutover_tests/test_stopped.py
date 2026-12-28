@@ -98,7 +98,7 @@ class RunsStopped(CutoverTest):
                         wait_until(machine.daemon, "the daemon that the killed run started")
                     self.assert_rests(machine, standing, serving=DIRECTIONS[direction][3] if started else None)
                     if hop == "ankurah-0.10":
-                        StepsByHand(self, machine).finish(direction, change, side)
+                        StepsByHand(self, machine).finish(direction, change)
 
     def test_two_signals_that_come_together_are_undone_as_one(self):
         machine = self.switchable("ankurah-0.10", "forward")
@@ -142,7 +142,7 @@ class RunsStopped(CutoverTest):
                     self.assertEqual(ended.status, -signal.SIGKILL, ended.said)
                     self.assert_rests(machine, standing)
                     if hop == "ankurah-0.10":
-                        StepsByHand(self, machine).finish(direction, change, side, in_the_undo=True)
+                        StepsByHand(self, machine).finish(direction, "end" if side == "after" else change, in_the_undo=True)
 
     def test_forward_runs_again_after_a_back_whose_undo_was_killed_with_two_names_on_the_old_binary(self):
         machine = self.switchable("ankurah-0.10", "back")
