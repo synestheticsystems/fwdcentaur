@@ -9,7 +9,8 @@ repository.workspace = true
 [features]
 default = ["native"]
 # Everything that needs a file system, sockets or the `git` executable: the daemon client, the
-# workspace directories, git-driven anchoring and the operations that call them.
+# workspace directories, git-driven anchoring and the operations that call them. With them comes what
+# the modules of a search are held to (src/search_contract.rs), which hashes a record's text.
 native = [
     "dep:ankurah-storage-sqlite",
     "dep:bb8",

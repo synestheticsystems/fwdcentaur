@@ -1,0 +1,150 @@
+//! The contract of a vector index, in two halves: filling it, which is for the one process that keeps it,
+//! and asking it, which is for any number of searches.
+//!
+//! A vector index holds the vectors of one fingerprint, one for each record, with the hash of the text
+//! it was made from and the two facts a search is narrowed by. Everything in it can be made again from
+//! the store, and it holds no text. It goes by fwd's own ids: a number of its own for a row, its
+//! query language, its scores and its errors stay in its module.
+//!
+//! Where an index is kept, in files of its own or in tables among others, is its module's to say, so
+//! opening one is no call of these traits. What every vector index does then is this, in this order:
+//!
+//! 1. Whatever stands in the place it is given and is no index of its kind is refused and left as it is,
+//!    since the place may be wrong.
+//! 2. So is an index that a newer build laid out: two builds in use on one machine would each empty what
+//!    the other filled.
+//! 3. One that an older build laid out is emptied.
+//! 4. Whoever opens it to fill it says whose vectors it is to hold, by their fingerprint. One that
+//!    holds another's is emptied.
+//!
+//! One process fills an index at a time, and a second is refused with a sentence. Each call that writes
+//! does all that it was asked or nothing, and no search sees half of it. A search that meets an index
+//! while it is being made is told that it is being made. What has to be locked for that depends on where
+//! the index is kept, so each module says it of itself.
+//!
+//! No query is compared with every vector of a large index, since each search would then cost the more the
+//! more records there are. An index of fewer than 256 vectors is searched whole: comparing a query with so
+//! few is cheap, and none of the nearest is missed. A search kept to a project of fewer than 256 may compare
+//! its query with each of that project's, however many the index holds. Where there are more, an index that
+//! could only answer by comparing them all may not be asked yet, and says so.
+
+use super::bounds::{Candidate, CandidateBounds, SearchedKind};
+use super::embedded_text::TextHash;
+use super::embedder::Fingerprint;
+use super::vector::Vector;
+use std::error::Error;
+
+/// Filling the vector index.
+///
+/// A list that is handed to it may have any length: a sweep takes everything that is gone out in one
+/// call. An index that could be asked before facts were changed or records were taken out can be asked
+/// after it, so [`Self::prepare`] is called when vectors were put and when a sweep ends, and not after
+/// each of these.
+pub trait FillVectorIndex {
+    /// Whose vectors it was opened to hold.
+    fn fingerprint(&self) -> &Fingerprint;
+
+    /// Every record it holds, for a sweep.
+    fn held(&self) -> Result<Vec<VectorFacts>, VectorIndexError>;
+
+    /// What it holds for one record, for a change to that record.
+    fn held_for(&self, record: &str) -> Result<Option<VectorFacts>, VectorIndexError>;
+
+    /// Holds each of `made`, in place of whatever it held for those records.
+    fn put(&mut self, made: &[RecordVector]) -> Result<(), VectorIndexError>;
+
+    /// Writes another project or another kind beside the vector of a record, which stands. For a
+    /// record it does not hold it does nothing.
+    fn change_facts(&mut self, record: &str, project: &str, kind: SearchedKind) -> Result<(), VectorIndexError>;
+
+    /// Takes `records` out. One it does not hold it passes over.
+    fn take_out(&mut self, records: &[&str]) -> Result<(), VectorIndexError>;
+
+    /// Does whatever the database needs before it may be asked, and nothing when nothing is needed, so
+    /// that it may be called after every batch.
+    fn prepare(&mut self) -> Result<(), VectorIndexError>;
+}
+
+/// Asking the vector index.
+pub trait NearestVectors {
+    /// Whether it may be asked, and whose vectors it holds.
+    fn state(&self) -> Result<VectorIndexState, VectorIndexError>;
+
+    /// The records within the bounds whose vectors are nearest to `to`, the nearest first and ranked
+    /// from 1. It is given a vector and not a query's words, so that one search can ask from two
+    /// points.
+    ///
+    /// It refuses by itself when it may not be asked, and when `made_by`, the fingerprint of what made
+    /// `to`, is not that of the vectors it holds. It looks at both in the read that compares: since
+    /// [`Self::state`] was asked it may have been emptied, or filled for another model.
+    fn nearest(
+        &self,
+        to: &Vector,
+        made_by: &Fingerprint,
+        within: CandidateBounds<'_>,
+    ) -> Result<Vec<Candidate>, VectorIndexError>;
+
+    /// The vector of a record, and none for one that it does not hold or that has none.
+    ///
+    /// Whoever asks compares it with vectors of its own. So it refuses, as [`Self::nearest`] does and in
+    /// the read that finds the vector, when `made_by`, the fingerprint of those, is not that of the
+    /// vectors it holds.
+    fn vector_of(&self, record: &str, made_by: &Fingerprint) -> Result<Option<Vector>, VectorIndexError>;
+}
+
+/// The facts of a record's vector: which record it is of, which text it is made from, and the two that a
+/// search is narrowed by. A vector index holds them beside the vector, and they are known before there is
+/// one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VectorFacts {
+    /// The record's id.
+    pub record: String,
+    /// The hash of the text the vector is made from.
+    pub text_hash: TextHash,
+    /// The project the record belongs to, by its id.
+    pub project: String,
+    pub kind: SearchedKind,
+}
+
+/// A record's vector as it is put into a vector index.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordVector {
+    pub facts: VectorFacts,
+    /// None for a record whose text gives none. It is held all the same, so that it does not wait for
+    /// one again.
+    pub vector: Option<Vector>,
+}
+
+/// What a vector index says of itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VectorIndexState {
+    /// Why it may not be asked, as words that follow "the vector index", and none when it may.
+    pub not_ready: Option<String>,
+    /// Whose vectors it holds.
+    pub fingerprint: Fingerprint,
+}
+
+/// Why a vector index did not do what it was asked, as a sentence a person can act on.
+#[derive(Debug, thiserror::Error)]
+pub enum VectorIndexError {
+    /// It may not be asked yet, for the reason its state gives.
+    #[error("the vector index {0}")]
+    NotReady(String),
+
+    #[error("the vector index holds the vectors of {held}, which cannot be compared with those of {asked}")]
+    AnotherModels { held: Box<Fingerprint>, asked: Box<Fingerprint> },
+
+    #[error("{what}")]
+    Failed {
+        what: String,
+        /// The module's own error, whose type its caller need not know.
+        #[source]
+        cause: Option<Box<dyn Error + Send + Sync>>,
+    },
+}
+
+impl VectorIndexError {
+    pub fn failed(what: impl Into<String>, cause: impl Into<Box<dyn Error + Send + Sync>>) -> VectorIndexError {
+        VectorIndexError::Failed { what: what.into(), cause: Some(cause.into()) }
+    }
+}
