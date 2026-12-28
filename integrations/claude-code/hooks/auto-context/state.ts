@@ -97,6 +97,28 @@ export function watchingAt(watching: Phase<'watching'>, size: number, threshold:
   return roomFrom !== undefined && size < threshold ? rest : watching
 }
 
+/**
+ * Where the mod stands once a turn is cut off while a review is due from it: the review it asked for,
+ * begun or still to begin, or the one that the agent ran in a turn that was told to end, in the place
+ * of the one the mod was about to ask for. Either is waited for from here on, with nothing left of
+ * the turn itself but whether it had the hand-over for its last answer. The mod has asked for none in
+ * the agent's place, so it has no request, and the attempts that failed are counted from none. Below
+ * the threshold another hand has made the reset, and the mod watches again.
+ */
+export function afterReviewCutOff(due: Phase<'watching' | 'reviewing'>, handedOver: boolean, size: number | undefined, threshold: number): AutoContextState {
+  if (size !== undefined && size < threshold) {
+    return WATCHING
+  }
+  const written = handedOver ? { handedOver } : {}
+  if (due.phase === 'reviewing') {
+    const { told, review, reviewAfter, ...lasting } = due
+    return { ...lasting, cutOffAt: size ?? due.cutOffAt ?? due.askedAt, ...written }
+  }
+  // With no size to read, the last that is known of is the one from which the turn's room was counted.
+  const cutOffAt = size ?? roomCountedFrom(due, threshold)
+  return { phase: 'reviewing', askedAt: cutOffAt, attempt: 0, ...(due.reviewAfter === undefined ? {} : { askedAfter: due.reviewAfter }), cutOffAt, ...written }
+}
+
 /** What the session's state holds of where the mod stands, or nothing before the mod has stored any. */
 export async function stored($: EngineInterface): Promise<AutoContextState | null> {
   return read($, state)

@@ -21,6 +21,7 @@
  * `cutOffAt` is there once a turn has been cut off while the mod waited for that review, and is the
  * context's size then. The review stays asked for: a hand-over at the end of a later turn is still
  * its hand-over, and a turn that ends with an answer and without one has the review asked for again.
+ * `handedOver` is there where the turn that was cut off had the hand-over for its last answer.
  * A review that the agent ran in a turn that was told to end is waited for likewise once its turn is
  * cut off: `askedAt` is then the size at the cut-off, and `attempt` 0, since the mod has asked for none.
  * `dropped` is there once the reset was dropped while the size was still awaited, and says by what:
@@ -41,7 +42,7 @@
  */
 export type AutoContextState = (
   | { phase: 'watching'; steppedBackAt?: number; roomFrom?: number; told?: true }
-  | { phase: 'reviewing'; askedAt: number; attempt: number; request?: string; askedAfter?: string; cutOffAt?: number; told?: true }
+  | { phase: 'reviewing'; askedAt: number; attempt: number; request?: string; askedAfter?: string; cutOffAt?: number; handedOver?: true; told?: true }
   | { phase: 'compacting'; reviewed: boolean; attempt: number }
   | { phase: 'measuring'; reviewed: boolean; attempt: number; dropped?: 'cutOff' | 'byHand' }
 ) & { review?: 'raised' | 'person' | 'agent' | 'agent-handoff' | 'mod'; reviewAfter?: string }

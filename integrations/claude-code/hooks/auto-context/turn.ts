@@ -7,7 +7,7 @@ import { handOverSince, isReviewedHandOver } from './review/hand-over'
 import { askForReview } from './review/request'
 import { forgetReview, isLeftToThePerson, keepingReview, reviewRuns, reviewStartedIn, withAgentsReview } from './review/starter'
 import type { ToolCall } from './review/starter'
-import { ASK_AGAIN_AFTER, changeStored, isSizeWatched, moveTo, nextAskAt, roomCountedFrom, standing, stored, toldToEndAt, waitingForGrowth, WATCHING, watchingAt } from './state'
+import { afterReviewCutOff, ASK_AGAIN_AFTER, changeStored, isSizeWatched, moveTo, nextAskAt, roomCountedFrom, standing, stored, toldToEndAt, waitingForGrowth, WATCHING, watchingAt } from './state'
 import type { Phase } from './state'
 import { endedHere, endSoon, notice } from './words'
 
@@ -117,6 +117,8 @@ async function decideWhatFollows($: EngineInterface, turn: EndedTurn, threshold:
     await moveTo($, { phase: 'measuring', reviewed: current.reviewed, attempt: current.attempt, dropped: current.dropped ?? 'cutOff' })
   } else if (cutOff && current.phase === 'compacting') {
     await moveTo($, await dropCutOffReset($, size, threshold))
+  } else if (cutOff && (current.phase === 'reviewing' || (current.phase === 'watching' && current.review !== undefined && current.told))) {
+    await moveTo($, afterReviewCutOff(current, isReviewedHandOver(turn.answer), size, threshold))
   } else if (current.phase === 'measuring') {
     if (current.review !== undefined) {
       await forgetReview($)
@@ -125,12 +127,10 @@ async function decideWhatFollows($: EngineInterface, turn: EndedTurn, threshold:
     await turnEndedCompacting($, current, size, threshold)
   } else if (current.phase === 'reviewing') {
     await turnEndedReviewing($, current, turn, size, threshold)
-  } else if (cutOff && current.review !== undefined && !current.told) {
+  } else if (cutOff && current.review !== undefined) {
     // The turn was cut off in a review that the agent ran and nobody had told it was due: its
     // hand-over is left alone, and the context grows before the mod asks for a review.
     await moveTo($, waitingForGrowth(size))
-  } else if (cutOff && current.review !== undefined) {
-    await turnEndedReviewing($, awaitingAgentsReview(current, size, threshold), turn, size, threshold)
   } else {
     await turnEndedWatching($, current, current !== before, turn, context, threshold)
   }
@@ -179,16 +179,6 @@ async function turnEndedCompacting($: EngineInterface, pending: Phase<'compactin
 }
 
 /**
- * Where the mod stands once a turn that was told to end is cut off in the review that the agent then
- * ran: it waits for that review as for one of its own, whose place the agent's took, and has asked
- * for none yet.
- */
-function awaitingAgentsReview(watching: Phase<'watching'>, size: number | undefined, threshold: number): Phase<'reviewing'> {
-  const { reviewAfter } = watching
-  return { phase: 'reviewing', askedAt: size ?? nextAskAt(watching, threshold), attempt: 0, ...(reviewAfter === undefined ? {} : { askedAfter: reviewAfter }) }
-}
-
-/**
  * A turn's end while the mod waits for the review it asked for. A hand-over written since then is
  * followed by the reset, whether the mod's review wrote it or the agent did of its own accord.
  * With none, the mod's review has failed if it ran in this turn, and so has one that never began
@@ -196,14 +186,12 @@ function awaitingAgentsReview(watching: Phase<'watching'>, size: number | undefi
  * without one. Any other turn ran ahead of the review, which is still to come. Below the threshold
  * another hand has made the reset, and nothing is run or started: the mod watches again.
  *
- * A turn that is cut off leads to nothing itself, and the review stays asked for: input that arrives
- * while it runs can end its turn, and the turn that this input begins may go on with it and write the
- * hand-over. The first turn after it that ends with an answer and without one is followed by the
- * review again, with no wait for growth, in which a session past its threshold would stand still.
- * That is no further attempt, since a review that was cut off has not failed: however many are, the
- * reset does not run without a hand-over for it. Where the review was the agent's own, the one that
- * follows is the first the mod asks for, and its request says nothing of a review before it that
- * could be looked through.
+ * After a turn that was cut off, the one that ends here may have gone on with the review and written
+ * the hand-over. The first that ends with an answer and without one is followed by the review again,
+ * with no wait for growth, in which a session past its threshold would stand still. That is no further
+ * attempt, since a review that was cut off has not failed: however many are, the reset does not run
+ * without a hand-over for it. Where the review was the agent's own, the one that follows is the first
+ * the mod asks for, and its request says nothing of a review before it that could be looked through.
  */
 async function turnEndedReviewing($: EngineInterface, asked: Phase<'reviewing'>, turn: EndedTurn, size: number | undefined, threshold: number): Promise<void> {
   if (size !== undefined && size < threshold) {
@@ -213,11 +201,7 @@ async function turnEndedReviewing($: EngineInterface, asked: Phase<'reviewing'>,
   // With no size to read, the one the review was asked for at is the last that is known.
   const tokens = size ?? asked.askedAt
   const { told, review, reviewAfter, ...lasting } = asked
-  if (turn.reason === 'aborted') {
-    await moveTo($, { ...lasting, cutOffAt: tokens })
-    return
-  }
-  const search = isReviewedHandOver(turn.answer) ? 'found' : await handOverSince($, asked.askedAfter)
+  const search = asked.handedOver || isReviewedHandOver(turn.answer) ? 'found' : await handOverSince($, asked.askedAfter)
   if (search === 'found') {
     await compactAfterThisHook($, { reviewed: true, attempt: 1 }, tokens, threshold)
   } else if (asked.cutOffAt !== undefined && review !== 'mod') {
