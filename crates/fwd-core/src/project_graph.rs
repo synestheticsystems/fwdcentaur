@@ -43,8 +43,8 @@
 //!   ([`ProjectGraph::unfinished_tasks_assigned_to_any`]), which reads those of a session's retired
 //!   principals at once, however many it has. Each has a live form that follows the same rule. The
 //!   relations of one kind to any of several principals are read at once in the same way
-//!   ([`ProjectGraph::relations_to_any`]): the memories attached to a session (`memories`). No read
-//!   takes a caller's selection across projects.
+//!   ([`ProjectGraph::relations_to_any`]), and have a live form too: the memories attached to a
+//!   session (`memories`). No read takes a caller's selection across projects.
 //! - Which principal session a Claude Code conversation belongs to is read wherever it was recorded
 //!   ([`ProjectGraph::sessions_of_conversation`], `conversations`), since a session's agents act in
 //!   several projects and the record names only the one its command ran in.
@@ -106,8 +106,8 @@ pub use record::{NewRecord, Parts, RecordViews};
 pub use transaction::ProjectTransaction;
 
 use selections::{
-    among, answers_to, equals, named_by_start, open_questions_by, open_questions_to, selecting, starting, touching,
-    unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
+    among, answers_to, equals, named_by_start, open_questions_by, open_questions_to, relations_to_any, selecting,
+    starting, touching, unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
 };
 
 /// The most ids one read of [`ProjectGraph::messages_about_any`] selects by. SQLite binds a value for each
@@ -460,9 +460,7 @@ impl ProjectGraph {
         if principals.is_empty() {
             return Ok(Vec::new());
         }
-        let of_kind = equals("kind", Value::String(kind.to_string()));
-        let to_any = Predicate::And(Box::new(of_kind), Box::new(among("to_id", principals)));
-        self.ctx.fetch::<Relation>(selecting(to_any)).await
+        self.ctx.fetch::<Relation>(relations_to_any(principals, kind)).await
     }
 
     /// The messages whose `field`, one of the fields that say what a message is about (`task`,
