@@ -15,8 +15,8 @@ const ORCHARD: &str = "b24e7d08-95a1-4f36-9c60-7e18d3a2f54b";
 
 /// Longer than a call of the stand-in takes on a busy machine, for what is to be answered.
 const PATIENT: Duration = Duration::from_secs(120);
-/// For a daemon that is not to answer. It is waited out, and is long enough on a busy machine for the daemon to be
-/// started and to print something.
+/// For a daemon or a call that is not to answer or not to end. It is waited out, and is long enough on a busy machine
+/// for the daemon to be started and to print something.
 const UNANSWERED: Duration = Duration::from_secs(30);
 
 /// Prints the answer that nothing was changed.
@@ -133,8 +133,7 @@ fn a_call_that_fails_refuses_the_folder_also_where_it_printed_an_answer() {
     }
 }
 
-/// This is the call alone. That the whole check asks nothing further then and leaves the folder as it was is held by
-/// the tests of a call that fails and of a run that is to end.
+/// This is the call alone. The whole check is `a_call_that_hangs_refuses_the_folder_and_nothing_further_is_asked`.
 #[test]
 fn a_call_that_hangs_gives_no_answer_whether_or_not_it_printed_one() {
     for script in ["sleep 600".to_owned(), format!("{NOTHING}; sleep 600")] {
@@ -146,6 +145,14 @@ fn a_call_that_hangs_gives_no_answer_whether_or_not_it_printed_one() {
         assert!(error.to_string().ends_with(&format!("gave no answer for project {HARBOR} in 10 seconds")), "{error}");
         assert_eq!(stand_in.calls().len(), 2, "it is not asked again");
     }
+}
+
+#[test]
+fn a_call_that_hangs_refuses_the_folder_and_nothing_further_is_asked() {
+    let stand_in = StandIn::for_the_old_build().on("migrate", "sleep 600");
+    let Checked { done, stand_in, .. } = checked(stand_in, UNANSWERED, Stop::NEVER);
+    assert!(matches!(&done, Err(OldBuildError::NoAnswer { project, .. }) if project == HARBOR), "{done:?}");
+    assert_eq!(stand_in.calls().len(), 2);
 }
 
 #[test]
@@ -177,6 +184,7 @@ fn whether_the_daemon_ended_is_told_by_its_process_and_not_by_what_the_stop_answ
     done.unwrap();
     assert!(told.contains("`fwd daemon stop` ended with status 1\nit said:\nit has not exited within 10s"), "{told}");
 
+    // This is the stop alone. The whole check is `a_daemon_that_outlives_the_stop_refuses_the_folder`.
     let stand_in = StandIn::for_the_old_build().on("stop", "echo stopped; exit 0");
     let (_scratch, copy, daemon) = served(&stand_in);
     let old_build = OldBuild { program: stand_in.program(), limit: Duration::from_secs(10) };
@@ -186,6 +194,13 @@ fn whether_the_daemon_ended_is_told_by_its_process_and_not_by_what_the_stop_answ
     assert!(error.to_string().ends_with("did not end in 10 seconds after it was asked to"), "{error}");
     assert!(told.contains("`fwd daemon stop` printed:\nstopped"), "{told}");
     assert!(!stand_in.daemon_runs());
+}
+
+#[test]
+fn a_daemon_that_outlives_the_stop_refuses_the_folder() {
+    let stand_in = StandIn::for_the_old_build().on("stop", "echo stopped; exit 0");
+    let Checked { done, .. } = checked(stand_in, UNANSWERED, Stop::NEVER);
+    assert!(matches!(done, Err(OldBuildError::DaemonStays(UNANSWERED))), "{done:?}");
 }
 
 #[test]
