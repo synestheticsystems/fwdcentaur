@@ -4,6 +4,9 @@
 //!
 //! What each holds is written down here and read from no old record. A nonce is a hash of what the event is
 //! about, and a time is one of the old store's, so that a second run on the same store makes the same events.
+//!
+//! [`refused`] and [`make`] are also called from outside this crate, by a conversion of a store that another
+//! build wrote, which is kept outside this repository.
 
 mod former_ids;
 mod holds;
@@ -23,8 +26,28 @@ use crate::carry::translation::Translation;
 
 pub use places::refused;
 
-/// Makes all of it for a store that [`refused`] says nothing of. Everything but a hold's comment, which has the
-/// time of the hold, bears `time`.
+/// Makes all of it. Everything but a hold's comment, which has the time of the hold, bears `time`.
+///
+/// It checks nothing of what it is given. A caller has done before what [`Conversion::of`](super::Conversion::of)
+/// does:
+/// - `own`, `kinds`, `holds` and `translation` are of one survey, and each record that `kinds` tells of is carried
+///   in `translation`.
+/// - [`refused`] gave nothing for them, and nothing else was refused on the way, what `kinds` and `holds` came with
+///   among it.
+/// - [`Expected::of`](super::expected::Expected::of) found nothing that fwd would miss.
+/// - `time` is the [`latest_time`](crate::carry::c8df01cc::survey::Survey::latest_time) of the same survey, so that
+///   a second run makes the same events. Any other time is taken too, and one read from a clock makes other events
+///   at each run.
+///
+/// Past a refusal it can succeed and make what fwd does not read as it is meant. A hold whose reason is blank
+/// stands among `holds` though it was refused, and gets a comment that says nothing. A component labelled
+/// `migrated` that is not fwd's mark is taken for it.
+///
+/// An error is only that Ankurah's own writer did not write a value as expected.
+///
+/// # Panics
+/// Where `own` lacks a definition that is written under, where the task of a hold has no project in `kinds`, and
+/// where `translation` has no new id for a definition or a record that the others name.
 pub fn make(
     own: &Own,
     kinds: &Kinds,

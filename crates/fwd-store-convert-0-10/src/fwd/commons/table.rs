@@ -1,7 +1,8 @@
-//! The definitions that the Commons had minted at the commit fwd was pinned to, with what each is called at
-//! the commit it is pinned to now. A minted definition has one id in every store, and that id changes with
-//! the stored format, so nothing in an old store says what the new one is: this table does. It was made by
-//! comparing the two commits' mints, holds for these two commits and no others, and is not edited by hand.
+//! The definitions that the Commons had minted at an earlier commit, with what each is called at the commit fwd
+//! is pinned to now. A minted definition has one id in every store, and that id changes with the stored format,
+//! so nothing in an old store says what the new one is: a table does. [`TABLE`] is the one for the commit fwd was
+//! pinned to before. It was made by comparing the two commits' mints, holds for these two commits and no others,
+//! and is not edited by hand. A store that was written at a third commit needs a table of its own.
 
 use ankurah::EntityId;
 
@@ -46,10 +47,13 @@ pub enum Road {
     Dropped,
 }
 
-/// Every line of `table`.
+/// Every line of `table`. That one is missing is not seen here, nor by [`Minted::of_lines`](super::Minted::of_lines):
+/// [`known`](crate::fwd::former::known::known), [`Kinds::of`](crate::fwd::former::kinds::Kinds::of) and
+/// [`plan`](crate::fwd::plan::plan) each say which lines they look up without asking whether they are there.
 ///
 /// # Panics
-/// Where `table` is not of this form: [`TABLE`] is compiled in, and a test reads it.
+/// Where a line of `table` is not of the form that [`TABLE`] has. A test here reads every line of [`TABLE`]. None
+/// can read a table that is kept elsewhere, so whoever brings one needs such a test.
 pub fn lines(table: &str) -> Vec<Line> {
     table.lines().skip(1).map(|text| line(text).unwrap_or_else(|| panic!("no line of the table: {text:?}"))).collect()
 }
