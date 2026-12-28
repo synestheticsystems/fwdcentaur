@@ -1043,6 +1043,7 @@ dependencies = [
  "ankurah-signals",
  "ankurah-storage-indexeddb-wasm",
  "ankurah-websocket-client-wasm",
+ "any_spawner",
  "anyhow",
  "console_error_panic_hook",
  "futures",
