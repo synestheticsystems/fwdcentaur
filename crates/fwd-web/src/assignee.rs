@@ -12,9 +12,9 @@
 //! unassign` does. Assigning tells the new assignee unless they made the move
 //! (docs/design/agents-and-inbox.md, rule 7), as `fwd task assign` does; but where that command sets
 //! them over whoever has the task, the box is refused when someone has it whom the page had not
-//! shown yet ([`AssigneeWrite`]). Until 2026-10-03 the panel showed the label "assignee", the
-//! assignee's lozenge or "unassigned", and a select of every principal headed "assign", with "no
-//! one" first, which showed the assignee again.
+//! shown yet ([`AssigneeChange::AssignIfUnassigned`]). Until 2026-10-03 the panel showed the label
+//! "assignee", the assignee's lozenge or "unassigned", and a select of every principal headed
+//! "assign", with "no one" first, which showed the assignee again.
 //!
 //! An id a principal had before it was renumbered counts as its id. The page holds no collection
 //! of those, so before the box reads a name that no principal has and that may be an id, it asks
@@ -32,7 +32,8 @@ use crate::session::{self, graph};
 use crate::thread::Model;
 use crate::{fmt, keys, labels, modes, store};
 use ankurah::EntityId;
-use fwd_core::{naming, ops};
+use fwd_core::naming;
+use fwd_core::ops::{self, AssigneeChange};
 use leptos::prelude::*;
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -216,30 +217,6 @@ impl OwnAssignments {
     }
 }
 
-/// What a move of the control writes.
-#[derive(Debug, PartialEq, Eq)]
-enum AssigneeWrite {
-    /// The task is assigned to `assignee`, unless someone has it whom the page has not shown yet
-    /// (`ops::assign_if_unassigned`): the box assigns a task that nobody is assigned. One of
-    /// `or_assigned_to`, whom this page assigned itself, was named before `assignee`, who takes their
-    /// place.
-    Assign { assignee: EntityId, or_assigned_to: Vec<EntityId> },
-    /// The task is assigned to no one.
-    Unassign,
-}
-
-impl AssigneeWrite {
-    /// Writes it to `task`, as `by`.
-    async fn write(self, by: EntityId, task: EntityId) -> anyhow::Result<()> {
-        match self {
-            AssigneeWrite::Assign { assignee, or_assigned_to } => {
-                ops::assign_if_unassigned(&graph(), by, task, assignee, &or_assigned_to).await
-            }
-            AssigneeWrite::Unassign => ops::assign(&graph(), by, task, None).await,
-        }
-    }
-}
-
 /// The control's box, and what the task's assignee and the control's own moves do to it.
 #[derive(Clone)]
 struct Assigning {
@@ -277,22 +254,23 @@ impl Assigning {
     }
 
     /// Makes the control's move, which assigns the task to `chosen`, or to no one, by `write`, which is
-    /// given what to write. A person who takes the assignee away leaves behind every name taken before
-    /// that, and at once, since the panel may be gone before the task shows it.
+    /// given what to write. Whomever this page assigned itself was named before `chosen`, who takes their
+    /// place. A person who takes the assignee away leaves behind every name taken before that, and at
+    /// once, since the panel may be gone before the task shows it.
     fn moves<W: Future<Output = Result<(), String>> + 'static>(
         &self,
         chosen: Option<EntityId>,
-        write: impl FnOnce(AssigneeWrite) -> W,
+        write: impl FnOnce(AssigneeChange) -> W,
     ) -> impl Future<Output = ()> + 'static {
         let write = write(match chosen {
             Some(assignee) => {
                 let or_assigned_to = self.own.assignees();
                 self.own.begins(assignee);
-                AssigneeWrite::Assign { assignee, or_assigned_to }
+                AssigneeChange::AssignIfUnassigned { assignee, or_assigned_to }
             }
             None => {
                 self.name_box.close();
-                AssigneeWrite::Unassign
+                AssigneeChange::Unassign
             }
         });
         let Assigning { name_box, own } = self.clone();
@@ -334,8 +312,8 @@ pub fn TaskAssignee(task: EntityId) -> impl IntoView {
     let name_box = assigning.name_box;
     // Assigns the task to the principal given, or to no one, as `me`.
     let assign_as = move |assigning: &Assigning, me: EntityId, chosen: Option<EntityId>| {
-        spawn_local(assigning.moves(chosen, move |to_write| async move {
-            let assigned = to_write.write(me, task).await;
+        spawn_local(assigning.moves(chosen, move |change| async move {
+            let assigned = ops::change_assignee(&graph(), me, task, change).await;
             if assigned.is_ok() {
                 session::wrote(me);
             }
@@ -571,14 +549,14 @@ mod tests {
             }));
             assert_eq!(
                 written,
-                Some(AssigneeWrite::Assign { assignee: bob, or_assigned_to }),
+                Some(AssigneeChange::AssignIfUnassigned { assignee: bob, or_assigned_to }),
                 "the page before: {what}"
             );
             drop(assigning.moves(None, |write| {
                 written = Some(write);
                 pending()
             }));
-            assert_eq!(written, Some(AssigneeWrite::Unassign), "the page before: {what}");
+            assert_eq!(written, Some(AssigneeChange::Unassign), "the page before: {what}");
         }
     }
 

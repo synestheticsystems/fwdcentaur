@@ -2407,22 +2407,31 @@ pub async fn assign(graph: &ProjectGraph, by: EntityId, task: EntityId, assignee
     set_assignee(graph, by, task, assignee, None).await
 }
 
-/// [`assign`] by someone who takes the task for one that nobody is assigned, as the box on the page's
-/// task panel does: refused, naming who has the task, where someone was assigned meanwhile, so that an
-/// assignment its maker had not read yet is not written over. One of `or_assigned_to` is no such
-/// surprise, and `assignee` takes their place. Of two assignments written side by side, neither of which
-/// the other read, neither is refused.
-pub async fn assign_if_unassigned(
-    graph: &ProjectGraph,
-    by: EntityId,
-    task: EntityId,
-    assignee: EntityId,
-    or_assigned_to: &[EntityId],
-) -> Result<()> {
-    set_assignee(graph, by, task, Some(assignee), Some(or_assigned_to)).await
+/// A change of a task's assignee by someone who goes by the assignee shown to them, which may lag behind
+/// the task, as the control on the page's task panel does ([`change_assignee`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AssigneeChange {
+    /// `assignee` is assigned a task that nobody is assigned. Someone assigned it meanwhile keeps it, so
+    /// that an assignment the maker of this one had not read yet is not written over. One of
+    /// `or_assigned_to` is no such surprise, and `assignee` takes their place.
+    AssignIfUnassigned { assignee: EntityId, or_assigned_to: Vec<EntityId> },
+    /// Whoever has the task is taken off it.
+    Unassign,
 }
 
-/// Sets a task's assignee for [`assign`] and [`assign_if_unassigned`]: over whoever has the task, or, with
+/// Makes an [`AssigneeChange`] to a task, as [`assign`] sets and clears an assignee, but refused, naming
+/// who has the task, where the change says that they keep it. Of two assignments written side by
+/// side, neither of which the other read, neither is refused.
+pub async fn change_assignee(graph: &ProjectGraph, by: EntityId, task: EntityId, change: AssigneeChange) -> Result<()> {
+    match change {
+        AssigneeChange::AssignIfUnassigned { assignee, or_assigned_to } => {
+            set_assignee(graph, by, task, Some(assignee), Some(&or_assigned_to)).await
+        }
+        AssigneeChange::Unassign => assign(graph, by, task, None).await,
+    }
+}
+
+/// Sets a task's assignee for [`assign`] and [`change_assignee`]: over whoever has the task, or, with
 /// `only_over`, over no one but one of those.
 async fn set_assignee(
     graph: &ProjectGraph,

@@ -18,7 +18,7 @@ use fwd_core::former_ids::FormerIds;
 use fwd_core::intentions;
 use fwd_core::messages::{self, MessageParts};
 use fwd_core::model::*;
-use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, EditScope, MessageContext};
+use fwd_core::ops::{self, AssigneeChange, CreateDecision, CreateScope, CreateTask, EditScope, MessageContext};
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::routing;
 use fwd_core::rules::{DecisionMove, NotReadyReason, Readiness, Verb};
@@ -3074,8 +3074,9 @@ async fn a_step_lists_nothing_to_the_successor_of_a_threads_writer() -> Result<(
 /// Whoever assigns a task as one that nobody is assigned may not have read yet that someone was assigned
 /// it a moment before: that assignment stays, and the later one is refused, naming who has the task. It is
 /// made where nobody is assigned, and over an assignee the caller says it may take the place of.
+/// Unassigning takes off whoever has the task.
 #[tokio::test]
-async fn an_assignment_for_an_unassigned_task_is_not_set_over_an_assignee_its_maker_did_not_know_of() -> Result<()> {
+async fn a_change_of_assignee_is_not_set_over_an_assignee_its_maker_did_not_know_of() -> Result<()> {
     let graph = project().await?;
     let c = cast(&graph).await?;
     let unassigned = ops::create_task(&graph, c.daniel, task("A")).await?;
@@ -3089,13 +3090,17 @@ async fn an_assignment_for_an_unassigned_task_is_not_set_over_an_assignee_its_ma
             Ok::<_, anyhow::Error>((ops::assignee_of(&view)?, by))
         }
     };
+    let assign = |assignee: EntityId, or_assigned_to: &[EntityId]| AssigneeChange::AssignIfUnassigned {
+        assignee,
+        or_assigned_to: or_assigned_to.to_vec(),
+    };
     let by = |principal: EntityId| serde_json::json!(principal.to_base64());
 
-    ops::assign_if_unassigned(&graph, c.daniel, unassigned, c.triage, &[]).await?;
+    ops::change_assignee(&graph, c.daniel, unassigned, assign(c.triage, &[])).await?;
     assert_eq!(has(unassigned).await?, (Some(c.triage), by(c.daniel)), "nobody was assigned");
 
-    for known in [vec![], vec![c.daniel]] {
-        let refused = ops::assign_if_unassigned(&graph, c.triage, assigned, c.triage, &known).await;
+    for known in [&[][..], &[c.daniel]] {
+        let refused = ops::change_assignee(&graph, c.triage, assigned, assign(c.triage, known)).await;
         assert_eq!(has(assigned).await?, (Some(c.implementer), by(c.daniel)), "the first assignment stays");
         assert_eq!(
             refused.unwrap_err().to_string(),
@@ -3103,11 +3108,14 @@ async fn an_assignment_for_an_unassigned_task_is_not_set_over_an_assignee_its_ma
         );
     }
     // Assigning whom the task has already changes nothing, whoever is known.
-    ops::assign_if_unassigned(&graph, c.triage, assigned, c.implementer, &[]).await?;
+    ops::change_assignee(&graph, c.triage, assigned, assign(c.implementer, &[])).await?;
     assert_eq!(has(assigned).await?, (Some(c.implementer), by(c.daniel)));
 
-    ops::assign_if_unassigned(&graph, c.triage, assigned, c.triage, &[c.daniel, c.implementer]).await?;
+    ops::change_assignee(&graph, c.triage, assigned, assign(c.triage, &[c.daniel, c.implementer])).await?;
     assert_eq!(has(assigned).await?, (Some(c.triage), by(c.triage)), "she was one it may take the place of");
+
+    ops::change_assignee(&graph, c.daniel, assigned, AssigneeChange::Unassign).await?;
+    assert_eq!(has(assigned).await?, (None, by(c.daniel)), "whoever had it is taken off");
     Ok(())
 }
 
