@@ -1,8 +1,8 @@
 //! A person signed in to a server that shares its node among people, as a principal of one of their
 //! projects. The server's sign-in names the person by the id of their person record, which their
 //! principal in each project carries as its `auth_subject`. Every client of such a server finds and
-//! makes that principal by the rules here, so that whichever a person comes in by first, they are one
-//! principal in each project.
+//! makes that principal by the one rule here, whichever a person comes in by first. Two that make it
+//! at once can each make one, which their callers have to prevent ([`ensure_principal`]).
 
 use crate::model::{Principal, PrincipalKind, PrincipalView};
 use crate::ops;
@@ -48,6 +48,12 @@ pub async fn principal(graph: &ProjectGraph, auth_subject: &str) -> Result<Optio
 /// `display_name` when there is none, as [`ops::ensure_principal`] makes the command line's person:
 /// active, with no role, and not yet belonging to the project, which a write there makes them do
 /// ([`ops::join`]).
+///
+/// It looks, and then writes. Two calls at once for a person who has no principal there yet can each
+/// find none and each make one, and from then on this and [`principal`] refuse the person in that
+/// project. No command of fwd mends it: a retired principal still carries its sign-in, and nothing
+/// changes an `auth_subject`. So whoever makes a project for a person ([`ProjectGraph::create_owned`])
+/// makes their principal there as the next thing, and lets no other client ask for it before.
 pub async fn ensure_principal(
     graph: &ProjectGraph,
     auth_subject: &str,
