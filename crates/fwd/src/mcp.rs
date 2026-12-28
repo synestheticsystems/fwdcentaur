@@ -18,25 +18,24 @@
 //! (`whoami`) make no one.
 
 pub mod caller;
+mod catalog;
 pub mod tools;
+mod transport;
 
 use crate::{runs_in, App, Captured, Command, Format, Output, PrincipalCommand};
 use ankurah::EntityId;
 use anyhow::{anyhow, bail, Context as _, Result};
 use caller::Caller;
+use catalog::{catalog, HELP, PROJECT_LIST, WHOAMI};
 use clap::{CommandFactory, FromArgMatches};
 use fwd_core::ops;
 use fwd_core::project::{NamedProject, Paths};
 use fwd_core::project_graph::{ProjectGraph, Whose};
 use fwd_core::subject;
-use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, InitializeResult,
-    ListToolsResult, PaginatedRequestParams, ServerCapabilities, Tool, ToolAnnotations,
-};
-use rmcp::service::RequestContext;
-use rmcp::{ErrorData, RoleServer, ServerHandler};
+use rmcp::model::Tool;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
+pub use transport::Server;
 use uuid::Uuid;
 
 /// What the endpoint needs of the daemon: the data folder, its port, and the projects it hosts,
@@ -98,13 +97,6 @@ fn printed(mut values: Vec<Value>) -> Value {
         _ => Value::Array(values),
     }
 }
-
-/// The discovery tool: which projects the daemon hosts, to choose one before anything is made.
-const PROJECT_LIST: &str = "project_list";
-/// Who the caller is, and in a project the principal it acts as.
-const WHOAMI: &str = "whoami";
-/// The CLI's full help for a tool's command, which the catalog's descriptions abridge.
-const HELP: &str = "help";
 
 impl Operations {
     pub fn new(hosting: Arc<dyn Hosting>, seen: Arc<dyn Seen>) -> Operations {
@@ -403,10 +395,6 @@ fn help(args: &Map<String, Value>) -> Result<Value> {
     Ok(json!({"help": tools::long_help(named).map_err(|e| anyhow!(e))?}))
 }
 
-/// The commands that read the caller's own inbox or tasks (`crate::reads_about_caller`), and so
-/// make the caller's principal on a thread's first call: `task list` with `mine`, the rest always.
-const CALLER_READS: &[&str] = &["inbox", "inbox pop", "context", "task next", "task list"];
-
 /// Refuses a call from a thread that a principal is bound to under another session than the one
 /// this call carries: Codex keeps a thread's session across resumes in the build tested, and should
 /// another build or path report another, the thread would otherwise get a second principal, its
@@ -436,209 +424,9 @@ async fn refuse_split(graph: &ProjectGraph, caller: &Caller) -> Result<()> {
     Ok(())
 }
 
-/// Whether the command `words` writes, as the CLI counts writes.
-fn writes(words: &str) -> bool {
-    crate::JOINING.iter().any(|(line, w)| *line == words && *w != crate::Writes::No)
-        || crate::WRITES_TOO.contains(&words)
-}
-
-/// Every tool, as `tools/list` gives it: the two of the endpoint's own, and one per offered
-/// command (`tools::specs`).
-pub fn catalog(specs: &[tools::Spec]) -> Vec<Tool> {
-    let object = |v: Value| Arc::new(v.as_object().cloned().unwrap_or_default());
-    let mut out = vec![
-        Tool::new(
-            PROJECT_LIST,
-            "The projects the daemon hosts, by name and id (`fwd project list`). Every other tool but whoami and help takes one as `project`, and an optional `scope` (a scope's id or its first six characters or more: the CLI's --scope; none without it). Makes no principal.",
-            object(json!({"type": "object", "properties": {}, "additionalProperties": false})),
-        )
-        .with_annotations(ToolAnnotations::new().read_only(true)),
-        Tool::new(
-            WHOAMI,
-            "Who this thread is to fwd (`fwd whoami`): its subject and ids, and given a project the principal it acts as there, or the one its first call that writes or reads its own inbox or tasks would make, an implementer named after its thread unless principal_add names it first. Every call acts as the calling thread, from the ids the host attaches; no tool takes an actor. Makes no principal.",
-            object(json!({
-                "type": "object",
-                "properties": {tools::PROJECT: {"type": "string", "description": "A project's name or id, as project_list gives them."}},
-                "additionalProperties": false,
-            })),
-        )
-        .with_annotations(ToolAnnotations::new().read_only(true)),
-        Tool::new(
-            HELP,
-            "The CLI's full help for a tool's command (`fwd <command> --help`): what each tool's short description leaves out. Each argument there is the tool's property of the same name; --as, --format and file arguments are not taken.",
-            object(json!({
-                "type": "object",
-                "properties": {"command": {"type": "string", "description": "A tool's name (task_create) or its CLI words (task create)"}},
-                "required": ["command"],
-            })),
-        )
-        .with_annotations(ToolAnnotations::new().read_only(true)),
-    ];
-    for spec in specs {
-        // A read of the caller's own inbox or tasks makes the caller's principal on its first
-        // call, so it is not read-only either. Only a read-only tool is annotated, which is all
-        // the annotation says: a write keeps MCP's defaults (not read-only, possibly destructive),
-        // claiming nothing it cannot keep.
-        let writes = writes(spec.words) || CALLER_READS.contains(&spec.words);
-        let tool = Tool::new(spec.name.clone(), spec.description.clone(), object(Value::Object(spec.schema.clone())));
-        out.push(if writes { tool } else { tool.with_annotations(ToolAnnotations::new().read_only(true)) });
-    }
-    out
-}
-
-/// The endpoint as an MCP server: the transport half, which reads who calls from each request and
-/// hands the call to the [`Operations`].
-#[derive(Clone)]
-pub struct Server {
-    ops: Arc<Operations>,
-}
-
-impl Server {
-    pub fn new(ops: Arc<Operations>) -> Server {
-        Server { ops }
-    }
-}
-
-impl ServerHandler for Server {
-    /// The endpoint's name and build, and no `instructions`. Codex 0.159.2 shows the model the tools
-    /// of every plugin's MCP servers, in name order, only within one budget of about 60,000 bytes
-    /// that all installed plugins share, and charges each tool its definition plus its server's
-    /// whole `instructions`: fwd's 648 characters, charged 74 times, hid all but 48 of its tools
-    /// (/private/tmp/fwd-connections-active/catalog-limit-report.md). What they said is in the
-    /// tools themselves: `project_list` says what `project` and `scope` are, `whoami` how a thread
-    /// is attributed and named, and the plugin's skills the rest.
-    fn get_info(&self) -> InitializeResult {
-        InitializeResult::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("fwd", crate::BUILD).with_title("fwdcentaur"))
-    }
-
-    async fn list_tools(
-        &self,
-        _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
-    ) -> std::result::Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(self.ops.tools()))
-    }
-
-    async fn call_tool(
-        &self,
-        request: CallToolRequestParams,
-        context: RequestContext<RoleServer>,
-    ) -> std::result::Result<CallToolResponse, ErrorData> {
-        if !self.ops.has(&request.name) {
-            return Err(ErrorData::invalid_params(format!("no tool is named `{}`", request.name), None));
-        }
-        // The request's `_meta`, which rmcp hands the handler in the context; the request's own copy
-        // where the context has none.
-        let meta: Map<String, Value> = if context.meta.0 .0.is_empty() {
-            request.meta.as_ref().map(|m| m.0 .0.clone()).unwrap_or_default()
-        } else {
-            context.meta.0 .0.clone()
-        };
-        let outcome = match Caller::from_codex_meta(&meta) {
-            Ok(caller) => self.ops.call(&caller, &request.name, &request.arguments.unwrap_or_default()).await,
-            Err(e) => Outcome::refused(format!("{e:#}")),
-        };
-        Ok(result_of(outcome).into())
-    }
-}
-
-/// A call's outcome as MCP gives a tool's result: the command's JSON under `result`, or the
-/// refusal under `error`, with what it said beside it under `notes`, as structured content and as
-/// text for a client that reads only text. A refusal is a tool error the model reads, not a
-/// protocol error.
-pub fn result_of(outcome: Outcome) -> CallToolResult {
-    let Outcome { result, notes, made } = outcome;
-    let mut content = Vec::new();
-    let (structured, failed) = match result {
-        Ok(value) => {
-            content.push(ContentBlock::text(serde_json::to_string_pretty(&value).unwrap_or_default()));
-            (json!({"result": value, "notes": notes}), false)
-        }
-        Err(error) => {
-            content.push(ContentBlock::text(error.clone()));
-            let mut refused = json!({"error": error, "notes": notes});
-            if let Some(made) = made {
-                content.push(ContentBlock::text(serde_json::to_string_pretty(&made).unwrap_or_default()));
-                refused["result"] = made;
-            }
-            (refused, true)
-        }
-    };
-    for note in &notes {
-        content.push(ContentBlock::text(note.clone()));
-    }
-    let mut result = if failed { CallToolResult::error(content) } else { CallToolResult::success(content) };
-    result.structured_content = Some(structured);
-    result
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The most bytes the catalog (`tools/list`, each tool's compact JSON summed) may take. Codex
-    /// 0.159.2 shows the model plugin tools only within one budget of about 60,000 bytes shared by
-    /// every installed plugin (catalog-limit-report.md; `Server::get_info`), so a compact catalog
-    /// leaves room for the person's other plugins: at 73 KB fwd's alone overflowed it. Each
-    /// description is the CLI's short help, abridged (`tools::short`), and the full help is one
-    /// `help` call away. The installed-plugin harness's visible count is the acceptance check.
-    const CATALOG_BUDGET: usize = 36_000;
-
-    /// The catalog's size as a client receives it: each tool's compact JSON, summed.
-    pub(crate) fn served_bytes(tools: &[Tool]) -> usize {
-        tools.iter().map(|t| serde_json::to_string(t).expect("a tool serializes").len()).sum()
-    }
-
-    #[test]
-    fn the_catalog_fits_the_hosts_budget_with_every_tool_in_it() {
-        let tools = catalog(&tools::specs());
-        let bytes = served_bytes(&tools);
-        let mut sizes: Vec<(usize, String)> =
-            tools.iter().map(|t| (serde_json::to_string(t).unwrap().len(), t.name.to_string())).collect();
-        sizes.sort();
-        assert!(
-            bytes <= CATALOG_BUDGET,
-            "the catalog is {bytes} bytes, over {CATALOG_BUDGET}; the largest: {:?}",
-            &sizes[sizes.len() - 8..]
-        );
-        assert_eq!(tools.len(), tools::OFFERED.len() + 3, "every offered command, project_list, whoami and help");
-        for name in ["task_create", "task_start", "task_submit", "reply", "whoami", "scope_list", "step_add", "unlink"]
-        {
-            assert!(tools.iter().any(|t| t.name == name), "{name} is in the catalog");
-        }
-    }
-
-    /// What Codex 0.159.2 charges a plugin's tools against the budget all installed plugins share,
-    /// about 60,000: each tool's definition plus its server's whole `initialize` instructions
-    /// (catalog-limit-report.md). fwd sends no instructions, and its charge stays at most
-    /// `CATALOG_BUDGET`, leaving the rest to the person's other plugins.
-    #[test]
-    fn what_codex_charges_the_plugins_tools_leaves_room_in_its_shared_budget() {
-        let server = Server::new(Arc::new(Operations::new(Arc::new(NoHosting), Arc::new(NoWake))));
-        let instructions = server.get_info().instructions.unwrap_or_default();
-        assert!(instructions.is_empty(), "Codex charges the instructions once per tool: {instructions}");
-        let tools = catalog(&tools::specs());
-        let charged: usize = served_bytes(&tools) + tools.len() * instructions.len();
-        assert!(charged <= CATALOG_BUDGET && CATALOG_BUDGET < 60_000, "{charged}");
-    }
-
-    /// A daemon with no project, for the tests that need an `Operations` and read none.
-    struct NoHosting;
-    impl Hosting for NoHosting {
-        fn paths(&self) -> &Paths {
-            unimplemented!("the test reads no path")
-        }
-        fn port(&self) -> u16 {
-            0
-        }
-        fn projects(&self) -> Vec<(Uuid, String, Option<String>)> {
-            Vec::new()
-        }
-        fn open(&self, _: Uuid) -> Option<(NamedProject, ProjectGraph)> {
-            None
-        }
-    }
 
     #[test]
     fn the_help_tool_gives_the_clis_own_help_for_an_offered_command() {
