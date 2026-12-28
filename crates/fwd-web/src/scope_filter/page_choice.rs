@@ -66,6 +66,16 @@ impl CurrentChoice {
     }
 }
 
+/// The choice on `route`, the one the page shows, as it changes and as `kept`, the page's own, does
+/// ([`CurrentChoice::of`]).
+fn current_choice(
+    route: ArcRwSignal<Route>,
+    kept: RwSignal<Option<ScopeChoice>>,
+    names_now: impl Fn(EntityId) -> NamesNow + Send + Sync + 'static,
+) -> Memo<CurrentChoice> {
+    Memo::new(move |_| route.with(|here| CurrentChoice::of(here, kept.get(), &names_now)))
+}
+
 /// What the page does with its choice when the route has changed ([`settle`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Settle {
@@ -200,10 +210,7 @@ pub fn follow(route: ArcRwSignal<Route>) -> PageScope {
     let kept = RwSignal::from(kept());
     // What the page lists by where a read its choice waits for failed ([`lists_by`]).
     let for_now = RwSignal::new(None::<ScopeChoice>);
-    let current = Memo::new({
-        let route = route.clone();
-        move |_| route.with(|here| CurrentChoice::of(here, kept.get(), store::names_now))
-    });
+    let current = current_choice(route.clone(), kept, store::names_now);
     Effect::new(move |_| {
         let here = route.get();
         let opening = || untrack(opening_scope);
@@ -437,8 +444,8 @@ fn starting_scope(scopes: &[ScopeFacts], working: &[(i64, EntityId)]) -> ScopeCh
 mod tests {
     use super::ScopeChoice::{self, *};
     use super::{
-        links_carry, lists_by, start_on, starting_scope, CurrentChoice, FailedLists, PageScope, RouteRecord,
-        ScopeFacts, Settle, Start,
+        current_choice, links_carry, lists_by, start_on, starting_scope, CurrentChoice, FailedLists, PageScope,
+        RouteRecord, ScopeFacts, Settle, Start,
     };
     use crate::followed::Answer;
     use crate::route::{Route, ScopePanel};
@@ -601,21 +608,31 @@ mod tests {
 
     /// When the connection comes back, the page asks again about the id whose read failed. It lists by no
     /// choice until the daemon has answered, as it did before the read was first made, and not by the one
-    /// it listed by while the read had failed. Then it opens on the scope of the record the id names.
+    /// it listed by while the read had failed. Then it opens on the scope of the record the id names. Until
+    /// the page can be asked where it starts, nothing changes.
     #[test]
     fn a_page_that_waits_for_its_routes_id_again_lists_by_nothing_it_listed_by_for_now() {
         let owner = Owner::new();
         owner.set();
         let here = Route::task(id(20));
         let (kept, for_now) = (RwSignal::new(None), RwSignal::new(None));
-        let current = Memo::new(move |_| CurrentChoice::of(&Route::task(id(20)), kept.get(), NamesNow::Record));
+        let current = current_choice(ArcRwSignal::new(here.clone()), kept, NamesNow::Record);
         let scope = PageScope::of(current, for_now);
         let shown = || (scope.listed.get_untracked(), scope.linked.get_untracked());
-        let step = |names_now| starts(&here, names_now).apply(kept, for_now);
-        assert_eq!((step(NamesNow::Failed), shown()), (None, (Some(Scope(id(1))), None)));
-        assert_eq!((step(NamesNow::Waiting), shown()), (None, (None, None)), "the read is made again");
+        let step = |start| {
+            super::settle(&here, current.get_untracked()).apply(
+                kept,
+                for_now,
+                || start,
+                || panic!("the address names no scope to be read"),
+            )
+        };
+        let starts = |names_now| Some(starts(&here, names_now));
+        assert_eq!((step(None), shown()), (None, (None, None)), "the project's lists are to come");
+        assert_eq!((step(starts(NamesNow::Failed)), shown()), (None, (Some(Scope(id(1))), None)));
+        assert_eq!((step(starts(NamesNow::Waiting)), shown()), (None, (None, None)), "the read is made again");
         let own = Some(Scope(id(2)));
-        assert_eq!((step(NamesNow::Record(id(20))), shown()), (own, (own, own)));
+        assert_eq!((step(starts(NamesNow::Record(id(20)))), shown()), (own, (own, own)));
     }
 
     /// Where a list the page opens by did not load, the choice made without it may be the wrong one: with
@@ -728,11 +745,11 @@ mod tests {
             for (meanwhile, listed) in [(NamesNow::Waiting, None), (NamesNow::Failed, Some(opening))] {
                 let owner = Owner::new();
                 owner.set();
-                let route = RwSignal::new(Route::tasks(None, Some(former)));
+                let route = ArcRwSignal::new(Route::tasks(None, Some(former)));
                 let told = RwSignal::new(meanwhile);
                 let (kept, for_now) = (RwSignal::new(Some(before)), RwSignal::new(None));
                 let names_now = move |scope| if Scope(scope) == former { told.get() } else { NamesNow::Record(scope) };
-                let current = Memo::new(move |_| route.with(|here| CurrentChoice::of(here, kept.get(), names_now)));
+                let current = current_choice(route.clone(), kept, names_now);
                 let scope = PageScope::of(current, for_now);
                 let shown = || (scope.listed.get_untracked(), scope.linked.get_untracked());
                 // The page comes to `here`, and does what the route has it do: the choice it puts in it.
