@@ -5,6 +5,7 @@
 mod message;
 
 use ankurah::policy::DEFAULT_CONTEXT;
+use ankurah::property::{Json, Ref};
 use ankurah::EntityId;
 use ankurah_commons::messaging::MessageView;
 use ankurah_commons::property::Timestamp;
@@ -171,6 +172,42 @@ async fn dependencies_readiness_claims_and_review() -> Result<()> {
     assert_eq!(ops::readiness(&graph, &pv).await?, Readiness::NotReady(vec![NotReadyReason::BlockedBy(b)]));
     assert_eq!(ops::unlink(&graph, c.daniel, RelationKind::DependsOn, p, b, "not needed").await?, 1);
     assert!(ops::readiness(&graph, &pv).await?.is_ready());
+    Ok(())
+}
+
+/// Eight dependencies recorded two at a moment, the last moment first: the reasons a task is not ready
+/// name them from the first the task came to depend on, and the two of one moment by their relations' ids.
+#[tokio::test]
+async fn the_reasons_a_task_is_not_ready_come_in_the_order_it_came_to_depend_on_each() -> Result<()> {
+    let graph = project().await?;
+    let c = cast(&graph).await?;
+    let waiting = ops::create_task(&graph, c.daniel, task("Waits on eight")).await?;
+    let mut made = Vec::new();
+    for created in [4, 4, 3, 3, 2, 2, 1, 1] {
+        let first = ops::create_task(&graph, c.daniel, task("Comes first")).await?;
+        let trx = graph.begin();
+        let relation = Relation {
+            project: graph.project(),
+            kind: RelationKind::DependsOn,
+            from_id: waiting,
+            to_id: first,
+            status: RelationStatus::Accepted,
+            created_by: Ref::new(c.daniel),
+            created,
+            via: Json::new(json!({"actor_id": c.daniel.to_base64()})),
+            note: None,
+            position: None,
+            closed_by: None,
+            closed: None,
+            closed_reason: None,
+            last_used: None,
+        };
+        made.push((created, trx.create(&relation).await?.id(), first));
+        trx.commit().await?;
+    }
+    made.sort();
+    let reasons = made.into_iter().map(|(_, _, first)| NotReadyReason::BlockedBy(first)).collect();
+    assert_eq!(ops::readiness(&graph, &graph.get(waiting).await?).await?, Readiness::NotReady(reasons));
     Ok(())
 }
 
@@ -3409,7 +3446,9 @@ async fn decisions_are_numbered_moved_by_verbs_and_named_by_number() -> Result<(
         .unwrap_err()
         .to_string()
         .contains("names a decision"));
-    assert!(ops::resolve_id(&graph, "D9", ops::ANY).await.unwrap_err().to_string().contains("no decision D9"));
+    let no_such = ops::resolve_id(&graph, "D9", ops::ANY).await.unwrap_err();
+    assert_eq!(no_such.to_string(), "there is no decision D9");
+    assert!(matches!(no_such.downcast_ref(), Some(ops::NamesNothing::DecisionNumber(9))), "said by its type too");
     assert!(ops::resolve_id(&graph, &d1.to_base64()[..5], ops::ANY).await.is_err(), "five characters are too few");
     assert!(ops::resolve_id(&graph, &d1.to_base64()[..8], &[ops::Kind::Task]).await.is_err(), "not among tasks");
 
@@ -3825,7 +3864,7 @@ async fn a_start_no_id_can_have_is_refused_as_one_no_id_starts_with() -> Result<
         let refused = ops::resolve_id(&graph, &typed, ops::ANY).await.expect_err("no id starts so").to_string();
         assert_eq!(
             refused,
-            format!("no task, message, decision, scope, anchor, relation, intention has an id starting with `{typed}`")
+            format!("no task, message, decision, scope, anchor, relation, intention, memory has an id starting with `{typed}`")
         );
         assert!(graph.ids_starting::<TaskView>(&typed, &[]).await?.is_empty(), "`{typed}` read a task");
     }

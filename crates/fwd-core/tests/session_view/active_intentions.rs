@@ -288,6 +288,7 @@ async fn assigned_at(t: &Two, intention: EntityId, principal: EntityId, created:
         closed_by: None,
         closed: None,
         closed_reason: None,
+        last_used: None,
     })
     .await?;
     trx.commit().await?;
@@ -356,6 +357,7 @@ async fn an_assignment_that_cannot_be_followed_is_counted_beside_the_rest() -> R
         closed_by: None,
         closed: None,
         closed_reason: None,
+        last_used: None,
     })
     .await?;
     trx.commit().await?;

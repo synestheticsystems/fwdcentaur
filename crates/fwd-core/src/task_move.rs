@@ -449,6 +449,7 @@ async fn bring(
             closed_by: None,
             closed: None,
             closed_reason: None,
+            last_used: None,
         })
         .await?;
     }

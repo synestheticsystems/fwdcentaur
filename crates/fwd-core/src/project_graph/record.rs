@@ -1,6 +1,6 @@
 //! A record of several components. A record of fwd's is one entity, and one of its components names
 //! its project: fwd's own component of the kind (`Task`, `Scope`), or, where none of the kind's
-//! components names one, as an intention's and a message's do not, the
+//! components names one, as an intention's, a memory's and a message's do not, the
 //! [`Placement`](crate::model::Placement) fwd puts on it. The graph reads a record through the view
 //! of that component, alone or beside the views of its other components ([`RecordViews`],
 //! [`Parts`]), by one family of reads and under one rule: a list reads the components in one
@@ -12,7 +12,7 @@
 //! ([`ProjectTransaction::edit_part`](super::ProjectTransaction::edit_part)).
 
 use super::{InProject, InProjectView, ProjectGraph};
-use crate::model::{MessageRouting, MessageRoutingView, Migrated, MigratedView, Project};
+use crate::model::{Memory, MemoryView, MessageRouting, MessageRoutingView, Migrated, MigratedView, Project};
 use ankurah::component::{Component, Components, Projection, Views};
 use ankurah::error::RetrievalError;
 use ankurah::{Ref, View};
@@ -106,6 +106,7 @@ parts!(
     MessageRouting => MessageRoutingView,
     Quotation => QuotationView,
     Repository => RepositoryView,
+    Memory => MemoryView,
     Migrated => MigratedView,
 );
 
