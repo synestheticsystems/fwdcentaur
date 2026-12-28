@@ -18,15 +18,17 @@
 //! top-level sections: questions are listed by priority with a muted lozenge for who asks, and only
 //! Working On may be divided by agent"). The view is the agent's status panel (D284, "The session
 //! view is the agent's status panel: Active Tasks, On Hold, and under Waiting On You what its agents
-//! actually wait on the person for"). The ready tasks and the unread notifications are not in it. A
-//! retired principal holds nothing the view shows but the tasks it left on hold, so that work an
-//! agent parked before its job ended stays in view until someone finishes it. No string of the
-//! document holds an id: a text's references are named (`text`), and a principal is named by its
-//! name.
+//! actually wait on the person for"). The ready tasks and the unread notifications are not in it.
+//! Last stand the memories attached to any principal of the session, once for the whole session
+//! (`memory`). Of a retired principal the view shows two things: the tasks it left on hold, so that
+//! work an agent parked before its job ended stays in view until someone finishes it, and the
+//! memories attached to it, since what an agent learned outlives its job. No string of the document
+//! holds an id: a text's references are named (`text`), and a principal is named by its name.
 
 mod action;
 mod freshness;
 mod intention;
+mod memory;
 mod person;
 mod sections;
 mod text;
@@ -50,6 +52,7 @@ use crate::working_set::{self, Extent, Holding, Known, SectionKind, SessionHoldi
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
 use anyhow::{anyhow, Result};
+use memory::AttachedMemory;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
 use text::{plain, Cited, LINE_LIMIT};
@@ -118,7 +121,8 @@ pub struct Held {
     /// ([`SessionHoldings::left_on_hold`]).
     left_on_hold: Vec<Holding>,
     /// Every retired principal of the session ([`SessionHoldings::retired`]): the view listens to
-    /// their tasks, and a session that has one has had agents, whatever it has now.
+    /// their tasks and to what is attached to them, and a session that has one has had agents,
+    /// whatever it has now.
     retired: BTreeSet<EntityId>,
     pub person: Person,
     /// Every project of the node.
@@ -137,6 +141,10 @@ pub struct Held {
     /// The records joined to those intentions, their quotations, which say whose words each holds,
     /// whose changes the view listens to (`intentions::joined_to`).
     quoted: Vec<EntityId>,
+    /// The memories attached to the session's principals, in the order the view shows them, then
+    /// how many could not be read.
+    memories: Vec<AttachedMemory>,
+    unreadable_memories: usize,
 }
 
 /// What a working set is read for the view: the questions and the tasks assigned, those on hold with
@@ -197,12 +205,13 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
     let here = known
         .projects
         .iter()
-        .find(|(project, _)| project.record == graph.record())
-        .map(|(project, _)| project.uuid)
+        .map(|(project, _)| project)
+        .find(|project| project.record == graph.record())
         .ok_or_else(|| anyhow!("the node holds no record of the project the view joined through"))?;
+    let (memories, unreadable_memories) = memory::attached_to_session(graph, here, &known, &session).await?;
     let records = || holdings.iter().chain(&left_on_hold).flat_map(|h| h.sections.iter().flat_map(|s| &s.records));
     let texts = records().flat_map(|r| [Some(r.title.as_str()), r.text.as_deref(), r.hold_reason()]).flatten();
-    let cited = Cited::read(graph, here, texts, records().filter_map(|r| r.about)).await?;
+    let cited = Cited::read(graph, here.uuid, texts, records().filter_map(|r| r.about)).await?;
     let names =
         known.projects.iter().flat_map(|(_, all)| all).filter_map(|p| Some((p.id(), p.handle().ok()?))).collect();
     let projects = known.projects.into_iter().map(|(project, _)| project).collect();
@@ -230,6 +239,8 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
         unreadable_intentions,
         assigned,
         quoted,
+        memories,
+        unreadable_memories,
     })
 }
 
@@ -239,6 +250,7 @@ impl Held {
     /// session it belongs to ([`Held::conversation_records`]), each project's principals bound to the
     /// session, each principal's working set, with the comments on its tasks on hold, the tasks of the
     /// session's retired principals, read at once, with the comments on those they left on hold, the
+    /// memories attached to any of the session's principals, active or retired, read at once, the
     /// threads of the questions asked of the person, the task each question is about, the intentions
     /// assigned to the principals of the session's own thread, each of those intentions with the
     /// relations that join its quotations to it, and each record they join.
@@ -265,6 +277,11 @@ impl Held {
         if !self.retired.is_empty() {
             reads.insert(LiveRead::TasksAssignedToAny(self.retired.clone()));
         }
+        let principals: BTreeSet<EntityId> =
+            self.holdings.iter().map(|h| h.principal).chain(self.retired.iter().copied()).collect();
+        if !principals.is_empty() {
+            reads.insert(LiveRead::MemoriesAttachedToAny(principals));
+        }
         reads.extend(self.left_on_hold.iter().flat_map(Holding::live_hold_reasons));
         reads.extend(
             self.assigned.iter().flat_map(|id| [LiveRead::AssignedIntention(*id), LiveRead::QuotationsOf(*id)]),
@@ -274,11 +291,12 @@ impl Held {
     }
 
     /// The document, its rows' paths following `page`, the page's address: the session's active
-    /// intentions, then what its principals hold ([`Held::sections`]), all of it, however much that
-    /// is; the pane's is cut to a size ([`Held::document_for_pane`]). With no active principal,
-    /// its first line says which the session is: one no principal was ever bound to, which is told
-    /// how its agent names itself, or one whose principals have all retired, which has had agents
-    /// and is told nothing of naming one.
+    /// intentions, then what its principals hold ([`Held::sections`]), then the memories attached
+    /// to it ([`Held::attached_memories`]), all of it, however much that is; the pane's is cut to a
+    /// size ([`Held::document_for_pane`]). With no active principal, its first line says which the
+    /// session is: one no principal was ever bound to, which is told how its agent names itself, or
+    /// one whose principals have all retired, which has had agents and is told nothing of naming
+    /// one.
     pub fn document(&self, page: &str) -> Document {
         let mut lines = self.person.lines();
         if self.holdings.is_empty() {
@@ -287,6 +305,7 @@ impl Held {
         }
         let mut sections = vec![self.active_intentions()];
         sections.extend(self.sections(page));
+        sections.extend(self.attached_memories());
         let companion = Some(format!("{page}{}", Route::Session(self.session.clone()).hash()));
         Document { title: TITLE.into(), page: Some(page.into()), companion, lines, sections }
     }

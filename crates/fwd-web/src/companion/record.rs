@@ -11,13 +11,13 @@
 //! (Daniel, D227: "the Name and the date of any citations should be to the right side, smaller,
 //! subtler. Attribution is secondary to the context, not primary"), then what the person can do
 //! with it: with an intention, what `intention.rs` offers; with a question, its Answer where the
-//! document offers one (`answer.rs`); and a link to its page in the app, in a new tab, where it has
-//! one. A title cut from the text the first line holds gives way to that line when the record
-//! opens, so that nothing is said twice (Daniel: "we need to be extremely efficient with layout,
-//! ergonomics, and non-repetition"), and no tag says again what the heading above it says
-//! ([`shown_tags`]). Every record opens, so that its short id, which copies its whole id, shows in
-//! the opened record and never in the list, which stays titles alone, for the person to name the
-//! record to an agent or to the CLI.
+//! document offers one (`answer.rs`); with a memory, nothing yet; and a link to its page in the
+//! app, in a new tab, where it has one. A title cut from the text the first line holds gives way to
+//! that line when the record opens, so that nothing is said twice (Daniel: "we need to be extremely
+//! efficient with layout, ergonomics, and non-repetition"), and no tag says again what the heading
+//! above it says ([`shown_tags`]). Every record opens, so that its short id, which copies its whole
+//! id, shows in the opened record and never in the list, which stays titles alone, for the person
+//! to name the record to an agent or to the CLI.
 
 use super::answer::Answer;
 use super::follow::ReadCount;
@@ -38,9 +38,10 @@ use wasm_bindgen::JsCast;
 const OPEN: &str = "open";
 
 /// The record `id` of the section `section` of the document `doc` shows, open from the start when
-/// `opened`: an intention with what the person can do with it (`intention.rs`), a question or a
-/// task with its Answer or the link to its page, or, where the person removed an intention from
-/// this session, the removal, in the row's place (`intention/removals.rs`).
+/// `opened`: an intention with what the person can do with it (`intention.rs`), a question, a
+/// task or a memory with its Answer or the link to its page, where it has one, or, where the person
+/// removed an intention from this session, the removal, in the row's place
+/// (`intention/removals.rs`).
 #[component]
 pub fn Record(doc: Signal<Option<Document>>, section: ListKind, id: EntityId, opened: bool) -> impl IntoView {
     let removals = expect_context::<RwSignal<Removals>>();
@@ -63,8 +64,8 @@ pub fn Record(doc: Signal<Option<Document>>, section: ListKind, id: EntityId, op
         (false, Some(RowKind::Intention)) => {
             view! { <Intention doc=doc section=section id=id row=row opened=opened/> }.into_any()
         }
-        (false, Some(RowKind::Ask | RowKind::Task)) => {
-            view! { <QuestionOrTask doc=doc section=section id=id row=row opened=opened/> }.into_any()
+        (false, Some(RowKind::Ask | RowKind::Task | RowKind::Memory)) => {
+            view! { <QuestionTaskOrMemory doc=doc section=section id=id row=row opened=opened/> }.into_any()
         }
         // Gone from the document, and no removal keeps its place.
         (false, None) => ().into_any(),
@@ -77,11 +78,11 @@ fn row_in(document: &Document, section: ListKind, id: EntityId) -> Option<&Row> 
     document.section(section)?.rows().find(|r| r.id == id)
 }
 
-/// The record `id`, a question or a task, as `row` says it: opened, its words, then a question's
-/// Answer where the document offers one, and, on the line of the Answer's button where it has one,
-/// its short id and the link to its page.
+/// The record `id`, a question, a task or a memory, as `row` says it: opened, its words, then a
+/// question's Answer where the document offers one, and, on the line of the Answer's button where
+/// it has one, its short id and the link to its page.
 #[component]
-fn QuestionOrTask(
+fn QuestionTaskOrMemory(
     doc: Signal<Option<Document>>,
     section: ListKind,
     id: EntityId,
@@ -178,6 +179,7 @@ pub(super) fn kind_mark(kind: RowKind) -> impl IntoView {
         RowKind::Ask => ("kind-mark ask", "question"),
         RowKind::Task => ("kind-mark task", "task"),
         RowKind::Intention => ("kind-mark intention", "intention"),
+        RowKind::Memory => ("kind-mark memory", "memory"),
     };
     view! { <span class=class role="img" aria-label=word title=word></span> }
 }
@@ -460,7 +462,9 @@ mod tests {
         assert_eq!(shown_tags(ListKind::ActiveIntentions, &intention), [shown(Some("fulfilled"), None), age.clone()]);
         // A project that happens to be named by the word is a project's name: it dates nothing.
         let of_touched = row(RowKind::Intention, vec![tag(TOUCHED, None, None), touched()]);
-        assert_eq!(shown_tags(ListKind::ActiveIntentions, &of_touched), [shown(Some(TOUCHED), None), age]);
+        assert_eq!(shown_tags(ListKind::ActiveIntentions, &of_touched), [shown(Some(TOUCHED), None), age.clone()]);
+        let memory = row(RowKind::Memory, vec![tag("in beta", None, None), touched()]);
+        assert_eq!(shown_tags(ListKind::Memories, &memory), [elsewhere, age]);
         let from = row(RowKind::Ask, vec![tag("from lead-sam", None, Some(AT))]);
         assert_eq!(shown_tags(ListKind::ActiveTasks, &from), [shown(Some("from lead-sam"), Some(AT))]);
         let to = row(RowKind::Ask, vec![tag("to no one in particular", None, Some(AT))]);

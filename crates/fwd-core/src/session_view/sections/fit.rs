@@ -15,11 +15,12 @@ use crate::working_set::Addressee;
 /// bounds those too.
 const BUDGET: usize = 60_000;
 
-/// The sections by how soon each loses rows, what concerns the person least first: the backlog,
-/// then the tasks on hold, what waits on others, the active tasks, and, last of what the session's
-/// principals hold, what waits on the person. The session's active intentions lose rows only once
-/// nothing else has any.
-const LEAST_CONCERN_FIRST: [ListKind; 6] = [
+/// The sections by how soon each loses rows, what concerns the person least first: the
+/// memories, then the backlog, the tasks on hold, what waits on others, the active tasks, and, last
+/// of what the session's principals hold, what waits on the person. The session's active intentions
+/// lose rows only once nothing else has any. A section that is not here is never cut.
+const LEAST_CONCERN_FIRST: [ListKind; 7] = [
+    ListKind::Memories,
     ListKind::Backlog,
     ListKind::OnHold,
     ListKind::WaitsOnOthers,
@@ -259,10 +260,11 @@ mod tests {
         assert_eq!(waits.lines, [format!("{} of 80 shown; the page lists them all.", waits.shown)]);
     }
 
-    /// The sections lose their rows in one order: the backlog, then the tasks on hold, what waits
-    /// on others, the active tasks, what waits on the person, and last the session's active
-    /// intentions. Whatever the document's size, a section has lost a row only once every section
-    /// that concerns the person less is empty, and as the document grows each is cut in its turn.
+    /// The sections lose their rows in one order: the memories, then the backlog, the tasks on
+    /// hold, what waits on others, the active tasks, what waits on the person, and last the
+    /// session's active intentions. Whatever the document's size, a section has lost a row only
+    /// once every section that concerns the person less is empty, and as the document grows each is
+    /// cut in its turn.
     #[test]
     fn a_section_loses_rows_only_once_every_one_that_concerns_the_person_less_is_empty() {
         let as_they_stand = [
@@ -272,10 +274,11 @@ mod tests {
             ListKind::Backlog,
             ListKind::OnHold,
             ListKind::WaitsOnOthers,
+            ListKind::Memories,
         ];
         // By how soon each is cut, by its place in the document.
-        let cut_first = [3, 4, 5, 2, 1, 0];
-        let mut cut_into = [false; 6];
+        let cut_first = [6, 3, 4, 5, 2, 1, 0];
+        let mut cut_into = [false; 7];
         for rows in (6..=60).step_by(2) {
             let mut doc = document(as_they_stand.map(|section| list(section, rows)).into());
             cut_to_budget(&mut doc, |_| None);
@@ -287,7 +290,7 @@ mod tests {
                 cut_into[later] |= kept < rows;
             }
         }
-        assert_eq!(cut_into, [true; 6], "which sections a cut reached, in its order");
+        assert_eq!(cut_into, [true; 7], "which sections a cut reached, in its order");
     }
 
     /// Where the active tasks are divided by agent, the last agent's rows go before the first's,

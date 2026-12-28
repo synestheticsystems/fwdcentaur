@@ -825,12 +825,14 @@ summary.record-head:focus-visible { outline: 2px solid var(--accent); outline-of
 details[open] > summary .chevron { margin-top: 5px; transform: rotate(45deg); }
 /* What kind of thing a record is (companion/record.rs), a small quiet mark before its title in
    the muted colour of a lozenge's glyph, never a word: a question's question mark, a task's box,
-   as the Graph draws a task, an intention's diamond. */
+   as the Graph draws a task, an intention's diamond, a memory's bookmark, whose foot is notched. */
 .kind-mark { color: var(--muted); font-size: calc(11rem / 14); font-weight: 600; line-height: calc(20em / 11); text-align: center; }
 .kind-mark.ask::before { content: "?"; }
 .kind-mark.task::before, .kind-mark.intention::before { content: ""; display: block; border: 1.25px solid var(--muted); }
 .kind-mark.task::before { width: 7px; height: 7px; margin: 6px auto 0; border-radius: 2px; }
 .kind-mark.intention::before { width: 6px; height: 6px; margin: 7px auto 0; transform: rotate(45deg); }
+.kind-mark.memory::before { content: ""; display: block; width: 8px; height: 11px; margin: 4px auto 0; border: 1.25px solid var(--muted); border-bottom: 0; }
+.kind-mark.memory::after { content: ""; display: block; width: 6px; height: 6px; margin: -3px auto 0; border: solid var(--muted); border-width: 1.25px 0 0 1.25px; transform: rotate(45deg); }
 .record-title { overflow-wrap: anywhere; }
 /* How soon a question under Waiting On You wants its answer (companion/record.rs,
    `priority_lozenge`), before its title and in the title's line, and how many are blockers, beside
@@ -976,5 +978,5 @@ summary.record-head[hidden] { display: none; }
   .replies-apart { padding-inline: 20px; }
 }
 @media (forced-colors: active) {
-  .chevron, .kind-mark.task::before, .kind-mark.intention::before { border-color: ButtonText; }
+  .chevron, .kind-mark.task::before, .kind-mark.intention::before, .kind-mark.memory::before, .kind-mark.memory::after { border-color: ButtonText; }
 }

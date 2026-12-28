@@ -1,0 +1,166 @@
+//! The memories attached to the session as the view shows them, the last of its sections: each open
+//! memory attached to any of the session's principals, its own thread's and its subagents', in
+//! every project, once. Those of agents that have retired are among them, since what an agent
+//! learned outlives its job. The section keeps the order it is given (`memories::attached_to_any`),
+//! by when each memory first came to the session, the newest first, and dates each row by the
+//! memory's last use, so the ages beside the rows need not run in order: a touch makes an age young
+//! and moves no row. To show a memory is not to touch it, and nothing here goes by how old one is.
+
+use super::sections::one_project;
+use super::text::{plain, LINE_LIMIT, TITLE_LIMIT};
+use super::{Held, List, ListKind, Row, RowAgent, RowKind, Tag};
+use crate::memories::{self, Attached};
+use crate::ops::and_list;
+use crate::project_graph::{ProjectGraph, ProjectRecord, Whose};
+use crate::subject;
+use crate::working_set::Known;
+use ankurah::property::PropertyAccessError;
+use ankurah::EntityId;
+use anyhow::Result;
+use std::collections::BTreeSet;
+
+/// An open memory attached to principals of the session.
+#[derive(Debug, Clone)]
+pub(super) struct AttachedMemory {
+    pub(super) id: EntityId,
+    pub(super) title: String,
+    pub(super) project: ProjectRecord,
+    /// When it was last touched, in milliseconds since the epoch: the latest moment that one of its
+    /// attachments to the session was made or was dated by a touch. Its place among the others goes
+    /// by the first of them instead.
+    pub(super) touched: Option<i64>,
+    /// The principals it is attached to, in the session's order.
+    pub(super) to: Vec<SessionPrincipal>,
+}
+
+/// A principal of the session, active or retired, as a memory's row tells of it.
+#[derive(Debug, Clone)]
+pub(super) struct SessionPrincipal {
+    pub(super) id: EntityId,
+    pub(super) project: ProjectRecord,
+    /// Whether it is bound to the session's own thread, not to a subagent.
+    pub(super) own_thread: bool,
+}
+
+/// The memories attached to the principals of `known` that are bound to an agent of the session
+/// `session`, read through the graph of the project `here`, and how many could not be read.
+pub(super) async fn attached_to_session(
+    graph: &ProjectGraph,
+    here: &ProjectRecord,
+    known: &Known,
+    session: &str,
+) -> Result<(Vec<AttachedMemory>, usize)> {
+    let principals = principals_of(known, session);
+    let read = memories::attached_to_any(graph, &principals.iter().map(|p| p.id).collect()).await?;
+    let (mut attached, mut unreadable) = (Vec::with_capacity(read.listed.len()), read.unreadable.len());
+    for memory in &read.listed {
+        match AttachedMemory::of(memory, here, &principals) {
+            Ok(memory) => attached.push(memory),
+            // Said by count in the section, with those the read counted.
+            Err(_) => unreadable += 1,
+        }
+    }
+    Ok((attached, unreadable))
+}
+
+/// The principals of the session `session`, active and retired, by project, then by name, then by
+/// id, as `working_set::read_session` orders those of one thread.
+fn principals_of(known: &Known, session: &str) -> Vec<SessionPrincipal> {
+    let mut of_session = Vec::new();
+    for (project, principals) in &known.projects {
+        let mut bound = subject::of_session(principals, session);
+        bound.sort_by_key(|p| (p.handle().ok(), p.id()));
+        of_session.extend(bound.into_iter().map(|p| SessionPrincipal {
+            id: p.id(),
+            project: project.clone(),
+            own_thread: p.subject().ok().flatten().is_some_and(|s| subject::is_main_thread(&s)),
+        }));
+    }
+    of_session
+}
+
+impl AttachedMemory {
+    /// The memory `attached` holds, read through the graph of the project `here`, with those of
+    /// `principals`, the session's, that it is attached to.
+    fn of(
+        attached: &Attached,
+        here: &ProjectRecord,
+        principals: &[SessionPrincipal],
+    ) -> Result<AttachedMemory, PropertyAccessError> {
+        let Attached { memory: (placement, (_, title, ..)), project, to } = attached;
+        let (mut touched, mut ids) = (None, BTreeSet::new());
+        for attachment in to {
+            touched = touched.max(Some(attachment.created()?)).max(attachment.last_used()?);
+            ids.insert(attachment.to_id()?);
+        }
+        Ok(AttachedMemory {
+            id: placement.id(),
+            title: title.title()?,
+            // Never as the graph sees it, so that the row says the same whichever project the view is
+            // read through.
+            project: match project {
+                Whose::This => here.clone(),
+                Whose::Other(there) => there.clone(),
+            },
+            touched,
+            to: principals.iter().filter(|p| ids.contains(&p.id)).cloned().collect(),
+        })
+    }
+}
+
+impl Held {
+    /// The section of the memories attached to the session, in the order they were read: their
+    /// rows, and how many could not be read; none for a session with neither.
+    pub(super) fn attached_memories(&self) -> Option<List> {
+        if self.memories.is_empty() && self.unreadable_memories == 0 {
+            return None;
+        }
+        let lines = match self.unreadable_memories {
+            0 => Vec::new(),
+            n => vec![plain(&format!("fwd could not read {n} of the memories attached to this session."), LINE_LIMIT)],
+        };
+        let home = one_project(self.memories.iter().flat_map(|m| &m.to).map(|p| &p.project));
+        Some(ListKind::Memories.list(lines, self.memories.iter().map(|m| self.memory_row(home, m)).collect()))
+    }
+
+    /// The row of `memory`, in a section whose memories are attached to principals of the project
+    /// `home`, none where they are of several: titled by its title, tagged with its project where
+    /// that is not `home`, and dated by its last use. It has no page, and nothing can be done with
+    /// it here.
+    fn memory_row(&self, home: Option<&ProjectRecord>, memory: &AttachedMemory) -> Row {
+        Row {
+            id: memory.id,
+            kind: RowKind::Memory,
+            title: plain(&memory.title, TITLE_LIMIT),
+            title_is_cut: false,
+            priority: None,
+            about: None,
+            agent: self.subagents_attached_to(memory),
+            hold_reason: None,
+            tags: Tag::of_project(&memory.project, home).into_iter().chain(memory.touched.map(Tag::touched)).collect(),
+            lines: Vec::new(),
+            attribution: None,
+            holders: None,
+            path: None,
+            actions: Vec::new(),
+        }
+    }
+
+    /// The subagents of the session that `memory` is attached to, each name once, in the session's
+    /// order; none where it is attached to the session's own thread too, since a row with no name
+    /// reads as the own thread's. Each row says so of its own memory, whatever the rows beside it
+    /// say, where a row of another section names its agent once any row beside it is a subagent's.
+    fn subagents_attached_to(&self, memory: &AttachedMemory) -> Option<RowAgent> {
+        if memory.to.iter().any(|p| p.own_thread) {
+            return None;
+        }
+        let mut names = Vec::new();
+        for name in memory.to.iter().map(|p| self.name(p.id)) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        let name = plain(&and_list(&names), TITLE_LIMIT);
+        Some(RowAgent { whose: format!("attached to {name}"), name })
+    }
+}
