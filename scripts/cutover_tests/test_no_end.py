@@ -71,6 +71,7 @@ class CallsWithoutAnAnswer(CutoverTest):
                 ended = machine.cutover("back")
                 self.assertEqual(ended.status, 0, ended.said)
                 self.assertRegex(ended.said, rf"\] to read: {PROJECT} is not counted, .* had not ended after 2 s, and was killed\n")
+                self.assert_said_as_the_steps_by_hand_have_it("had not ended after", ended.said, "Check what the daemon hosts")
                 self.assert_rests(machine, OLD_PAIR, serving="old")
 
     def test_a_status_that_hangs_leaves_the_new_daemon_time_to_be_asked_again(self):

@@ -12,7 +12,7 @@ from cutover_run.machine import START_WAIT, STOP_WAIT
 from cutover_run.steps.directions import BACKUP_LIMIT
 from cutover_run.system.locks import LOCK_WAIT
 from cutover_run.system.programs import READ_LIMIT, READ_TRIES
-from cutover_testing.by_hand_file import BY_HAND, headings, places_linked, rows_of_the_runs_undone
+from cutover_testing.by_hand_file import BY_HAND, below, headings, places_linked, rows_of_the_runs_undone
 from cutover_testing.case import CutoverTest
 from cutover_testing.machine import ANOTHER_PROJECT, PROJECT, is_running, wait_until
 from cutover_testing.states import (
@@ -146,6 +146,8 @@ class StepsByHandWithoutAKill(CutoverTest):
 
     def test_the_undo_of_a_forward_gets_through_once_a_new_daemon_that_never_listens_is_killed(self):
         machine, steps, hangs = self.with_a_new_daemon_that_never_listens()
+        self.assert_said_as_the_steps_by_hand_have_it("no daemon answers through", machine.cutover("back").said, "When a run refuses to begin")
+        self.assertIn("undo-forward", places_linked(below("When a run refuses to begin").partition("| The look shows |")[0]))
         shorter = steps.stand_in("python3", WAITS_A_SECOND_FOR_A_LOCK)
         said = steps.run("Undo `forward`", does="nothing", fails=True)
         self.assert_said_as_the_steps_by_hand_have_it("the lifetime lock at", said, "Undo `forward`")

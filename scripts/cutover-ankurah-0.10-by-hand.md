@@ -106,6 +106,10 @@ the same command again. Where one lies in such a folder, the command is given it
 `$data.c8df01cc` and `$data.ankurah-0.10`, as the `--runtime-dir` or the `--installed`. Where the script goes on with
 `name a folder for the report that does not`, only the `--report` is taken: give another.
 
+A `back` that says `no daemon answers through` the runtime folder begins once any `fwd` command has started the daemon.
+Where no command gets the new build's daemon to answer, since it does not start or hangs as it starts, the way back is
+to [undo `forward`](#undo-forward), which also says how a daemon that hangs is ended.
+
 It is another matter where it says that a path `exists already`, or that one
 `is missing, so there is nothing to go back to`. An earlier run has left the names so, and the folder that it
 speaks of can be the original, `$data.c8df01cc` as well as `$data.ankurah-0.10`. Move nothing and remove nothing
@@ -163,7 +167,7 @@ A `forward` that is run again is given another `--report`, and
 
 | It says | Which run | What that means, and what is done |
 | --- | --- | --- |
-| the daemon `was asked to stop, and its process is still there` | either | Both locks are released and nothing is backed up or converted. The script does not signal the daemon. Under load it can need long to end: `ps -p <pid>`, with the id that the script names, shows whether it is still there, and `--stop-wait` gives it more than 300 seconds. If it never ends, `kill <pid>`, and after that `kill -9 <pid>`, which can leave a write-ahead log: the row for `store.sqlite-wal`. |
+| the daemon `was asked to stop, and its process is still there` | either | Both locks are released and nothing is backed up or converted. The script does not signal the daemon. Under load it can need long to end: `ps -p <pid>`, with the id that the script names, shows whether it is still there, and `--stop-wait` gives it more than 300 seconds. If it never ends, `kill <pid>`, and after that `kill -9 <pid>`, which can leave a write-ahead log. A `forward` refuses that: [fold it in](#fold-in-a-write-ahead-log) first. |
 | no `fwd daemon stop` `is known to have reached the daemon` | either | The daemon serves as before. It can be sound and only slow to answer, so do not `kill` it for this. Run the same command again when the Mac is less busy. |
 | that the daemon that answers `does not name --data-dir` with the data folder | either | The runtime folder is that of another data folder's daemon, or a command that had an `FWD_DATA_DIR` of its own started one through this one. The script did not stop it. Give the run the `--data-dir` and the `--runtime-dir` that belong together, or end that daemon by `"$fwd" daemon stop`. Any `fwd` command starts the data folder's then. Run the same command again. |
 | the data folder, or the one that is to take its place, `is served through another runtime folder` | either | A second daemon has the folder open. A command that had a `TMPDIR` or an `FWD_RUNTIME_DIR` of its own started it, maybe to look into the resting folder, and the script's locks do not hold it off. End the process that the line names, and no other: `kill <pid>`, once, and wait until `ps -p <pid>` lists it no more. Then run the same command again. If a second daemon is there again, a session still has that variable: find it first. Where the line begins with `to read`, the next row holds too. |
@@ -438,9 +442,10 @@ gives up by itself, but the new build's daemon has that lock from its first mome
 keeps it for good. So where the block has said this for some minutes, and `"$fwd" daemon status` still finds no daemon
 that answers, `kill` the one that the command of [step 2](#2-end-what-still-runs) lists with `$data` as its
 `--data-dir`, by `kill -9` if it does not end, wait until it is gone, and paste the block again. A write-ahead log that
-it leaves is moved aside with its store. If a command has started the next one before you paste, paste the block, and
-`kill` that one from another terminal once the block has said `holding the bootstrap lock`: from then on no command
-starts another.
+it leaves is moved aside with its store. If a command has started the next one before you paste, find that one's process
+id first, by the same command and in this shell. Then paste the block, and within the minute after it has said
+`holding the bootstrap lock` run `kill <pid>`, or `kill -9 <pid>`, with that id in another terminal: from then on no
+command starts another.
 
 The two folders are exchanged in one step: were `$data` to name nothing for a moment, a command could make an
 empty folder there. The converted folder is then moved aside.
@@ -510,9 +515,10 @@ Some differences are no fault. The script tells them in lines that say `to read,
   stopped the daemon, and that is not there after the `back` or has fewer tasks or decisions than `forward` printed
   for it, is a fault, unless a session moved a task or took the project out between that count and the stop.
 
-A `back` says before the stop that a project `is not counted`, where the new build gives no answer for it. That is the
-new build's fault, and `back` goes on. Its last lines have no number from before for that project: hold the tasks and
-decisions that the check lists for it to those that `forward` printed.
+A `back` says before the stop that a project `is not counted`, where the new build gives no answer for it, and the line
+gives the reason. That the build `could not open` the project is the build's fault; that a command `had not ended after`
+so many seconds can be a busy Mac alone. Either way `back` goes on, and its last lines have no number from before for
+that project: hold the tasks and decisions that the check lists for it to those that `forward` printed.
 
 Two more lines that begin `to read` are of another daemon, one that a command started through a runtime folder of its
 own. After `done` the switch is made for all that, and is not run again:

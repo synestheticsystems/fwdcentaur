@@ -66,7 +66,8 @@ class ProjectsThatTheDaemonToBeStoppedDoesNotOpen(CutoverTest):
         ended = machine.cutover("back")
         self.assertEqual(ended.status, 0, ended.said)
         self.assertRegex(ended.said, rf"\] to read: {PROJECT} is not counted, .* this project is made not to open\n")
-        self.assert_said_as_the_steps_by_hand_have_it("is not counted", ended.said, "Check what the daemon hosts")
+        for words in ("is not counted", "could not open"):
+            self.assert_said_as_the_steps_by_hand_have_it(words, ended.said, "Check what the daemon hosts")
         before_the_stop, _, after = ended.said.partition("stopping the daemon")
         self.assertEqual(re.findall(rf"\]   (.*): {COUNTS}\n", before_the_stop), [ANOTHER_PROJECT])
         self.assertEqual(re.findall(rf"\]   (.*): {COUNTS}\n", after), [PROJECT, ANOTHER_PROJECT])

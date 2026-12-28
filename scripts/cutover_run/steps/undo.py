@@ -79,12 +79,12 @@ def undo(machine, lifetime, progress, uninstall, resting_folder, incoming_folder
 
 
 def undo_forward_by_hand(hop, data, installed):
-    """Undoes a `forward` that was killed, or whose own undo failed, for the steps by hand, which call it
-    where the converted folder is seen at `data`. The commands of other sessions go on starting daemons
-    there meanwhile, and one of the old build tries for some time to open that folder. So this holds both
-    locks as a run does: the first keeps the next daemon from starting, and the second comes free once the
-    one at work has stopped or given up. It goes by the names that stand, so where it is killed or fails
-    it can be run again."""
+    """Undoes a `forward` that was killed, whose own undo failed, or that is done where `back` cannot go, for the
+    steps by hand, which call it where the converted folder is seen at `data`. The commands of other sessions
+    go on starting daemons there meanwhile, so this holds both locks as a run does. The first keeps the next
+    daemon from starting. The second comes free once the one at work has stopped, or, of the old build, has
+    given up on that folder; one of the new build that hangs keeps it until a person kills it. It goes by the
+    names that stand, so where it is killed or fails it can be run again."""
     hop = HOPS[hop]
     machine = Machine(Path(data), default_runtime_dir(), Path(installed), STOP_WAIT, START_WAIT)
     old_rest, converted = machine.resting(machine.data, hop.old), machine.resting(machine.data, hop.new)
