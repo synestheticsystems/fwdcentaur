@@ -38,7 +38,7 @@ use follow::{Follow, ReadCount};
 use fwd_core::session_view::{Document, ListKind, OUT_OF_REACH, TITLE};
 use leptos::prelude::*;
 use replies::{Replies, RepliesApart};
-use section::{show_waiting_on_you, Lines, Section};
+use section::{show_waiting_on_you, Expanded, Lines, Section};
 use send_wrapper::SendWrapper;
 use std::time::Duration;
 
@@ -77,6 +77,7 @@ pub fn Companion(session: String) -> impl IntoView {
     on_cleanup(move || follow.stop());
     provide_context(RwSignal::new(Replies::default()));
     provide_context(RwSignal::new(intention::Removals::default()));
+    provide_context(RwSignal::new(Expanded::default()));
     keep_ages();
     let title = Memo::new(move |_| doc.with(|d| d.as_ref().map_or_else(|| TITLE.to_string(), |d| d.title.clone())));
     // The tab says what the page shows, and the app's name again once the page shows the app.

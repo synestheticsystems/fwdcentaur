@@ -7,6 +7,7 @@
 //! takes nothing from these counts.
 
 use super::{List, ListKind};
+use crate::session_view::Document;
 
 /// The most questions that wait on the person, and the most tasks nobody works on (Backlog and On
 /// Hold together), that one session should hold, the two counted apart: with one more of either it
@@ -45,5 +46,14 @@ fn what_agents_must_do(section: ListKind, several: bool) -> &'static str {
         (ListKind::WaitsOnYou, _) => "Agents must review these, then drop what they can or pause until you answer.",
         (_, true) => "Agents must review both lists and close the tasks nobody will do.",
         (_, false) => "Agents must review this list and close the tasks nobody will do.",
+    }
+}
+
+impl Document {
+    /// The sections of the document counted against the threshold together with `section`, itself
+    /// among them, in the document's order; none where `section` is never over.
+    pub fn counted_with(&self, section: ListKind) -> impl Iterator<Item = &List> {
+        let together = COUNTED.into_iter().find(|kinds| kinds.contains(&section));
+        self.sections.iter().filter(move |list| together.is_some_and(|kinds| kinds.contains(&list.section)))
     }
 }

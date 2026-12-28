@@ -65,6 +65,11 @@ anyhow = "1"
 tracing = "0.1"
 tracing-wasm = "0.2"
 
+[dev-dependencies]
+# A test reads what a component draws as HTML, which Leptos gives with `ssr` alone. The page itself is
+# never built with it.
+leptos = { version = "0.8", features = ["ssr"] }
+
 [profile.release]
 opt-level = "s"
 lto = true

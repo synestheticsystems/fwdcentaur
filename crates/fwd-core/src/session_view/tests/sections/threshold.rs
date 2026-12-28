@@ -146,7 +146,22 @@ fn the_memories_are_never_over_and_are_counted_with_nothing() {
     };
     let document = with_memories(WAITING_THRESHOLD + 1);
     assert!(document.sections.iter().all(|list| !list.over), "{document:?}");
+    assert_eq!(document.counted_with(ListKind::Memories).count(), 0);
     let many = document.section(ListKind::Memories).expect("the memories");
     assert_eq!((many.of, many.threshold), (WAITING_THRESHOLD + 1, WAITING_THRESHOLD));
     assert_eq!(many.lines, with_memories(1).section(ListKind::Memories).expect("the one memory").lines);
+}
+
+/// The sections counted together with one are given in the document's order, whichever of them is
+/// asked for: the backlog and the tasks on hold with each other, what waits on the person with
+/// itself alone, and none with a section that is never over.
+#[test]
+fn a_section_is_counted_with_those_that_share_its_threshold() {
+    let document = one_agent(1, 1, 1, 1);
+    let counted_with = |section| document.counted_with(section).map(|list| list.section).collect::<Vec<ListKind>>();
+    for nobody_works_on in [ListKind::Backlog, ListKind::OnHold] {
+        assert_eq!(counted_with(nobody_works_on), [ListKind::Backlog, ListKind::OnHold]);
+    }
+    assert_eq!(counted_with(ListKind::WaitsOnYou), [ListKind::WaitsOnYou]);
+    assert_eq!(counted_with(ListKind::ActiveTasks), []);
 }

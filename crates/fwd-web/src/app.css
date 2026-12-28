@@ -781,16 +781,25 @@ table.list.decisions td.title { width: 34%; }
    A click on a heading leaves the heading where it stands, under the pointer, whichever way the
    section goes. So the room above a section goes by what stands above it and by whether the
    section is collapsible, never by whether it is collapsed now. And the heading's line is laid
-   out alike in both states: the toggle, a flex box whose parts are centred, sits on that line's
-   baseline by the lower edge of its first part, the caret, so the caret's box is the same
-   expanded and collapsed, and an expanded section's caret is turned and lifted by a transform,
-   which moves nothing else. */
+   out alike in both states: the caret's box is the same expanded and collapsed, and an expanded
+   section's caret is turned and lifted by a transform, which moves nothing else.
+   The heading is as tall as its toggle, with a figure at its right or without one (`.across-both`,
+   below), so that the room above it is what the rules here give it. The count starts at the
+   title's top rather than centred beside it, a fraction of a pixel lower, which the browser would
+   round to a whole one at some places on the page and not at others. */
+.companion-section.collapsible h2 { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .section-toggle { display: inline-flex; align-items: center; gap: 7px; margin-left: -4px; padding: 1px 6px 1px 4px; border-radius: 4px; cursor: pointer; user-select: none; }
 .section-toggle:hover { background: var(--bg); }
 .section-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .section-toggle .chevron { flex: none; margin: 0 1px 1px; }
 .section-toggle[aria-expanded=true] .chevron { transform: translateY(-1px) rotate(45deg); }
-.section-toggle .pill { font-weight: 400; }
+.section-toggle .pill { align-self: flex-start; font-weight: 400; }
+/* Where the session holds more of the tasks nobody works on than it should (companion/section.rs,
+   `OverMark`), quietly and with no colour of attention, since a parked task is no blocker: what the
+   backlog and the tasks on hold hold between them, at the right of the first of the two headings,
+   or the count of the one that stands alone, in the ink colour and heavier. */
+.across-both { padding-right: var(--record-pad); color: var(--muted); font-size: calc(13rem / 14); font-weight: 400; white-space: nowrap; }
+.section-toggle .pill.over { color: var(--ink); font-weight: 600; }
 .companion-section.collapsed h2 { margin-bottom: 0; }
 .companion-section.collapsed + .companion-section.collapsible { margin-top: 8px; }
 .companion .records { list-style: none; margin: 0; padding: 0; }
