@@ -70,6 +70,8 @@ struct Opened {
     from: Option<Route>,
     /// Whether it fills the page, as it last did while it showed, which Back to it puts back.
     full: bool,
+    /// Whether the person made that so since the panel opened ([`Trail::fill`]).
+    chosen: bool,
 }
 
 /// The panels the page opened one from another, the one it shows last, and where Back last led.
@@ -106,7 +108,10 @@ impl Trail {
     /// still, though it comes back from another page. The panel on top of the trail coming again by
     /// its present id, once the page has put that id in its route
     /// ([`Trail::remember_renumbered`]), is the same panel: it stays as it is, with what Back on it
-    /// returns to.
+    /// returns to. When the panel beneath it is that same panel, which an address named by its
+    /// former id while it showed, the page never left it, and the one beneath alone stays: Back from
+    /// one to the other would leave the page where it is. It fills the page or not as it did, or as
+    /// the person has made it do since the address named it.
     fn arrive(&mut self, panel: Panel, from: Option<Route>, full: bool) -> bool {
         let returning = self.returning.take();
         let top = self.opened.last().map(|o| o.panel);
@@ -116,9 +121,17 @@ impl Trail {
         }
         let from_top = top.is_some() && from.as_ref().and_then(Panel::of) == top;
         let same = from_top && top.zip(Some(panel)) == self.renumbered;
-        if let Some(shown) = self.opened.last_mut().filter(|_| same) {
-            shown.panel = panel;
-            return shown.full;
+        if same {
+            if matches!(self.opened.as_slice(), [.., beneath, _] if beneath.panel == panel) {
+                let named_again = self.opened.pop().filter(|o| o.chosen);
+                if let Some((beneath, chosen)) = self.opened.last_mut().zip(named_again) {
+                    beneath.full = chosen.full;
+                }
+            }
+            if let Some(shown) = self.opened.last_mut() {
+                shown.panel = panel;
+                return shown.full;
+            }
         }
         let from_another_page = !came_back && from.as_ref().is_some_and(|from| from.section() != "decisions");
         let fills = match (panel, top) {
@@ -140,14 +153,17 @@ impl Trail {
                 oldest.from = None;
             }
         }
-        self.opened.push(Opened { panel, from, full: fills });
+        self.opened.push(Opened { panel, from, full: fills, chosen: false });
         fills
     }
 
     /// The panel `shown`, on top of the trail, fills the page or not (`full`), as the person made
-    /// it do with the full screen toggle or Escape: Back to it puts it so again.
+    /// it do with the full screen toggle or Escape: Back to it puts it so again. Told `full` as the
+    /// trail has it, which the page tells when it has only done what [`Trail::arrive`] answered, the
+    /// person has chosen nothing.
     fn fill(&mut self, shown: Panel, full: bool) {
         if let Some(top) = self.opened.last_mut().filter(|o| o.panel == shown) {
+            top.chosen |= top.full != full;
             top.full = full;
         }
     }
@@ -405,6 +421,8 @@ fn place(to: &Route) -> String {
 mod tests {
     use super::*;
     use crate::scope_filter::ScopeChoice;
+
+    mod former_ids;
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
@@ -725,103 +743,6 @@ mod tests {
         trail.back(task(1), list());
         trail.clear();
         assert!(!trail.brought_back("graph"), "the list took the page after Back led to the Graph");
-    }
-
-    #[test]
-    fn a_task_is_one_panel_under_an_id_it_had_before_and_the_one_it_has_now() {
-        // VS Code showed the page at task 1 by the id 11 it had before, and the person gave the
-        // list its place back before the daemon answered which task that is.
-        let (was, now) = (task(11), task(1));
-        let mut trail = Trail::default();
-        assert!(trail.arrive(was, None, false));
-        trail.fill(was, false);
-        trail.remember_renumbered(&at(was), &at(now));
-        assert!(!trail.arrive(now, Some(at(was)), true), "it stays as the person made it, whatever the page's size");
-        assert_eq!(trail.opened.len(), 1, "one task, one panel");
-        assert_eq!(trail.back(now, list()), list(), "and Back leads to the list, not to the task again");
-        // Where the page can tell at once, the trail is told before the panel has arrived by the
-        // former id.
-        let mut trail = Trail::default();
-        trail.remember_renumbered(&at(was), &at(now));
-        trail.arrive(was, None, false);
-        trail.arrive(now, Some(at(was)), true);
-        assert_eq!(trail.back(now, list()), list());
-    }
-
-    #[test]
-    fn a_panel_opened_by_a_former_id_from_another_leads_back_there_and_that_one_where_it_did() {
-        // A from the list; then a task, and then a decision, by an id it had before, from A.
-        for (was, now) in [(task(12), task(2)), (decision(14), decision(4))] {
-            let a = task(1);
-            let mut trail = Trail::default();
-            trail.arrive(a, Some(list()), false);
-            trail.arrive(was, Some(at(a)), true);
-            trail.remember_renumbered(&at(was), &at(now));
-            assert!(trail.arrive(now, Some(at(was)), true));
-            assert_eq!(trail.back(now, list()), at(a), "{now:?}");
-            assert!(trail.arrive(a, Some(at(now)), true), "back at A");
-            assert_eq!(trail.back(a, list()), list(), "whose way back is kept");
-        }
-    }
-
-    #[test]
-    fn a_panel_stays_one_where_its_route_is_replaced_again_for_the_scope_before_it_arrives() {
-        // The address named task 1 and scope 7 by the ids they had before, 11 and 17, and the
-        // daemon answered for the scope once the route already named the task by its present id.
-        let (was, now) = (task(11), task(1));
-        let in_scope = |panel, scope| at(panel).with_scope(ScopeChoice::Scope(id(scope)));
-        let mut trail = Trail::default();
-        trail.arrive(was, None, false);
-        trail.remember_renumbered(&in_scope(was, 17), &in_scope(now, 17));
-        trail.remember_renumbered(&in_scope(now, 17), &in_scope(now, 7));
-        trail.arrive(now, Some(in_scope(was, 17)), true);
-        assert_eq!(trail.opened.len(), 1, "one task, one panel");
-        assert_eq!(trail.back(now, list()), list());
-    }
-
-    #[test]
-    fn a_panel_opened_from_another_page_after_its_former_id_was_left_unanswered_goes_back_to_that_page() {
-        // Task 1 came by the id 11 it had before, and the page put its present id in the route.
-        let (was, now) = (task(11), task(1));
-        let mut trail = Trail::default();
-        trail.arrive(was, None, false);
-        trail.remember_renumbered(&at(was), &at(now));
-        trail.arrive(now, Some(at(was)), true);
-        // It comes by that id again, and the person goes to the Inbox before the daemon answers,
-        // and opens the task from a card there.
-        trail.arrive(was, Some(list()), true);
-        assert!(trail.arrive(now, Some(Route::inbox()), true));
-        assert_eq!(trail.back(now, list()), Route::inbox());
-    }
-
-    #[test]
-    fn a_task_opened_from_another_has_its_own_panel_though_one_of_them_came_by_a_former_id_before() {
-        // Task 1 came by the id 11 it had before, and the page put its present id in the route.
-        let (was, now, other) = (task(11), task(1), task(2));
-        let mut trail = Trail::default();
-        trail.arrive(was, None, false);
-        trail.remember_renumbered(&at(was), &at(now));
-        trail.arrive(now, Some(at(was)), true);
-        // Task 1 opened from task 2 later, by its present id.
-        trail.arrive(other, Some(list()), true);
-        trail.arrive(now, Some(at(other)), true);
-        assert_eq!(trail.back(now, list()), at(other));
-        // Task 2 opened from task 1, which came by its former id again.
-        trail.arrive(was, Some(list()), true);
-        trail.arrive(other, Some(at(was)), true);
-        assert_eq!(trail.back(other, list()), at(was));
-    }
-
-    #[test]
-    fn a_decision_without_back_has_none_under_its_former_id_or_its_present_one() {
-        // The Decisions page's own list opened it.
-        let (was, now) = (decision(14), decision(4));
-        let mut trail = Trail::default();
-        trail.arrive(was, Some(decisions()), false);
-        assert!(!trail.holds(was));
-        trail.remember_renumbered(&at(was), &at(now));
-        assert!(!trail.arrive(now, Some(at(was)), false));
-        assert!(!trail.holds(now));
     }
 
     #[test]

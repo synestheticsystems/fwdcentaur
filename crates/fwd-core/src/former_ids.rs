@@ -9,7 +9,6 @@
 
 use crate::model::FormerIdView;
 use crate::project_graph::ProjectGraph;
-use crate::query::with_string;
 use ankurah::EntityId;
 use anyhow::Result;
 
@@ -20,8 +19,7 @@ pub struct FormerIds(Vec<(String, EntityId)>);
 impl FormerIds {
     /// The record the former id `whole` of the project `graph` holds names now, when it is one.
     pub async fn named_in(graph: &ProjectGraph, whole: &str) -> Result<Option<EntityId>> {
-        let found: Vec<FormerIdView> = graph.fetch(with_string("former = ?", whole)?).await?;
-        Ok(FormerIds::from_views(&found).named(whole))
+        Ok(FormerIds::from_views(&graph.own_former_ids_starting(whole).await?).named(whole))
     }
 
     /// The former ids among `views`, as a read of the graph gives them; one that cannot be read is

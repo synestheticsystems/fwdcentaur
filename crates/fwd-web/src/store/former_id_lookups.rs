@@ -8,8 +8,9 @@
 //! looked for among every project's former ids, by one read, and the project's own decide where it
 //! keeps such a one (`fwd_core::project_graph::ProjectGraph::renumbered_own_first`). While no project
 //! keeps a former id, as on a store whose records were never renumbered, no such read is made, for an
-//! id or for a typed name: the daemon would load its whole store for each, and is asked instead
-//! whether it keeps any (`fwd_core::project_graph::ProjectGraph::holds_former_ids`).
+//! id or for a typed name: the daemon would load its whole store for each, so the read of an id and
+//! that of a name (`fwd_core::project_graph::ProjectGraph::own_former_ids_starting`) each ask it
+//! first whether it keeps any.
 //!
 //! Which ids are asked about, what was answered and when an answer is let go is decided here:
 //!
@@ -43,11 +44,13 @@
 //!
 //! Two things lie outside it. Whose page a route names is asked of the daemon by `whose/lookup.rs`,
 //! through the rule every name typed for a principal is read by
-//! (`fwd_core::naming::principal_named`), which reads the former ids that start with the name, also
-//! where no project keeps any; the answer is kept there, for the name the route gives. And which
-//! typed names need no read, since what the page holds answers them already, is each box's to say,
-//! where it reads what it offers: the new-task form's pickers and a task's scope box say it
-//! themselves, and the assignee's box through the store (`store::former_ids_for_principal_named`).
+//! (`fwd_core::naming::principal_named`), which reads the former ids that start with the name where
+//! it may be an id and the project's principals alone do not settle it
+//! (`fwd_core::naming::former_id_start`), and there too makes no such read while no project keeps
+//! any; the answer is kept there, for the name the route gives. And which typed names need no read,
+//! since what the page holds answers them already, is each box's to say, where it reads what it
+//! offers: the new-task form's pickers and a task's scope box say it themselves, and the assignee's
+//! box through the store (`store::former_ids_for_principal_named`).
 
 use super::{lock, Arrivals};
 use crate::followed::{self, Leases};
@@ -61,6 +64,7 @@ use fwd_core::ops;
 use fwd_core::project_graph::ProjectGraphError;
 use leptos::prelude::{on_cleanup, Owner};
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use wasm_bindgen_futures::spawn_local;
 
@@ -468,14 +472,27 @@ fn may_be_ids<'a>(typed: &[&'a str]) -> BTreeSet<&'a str> {
 }
 
 /// The project's own former ids that the names `typed` may be, each with the record it names now:
-/// one read for each name that may be one ([`may_be_ids`]), side by side, and none where the node
-/// keeps no former id (`fwd_core::project_graph::ProjectGraph::own_former_ids_starting_where_kept`).
-/// For the task an event's callback starts, where the page can wait for the daemon; nothing of the
-/// answer is kept here once the task has it.
+/// what [`read_each`] finds for them, by a read that the graph does not make where the node keeps no
+/// former id (`fwd_core::project_graph::ProjectGraph::own_former_ids_starting`). For the task an
+/// event's callback starts, where the page can wait for the daemon; nothing of the answer is kept
+/// here once the task has it.
 pub async fn own_former_ids_starting(typed: &[&str]) -> Result<FormerIds, RetrievalError> {
     let graph = &graph();
-    let reads = may_be_ids(typed).into_iter().map(|start| graph.own_former_ids_starting_where_kept(start));
-    Ok(FormerIds::from_views(&try_join_all(reads).await?.concat()))
+    let found = read_each(typed, |start| graph.own_former_ids_starting(start)).await?;
+    Ok(FormerIds::from_views(&found))
+}
+
+/// All that `read` finds for the names `typed` that may be an id, one read for each, once
+/// ([`may_be_ids`]), the reads side by side.
+async fn read_each<'a, Found, Read>(
+    typed: &[&'a str],
+    read: impl FnMut(&'a str) -> Read,
+) -> Result<Vec<Found>, RetrievalError>
+where
+    Read: Future<Output = Result<Vec<Found>, RetrievalError>>,
+{
+    let found = try_join_all(may_be_ids(typed).into_iter().map(read)).await?;
+    Ok(found.into_iter().flatten().collect())
 }
 
 #[cfg(test)]
