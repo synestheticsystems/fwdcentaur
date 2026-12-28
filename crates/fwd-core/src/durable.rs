@@ -26,9 +26,20 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ankurah_storage_sqlite::SqliteStorageEngine;
+    use crate::memories::{self, Actor, NewMemory};
+    use crate::model::{AgentRole, MessagePriority, NotificationType, PrincipalKind, PrincipalView};
+    use crate::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
+    use crate::project_graph::{NodeGraph, ProjectGraph};
+    use crate::session_key::Recording;
+    use crate::working_set::Holder;
+    use crate::{anchoring, intentions};
+    use ankurah::Context;
+    use ankurah_storage_sqlite::{register_id_bytes, SqliteStorageEngine};
     use rusqlite::{Connection, OpenFlags};
+    use serde_json::json;
     use std::collections::BTreeSet;
+    use std::path::Path;
+    use uuid::Uuid;
 
     /// A new store holds the definition of each of the Commons' components that fwd writes once its node
     /// is handed out, before anything is read from it or written to it. The daemon's own reads would
@@ -59,6 +70,193 @@ mod tests {
             "Title",
         ];
         assert_eq!(defined, written.map(String::from).into());
+        Ok(())
+    }
+
+    /// A daemon's store, after the work of its projects, defines the components that work writes, each
+    /// with the properties written here, and holds each kind of record in the components written here, and
+    /// so does the store once it is opened again. `Ownership`, by which a server that shares its node among
+    /// people says whose a record is, is nowhere in it. Each project's work goes through a graph got in
+    /// another way.
+    #[tokio::test]
+    async fn a_daemons_store_holds_what_its_projects_work_writes_and_nothing_else() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("fwd.sqlite");
+        {
+            let node = open(SqliteStorageEngine::open(&path).await?).await?;
+            for graph in graphs(node.context_async(DEFAULT_CONTEXT).await?).await? {
+                work_in(&graph).await?;
+            }
+        }
+        let defined = [
+            "AcceptanceCriteria: criteria",
+            "Attribution: speaker",
+            "Closed: by closed outcome reason",
+            "CodeAnchor: anchor_key anchored_text basis_blob basis_patch blob_sha commit_sha context_after \
+             context_before created created_by end_line head_blob index_blob nearest_blob path pieces project \
+             repo side span_key start_line symbol_path whole_file",
+            "Created: by created",
+            "Decision: area author closed closed_by closed_reason closed_reason_message consequences context \
+             created decided decided_by decision number project scope status",
+            "Description: description",
+            "Edited: by edited",
+            "Intention:",
+            "Labels: labels",
+            "Memory:",
+            "Message: content reply_to thread",
+            "MessageRouting: anchor context decision priority scope status task",
+            "Notification: created notification_type originator priority project recipient status target \
+             updated",
+            "Placement: project",
+            "Principal: active agent_role auth_subject display_name handle kind last_active member project \
+             serves subject succeeded_by",
+            "Priority: priority",
+            "Project: name uuid",
+            "Quotation: said source text",
+            "Reason: reason",
+            "Relation: closed closed_by closed_reason created created_by from_id kind last_used note position \
+             project status to_id via",
+            "Repository: default_branch name remote_urls",
+            "Scope: context created created_by ended intention project started status",
+            "SessionConversation: conversation first_carried project session",
+            "Task: assignee closed closed_reason context created created_by needs_review not_before project \
+             status updated",
+            "Title: title",
+        ];
+        let kinds_of_record = [
+            "AcceptanceCriteria Description Labels Priority Reason Task Title",
+            "Attribution Created Placement Quotation",
+            "Closed Created Description Edited Intention Placement Title",
+            "Closed Created Edited Message MessageRouting Placement",
+            "CodeAnchor",
+            "Created Description Intention Placement Title",
+            "Created Description Memory Placement Reason Title",
+            "Created Message MessageRouting Placement",
+            "Created Placement Quotation",
+            "Decision Title",
+            "Notification",
+            "Placement Repository",
+            "Principal",
+            "Project",
+            "Relation",
+            "Scope Title",
+            "SessionConversation",
+        ];
+        assert_eq!(definitions(&path)?, defined);
+        assert_eq!(components_of_records(&path)?, kinds_of_record);
+
+        let _again = open(SqliteStorageEngine::open(&path).await?).await?;
+        assert_eq!(definitions(&path)?, defined, "opened again");
+        assert_eq!(components_of_records(&path)?, kinds_of_record, "opened again");
+        Ok(())
+    }
+
+    /// A line for each component the store at `path` defines: its name, then the names of its properties.
+    /// Two definitions of one name are two lines.
+    fn definitions(path: &Path) -> Result<Vec<String>> {
+        lines(
+            path,
+            "SELECT m.name || ':' || coalesce(' ' || group_concat(p.name, ' ' ORDER BY p.name), '') AS line
+             FROM _ankurah_model AS m
+             LEFT JOIN _ankurah_model_property AS declared ON declared.model = m.id
+             LEFT JOIN _ankurah_property AS p ON p.id = declared.property
+             GROUP BY m.id ORDER BY line",
+        )
+    }
+
+    /// The names of the components that a record of the store at `path` is in, a line for each set of them
+    /// that a record has; one the store has no name for is `(undefined)`. The store names a component there
+    /// by a tag of four bytes, all of them 0 for a component that is defined in the store, and then the
+    /// bytes of its id. Another tag is one of Ankurah's own, which hold the definitions.
+    fn components_of_records(path: &Path) -> Result<Vec<String>> {
+        lines(
+            path,
+            "SELECT DISTINCT group_concat(coalesce(m.name, '(undefined)'), ' ' ORDER BY m.name) AS line
+             FROM _ankurah_entity_model AS record
+             LEFT JOIN _ankurah_model AS m ON ankurah_id_bytes(m.id) = substr(record.model_key, 5)
+             WHERE substr(record.model_key, 1, 4) = x'00000000'
+             GROUP BY record.entity_id ORDER BY line",
+        )
+    }
+
+    /// The one column of what `select` reads from the store at `path`.
+    fn lines(path: &Path, select: &str) -> Result<Vec<String>> {
+        let store = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        register_id_bytes(&store)?;
+        let mut read = store.prepare(select)?;
+        let lines = read.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(lines)
+    }
+
+    /// A graph from each way there is to get one on the node `ctx` is a context on, each of a project of
+    /// its own.
+    async fn graphs(ctx: Context) -> Result<[ProjectGraph; 6]> {
+        let ensured = ProjectGraph::ensure(ctx.clone(), Uuid::new_v4(), "ensured").await?;
+        for name in ["opened", "reached", "beside", "of a record", "listed"] {
+            ProjectGraph::ensure(ctx.clone(), Uuid::new_v4(), name).await?;
+        }
+        let projects = ensured.projects().await?;
+        let named = |name| projects.iter().find(|p| p.name == name).expect("a project of that name");
+
+        let opened = ProjectGraph::open(ctx.clone(), named("opened").uuid).await?;
+        let reached = opened.graph_of_project(named("reached"));
+        let beside = opened.graph_of(&a_record_of(&opened.graph_of_project(named("beside"))).await?)?;
+        let node = NodeGraph::new(ctx);
+        let of_record = node.graph_of(&a_record_of(&opened.graph_of_project(named("of a record"))).await?)?;
+        let listed = node.projects().await?.into_iter().find(|g| g.record() == named("listed").record);
+        Ok([ensured, opened, reached, beside, of_record, listed.expect("the node lists each project")])
+    }
+
+    /// A record of `graph`'s project, by which its graph is found.
+    async fn a_record_of(graph: &ProjectGraph) -> Result<PrincipalView> {
+        let person = ops::ensure_principal(graph, "ada", "Ada", PrincipalKind::Human, None).await?;
+        Ok(graph.get(person).await?)
+    }
+
+    /// Does a project's work in `graph`'s: makes a record of every kind that an operation of fwd makes.
+    async fn work_in(graph: &ProjectGraph) -> Result<()> {
+        let person = ops::ensure_principal(graph, "ada", "Ada", PrincipalKind::Human, None).await?;
+        let role = Some(AgentRole::Implementer);
+        let agent = ops::ensure_principal(graph, "builder", "Builder", PrincipalKind::Agent, role).await?;
+
+        let scope = CreateScope { title: "Replication".into(), ..Default::default() };
+        let scope = ops::create_scope(graph, person, scope).await?;
+        let task = CreateTask { title: "Retry on disconnect".into(), scope: Some(scope), ..Default::default() };
+        let task = ops::create_task(graph, person, task).await?;
+        let decision = CreateDecision { title: "Retries are capped".into(), ..Default::default() };
+        ops::create_decision(graph, person, decision).await?;
+
+        // One message as it is written, and one that is edited and resolved.
+        let on_task = MessageContext { task_id: Some(task), ..Default::default() };
+        let message = ops::post_message(graph, person, "Cap the delay.", MessagePriority::Next, on_task).await?;
+        let answer = MessageContext { reply_to: Some(message), ..Default::default() };
+        let answer = ops::post_message(graph, agent, "At a minute?", MessagePriority::Next, answer).await?;
+        ops::edit_message(graph, agent, answer, "At half a minute?").await?;
+        ops::resolve_message(graph, person, answer).await?;
+        let (target, originator) = (json!({"task_id": task.to_base64()}), json!({"message_id": message.to_base64()}));
+        let told = NotificationType::TaskCommented;
+        ops::create_notification(graph, agent, told, MessagePriority::Next, target, originator).await?;
+
+        // One intention in a person's words as they are given, and one in the agent's own that is reworded
+        // and fulfilled.
+        intentions::create(graph, agent, "No lost writes", "Nothing I write is lost.".into(), Some(person)).await?;
+        let own = intentions::create(graph, agent, "Quiet retries", "No one sees a retry.".into(), None).await?;
+        intentions::reword(graph, agent, &own, Some("Unseen retries"), None, None, None).await?;
+        intentions::fulfil(graph, agent, &own, None, None, None).await?;
+        let actor = Actor::read(graph, agent, Holder::Principal(agent)).await?;
+        let memory = NewMemory { title: "The socket closes when idle", why: "Seen in a trial.", description: "" };
+        memories::create(graph, &actor, memory).await?;
+
+        let checkout = tempfile::tempdir()?;
+        anchoring::git(checkout.path(), &["init", "-q", "-b", "main"])?;
+        anchoring::git(checkout.path(), &["remote", "add", "origin", "https://example.com/replica.git"])?;
+        std::fs::write(checkout.path().join("retry.rs"), "fn retry() {}\n")?;
+        let repo = ops::ensure_repo(graph, checkout.path()).await?;
+        let on_file = anchoring::form_whole_file(checkout.path(), "retry.rs")?;
+        ops::create_anchor(graph, agent, repo, &on_file).await?;
+
+        let (session, carried) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+        Recording::Conversations { session, carried, listed: Vec::new() }.write(graph).await?;
         Ok(())
     }
 }
