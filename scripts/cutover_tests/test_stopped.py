@@ -4,6 +4,7 @@ for every hop, in both directions and in the undo; and that the steps by hand fi
 import signal
 
 from cutover_run.hops import HOPS
+from cutover_testing.by_hand_file import headings, places_linked, table
 from cutover_testing.case import CutoverTest, IN_THE_UNDO, at, undone
 from cutover_testing.machine import wait_until
 from cutover_testing.states import BEFORE_FORWARD, CONVERTED, DIRECTIONS, NEW_PAIR, OLD_PAIR
@@ -152,6 +153,9 @@ class RunsStopped(CutoverTest):
         self.assert_rests(machine, {**OLD_PAIR, "fwd.old": "old"})
         machine.faults = []
         steps = StepsByHand(self, machine)
+        _, what_that_is, done = table("When a run refuses to begin")[0]
+        self.assertIn("a link to the old `$fwd` is at `$fwd.c8df01cc` too", what_that_is)
+        self.assertEqual([headings()[place] for place in places_linked(done)], ["Going forward again after `back`"])
         steps.run("Move a converted folder aside")
         steps.run("Going forward again after `back`")
         machine.start_daemon()

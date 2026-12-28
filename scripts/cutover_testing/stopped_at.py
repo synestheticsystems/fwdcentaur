@@ -22,6 +22,7 @@ from cutover_run.steps import directions, tool
 from cutover_run.system import folders, locks, programs, signals
 
 CHANGES = {
+    "stop": (machine.Machine, "stop_daemon"),
     "backup": (directions, "back_up"),
     "conversion": (tool, "convert"),
     "sync": (folders, "sync"),

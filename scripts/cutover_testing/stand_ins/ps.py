@@ -9,5 +9,5 @@ with open(os.path.join(os.environ["STAND_IN_RECORD"], "calls-of-ps"), "a+") as c
     calls.seek(0)
     call = len(calls.read())
 if str(call) in os.environ["STAND_IN_PS_FAILS_AT"].split(","):
-    sys.exit("this look is made to fail")
+    sys.exit("this look is made to fail:\nfor a reason that has a line of its own")
 os.execv("/bin/ps", ["ps", *sys.argv[1:]])

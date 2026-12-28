@@ -300,6 +300,15 @@ class StepsByHandWithoutAKill(CutoverTest):
                 machine.path(taken).unlink()
                 steps.finish(direction, change)
 
+    def test_a_finish_of_a_forward_installs_no_copy_of_the_new_fwd_that_was_cut_short(self):
+        machine = self.machine("ankurah-0.10", FORWARD_RENAMED)
+        steps = StepsByHand(self, machine)
+        cut_short = steps.stand_in("cp", 'head -c 100 "$1" > "$2"; exit 1')
+        steps.run("Finish `forward`", fails=True)
+        self.assertEqual(machine.standing(), FORWARD_LINKED | {"fwd.incoming": "neither build"})
+        cut_short.unlink()
+        steps.finish("forward", "copy")
+
     def test_the_names_that_a_next_run_needs_free_are_cleared_and_the_only_old_binary_is_kept(self):
         machine = self.machine("ankurah-0.10", {**NEW_PAIR, "fwd.new": "new"})
         StepsByHand(self, machine).run("Going forward again after `back`")

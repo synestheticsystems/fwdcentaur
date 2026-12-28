@@ -1,11 +1,11 @@
-"""When cutover.py leaves the daemon at work, or switches nothing: a name that is taken, a program or a
-daemon that is not the one it needs, a lock that another process has."""
+"""When cutover.py leaves the daemon at work, or switches nothing: a name that is taken, a path that lies in a
+folder that moves, a program or a daemon that is not the one it needs, a lock that another process has."""
 
 import shutil
 import subprocess
 import sys
 
-from cutover_testing.by_hand_file import below
+from cutover_testing.by_hand_file import below, table
 from cutover_testing.case import CutoverTest
 from cutover_testing.machine import wait_until
 from cutover_testing.states import DIRECTIONS, FORWARD_EXCHANGED, FORWARD_RENAMED, NEW_PAIR
@@ -82,6 +82,8 @@ class RunsRefused(CutoverTest):
                 self.assert_refused_with_the_daemon_at_work(machine, machine.cutover("forward"), 1, f"{incoming} exists already")
                 self.assertEqual((incoming.is_symlink(), incoming.read_bytes()), (its_link, its_content))
                 self.assertIn(f"  {incoming}\n", StepsByHand(self, machine).run("3. Look into each folder"))
+                (done,) = [row[-1] for row in table("When a run refuses to begin") if "`$fwd.incoming`" in row[0]]
+                self.assertIn("Give it another name", done)
 
     def test_a_runtime_folder_or_an_installed_fwd_that_would_move_with_a_folder_is_refused(self):
         ways = ("by its name", "by a link that leads into it", "by a link that lies in it", "by its name in another case")
@@ -140,7 +142,7 @@ class RunsRefused(CutoverTest):
                 machine = self.machine("ankurah-0.10", DIRECTIONS[direction][0])
                 self.daemon = None
                 ended = machine.cutover(direction)
-                self.assert_refused_with_the_daemon_at_work(machine, ended, 1, f"no daemon answers through {machine.runtime} (no daemon is answering)")
+                self.assert_refused_with_the_daemon_at_work(machine, ended, 1, f"no daemon answers through {machine.runtime} (no daemon is answering: nothing listens where the last one did)")
                 self.assert_said_as_the_steps_by_hand_have_it("no daemon answers through", ended.said)
             with self.subTest(direction=direction, answers="the daemon of another folder"):
                 machine = self.machine("ankurah-0.10", DIRECTIONS[direction][0])
@@ -193,6 +195,15 @@ class RunsRefused(CutoverTest):
                 self.assertNotIn("stopping the daemon", ended.said)
                 self.assert_rests(machine, before, serving=outgoing)
                 self.assertNotEqual(machine.daemon()["pid"], looked_at["pid"])
+
+    def test_a_run_goes_on_where_the_daemon_that_it_looked_at_ended_and_no_other_started(self):
+        for direction, (_, changes, _, incoming) in DIRECTIONS.items():
+            with self.subTest(direction=direction):
+                machine, outgoing = self.switchable("ankurah-0.10", direction), "old" if incoming == "new" else "new"
+                machine.faults = [f"{getattr(machine, outgoing)}:ends-the-daemon-after-decisions"]
+                ended = machine.cutover(direction)
+                self.assertEqual(ended.status, 0, ended.said)
+                self.assert_rests(machine, changes[-1][2], serving=incoming)
 
 
 class LocksThatAnotherHolds(CutoverTest):

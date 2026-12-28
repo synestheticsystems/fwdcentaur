@@ -1,4 +1,6 @@
-"""What cutover.py leaves when a program that it calls fails, or the new daemon is not as the old one was."""
+"""What cutover.py leaves when a program that it calls fails, when another writes to the data folder, takes a name or
+replaces a fwd during the run, when the disk does not take what was written, or when the new daemon is not as the old
+one was."""
 
 import os
 import re

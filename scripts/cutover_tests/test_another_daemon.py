@@ -4,7 +4,7 @@ locks do not hold that daemon off."""
 
 import shutil
 
-from cutover_testing.case import IN_THE_UNDO, CutoverTest, undone
+from cutover_testing.case import IN_THE_UNDO, CutoverTest, at, undone
 from cutover_testing.machine import PROJECT, wait_until
 from cutover_testing.states import CONVERTED, DIRECTIONS, NEW_PAIR, OLD_PAIR
 
@@ -26,7 +26,7 @@ class DaemonsThroughAnotherRuntimeFolder(CutoverTest):
         machine.start_daemon(program if program.exists() else machine.fwd, FWD_DATA_DIR=str(folder), FWD_RUNTIME_DIR=str(machine.another_runtime))
 
     def assert_says_that_the_look_failed(self, machine, said):
-        self.assertRegex(said, rf"\] to read: whether another daemon serves {machine.data}.* is not known, .* this look is made to fail\n")
+        self.assertRegex(said, rf"\] to read: whether another daemon serves {machine.data}.* is not known, .* this look is made to fail: for a reason that has a line of its own\n")
 
     def test_a_run_is_refused_with_its_daemon_at_work_while_another_serves_the_folder(self):
         for direction, (before, _, _, incoming) in DIRECTIONS.items():
@@ -63,6 +63,13 @@ class DaemonsThroughAnotherRuntimeFolder(CutoverTest):
     def test_one_that_starts_on_the_resting_folder_during_a_back_is_met_before_the_folders_are_exchanged(self):
         machine = self.switchable("ankurah-0.10", "back")
         ended = machine.cutover_while("back", "sync", lambda: self.start_on_the_resting_folder(machine))
+        self.assert_names_the_other(machine, ended.said, machine.path("data.old"))
+        self.assert_undone(machine, ended, NEW_PAIR)
+
+    def test_one_that_starts_on_the_resting_folder_as_a_back_stops_its_daemon_is_met_right_after_the_stop(self):
+        machine = self.switchable("ankurah-0.10", "back")
+        before_the_look_that_comes_next = at("sync", "before", "failure")
+        ended = machine.cutover_while("back", "stop", lambda: self.start_on_the_resting_folder(machine), 1, before_the_look_that_comes_next)
         self.assert_names_the_other(machine, ended.said, machine.path("data.old"))
         self.assert_undone(machine, ended, NEW_PAIR)
 
@@ -139,7 +146,7 @@ class DaemonsThroughAnotherRuntimeFolder(CutoverTest):
                 machine.ps_fails_at = (1, 3, 5, 7, 9)  # the first call of each of the five looks
                 ended = machine.cutover(direction)
                 self.assertEqual(ended.status, 0, ended.said)
-                self.assertEqual(ended.said.count("failed: this look is made to fail (try 1 of 3)"), 5, ended.said)
+                self.assertEqual(ended.said.count("for a reason that has a line of its own (try 1 of 3)"), 5, ended.said)
                 self.assertNotIn("to read", ended.said)
                 self.assert_rests(machine, changes[-1][2], serving=incoming)
 

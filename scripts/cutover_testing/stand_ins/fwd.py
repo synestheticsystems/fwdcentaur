@@ -9,7 +9,8 @@ same records. No call can be made in a folder that holds the file `broken-worktr
 STAND_IN_FAULTS makes one build fail in a named way, as `<build>:<fault>`. Of a call that CALLS names,
 `hangs-at-<call>` has it answer and then not end, and `fails-at-<call>` has it do nothing but end with an
 error; `hangs-once-at-<call>` and `fails-once-at-<call>` do so the first time alone. `ends-the-daemon-at-<call>`
-has the daemon end as the first such call begins, which then starts another as any call does where none answers.
+has the daemon end as the first such call begins, which then starts another as any call does where none answers, and
+`ends-the-daemon-after-<call>` once the first such call has answered, so that none is at work.
 `project-error` has the daemon not open the first project that its index lists, and each call that names this
 project fail. `stops-once-it-listens` has the daemon end as one does that is asked to stop as soon as it listens. With
 `starts-another-at-<call>` a second daemon, which has none of these faults, is at work on the data folder
@@ -50,17 +51,23 @@ def main(args):
     if faulty("project-error") and project == registered()[0]["id"]:
         sys.exit(f"Error: the daemon could not open {project}\n\nCaused by:\n    {NOT_OPENED}")
     if faulty(f"ends-the-daemon-at-{call}") and is_first(call):
-        os.kill(answering()["pid"], signal.SIGTERM)
-        lock("daemon.lock", wait=30).close()  # which it has until it has done its last
+        end_the_daemon()
     if faulty(f"starts-another-at-{call}") and is_first(call):
         its_own = {"FWD_RUNTIME_DIR": os.environ["STAND_IN_ANOTHER_RUNTIME"], "STAND_IN_FAULTS": f"{BUILD}:writes-checkouts-once-moved"}
         subprocess.run([sys.argv[0], "daemon", "start"], env=os.environ | its_own, check=True)
     carry_out(args)
+    if faulty(f"ends-the-daemon-after-{call}") and is_first(call):
+        end_the_daemon()
     if faulty(f"hangs-at-{call}") or faulty(f"hangs-once-at-{call}") and is_first(call):
         sys.stdout.flush()
         open(os.path.join(os.environ["STAND_IN_RECORD"], f"hangs-at-{call}"), "w").close()
         while os.path.exists(runtime):  # a scratch machine that is gone needs no command
             time.sleep(0.2)
+
+
+def end_the_daemon():
+    os.kill(answering()["pid"], signal.SIGTERM)
+    lock("daemon.lock", wait=30).close()  # which it has until it has done its last
 
 
 def is_first(call):
@@ -79,7 +86,7 @@ def carry_out(args):
         case ["daemon", "status"]:
             answer = answering()
             if answer is None or faulty("unseen"):
-                sys.exit("no daemon is answering")
+                sys.exit("no daemon is answering:\n  nothing listens where the last one did")
             print(json.dumps(answer))
         case ["daemon", "start"]:
             start_if_none_answers()
