@@ -9,12 +9,17 @@
 //! text as it was written. What a search prints of a record is read from the store at that moment,
 //! so an answer never shows words a record no longer has.
 //!
-//! Likeness brings records forward. An embedding model turns the opening of a record's text into
+//! A query brings records forward as candidates, by the words they hold, and a record it names
+//! by its address, a decision's number or the start of an id, is looked up.
+//!
+//! Likeness brings records forward too. An embedding model turns the opening of a record's text into
 //! a vector, and a vector index says which vectors are nearest to a query's. Each is a module of
 //! another crate, which this one knows by the contract it keeps (`fwd_core::search_contract`). One piece
 //! of logic keeps the two indexes level with the store (`filling`).
 //!
-//! The tasks nearest to a sentence can say which scope it may belong to (`scope_vote`).
+//! A search starts from its searcher's session, in what it brings forward and in what order (`search`),
+//! and its answer is lines an agent reads, each of which says why it is there (`search::lines`). The tasks
+//! nearest to a sentence can also say which scope it may belong to (`scope_vote`).
 //!
 //! fwd's index is this machine's list of projects (`fwd_core::project::Index`), so the one here is the
 //! search index and the other the vector index, in full, wherever one of them is named.
@@ -29,6 +34,7 @@ pub mod filling;
 #[cfg(test)]
 mod made_up_modules;
 pub mod scope_vote;
+pub mod search;
 pub mod search_index;
 mod word;
 
