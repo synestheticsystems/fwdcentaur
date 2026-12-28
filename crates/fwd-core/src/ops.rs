@@ -2239,13 +2239,15 @@ pub async fn create_task(graph: &ProjectGraph, by: EntityId, spec: CreateTask) -
 /// for, which cannot be followed here. They come in the order the task came to depend on them (each
 /// relation's `created`, then its id), so that the reasons readiness gives are listed alike each time.
 pub async fn dependencies(graph: &ProjectGraph, task: EntityId) -> Result<Vec<rules::Dependency>> {
-    let mut relations = graph.relations_from(task, Some(RelationKind::DependsOn)).await?;
-    relations.sort_by_key(|r| (r.created().unwrap_or(0), r.id()));
-    let mut out = Vec::with_capacity(relations.len());
-    for r in relations {
-        if r.status()? != RelationStatus::Accepted {
-            continue;
+    let mut accepted = Vec::new();
+    for r in graph.relations_from(task, Some(RelationKind::DependsOn)).await? {
+        if r.status()? == RelationStatus::Accepted {
+            accepted.push((r.created()?, r));
         }
+    }
+    accepted.sort_by_key(|(created, r)| (*created, r.id()));
+    let mut out = Vec::with_capacity(accepted.len());
+    for (_, r) in accepted {
         let target: EntityId = r.to_id()?;
         out.push(match graph.follow::<TaskView>(target).await? {
             Followed::Held { record, project: Whose::This, found } => {

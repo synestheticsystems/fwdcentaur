@@ -75,7 +75,7 @@ async fn a_memory_with_no_description_is_listed_shown_and_held_as_one_with_a_des
     let project = memories::of_project(&w.widgets).await?;
     assert_eq!(project.listed.iter().map(|(m, _)| id(m)).collect::<BTreeSet<_>>(), both);
     for (memory, description) in [(&bare, ""), (&described, "thirty seconds")] {
-        assert_eq!(held_by(&w, memory).await?, [w.sam]);
+        assert_eq!(attached_to(&w, memory).await?, [w.sam]);
         let (_, (.., read, _)): PlacedMemory = w.widgets.get(id(memory)).await?;
         assert_eq!(ops::text(read.description())?, description);
     }
@@ -87,7 +87,7 @@ async fn an_agent_writes_and_attaches_a_memory_and_a_person_does_neither() -> Re
     let w = world().await?;
     let sams = memory(&w.widgets, &w.sam().await?, RETRY).await?;
     memories::attach(&w.widgets, &w.tide().await?, &sams).await?;
-    assert_eq!(held_by(&w, &sams).await?.into_iter().collect::<BTreeSet<_>>(), BTreeSet::from([w.sam, w.tide]));
+    assert_eq!(attached_to(&w, &sams).await?.into_iter().collect::<BTreeSet<_>>(), BTreeSet::from([w.sam, w.tide]));
 
     let before = w.written().await?;
     let omar = w.omar().await?;

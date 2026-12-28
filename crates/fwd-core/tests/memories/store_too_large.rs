@@ -14,7 +14,7 @@ async fn every_read_finds(w: &World, expected: &[&PlacedMemory], touched: usize)
     let project = memories::of_project(&w.widgets).await?;
     assert_eq!(BTreeSet::from_iter(project.listed.iter().map(|(m, _)| id(m))), ids, "of the project");
     for memory in expected {
-        assert_eq!(held_by(w, memory).await?, [w.sam], "where it stands");
+        assert_eq!(attached_to(w, memory).await?, [w.sam], "where it stands");
         let touches = memories::touches(&w.widgets, id(memory)).await?;
         assert_eq!(touches.len(), touched, "its touches");
         let start = fwd_core::rules::short_id(&id(memory));
@@ -79,8 +79,8 @@ async fn before_the_first_memory(w: &World) -> Result<()> {
 }
 
 /// A store in use, which holds more records than SQLite takes values in one statement. Before its
-/// first memory, before the first touch of it and after, every read answers, where one that named a property no record carries yet
-/// would load the whole store in one statement and fail.
+/// first memory, before the first touch of it and after, every read answers, where one that named a
+/// property no record carries yet would load the whole store in one statement and fail.
 #[tokio::test]
 async fn every_read_of_a_memory_answers_on_a_store_too_large_to_read_whole_before_and_after_the_first_one() -> Result<()>
 {
