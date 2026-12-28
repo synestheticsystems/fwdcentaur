@@ -227,13 +227,35 @@ impl<N: Names> Names for ByPresentId<N> {
     }
 }
 
+/// What a notification says of why it was made, which its sentence is told from.
+struct NotificationFacts {
+    notification_type: NotificationType,
+    target: Value,
+    originator: Value,
+}
+
+impl NotificationFacts {
+    /// What `n` says; none while its type cannot be read.
+    fn of(n: &NotificationView) -> Option<NotificationFacts> {
+        Some(NotificationFacts {
+            notification_type: n.notification_type().ok()?,
+            target: n.target().map(Into::into).unwrap_or(Value::Null),
+            originator: n.originator().map(Into::into).unwrap_or(Value::Null),
+        })
+    }
+
+    /// Why the notification is in `me`'s inbox, naming `reply` as the one to answer by, where there
+    /// is one (`reason::sentence`). It takes names asked for by present ids alone, so that no
+    /// sentence of the page misses a record named by an id it had before.
+    fn sentence<N: Names>(&self, names: &ByPresentId<N>, me: EntityId, reply: Option<EntityId>) -> Vec<Part> {
+        reason::sentence(names, me, reply, self.notification_type, &self.target, &self.originator)
+    }
+}
+
 /// Why the notification `n` is in `me`'s inbox, as plain words (for reading aloud), without the
 /// line's `fwd reply` and the notification's id, which help no listener.
 pub fn sentence(me: EntityId, n: &NotificationView) -> String {
-    let Ok(t) = n.notification_type() else { return String::new() };
-    let target: Value = n.target().map(Into::into).unwrap_or(Value::Null);
-    let originator: Value = n.originator().map(Into::into).unwrap_or(Value::Null);
-    reason::plain(&reason::sentence(&NAMES, me, None, t, &target, &originator))
+    NotificationFacts::of(n).map(|facts| reason::plain(&facts.sentence(&NAMES, me, None))).unwrap_or_default()
 }
 
 /// A sentence drawn for the page: the tasks and decisions it names lead to them, and what a
@@ -300,18 +322,16 @@ fn batch_view(batch: Batch) -> AnyView {
 /// items it holds.
 fn reason_line(me: EntityId, reader: EntityId, n: &NotificationView) -> AnyView {
     let reply = n.recipient().ok().and_then(|recipient| reason::reply_id(n.id(), recipient.id().ok()?, Some(reader)));
-    let t = n.notification_type().ok();
-    let target: Value = n.target().map(Into::into).unwrap_or(Value::Null);
-    let originator: Value = n.originator().map(Into::into).unwrap_or(Value::Null);
+    let facts = NotificationFacts::of(n);
     let unread = n.status().ok() == Some(NotificationStatus::Unread);
     let meta = format!(
         "{} · {}",
         fmt::ago(ops::notification_time(n)),
         n.priority().map(|p| p.to_string()).unwrap_or_default()
     );
-    let kind = t.map(|t| t.to_string().replace('_', " ")).unwrap_or_default();
+    let kind = facts.as_ref().map(|f| f.notification_type.to_string().replace('_', " ")).unwrap_or_default();
     // Worked out again as what it names arrives or changes, and drawn again only when its words do.
-    let parts = Memo::new(move |_| t.map(|t| reason::sentence(&NAMES, me, reply, t, &target, &originator)));
+    let parts = Memo::new(move |_| facts.as_ref().map(|facts| facts.sentence(&NAMES, me, reply)));
     let words = move || parts.get().map(parts_view);
     view! {
         <li class="why-line" class:unread=unread title=kind>
@@ -469,9 +489,12 @@ mod tests {
     fn a_sentence_names_what_the_thread_it_quotes_names_by_ids_from_before_the_renumbering() {
         let says = |opening: String| {
             let names = ByPresentId { names: SmallStore { opening }, current };
-            let target = json!({"type": "Message", "id": id(6).to_base64()});
-            let cause = json!({"actor_id": id(1).to_base64(), "why": "thread"});
-            reason::plain(&reason::sentence(&names, id(20), None, NotificationType::Replied, &target, &cause))
+            let facts = NotificationFacts {
+                notification_type: NotificationType::Replied,
+                target: json!({"type": "Message", "id": id(6).to_base64()}),
+                originator: json!({"actor_id": id(1).to_base64(), "why": "thread"}),
+            };
+            reason::plain(&facts.sentence(&names, id(20), None))
         };
         let file = |n: u8| format!("[[{}@worktree]]", id(n).to_base64());
         // The same words, naming each record by its present id and by the id it had before.
@@ -497,9 +520,12 @@ mod tests {
             named
         };
         let names = ByPresentId { names: SmallStore { opening: String::new() }, current };
-        let target = json!({"type": "Intention", "id": id(8).to_base64()});
-        let cause = json!({"actor_id": id(1).to_base64()});
-        let said = reason::sentence(&names, id(20), None, NotificationType::IntentionCommented, &target, &cause);
-        assert_eq!(reason::plain(&said), "lead-sam commented on an intention");
+        let facts = NotificationFacts {
+            notification_type: NotificationType::IntentionCommented,
+            target: json!({"type": "Intention", "id": id(8).to_base64()}),
+            originator: json!({"actor_id": id(1).to_base64()}),
+        };
+        let said = reason::plain(&facts.sentence(&names, id(20), None));
+        assert_eq!(said, "lead-sam commented on an intention");
     }
 }

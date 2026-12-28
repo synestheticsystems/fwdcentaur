@@ -269,6 +269,14 @@ async fn a_comment_a_migration_made_is_no_work_of_the_author_it_names() -> Resul
     }
     trx.commit().await?;
     assert_eq!(scopes().await?, vec![replication, anchoring], "the task it made still counts, by when it was made");
+
+    // Only the marked comments are left out, and not what else is written about the same things.
+    a_moment().await;
+    on(MessageContext { task_id: Some(task), ..Default::default() }).await?;
+    assert_eq!(scopes().await?, vec![anchoring, replication], "its own comment on the task of a marked one counts");
+    a_moment().await;
+    on(MessageContext { scope_id: Some(search), ..Default::default() }).await?;
+    assert_eq!(scopes().await?, vec![search, anchoring, replication], "and its own on the scope of the other");
     Ok(())
 }
 
