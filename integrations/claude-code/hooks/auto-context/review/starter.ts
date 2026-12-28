@@ -40,7 +40,7 @@ export function isTheModsOwn(origin: PromptOrigin): boolean {
 export async function reviewRaisedByHand($: EngineInterface): Promise<void> {
   await changeStored($, held => {
     const current = standing(held)
-    return current.review === 'person' || current.review === 'raised' ? current : { ...current, review: 'raised' }
+    return current.review === 'person' || current.review === 'raised' ? current : takenOverBy('raised', current)
   })
 }
 
@@ -67,7 +67,7 @@ export async function skillExpanded($: EngineInterface, skill: string, text: str
   const current = await stored($)
   if (askedAt === undefined) {
     if (current?.review === 'raised' && isReviewSkill(skill)) {
-      await changeStored($, held => (held?.review === 'raised' ? { ...held, review: 'person' } : held))
+      await changeStored($, held => (held?.review === 'raised' ? takenOverBy('person', held) : held))
     }
     return true
   }
@@ -82,7 +82,7 @@ export async function skillExpanded($: EngineInterface, skill: string, text: str
         return held
       }
       const { request, ...awaited } = held
-      return { ...awaited, review: 'mod' }
+      return takenOverBy('mod', awaited)
     })
   }
   return taken
@@ -112,9 +112,14 @@ export async function reviewStartedIn($: EngineInterface, calls: readonly ToolCa
  */
 export function withAgentsReview(current: AutoContextState, started: AgentsReview | undefined): AutoContextState {
   if (started?.review === 'agent-handoff') {
-    return isLeftToThePerson(current) ? current : { ...current, ...started }
+    return isLeftToThePerson(current) ? current : takenOverBy(started.review, current)
   }
   return started !== undefined && current.review === undefined ? { ...current, ...started } : current
+}
+
+/** The state with its review now this one's, whoever's it was: the row that one of the agent's began after goes with the agent's mark. */
+function takenOverBy(review: Exclude<AutoContextState['review'], 'agent' | undefined>, { reviewAfter, ...held }: AutoContextState): AutoContextState {
+  return { ...held, review }
 }
 
 /** The name of the skill that a call of the Skill tool loads, as the agent wrote it. */

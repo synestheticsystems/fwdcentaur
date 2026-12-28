@@ -222,3 +222,16 @@ test('once a review of the person’s runs, the expansion of the review the mod 
   await end(HAND_OVER)
   expect(seen.compactions).toEqual([])
 })
+
+for (const by of ['the person', 'a handoff of the agent’s'] as const) {
+  test(`a review of the agent’s that ${by} takes over leaves no row behind it`, OPTIONS, async ($, on) => {
+    const { agentBeginsReview, reviewCommand, agentHandsOff, stored } = await session($, on, { tokens: 490_000 })
+    await agentBeginsReview(495_000)
+    if (by === 'the person') {
+      await reviewCommand({ kind: 'sdk' })
+    } else {
+      await agentHandsOff(496_000)
+    }
+    expect(stored()).toEqual({ phase: 'watching', review: by === 'the person' ? 'raised' : 'agent-handoff' })
+  })
+}

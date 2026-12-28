@@ -60,8 +60,8 @@ type SizeWatched = Phase<'watching'> | (Phase<'reviewing'> & { cutOffAt: number 
  * Whether the size of a running turn is watched. From the moment a review is asked for until its
  * reset is settled no turn is told or ended, not even one that queued input starts ahead of the
  * review, and that can run on to the window's edge. A turn that is cut off meanwhile begins the
- * watch again. Any turn can run next: one that goes on with the review, one that input of any kind
- * begins, or none for a while. The last two are no review, and can run for hours.
+ * watch again: a turn that input begins after it can run for hours, and the mod cannot tell it from
+ * one that goes on with the review.
  */
 export function isSizeWatched(current: AutoContextState): current is SizeWatched {
   return current.phase === 'watching' || (current.phase === 'reviewing' && current.cutOffAt !== undefined)
