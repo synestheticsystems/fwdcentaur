@@ -105,7 +105,7 @@ def undo_forward_by_hand(hop, data, installed):
     signals.hold_signals_back()
     try:
         undo(machine, lifetime, progress, uninstall, old_rest, converted)
-        machine.installed.with_name(f"{machine.installed.name}.incoming").unlink(missing_ok=True)
+        machine.incoming_binary().unlink(missing_ok=True)
     except Exception as error:
         say(f"THE UNDO FAILED: {in_words(error)}")
         say(f"{paths_now(machine, hop)}; what it has done it does not do twice, so it can be run again")
@@ -121,10 +121,11 @@ def say_where_its_log_is(folder):
 
 
 def paths_now(machine, hop):
-    """Which of the names this hop's switch moves things to exist now, and which build is installed."""
+    """Which of the names this hop's switch moves things to are taken now, a link that leads nowhere among them, since
+    the next run is refused for that too, and which build is installed."""
     names = [machine.resting(path, layout) for path in (machine.data, machine.installed) for layout in (hop.old, hop.new)]
-    names.append(machine.installed.with_name(f"{machine.installed.name}.incoming"))
-    present = [str(name) for name in names if name.exists()]
+    names.append(machine.incoming_binary())
+    present = [str(name) for name in names if os.path.lexists(name)]
     try:
         installed = machine.fwd("--version").strip()
     except (Failure, OSError) as error:

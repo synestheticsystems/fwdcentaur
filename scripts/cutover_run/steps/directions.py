@@ -18,7 +18,7 @@ BACKUP_LIMIT = 1800  # seconds `fwd admin backup` has to copy the stores and che
 
 def forward(machine, hop, staged, converter, backups, judge, report):
     converted, old_rest = machine.resting(machine.data, hop.new), machine.resting(machine.data, hop.old)
-    old_binary, incoming = machine.resting(machine.installed, hop.old), machine.resting(machine.installed, "incoming")
+    old_binary, incoming = machine.resting(machine.installed, hop.old), machine.incoming_binary()
     refuse_taken(hop, (converted, old_rest, old_binary, incoming))
     if report is not None:
         # The hop's tool refuses such a folder too, and by then the daemon is stopped.

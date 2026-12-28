@@ -1,10 +1,11 @@
 """What cutover.py leaves when a program that it calls fails, or the new daemon is not as the old one was."""
 
 import os
+import re
 import shutil
 
 from cutover_run.hops import HOPS
-from cutover_testing.case import CutoverTest, undone
+from cutover_testing.case import CutoverTest, IN_THE_UNDO, at, undone
 from cutover_testing.machine import PROJECT, SCRIPT, sha256
 from cutover_testing.states import BEFORE_FORWARD, CONVERTED, DIRECTIONS, FORWARD_COPIED, NEW_PAIR
 from cutover_testing.steps_by_hand import StepsByHand
@@ -75,6 +76,13 @@ class RunsThatFail(CutoverTest):
                 self.assertIn("File exists: '", ended.said)
                 self.assert_undone(machine, ended, undone(direction) | {name: "neither build"})
                 self.assertEqual(taken.read_text(), "a file of another's")
+
+    def test_a_failed_undo_names_a_link_that_leads_nowhere_among_the_names_that_are_taken(self):
+        machine = self.switchable("ankurah-0.10", "back")
+        machine.path("fwd.incoming").symlink_to(machine.home / "nowhere")
+        ended = machine.cutover("back", at("start", "before", "failure"), at("install", "before", "failure", call=IN_THE_UNDO))
+        self.assertEqual(ended.status, 2, ended.said)
+        self.assertRegex(ended.said, rf"present now: [^;]*{re.escape(str(machine.path('fwd.incoming')))};")
 
     def test_a_fwd_that_another_replaces_during_a_run_is_neither_installed_nor_kept_as_the_one_from_before(self):
         for direction, replaced in (("forward", "fwd"), ("forward", "staged"), ("back", "fwd"), ("back", "fwd.old")):

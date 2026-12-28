@@ -63,6 +63,10 @@ class Machine:
     def resting(self, path, pin):
         return path.with_name(f"{path.name}.{pin}")
 
+    def incoming_binary(self):
+        """Where the copy of the staged fwd stands until it is installed."""
+        return self.installed.with_name(f"{self.installed.name}.incoming")
+
     def moves(self, path, hop):
         """Whether a path leads into the data folder or into one of the two that rest beside it in this hop, and so
         leads elsewhere, or nowhere, once these are exchanged and renamed."""
