@@ -16,7 +16,7 @@ test('a review that another skill answers with the words the mod asked with, and
   const { seen, end, beginReview, stored } = await session($, on, { tokens: 512_000 })
   await end('ok')
   await beginReview(ANOTHER_REVIEW)
-  expect(stored()).toEqual({ phase: 'reviewing', askedAt: 512_000, attempt: 1, askedAfter: 'the-newest-row', review: 'mod' })
+  expect(stored()).toEqual({ phase: 'reviewing', askedAt: 512_000, attempt: 1, request: expect.any(String), askedAfter: 'the-newest-row', review: 'mod' })
   await end('Where the work stands: fourteen of twenty.')
   expect(seen.reviews.length).toBe(2)
   expect(seen.reviews[1]).toEqual(expect.stringContaining('ended without its hand-over: do the review now'))

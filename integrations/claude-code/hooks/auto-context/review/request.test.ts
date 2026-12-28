@@ -96,11 +96,11 @@ test('a /fwd:auto-context of the mod’s that is refused only after the review h
   engine.refuseReview = false
   await clock.advance(500)
   expect(seen.reviews.length).toBe(1)
-  expect(stored()).toEqual({ phase: 'reviewing', askedAt: 613_000, attempt: 2, askedAfter: 'the-newest-row' })
+  expect(stored()).toEqual({ phase: 'reviewing', askedAt: 613_000, attempt: 2, request: expect.any(String), askedAfter: 'the-newest-row' })
 })
 
 /** What the state holds while the review the mod asked for runs: all a reload in the middle of it leaves, the module's variables being gone. */
-const REVIEW_OF_THE_MODS_RUNNING: AutoContextState = { phase: 'reviewing', askedAt: 512_000, attempt: 1, askedAfter: 'the-newest-row', review: 'mod' }
+const REVIEW_OF_THE_MODS_RUNNING: AutoContextState = { phase: 'reviewing', askedAt: 512_000, attempt: 1, request: 'the-request', askedAfter: 'the-newest-row', review: 'mod' }
 
 test('after a reload in the middle of the review the mod asked for, its hand-over is followed by the reset and the new start', OPTIONS, async ($, on) => {
   const { seen, end } = await session($, on, { tokens: 512_000, stored: REVIEW_OF_THE_MODS_RUNNING })
@@ -151,6 +151,23 @@ test('a /fwd:auto-context of the mod’s that is refused only after the turn ahe
   await turnEnds('ok')
   await clock.advance(1_000)
   expect(seen.reviews.length).toBe(1)
+})
+
+test('a /fwd:auto-context of the mod’s that is refused only after the review was asked for again at the same size leaves the second to come, and its hand-over is followed by the reset', OPTIONS, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 512_000, refuseReview: true, reviewWaits: 1_000 }
+  const { seen, turnEnds, beginReview, stored, clock } = await session($, on, engine)
+  await turnEnds('ok')
+  await turnEnds('', 'aborted')
+  await clock.advance(500)
+  await turnEnds('An answer to the person.')
+  await clock.advance(500)
+  expect(stored()).toEqual(expect.objectContaining({ phase: 'reviewing', askedAt: 512_000 }))
+  engine.refuseReview = false
+  await clock.advance(500)
+  expect(seen.reviews.length).toBe(1)
+  await beginReview()
+  await turnEnds(HAND_OVER)
+  expect(seen.compactions.length).toBe(1)
 })
 
 test('a review the agent ran that ends with no hand-over while the mod’s is still to come is not taken for the mod’s: none is asked for once more', OPTIONS, async ($, on) => {

@@ -16,6 +16,8 @@
  * then counted, in place of the size at which the review is due.
  * `askedAfter` is the conversation's newest row when the review was asked for: its hand-over is
  * looked for in what the session wrote after it. A review whose row could not be read has none.
+ * `request` tells the /fwd:auto-context that the mod ran last for this review from every earlier one,
+ * which can still wait in the queue or be refused late. There is none where the mod has asked for none.
  * `cutOffAt` is there once a turn has been cut off while the mod waited for that review, and is the
  * context's size then. The review stays asked for: a hand-over at the end of a later turn is still
  * its hand-over, and a turn that ends with an answer and without one has the review asked for again.
@@ -39,7 +41,7 @@
  */
 export type AutoContextState = (
   | { phase: 'watching'; steppedBackAt?: number; roomFrom?: number; told?: true }
-  | { phase: 'reviewing'; askedAt: number; attempt: number; askedAfter?: string; cutOffAt?: number; told?: true }
+  | { phase: 'reviewing'; askedAt: number; attempt: number; request?: string; askedAfter?: string; cutOffAt?: number; told?: true }
   | { phase: 'compacting'; reviewed: boolean; attempt: number }
   | { phase: 'measuring'; reviewed: boolean; attempt: number; dropped?: 'cutOff' | 'byHand' }
 ) & { review?: 'raised' | 'person' | 'agent' | 'agent-handoff' | 'mod'; reviewAfter?: string }

@@ -47,8 +47,41 @@ test('where a review that never began was asked for once more, the first of the 
   expect(stored()).toEqual(expect.objectContaining({ review: 'mod' }))
 })
 
+for (const ahead of ['a turn that was cut off', 'no turn'] as const) {
+  test(`a review the mod asked for, with ${ahead} ahead of it, that begins while one the person has raised is still to begin is answered with that line, and theirs keeps its mark and drops the reset`, OPTIONS, async ($, on) => {
+    const { seen, end, beginReview, reviewCommand, loadSkill, stored } = await session($, on, { tokens: 512_000 })
+    await end('ok')
+    if (ahead === 'a turn that was cut off') {
+      await end('', 'aborted')
+    }
+    await reviewCommand({ kind: 'sdk' })
+    expect(await beginReview()).toEqual({ text: REVIEW_DROPPED })
+    expect(stored()).toEqual(expect.objectContaining({ review: 'raised' }))
+    expect(await loadSkill()).toEqual({ text: "the skill's text" })
+    await end(HAND_OVER)
+    expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [], prompts: [] })
+  })
+}
+
+test('a dropped review of the mod’s that begins, at the size in its words, while the mod waits for the agent’s own review that was cut off is answered with that line', OPTIONS, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 512_000 }
+  const { end, batch, typeHandoff, agentBeginsReview, beginReview, stored } = await session($, on, engine)
+  await end('ok')
+  await typeHandoff()
+  await end(HAND_OVER)
+  engine.tokens = 40_000
+  await end('ok')
+  await batch(503_000)
+  await agentBeginsReview(512_000)
+  await end('', 'aborted')
+  const before = stored()
+  expect(before).toEqual(expect.objectContaining({ phase: 'reviewing', askedAt: 512_000 }))
+  expect(await beginReview()).toEqual({ text: REVIEW_DROPPED })
+  expect(stored()).toEqual(before)
+})
+
 /** What the state holds while the mod waits for the review it asked for. */
-const WAITS_FOR_ITS_REVIEW: AutoContextState = { phase: 'reviewing', askedAt: 512_000, attempt: 1 }
+const WAITS_FOR_ITS_REVIEW: AutoContextState = { phase: 'reviewing', askedAt: 512_000, attempt: 1, request: 'the-request' }
 
 test('a review the mod asked for is known by the size it was asked at though the threshold has been changed since', { options: { autoContext: true, autoContextThreshold: 300_000 } }, async ($, on) => {
   const { loadSkill, stored } = await session($, on, { tokens: 512_000, stored: WAITS_FOR_ITS_REVIEW })

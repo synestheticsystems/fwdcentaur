@@ -18,7 +18,8 @@ export async function askForReview($: EngineInterface, tokens: number, threshold
   // The start an earlier reset still owes is overtaken by this one.
   dropNewStart()
   const askedAfter = await rowBeforeReview($)
-  await moveTo($, { phase: 'reviewing', askedAt: tokens, attempt, ...(askedAfter === undefined ? {} : { askedAfter }) })
+  const request = crypto.randomUUID()
+  await moveTo($, { phase: 'reviewing', askedAt: tokens, attempt, request, ...(askedAfter === undefined ? {} : { askedAfter }) })
   await notice(
     $,
     before === undefined
@@ -34,7 +35,7 @@ export async function askForReview($: EngineInterface, tokens: number, threshold
       // more since. Where a turn has been cut off, the next one's end asks for it again as it is. One
       // of the person's, or a handoff, that runs meanwhile decides at its turn's end.
       await changeStored($, held =>
-        held?.phase === 'reviewing' && held.askedAt === tokens && held.cutOffAt === undefined && !isLeftToThePerson(held) ? waitingForGrowth(tokens) : held,
+        held?.phase === 'reviewing' && held.request === request && held.cutOffAt === undefined && !isLeftToThePerson(held) ? waitingForGrowth(tokens) : held,
       )
     })
   })

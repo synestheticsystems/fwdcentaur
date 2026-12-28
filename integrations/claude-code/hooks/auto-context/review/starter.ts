@@ -55,30 +55,25 @@ export async function reviewRaisedByHand($: EngineInterface): Promise<void> {
  *
  * Answers whether the text goes on to the model. It does not where the mod asked for the review and
  * no longer waits for it: a command cannot be taken back out of the queue, and the review would run
- * whole, at the fullest context, for a reset that does not follow it.
+ * whole, at the fullest context, for a reset that does not follow it. The mod waits for one only while
+ * a request of its own stands, and none that comes once the person has raised a review of theirs, or
+ * runs one, or the work is being passed on: what follows is then theirs, and so is their mark.
  */
 export async function skillExpanded($: EngineInterface, skill: string, text: string): Promise<boolean> {
   const askedAt = sizeAskedAt(text)
-  const isAwaited = (current: AutoContextState | null) => current?.phase === 'reviewing' && thousands(current.askedAt) === askedAt
-  // The person's comes first: once their command is raised, or a review runs whose outcome is left
-  // to them, no expansion makes the review the mod's.
-  const starter = (current: AutoContextState | null) => {
-    if (current?.review === 'raised') {
-      return isReviewSkill(skill) ? 'person' : undefined
-    }
-    return current !== null && !isLeftToThePerson(current) && isAwaited(current) ? 'mod' : undefined
-  }
-  const current = await stored($)
-  if (askedAt !== undefined && !isAwaited(current)) {
-    return false
-  }
-  if (starter(current) !== undefined) {
+  const isAwaited = (held: AutoContextState | null) =>
+    held?.phase === 'reviewing' && held.request !== undefined && thousands(held.askedAt) === askedAt && !isLeftToThePerson(held)
+  const isThePersons = (held: AutoContextState | null) => held?.review === 'raised' && isReviewSkill(skill)
+  const [isKnown, review] = askedAt === undefined ? ([isThePersons, 'person'] as const) : ([isAwaited, 'mod'] as const)
+  let known = isKnown(await stored($))
+  if (known) {
+    // Decided on the state as it stands when the write lands: the person can raise a review meanwhile.
     await changeStored($, held => {
-      const review = starter(held)
-      return held === null || review === undefined ? held : { ...held, review }
+      known = isKnown(held)
+      return held === null || !known ? held : { ...held, review }
     })
   }
-  return true
+  return known || askedAt === undefined
 }
 
 /** A review that the session's own agent has started: one for a reset, with the row it writes its hand-over after where that could be read, or a handoff. */
