@@ -1,8 +1,11 @@
 //! What a task's panel says of its hold: the pill of its status with the reason on hover, and the
-//! section that gives the reason whole. The reason is the one the command gives
-//! (`fwd_core::hold::reason`), found among the page's messages (`fwd_core::hold::reason_on`), and drawn
-//! as a message's text is. Where the page cannot read it, or has not yet, it says that: a task shown on hold with no
-//! word of why is one put on hold for no reason that is known.
+//! section that gives the reason whole. The reason is found among the page's messages
+//! (`fwd_core::hold::reason_on`), by the rule the command finds it by (`fwd_core::hold::reason`), and
+//! drawn as a message's text is. Where the page cannot read it, or has not yet, it says that: a task
+//! shown on hold with no word of why is one put on hold for no reason that is known. It says so too
+//! where the comment of a hold does not say of which task, since that hold may be this task's latest;
+//! the command reads the comments on the task alone, so it does not meet that one and gives an earlier
+//! hold's reason.
 
 use crate::empty::LOADING;
 use crate::followed::Answer;
