@@ -121,10 +121,12 @@ async function decideWhatFollows($: EngineInterface, turn: EndedTurn, threshold:
     await turnEndedCompacting($, current, size, threshold)
   } else if (current.phase === 'reviewing') {
     await turnEndedReviewing($, current, turn, size, threshold)
-  } else if (cutOff && current.review !== undefined) {
-    // The turn was cut off in a review that the agent ran and the mod had not asked for: the context
-    // grows before the mod asks for one.
+  } else if (cutOff && current.review !== undefined && !current.told) {
+    // The turn was cut off in a review that the agent ran and nobody had told it was due: its
+    // hand-over is left alone, and the context grows before the mod asks for a review.
     await moveTo($, waitingForGrowth(size))
+  } else if (cutOff && current.review !== undefined) {
+    await turnEndedReviewing($, awaitingAgentsReview(current, size, threshold), turn, size, threshold)
   } else {
     await turnEndedWatching($, current, current !== before, turn, context, threshold)
   }
@@ -173,6 +175,16 @@ async function turnEndedCompacting($: EngineInterface, pending: Phase<'compactin
 }
 
 /**
+ * Where the mod stands once a turn that was told to end is cut off in the review that the agent then
+ * ran: it waits for that review as for one of its own, whose place the agent's took, and has asked
+ * for none yet.
+ */
+function awaitingAgentsReview(watching: Phase<'watching'>, size: number | undefined, threshold: number): Phase<'reviewing'> {
+  const { reviewAfter } = watching
+  return { phase: 'reviewing', askedAt: size ?? nextAskAt(watching, threshold), attempt: 0, ...(reviewAfter === undefined ? {} : { askedAfter: reviewAfter }) }
+}
+
+/**
  * A turn's end while the mod waits for the review it asked for. A hand-over written since then is
  * followed by the reset, whether the mod's review wrote it or the agent did of its own accord.
  * With none, the mod's review has failed if it ran in this turn, and so has one that never began
@@ -185,7 +197,9 @@ async function turnEndedCompacting($: EngineInterface, pending: Phase<'compactin
  * hand-over. The first turn after it that ends with an answer and without one is followed by the
  * review again, with no wait for growth, in which a session past its threshold would stand still.
  * That is no further attempt, since a review that was cut off has not failed: however many are, the
- * reset does not run without a hand-over for it.
+ * reset does not run without a hand-over for it. Where the review was the agent's own, the one that
+ * follows is the first the mod asks for, and its request says nothing of a review before it that
+ * could be looked through.
  */
 async function turnEndedReviewing($: EngineInterface, asked: Phase<'reviewing'>, turn: EndedTurn, size: number | undefined, threshold: number): Promise<void> {
   if (size !== undefined && size < threshold) {
@@ -204,7 +218,8 @@ async function turnEndedReviewing($: EngineInterface, asked: Phase<'reviewing'>,
     await compactAfterThisHook($, { reviewed: true, attempt: 1 }, tokens, threshold)
   } else if (asked.cutOffAt !== undefined && review !== 'mod') {
     if (turn.reason === 'answer') {
-      await askForReview($, tokens, threshold, asked.attempt, search)
+      const isFirst = asked.attempt === 0
+      await askForReview($, tokens, threshold, isFirst ? 1 : asked.attempt, isFirst && search === 'none' ? undefined : search)
     } else if (told || review !== undefined) {
       await moveTo($, lasting)
     }
@@ -227,7 +242,7 @@ async function turnEndedReviewing($: EngineInterface, asked: Phase<'reviewing'>,
 
 /**
  * A turn's end while the mod watches the context, the person's own review and a turn cut off in
- * the middle of the agent's having been dealt with before. A hand-over is followed by the reset only
+ * a review of the agent's having been dealt with before. A hand-over is followed by the reset only
  * when the turn was told to end and the session's own agent is known to have started the review
  * that wrote it. Any other is left alone as one the person asked for: the mod lets the context
  * grow before it asks. The agent's review can have written its hand-over before the turn went on

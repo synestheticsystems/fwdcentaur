@@ -13,8 +13,9 @@ export const PLUGIN = state.ref.plugin
 export type Phase<P extends AutoContextState['phase']> = Extract<AutoContextState, { phase: P }>
 
 /**
- * How far the context grows before the mod acts again: past a review of the agent's own that was cut
- * off, one that never began or one that was left to the person, and past the last attempt of a reset.
+ * How far the context grows before the mod acts again: past a review that never began, one that was
+ * left to the person or one that the agent ran with nobody having told it that it was due, and past
+ * the last attempt of a reset.
  * A turn that runs on after a review the mod asked for was cut off has as much before it is told to end.
  */
 export const ASK_AGAIN_AFTER = 100_000
@@ -52,7 +53,7 @@ function grownFrom(size: number, threshold: number): number {
   return Math.max(threshold, size + ASK_AGAIN_AFTER)
 }
 
-/** The states in which the size of a running turn is watched: while no review is asked for, and once the turn of one that was has been cut off. */
+/** The states in which the size of a running turn is watched: while the mod waits for no review, and once the turn of one that it waits for has been cut off. */
 type SizeWatched = Phase<'watching'> | (Phase<'reviewing'> & { cutOffAt: number })
 
 /**
