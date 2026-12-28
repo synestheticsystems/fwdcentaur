@@ -185,8 +185,9 @@ fn work_kept(touch: &RelationView) -> Result<Vec<EntityId>, PropertyAccessError>
     Ok(ids.iter().map(id_of).collect::<Result<_, _>>()?)
 }
 
-/// What a touch of the memory `memory` is called where a record names it, such as the mention that joins
-/// it to the work it bore on: by the start of the memory's id, which `fwd memory show` takes.
+/// What a touch of the memory `memory` is called on the command line where a record names it, such as the
+/// mention that joins it to the work it bore on: by the start of the memory's id, which `fwd memory show`
+/// takes. The session's view, which shows no id, calls it a touch of a memory (`session_view::text::cited`).
 pub(crate) fn touch_named(memory: EntityId) -> String {
     format!("a touch of the memory {}", short_id(&memory))
 }

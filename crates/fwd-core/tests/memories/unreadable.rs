@@ -184,8 +184,8 @@ async fn a_touch_that_another_covers_asks_nothing_of_the_attachments() -> Result
 }
 
 /// Of six memories, one value that a list gives is of another type: four of their attachments, two of
-/// their endings. Each memory is among those that could not be read, by every list that it would be on,
-/// and fails none.
+/// their endings. The list of what is attached to the agent, which holds no memory that has ended, and the
+/// project's each count all six among those that could not be read, and give the rest.
 #[tokio::test]
 async fn a_value_that_a_list_gives_and_cannot_be_read_makes_that_one_memory_unread() -> Result<()> {
     let w = world().await?;

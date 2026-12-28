@@ -3,9 +3,10 @@
 //! `attaching`: who attaches and detaches one, off whom, and what stays of it. `reading`: what is
 //! attached to an agent and to its session, in what order, a project's memories with where each
 //! stands, and a memory named in a message. `touching`: what a touch keeps, when one is written, whose
-//! attachment it dates, and, in a module of its own, the work its words name. `whole`: a memory found whole by each read of a record of
-//! several components. `unreadable`: what is said of memories that cannot be read. `store_too_large`:
-//! every read on a store that holds more records than SQLite takes values in one statement.
+//! attachment it dates, and, in a module of its own, the work its words name. `whole`: a memory found
+//! whole by each read of a record of several components. `unreadable`: what is said of memories that
+//! cannot be read. `store_too_large`: every read on a store that holds more records than SQLite takes
+//! values in one statement.
 
 mod attaching;
 mod making;
