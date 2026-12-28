@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { HAND_OVER, OPTIONS, session } from '../testing/session'
+import { REVIEW_DROPPED } from '../words'
 
 // Another mod can answer the command this mod runs with a skill of its own, which is then handed the
 // words the mod asked with. The same cases with the plugin's own skill are in request.test.ts and
@@ -31,6 +32,37 @@ test('such a review that ends with its hand-over is followed by the reset and th
   await end(HAND_OVER)
   expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [expect.any(String)], prompts: [expect.any(String)] })
 })
+
+// Another mod can answer the /fwd:auto-context itself with a line, and queue its own skill behind the
+// turns that other input begins: at the command, where nothing is expanded, or at the expansion, where
+// its line stands in place of the skill's text and carries none of the words.
+for (const answersAt of ['the command', 'the expansion'] as const) {
+  test(`where another mod answers the mod’s /fwd:auto-context at ${answersAt} with a line and its own skill has its turn only after two others, that skill runs the review the mod waits for, and its hand-over is followed by one reset`, OPTIONS, async ($, on) => {
+    const { seen, end, loadSkill, beginReview } = await session($, on, { tokens: 512_000 })
+    await end('ok')
+    if (answersAt === 'the expansion') {
+      await loadSkill()
+    }
+    await end('A background agent reported.')
+    await end('An answer to the person.')
+    expect((await beginReview(ANOTHER_REVIEW)).text).toEqual(expect.stringContaining("the skill's text"))
+    await end(HAND_OVER)
+    expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [expect.any(String)], prompts: [expect.any(String)] })
+  })
+
+  test(`where another mod answers the mod’s /fwd:auto-context at ${answersAt} with a line and a turn writes the hand-over before its own skill has its turn, one reset follows that hand-over, and the skill is answered with the line of a dropped review`, OPTIONS, async ($, on) => {
+    const { seen, end, turnEnds, loadSkill, beginReview } = await session($, on, { tokens: 512_000, compactWaits: 1_000 })
+    await end('ok')
+    if (answersAt === 'the expansion') {
+      await loadSkill()
+    }
+    await end('A background agent reported.')
+    await turnEnds(HAND_OVER)
+    expect(await beginReview(ANOTHER_REVIEW)).toEqual({ text: REVIEW_DROPPED })
+    await end('The review is no longer due.')
+    expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [expect.any(String)], prompts: [expect.any(String)] })
+  })
+}
 
 test('where another skill answers both reviews the mod asked for and neither ends with a hand-over, the reset runs without one, and no third review is asked for', OPTIONS, async ($, on) => {
   const { seen, end, beginReview } = await session($, on, { tokens: 512_000 })
