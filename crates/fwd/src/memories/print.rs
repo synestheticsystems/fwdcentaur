@@ -80,14 +80,18 @@ impl Names {
 }
 
 /// How many of the memories `which` names (`attached to you`) could not be read, with the first of their
-/// ids and the relation of it that cannot be, where that is why; none where each could.
+/// ids and the relation of it that cannot be, where that is why, or with that relation alone where it does
+/// not say which memory it is of; none where each could.
 fn could_not_be_read(which: &str, unreadable: &Unreadable) -> Option<String> {
     let (first, why) = unreadable.first_key_value()?;
     let first = match why {
         Some(RelationNotRead::Of { relation, .. }) => {
             format!("{} (its relation {} cannot be)", short_id(first), short_id(relation))
         }
-        Some(RelationNotRead::OfNoMemory { .. }) | None => short_id(first),
+        Some(RelationNotRead::OfNoMemory { relation, .. }) => {
+            format!("known by its relation {} alone, which does not say which memory it is of", short_id(relation))
+        }
+        None => short_id(first),
     };
     Some(match unreadable.len() {
         1 => format!("fwd: 1 memory {which} could not be read, {first}"),
@@ -248,7 +252,7 @@ impl Printer<'_> {
         self.app.print(made_json(ops::json_of_relation(attachment)?))
     }
 
-    /// What `touch` answers: for each memory, the touch written, or the one that stands for it, when
+    /// What `touch` answers: for each memory, the touch written, or the one that covers it, when
     /// it was made and what for, and that this occasion was not written.
     pub(super) fn touched(&self, titles: &Titles, names: &Names, touches: &[Touch]) -> Result<()> {
         let mut said = Vec::with_capacity(touches.len());
@@ -330,5 +334,23 @@ mod tests {
             ))
         );
         assert_eq!(could_not_be_read("attached to you", &Unreadable::new()), None);
+    }
+
+    #[test]
+    fn a_relation_that_does_not_say_which_memory_it_is_of_is_not_given_as_a_memorys_id() {
+        let [relation, last] = [1, 2].map(|n| EntityId::from_bytes([n; 32]));
+        let source = Box::new(PropertyError::Missing.into());
+        let mut unreadable = Unreadable::from([(relation, Some(RelationNotRead::OfNoMemory { relation, source }))]);
+        let known =
+            format!("known by its relation {} alone, which does not say which memory it is of", short_id(&relation));
+        assert_eq!(
+            could_not_be_read("attached to you", &unreadable),
+            Some(format!("fwd: 1 memory attached to you could not be read, {known}"))
+        );
+        unreadable.insert(last, None);
+        assert_eq!(
+            could_not_be_read("attached to you", &unreadable),
+            Some(format!("fwd: 2 memories attached to you could not be read, the first {known}"))
+        );
     }
 }

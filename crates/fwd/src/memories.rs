@@ -7,11 +7,11 @@ mod as_text;
 mod print;
 
 use crate::{after_the_flags, given_text, given_texts, principal_anywhere, App};
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Error, Result};
 use clap::Subcommand;
 use fwd_core::memories::{self, Actor, NewMemory, Occasion, PlacedMemory};
 use fwd_core::model::{MemoryView, PlacementView};
-use fwd_core::ops::Kind;
+use fwd_core::ops::{self, Kind, NamesNothing};
 use fwd_core::project_graph::Followed;
 use fwd_core::rules::short_id;
 use print::{Names, Printer, Titles};
@@ -190,9 +190,22 @@ async fn followed(app: &App, typed: &str) -> Result<PlacedMemory> {
 async fn all_followed(app: &App, typed: &[String]) -> Result<Vec<PlacedMemory>> {
     let mut found = Vec::with_capacity(typed.len());
     for one in typed {
-        found.push(followed(app, one).await?);
+        found.push(followed(app, one).await.map_err(|refused| with_where_flags_stand(one, refused))?);
     }
     Ok(found)
+}
+
+/// `refused`, the refusal of `typed`, one word of a list of ids. Where the word begins as a flag does and
+/// is no id, nor the start of one, it says where flags stand too: the list takes in every word after its
+/// first, so a flag that every command has, such as `--format`, is read as an id there. A start several
+/// ids share, and a read that failed, are refused as they are.
+fn with_where_flags_stand(typed: &str, refused: Error) -> Error {
+    let names_none =
+        !ops::may_start_an_id(typed) || matches!(refused.downcast_ref(), Some(NamesNothing::StartOfAnId { .. }));
+    if !typed.starts_with("--") || !names_none {
+        return refused;
+    }
+    anyhow!("{refused}. Flags stand before the ids, since every word after the first id is read as an id")
 }
 
 #[cfg(test)]
