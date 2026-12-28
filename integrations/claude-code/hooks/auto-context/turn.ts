@@ -61,7 +61,11 @@ export async function batchCompleted($: EngineInterface, calls: readonly ToolCal
   if (current.told) {
     return result
   }
-  await moveTo($, { ...current, told: true })
+  // The person can raise a review of their own between the read above and this write.
+  await changeStored($, held => {
+    const now = standing(held)
+    return isSizeWatched(now) ? { ...now, told: true } : held
+  })
   return { ...result, additionalContext: [...(result.additionalContext ?? []), endSoon(tokens, endedAt)] }
 }
 
