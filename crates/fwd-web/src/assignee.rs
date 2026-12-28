@@ -32,6 +32,7 @@ use crate::{fmt, keys, labels, modes, store};
 use ankurah::EntityId;
 use fwd_core::{naming, ops};
 use leptos::prelude::*;
+use std::future::Future;
 use wasm_bindgen_futures::spawn_local;
 
 /// What the control shows.
@@ -158,6 +159,39 @@ fn assignee_of(task: EntityId) -> Option<EntityId> {
     store::task(task).and_then(|(t, _)| ops::assignee_of(&t).ok().flatten())
 }
 
+/// The control's box, and what the task's assignee and the control's own moves do to it.
+#[derive(Clone, Copy)]
+struct Assigning {
+    name_box: NameBox,
+}
+
+impl Assigning {
+    /// The panel shows `assignee`, after what it showed `before`, or as it opens where that is none. A
+    /// change, made here or anywhere else, closes the box, and so does an assignee the panel opens on:
+    /// they were assigned since any name still waiting for its answer was taken, and that name is not
+    /// to be set over them, nor once they are taken away. A panel that opens on nobody leaves such a
+    /// name to be answered.
+    fn saw(self, assignee: Option<EntityId>, before: Option<Option<EntityId>>) {
+        if assignee.is_some() || before.is_some() {
+            self.name_box.close();
+        }
+    }
+
+    /// Makes the control's move by `write`, which assigns the task to `chosen`, or to no one. A person
+    /// who takes the assignee away leaves behind every name taken before that, and at once, since the
+    /// panel may be gone before the task shows it.
+    fn moves(
+        self,
+        chosen: Option<EntityId>,
+        write: impl Future<Output = Result<(), String>>,
+    ) -> impl Future<Output = ()> {
+        if chosen.is_none() {
+            self.name_box.close();
+        }
+        async move { self.name_box.moved(write.await) }
+    }
+}
+
 /// The assignment that the daemon's answer for the name `taken` from the box comes to
 /// ([`NameBox::answered`]): none where the task has an `assignee` by now. The box assigns a task that
 /// nobody is assigned, so whoever is there was assigned since, by a person or an agent anywhere, and
@@ -181,19 +215,17 @@ fn assignment(
 pub fn TaskAssignee(task: EntityId) -> impl IntoView {
     let name_box = NameBox::of_task(task, &CHANGES);
     let assignee = Memo::new(move |_| assignee_of(task));
-    // A new assignee, set here or anywhere else, closes the box. The one the panel opens on is not
-    // new: closing the box for it would leave behind the answer for a name taken before the panel was
-    // left and opened again.
-    Effect::watch(move || assignee.track(), move |_, _, _| name_box.close(), false);
+    let assigning = Assigning { name_box };
+    Effect::watch(move || assignee.get(), move |now, before, _| assigning.saw(*now, before.copied()), true);
     // Assigns the task to the principal given, or to no one, as `me`.
     let assign_as = move |me: EntityId, chosen: Option<EntityId>| {
-        spawn_local(async move {
+        spawn_local(assigning.moves(chosen, async move {
             let assigned = ops::assign(&graph(), me, task, chosen).await;
             if assigned.is_ok() {
                 session::wrote(me);
             }
-            name_box.moved(assigned.map_err(|e| e.to_string()));
-        });
+            assigned.map_err(|e| e.to_string())
+        }));
     };
     let unassign = Callback::new(move |()| {
         if let Some(me) = session::me() {
@@ -244,6 +276,10 @@ pub fn TaskAssignee(task: EntityId) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::future::pending;
+
+    /// Whom the page acts as when a name is taken.
+    const ME: u8 = 1;
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
@@ -274,6 +310,45 @@ mod tests {
             });
             panel.cleanup();
             assert_eq!(assignment(name_box, taken, Ok(Some(id(3))), assignee), moves, "assigned by now: {assignee:?}");
+        }
+    }
+
+    /// What `does` gives on a panel of the task, which is gone once it has run.
+    fn on_a_panel<R>(changes: &TaskChanges, does: impl FnOnce(Assigning) -> R) -> (Assigning, R) {
+        let panel = Owner::new();
+        let done = panel.with(|| {
+            let assigning = Assigning { name_box: NameBox::of_task(id(5), changes) };
+            (assigning, does(assigning))
+        });
+        panel.cleanup();
+        done
+    }
+
+    /// Types a name in the box and takes it, as [`ME`].
+    fn takes(assigning: Assigning) -> Taken {
+        assigning.name_box.open();
+        assigning.name_box.type_in("docs".into());
+        assigning.name_box.take(id(ME))
+    }
+
+    /// A person types the start of an id and leaves the panel, someone else is assigned, and by the time
+    /// the daemon answers nobody is any more. The name does not come back over a later assignment that a
+    /// panel saw, nor over the person's own unassignment. Coming back while nobody is assigned changes
+    /// nothing, and the name still assigns the task.
+    #[test]
+    fn a_name_answered_once_the_assignee_after_it_was_taken_away_assigns_nobody() {
+        type Does = fn(Assigning);
+        let there: [(&str, Does, bool); 3] = [
+            ("comes back to someone assigned, and leaves", |a| a.saw(Some(id(2)), None), false),
+            ("unassigns the task, and leaves before that shows", |a| drop(a.moves(None, pending())), false),
+            ("comes back to nobody assigned", |a| a.saw(None, None), true),
+        ];
+        for (what, does, still_moves) in there {
+            let changes = TaskChanges::new();
+            let (left, taken) = on_a_panel(&changes, takes);
+            on_a_panel(&changes, does);
+            let named_move = still_moves.then_some(NamedMove { by: id(ME), record: id(3) });
+            assert_eq!(assignment(left.name_box, taken, Ok(Some(id(3))), None), named_move, "the person {what}");
         }
     }
 

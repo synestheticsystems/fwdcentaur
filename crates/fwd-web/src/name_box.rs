@@ -15,10 +15,11 @@
 //!
 //! The person may be back on the task before the answer is, with a new panel and a new box there. Where
 //! a move takes the place of the one before, as an assignment does, the boxes of one task share a count
-//! of the task's changes across its panels ([`TaskChanges`]), so that a name taken in the new box, or a
-//! new assignee seen there, leaves the answer for the old one behind, and an earlier name is never set
-//! over a later one. A box opened there, typed in or closed takes nothing back that was taken before it.
-//! Where moves add up, as the scopes a task is added to do, the boxes share nothing.
+//! of the task's changes across its panels ([`TaskChanges`]), so that a name taken in the new box, an
+//! assignee seen there, or an unassignment made there leaves the answer for the old one behind, and an
+//! earlier name is never set over a later choice. A box opened there, typed in or closed takes nothing
+//! back that was taken before it. Where moves add up, as the scopes a task is added to do, the boxes
+//! share nothing.
 //!
 //! The pickers of the new-task form go by another rule (`new_task.rs`): an answer there is for the
 //! name the box holds, whoever typed it when, since it writes nothing and only fills in the form.
@@ -51,8 +52,8 @@ pub struct NameBox {
 struct Changes {
     /// How many times the box was typed in or closed.
     of_box: Arc<AtomicU64>,
-    /// How many times a name was taken in the box or the box closed for a move made elsewhere, in this
-    /// box and in those it shares the count with ([`TaskChanges`]).
+    /// How many times a name was taken in the box or the box closed for a change of the task
+    /// ([`NameBox::close`]), in this box and in those it shares the count with ([`TaskChanges`]).
     of_task: Arc<AtomicU64>,
 }
 
@@ -101,8 +102,8 @@ impl Taken {
     }
 
     /// Whether the box was neither typed in nor closed since, whether or not it is still on the page,
-    /// and no box of its task, this one or another, was taken with a name in it or closed for a move
-    /// made elsewhere.
+    /// and no box of its task, this one or another, was taken with a name in it or closed for a change
+    /// of the task.
     fn stands(&self) -> bool {
         self.changes.now() == self.changes_then
     }
@@ -172,9 +173,9 @@ impl NameBox {
         self.refused_move.set(None);
     }
 
-    /// Closes the box, empty, for a move of the task made elsewhere, such as a new assignee: no name
-    /// taken before, in this box or in another of the task's, is set over that. Why the box's name was
-    /// refused goes with the name, and why the last move was refused stays.
+    /// Closes the box, empty, for a change of the task that no name taken before, in this box or in
+    /// another of the task's, is to be set over, such as a new assignee or an unassignment. Why
+    /// the box's name was refused goes with the name, and why the last move was refused stays.
     pub fn close(self) {
         self.task_changed();
         self.empty();
