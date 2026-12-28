@@ -458,9 +458,15 @@ mod tests {
 
     /// The panel opens on `assignee` and is drawn, by when the control's watcher has run.
     fn opens_on(assigning: &Assigning, assignee: Option<EntityId>) {
+        drawn_with(assigning, Memo::new(move |_| assignee));
+    }
+
+    /// The panel is drawn with `assignee`, which it watches from then on: once that changes,
+    /// `Executor::poll_local` runs the control's watcher again.
+    fn drawn_with(assigning: &Assigning, assignee: Memo<Option<EntityId>>) {
         // One executor serves all the tests of the process, so another may have set it already.
         let _ = Executor::init_futures_executor();
-        assigning.watches(Memo::new(move |_| assignee));
+        assigning.watches(assignee);
         Executor::poll_local();
     }
 
@@ -662,6 +668,27 @@ mod tests {
         assigning.saw(None, Some(Some(alice)));
         let taken = takes(&assigning);
         assert_eq!(assigning.assignment(taken, Ok(Some(bob)), Some(alice)), None);
+    }
+
+    /// The person names Alice and then the start of Bob's id, and Alice shows on the panel and is taken
+    /// off again elsewhere before the daemon has answered. The panel's watcher hands on what
+    /// the panel showed before, which tells that from a panel that opens on nobody: it is a later change
+    /// than Bob's name, which assigns nobody.
+    #[test]
+    fn a_panel_that_watches_an_assignee_taken_away_leaves_a_name_taken_before_that_behind() {
+        let (alice, bob) = (id(2), id(3));
+        let owner = Owner::new();
+        owner.set();
+        let assigning = Assigning { name_box: NameBox::new(), own: Arc::default() };
+        let assignee = RwSignal::new(None);
+        drawn_with(&assigning, Memo::new(move |_| assignee.get()));
+        block_on(assigning.moves(Some(alice), |_| async { Ok(()) }));
+        let taken = takes(&assigning);
+        for shown in [Some(alice), None] {
+            assignee.set(shown);
+            Executor::poll_local();
+        }
+        assert_eq!(assigning.assignment(taken, Ok(Some(bob)), None), None);
     }
 
     /// The person names Alice again before she shows, and the second write is refused, which says nothing
