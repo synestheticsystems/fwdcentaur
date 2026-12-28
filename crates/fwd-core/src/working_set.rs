@@ -394,9 +394,7 @@ pub async fn read_session(
     let (mut active, mut left_on_hold) = (Vec::new(), Vec::new());
     for (project, principals) in &known.projects {
         let there = graph.graph_of_project(project);
-        let mut bound: Vec<&PrincipalView> = subject::of_session(principals, session);
-        bound.sort_by_key(|p| (p.handle().ok(), p.id()));
-        for p in bound {
+        for p in subject::by_name(subject::of_session(principals, session)) {
             if !retired.contains(&p.id()) {
                 active.push(read.holding(&there, project, p, principals).await?);
             } else if let Some(mut tasks) = left.remove(&p.id()) {

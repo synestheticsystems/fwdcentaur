@@ -7,6 +7,7 @@
 mod active_intentions;
 mod document;
 mod live_reads;
+mod memories;
 mod sections;
 
 use super::text::{HOLD_REASON_LIMIT, TAG_LIMIT, TITLE_LIMIT};
@@ -135,6 +136,8 @@ fn held(holdings: Vec<Holding>, person: Person) -> Held {
         unreadable_intentions: 0,
         assigned: Vec::new(),
         quoted: Vec::new(),
+        memories: Vec::new(),
+        unreadable_memories: 0,
     }
 }
 

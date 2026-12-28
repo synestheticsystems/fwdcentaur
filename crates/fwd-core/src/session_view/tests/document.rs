@@ -110,7 +110,20 @@ fn the_document_has_the_contracts_keys_and_no_control_characters() {
     let working = vec![task(18, TaskStatus::InProgress, "", 0), on_hold(19, "waits", "")];
     let working = vec![section(SectionKind::Assigned, working)];
     let holdings = vec![holding(20, "lead\u{7}-sam", "main", sections), holding(21, "impl\u{1b}-sam", "a1", working)];
-    let json = printed(&held(holdings, person(&[])).document(PAGE));
+    let attached = memory::AttachedMemory {
+        id: id(50),
+        title: "The websocket client\u{0}\nretries reads\u{202E} alone".into(),
+        description: "A write\u{0} is\r\nnot sent\u{202E} again".into(),
+        why: "two\trecords\u{7}".into(),
+        writer: id(21),
+        written: 0,
+        project: project(1),
+        touched: Some(0),
+        to: vec![memory::SessionPrincipal { id: id(30), project: project(0), own_thread: false }],
+    };
+    let mut view = Held { memories: vec![attached], ..held(holdings, person(&[])) };
+    view.names.insert(id(21), "impl\u{1b}-sam".into());
+    let json = printed(&view.document(PAGE));
     let keys = |v: &Value| -> Vec<String> {
         let mut keys: Vec<String> = v.as_object().expect("an object").keys().cloned().collect();
         keys.sort();
@@ -145,12 +158,13 @@ fn the_document_has_the_contracts_keys_and_no_control_characters() {
     assert_eq!(keys(row), expect(&[&row_keys[..], &["priority"]].concat()));
     let agent = &list(&json, "active_tasks")["agents"][0];
     assert_eq!(keys(agent), expect(&["id", "title", "tags", "records"]));
-    assert_eq!(kinds(&json), ["waits_on_you", "active_tasks", "backlog", "on_hold"]);
+    assert_eq!(kinds(&json), ["waits_on_you", "active_tasks", "backlog", "on_hold", "memories"]);
     for other in json["sections"].as_array().expect("sections").iter().filter(|s| s["section"] != "waits_on_you") {
         assert_eq!(keys(other), expect(&list_keys), "{other}");
     }
-    for other in [&agent["records"], &list(&json, "backlog")["records"], &list(&json, "on_hold")["records"]] {
-        assert_eq!(keys(&other[0]), expect(&row_keys), "{other}");
+    let first_row = |kind| &list(&json, kind)["records"][0];
+    for other in [&agent["records"][0], first_row("backlog"), first_row("on_hold"), first_row("memories")] {
+        assert_eq!(keys(other), expect(&row_keys), "{other}");
     }
     assert_eq!(keys(&row["about"]), expect(&["title", "tone", "path"]));
     let whose = &list(&json, "on_hold")["records"][0]["agent"];

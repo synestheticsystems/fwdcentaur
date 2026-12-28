@@ -825,12 +825,18 @@ summary.record-head:focus-visible { outline: 2px solid var(--accent); outline-of
 details[open] > summary .chevron { margin-top: 5px; transform: rotate(45deg); }
 /* What kind of thing a record is (companion/record.rs), a small quiet mark before its title in
    the muted colour of a lozenge's glyph, never a word: a question's question mark, a task's box,
-   as the Graph draws a task, an intention's diamond. */
+   as the Graph draws a task, an intention's diamond, a memory's bookmark, whose foot is notched. */
 .kind-mark { color: var(--muted); font-size: calc(11rem / 14); font-weight: 600; line-height: calc(20em / 11); text-align: center; }
 .kind-mark.ask::before { content: "?"; }
 .kind-mark.task::before, .kind-mark.intention::before { content: ""; display: block; border: 1.25px solid var(--muted); }
 .kind-mark.task::before { width: 7px; height: 7px; margin: 6px auto 0; border-radius: 2px; }
 .kind-mark.intention::before { width: 6px; height: 6px; margin: 7px auto 0; transform: rotate(45deg); }
+.kind-mark.memory::before, .kind-mark.memory::after { content: ""; display: block; box-sizing: border-box; border: solid var(--muted); }
+.kind-mark.memory::before { width: 9px; height: 11px; margin: 5px auto 0; border-width: 1.25px 1.25px 0; }
+/* The notch, the corner of a square turned on it, whose diagonal is the outline's width, so that its
+   two strokes end on the outline's sides. It stands on whole pixels and is moved to the middle as it
+   is turned, since a browser draws a turned box from the nearest whole pixel. */
+.kind-mark.memory::after { width: 6.36px; height: 6.36px; margin: -4px 0 0 2px; border-width: 1.25px 0 0 1.25px; transform: translate(0.32px, 0.2px) rotate(45deg); }
 .record-title { overflow-wrap: anywhere; }
 /* How soon a question under Waiting On You wants its answer (companion/record.rs,
    `priority_lozenge`), before its title and in the title's line, and how many are blockers, beside
@@ -889,15 +895,17 @@ details[open] > summary > .hold-reason { display: none; }
    that stands there; then its short id and the link to its page at the right of its footer. */
 .record-body { margin: 1px var(--record-pad) 9px var(--record-inset); overflow-wrap: anywhere; }
 .companion-section.primary .record-body { margin-top: 2px; margin-bottom: 10px; padding-left: 10px; border-left: 2px solid var(--line); }
-/* Whose words an intention holds and since when, smaller and quieter, stand at the right of the
-   words' last line where it fits there, and else on the next line, as a row's tags follow its
-   title: the last paragraph runs as a title does, and the attribution is a float after it. Words
-   that end in a list or in code have it under them. */
+/* Whose words an intention holds and since when, or who wrote a memory down and when, smaller and
+   quieter, stand at the right of the words' last line where it fits there, and else on the next
+   line, as a row's tags follow its title: the last paragraph runs as a title does, and the
+   attribution is a float after it. Words that end in a list or in code have it under them. */
 .record-words.attributed { display: flow-root; }
 .record-words.attributed .md:not(:last-child) { margin-bottom: 8px; }
 .record-words.attributed > .record-lines, .record-words.attributed .md:last-child, .record-words.attributed .md:last-child > p:last-child { display: inline; }
 .attribution { float: right; margin: 3px 0 0; padding-left: 12px; color: var(--muted); font-size: calc(11rem / 14); text-align: right; }
 .attribution-at::before { content: " · "; }
+/* The agents a memory is attached to, under its words, as small as who wrote it down. */
+.attached-to { margin: 6px 0 0; color: var(--muted); font-size: calc(11rem / 14); }
 .record-footer { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 9px; }
 .page-link { font-size: calc(12rem / 14); white-space: nowrap; }
 /* A question's Answer (companion/answer.rs): its button, which opens the box, or the box, which
@@ -976,5 +984,5 @@ summary.record-head[hidden] { display: none; }
   .replies-apart { padding-inline: 20px; }
 }
 @media (forced-colors: active) {
-  .chevron, .kind-mark.task::before, .kind-mark.intention::before { border-color: ButtonText; }
+  .chevron, .kind-mark.task::before, .kind-mark.intention::before, .kind-mark.memory::before, .kind-mark.memory::after { border-color: ButtonText; }
 }

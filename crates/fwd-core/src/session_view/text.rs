@@ -89,7 +89,7 @@ pub(super) fn block(text: &str) -> Option<String> {
     cut_block(text, "; the page shows it whole")
 }
 
-/// [`block`] for the text of a record the page does not show, an intention's: its cut says how
+/// [`block`] for the text of a record the page does not show, an intention's or a memory's: its cut says how
 /// much of it is shown, and names no page.
 pub(super) fn unpaged_block(text: &str) -> Option<String> {
     cut_block(text, "")

@@ -1652,11 +1652,12 @@ enum SessionCommand {
     /// person has not answered, the most pressing first; Active Tasks, the questions its agents are
     /// asked, those they ask one another among them, then the tasks assigned to them that are in
     /// progress or in review, under each agent's name where several have work there; Backlog, the
-    /// tasks assigned to them that are open or proposed; On Hold, those that are on hold; and
-    /// Waiting On Others, the other questions its agents asked, of anyone else or of no one in
-    /// particular. Active Intentions always stands; another section that holds nothing is left out.
-    /// A document longer than a pane takes loses rows, those that concern the person least first,
-    /// and each section that lost some says so.
+    /// tasks assigned to them that are open or proposed; On Hold, those that are on hold; Waiting
+    /// On Others, the other questions its agents asked, of anyone else or of no one in particular;
+    /// and Memories, those attached to any of its agents, the ones that have finished among them.
+    /// Active Intentions always stands; another section that holds nothing is left out. A document
+    /// longer than a pane takes loses rows, those that concern the person least first, and each
+    /// section that lost some says so.
     ///
     /// It reads for the person this machine's identity file names (`fwd init --handle`), or the
     /// person --as or FWD_AS names by a name or a principal's id, from any directory, and writes no
