@@ -62,7 +62,7 @@ forward:
       the switch is undone
    7. install the staged fwd by a rename, once the disk holds its copy; the old binary rests as
       <installed>.<old>. Both are held to the SHA-256 that step 0 printed, since another can have
-      replaced either during the conversion
+      replaced either since then
    8. release the lifetime lock and start the new daemon; commands reach it once it answers, for which
       it has --start-wait seconds
    9. check that it hosts every project the old one did, none with an error, and that it reads no

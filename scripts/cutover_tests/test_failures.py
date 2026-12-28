@@ -76,11 +76,11 @@ class RunsThatFail(CutoverTest):
                 self.assert_undone(machine, ended, undone(direction) | {name: "neither build"})
                 self.assertEqual(taken.read_text(), "a file of another's")
 
-    def test_a_fwd_that_another_replaces_during_the_conversion_is_neither_installed_nor_kept_as_the_old_one(self):
-        for replaced, standing in (("installed", CONVERTED | {"fwd": "neither build"}), ("staged", CONVERTED)):
-            with self.subTest(replaced=replaced):
-                machine = self.switchable("ankurah-0.10", "forward")
-                binary = machine.fwd if replaced == "installed" else machine.staged
+    def test_a_fwd_that_another_replaces_during_a_run_is_neither_installed_nor_kept_as_the_one_from_before(self):
+        for direction, replaced in (("forward", "fwd"), ("forward", "staged"), ("back", "fwd"), ("back", "fwd.old")):
+            with self.subTest(direction=direction, replaced=replaced):
+                machine = self.switchable("ankurah-0.10", direction)
+                binary = machine.staged if replaced == "staged" else machine.path(replaced)
                 another = binary.with_name("another")
 
                 def install_another():
@@ -89,11 +89,11 @@ class RunsThatFail(CutoverTest):
                         file.write("# another build\n")
                     os.replace(another, binary)
 
-                ended = machine.cutover_while("forward", "exchange", install_another)
+                ended = machine.cutover_while(direction, "exchange", install_another)
                 self.assertIn(f"{binary} is not the program whose SHA-256 this run printed", ended.said)
                 self.assertIn(sha256(binary), ended.said)
-                self.assert_has_a_row_by_hand("forward", "is not the program whose SHA-256 this run printed", ended.said)
-                self.assert_undone(machine, ended, standing)
+                self.assert_has_a_row_by_hand(direction, "is not the program whose SHA-256 this run printed", ended.said)
+                self.assert_undone(machine, ended, undone(direction) | ({} if replaced == "staged" else {replaced: "neither build"}))
 
     def test_a_copy_of_the_staged_fwd_that_cannot_be_made_leaves_nothing_under_its_name(self):
         machine = self.switchable("ankurah-0.10", "forward")

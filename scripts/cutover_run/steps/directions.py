@@ -78,13 +78,15 @@ def back(machine, hop):
         if not path.exists():
             raise SystemExit(hop.looking_first(f"{path} is missing, so there is nothing to go back to by that name"))
     refuse_taken(hop, (converted, new_binary))
-    say_checksums((machine.installed, old_binary))
+    printed = say_checksums((machine.installed, old_binary))
 
     def install(progress):
         with names_made(progress) as made:
             with signals.uninterrupted():
                 os.link(machine.installed, new_binary)
                 made.append(new_binary)
+            refuse_another_program(machine.installed, new_binary, printed)
+            refuse_another_program(old_binary, old_binary, printed)
             with signals.uninterrupted():
                 os.replace(old_binary, machine.installed)
                 progress.installed = True
@@ -140,8 +142,9 @@ def say_checksums(binaries):
 
 
 def refuse_another_program(binary, taken_from_it, printed):
-    """For a copy of `binary` or a link to it, `taken_from_it`. The conversion stands between the look at
-    `binary` and its use, and a `cargo install` can replace it meanwhile, which no lock of this script holds off."""
+    """For a copy of `binary`, a link to it or `binary` itself, `taken_from_it`. The stop of the daemon and the
+    conversion stand between the look at `binary` and its use, and a `cargo install` can replace it meanwhile, which
+    no lock of this script holds off."""
     checksum = sha256(taken_from_it)
     if checksum != printed[binary]:
         raise Failure(f"{binary} is not the program whose SHA-256 this run printed: another took its place meanwhile, with the SHA-256 {checksum}")
