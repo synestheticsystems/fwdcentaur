@@ -103,6 +103,17 @@ async fn a_memory_is_detached_from_neither_of_two_that_share_the_name_given() ->
     Ok(())
 }
 
+/// `me` in `--from` is the person who runs the command, to whom nothing is attached: refused for that, and
+/// not as a name no one has.
+#[test]
+fn me_in_from_is_whoever_runs_the_command() -> Result<()> {
+    let s = Scratch::new()?;
+    let leads = s.memory(LEAD, RETRY)?;
+    let refused = s.refused(None, &["memory", "detach", "--reason", "merged", "--from", "me", &leads])?;
+    assert!(refused.contains("not attached to anyone --from names"), "{refused}");
+    Ok(())
+}
+
 /// From relay, the first characters of a memory of widgets show it there, and attach it and detach it
 /// for the agent of relay.
 #[test]
