@@ -104,7 +104,8 @@ mod tests {
     use super::*;
     use crate::durable;
     use ankurah::policy::DEFAULT_CONTEXT;
-    use ankurah::Context;
+    use ankurah::property::{PropertyAccessError, PropertyError};
+    use ankurah::{Context, Value};
     use ankurah_storage_sqlite::SqliteStorageEngine;
     use std::collections::BTreeSet;
     use uuid::Uuid;
@@ -178,6 +179,30 @@ mod tests {
             assert_eq!(BTreeSet::from_iter(principals), both);
         }
         assert_eq!(ops::principals(&graph).await?.len(), 2, "no third is made");
+        Ok(())
+    }
+
+    /// A principal whose sign-in is stored as something that is no text may be the person, so the project
+    /// refuses the person, to be found and to be made, and is never taken for one they are not in yet.
+    #[tokio::test]
+    async fn a_project_with_a_sign_in_that_cannot_be_read_refuses_the_person() -> Result<()> {
+        let graph = project().await?;
+        let odd = ops::ensure_principal(&graph, "ada", "Ada", PrincipalKind::Human, None).await?;
+        let trx = graph.begin();
+        let sign_in = trx.edit(&graph.get::<PrincipalView>(odd).await?)?.auth_subject()?;
+        sign_in.backend.set(sign_in.property, Some(Value::Bool(true)));
+        trx.commit().await?;
+
+        let found = principal(&graph, ADA).await.map(|_| ()).expect_err("it cannot be read");
+        let made = ensure_principal(&graph, ADA, "ada", "Ada").await.map(|_| ()).expect_err("it cannot be read");
+        for refused in [found, made] {
+            let unread = refused.downcast::<PropertyAccessError>()?;
+            let PropertyAccessError::Property(PropertyError::InvalidVariant { given, .. }) = &unread else {
+                panic!("{unread:?}")
+            };
+            assert_eq!(given, &Value::Bool(true));
+        }
+        assert_eq!(ops::principals(&graph).await?.len(), 1, "no other is made");
         Ok(())
     }
 
