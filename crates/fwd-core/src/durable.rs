@@ -69,7 +69,7 @@ mod tests {
     use crate::memories::{self, Actor, NewMemory};
     use crate::model::{AgentRole, MessagePriority, NotificationType, PrincipalKind, PrincipalView, TaskView};
     use crate::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
-    use crate::project_graph::{NodeGraph, ProjectGraph};
+    use crate::project_graph::{NodeGraph, ProjectGraph, ProjectRecord};
     use crate::session_key::Recording;
     use crate::working_set::Holder;
     use crate::{anchoring, intentions};
@@ -115,19 +115,22 @@ mod tests {
 
     /// A daemon's store, after the work of its projects, defines the components that work writes, each
     /// with the properties written here, and holds each kind of record in the components written here, and
-    /// so does the store once it is opened again. `Ownership`, by which a server that shares its node among
-    /// people says whose a record is, is nowhere in it. Each project's work goes through a graph got in
-    /// another way.
+    /// so does the store once it is opened again, and once a daemon that starts later has hosted the same
+    /// projects and done the work of one that had none yet, which it renamed. `Ownership`, by which a
+    /// server that shares its node among people says whose a record is, is nowhere in it. Each project's
+    /// work goes through a graph got in another way.
     #[tokio::test]
     async fn a_daemons_store_holds_what_its_projects_work_writes_and_nothing_else() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("fwd.sqlite");
-        {
+        let projects = {
             let node = open(SqliteStorageEngine::open(&path).await?).await?;
-            for graph in graphs(node.context_async(DEFAULT_CONTEXT).await?).await? {
+            let ctx = node.context_async(DEFAULT_CONTEXT).await?;
+            for graph in graphs(ctx.clone()).await? {
                 work_in(&graph).await?;
             }
-        }
+            ProjectGraph::ensure(ctx, Uuid::new_v4(), "left for later").await?.projects().await?
+        };
         let defined = [
             "AcceptanceCriteria: criteria",
             "Attribution: speaker",
@@ -185,9 +188,24 @@ mod tests {
         assert_eq!(definitions(&path)?, defined);
         assert_eq!(components_of_records(&path)?, kinds_of_record);
 
-        let _again = open(SqliteStorageEngine::open(&path).await?).await?;
+        let again = open(SqliteStorageEngine::open(&path).await?).await?;
         assert_eq!(definitions(&path)?, defined, "opened again");
         assert_eq!(components_of_records(&path)?, kinds_of_record, "opened again");
+
+        // A daemon that starts later finds each project it hosts there already.
+        let ctx = again.context_async(DEFAULT_CONTEXT).await?;
+        for ProjectRecord { record, uuid, name } in projects {
+            let left = name == "left for later";
+            let name = if left { "taken up" } else { &name };
+            let graph = ProjectGraph::ensure(ctx.clone(), uuid, name).await?;
+            assert_eq!(graph.record(), record, "{name}: the project that was there");
+            if left {
+                work_in(&graph).await?;
+                graph.rename("renamed while the daemon runs").await?;
+            }
+        }
+        assert_eq!(definitions(&path)?, defined, "hosted again");
+        assert_eq!(components_of_records(&path)?, kinds_of_record, "hosted again");
         Ok(())
     }
 
