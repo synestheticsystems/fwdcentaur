@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from cutover_run.system.locks import Lock
+from cutover_run.words import Failure
 
 
 class Releases(unittest.TestCase):
@@ -21,6 +22,8 @@ class Releases(unittest.TestCase):
                 another.take(0)
                 another.release()
                 lock.take(0)
+                with self.assertRaises(Failure):
+                    another.take(0)
                 lock.release()
 
     def fail_to_unlock(self, _lock):

@@ -3,12 +3,14 @@
 counts how often this run has come to that change (an undo comes to it a second time), and `by` is
 `failure`, `surprise` (an error of a sort that no change of state is known to fail with) or a signal's
 name, SIGSTOP to have it stand still; and `limits`, the seconds that the limits of those names (LIMITS)
-have in this run. Every change is the real one, made between the two sides."""
+have in this run, which begin once each program has started before. Every change is the real one, made
+between the two sides."""
 
 import importlib.util
 import json
 import os
 import signal
+import subprocess
 import sys
 
 path, plan = sys.argv[1], json.loads(sys.argv[2])
@@ -61,8 +63,27 @@ def stopping(change, make):
     return made
 
 
+def after_a_first_start(run):
+    """macOS looks a program file over as it first starts, which can take it longer than a limit that a test
+    has made short, and a start that is killed for that is looked over anew. So each file is started once for
+    nothing before a call of it has a limit."""
+    started = set()
+
+    def limited(args, limit, **kwargs):
+        if os.path.isabs(args[0]) and os.path.exists(args[0]):
+            file = os.stat(args[0])
+            if (file.st_dev, file.st_ino) not in started:
+                started.add((file.st_dev, file.st_ino))
+                subprocess.run([args[0], "--version"], cwd=programs.ROOT, env=os.environ | {"STAND_IN_FAULTS": ""}, capture_output=True)
+        return run(args, limit, **kwargs)
+
+    return limited
+
+
 for change, (owner, name) in CHANGES.items():
     setattr(owner, name, stopping(change, getattr(owner, name)))
+if plan["limits"]:
+    programs.run = after_a_first_start(programs.run)
 for limit, seconds in plan["limits"].items():
     getattr(LIMITS[limit], limit)  # one that the module has
     setattr(LIMITS[limit], limit, seconds)

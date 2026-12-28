@@ -8,7 +8,7 @@ import signal
 from cutover_run.hops import HOPS
 from cutover_testing.case import CutoverTest, IN_THE_UNDO, at, undone
 from cutover_testing.machine import PROJECT, Ended, is_running, wait_until
-from cutover_testing.states import CONVERTED, DIRECTIONS, NEW_PAIR
+from cutover_testing.states import CONVERTED, DIRECTIONS, NEW_PAIR, OLD_PAIR
 from cutover_testing.steps_by_hand import StepsByHand
 
 
@@ -36,9 +36,10 @@ class CallsWithoutAnAnswer(CutoverTest):
     def test_a_call_that_never_ends_ends_the_run_by_the_way_out_of_its_step(self):
         for direction, (before, changes, _, incoming) in DIRECTIONS.items():
             outgoing = "old" if incoming == "new" else "new"
+            of_a_forward = (("old", "graph", 3), ("old", "decisions", 3), ("new", "version-of-the-staged", 3), ("old", "backup", 1))
             for build, call, tries in [
-                *((outgoing, call, 3) for call in ("status", "graph", "decisions")),
-                *([("new", "version-of-the-staged", 3), ("old", "backup", 1)] if direction == "forward" else []),
+                (outgoing, "status", 3),
+                *(of_a_forward if direction == "forward" else ()),
                 *((incoming, call, 3) for call in ("version", "status", "graph", "decisions")),
             ]:
                 with self.subTest(direction=direction, build=build, call=call):
@@ -47,15 +48,11 @@ class CallsWithoutAnAnswer(CutoverTest):
                     machine.limits = {"READ_LIMIT": 2, "BACKUP_LIMIT": 2}
                     machine.faults = [f"{getattr(machine, build)}:hangs-at-{call}"]
                     ended = machine.cutover(direction, start_wait=6)
-                    goes_past_it = direction == "back" and build == outgoing and call in ("graph", "decisions")
-                    self.assertEqual(ended.status, 0 if goes_past_it else 1, ended.said)
+                    self.assertEqual(ended.status, 1, ended.said)
                     self.assert_has_a_row_by_hand(direction, "had not ended after", ended.said)
                     if (build, call) != (incoming, "status"):  # which is asked for as long as the daemon has to answer
                         self.assertEqual(ended.said.count(f"(try {tries} of 3)"), 1 if tries > 1 else 0, ended.said)
-                    if goes_past_it:
-                        self.assertIn(f"to read: {PROJECT} is not counted", ended.said)
-                        self.assert_rests(machine, changes[-1][2], serving=incoming)
-                    elif build == outgoing and call != "backup" or call == "version-of-the-staged":
+                    if build == outgoing and call != "backup" or call == "version-of-the-staged":
                         self.assertIn("does not run" if build == incoming else "nothing was changed, and the daemon was not stopped", ended.said)
                         self.assertNotIn("stopping the daemon", ended.said)
                         self.assertEqual(machine.daemon(), daemon)
@@ -64,6 +61,17 @@ class CallsWithoutAnAnswer(CutoverTest):
                         self.assert_rests(machine, changes[-1][2], serving=incoming)
                     else:
                         self.assert_undone(machine, ended, before if call == "backup" else undone(direction))
+
+    def test_a_back_goes_past_a_count_that_never_ends(self):
+        for call in ("graph", "decisions"):
+            with self.subTest(call=call):
+                machine = self.switchable("ankurah-0.10", "back")
+                machine.limits = {"READ_LIMIT": 2}
+                machine.faults = [f"{machine.new}:hangs-at-{call}"]
+                ended = machine.cutover("back")
+                self.assertEqual(ended.status, 0, ended.said)
+                self.assertRegex(ended.said, rf"\] to read: {PROJECT} is not counted, .* had not ended after 2 s, and was killed\n")
+                self.assert_rests(machine, OLD_PAIR, serving="old")
 
     def test_a_status_that_hangs_leaves_the_new_daemon_time_to_be_asked_again(self):
         machine = self.switchable("ankurah-0.10", "forward")
