@@ -38,7 +38,8 @@ pub struct NameBox {
     open: RwSignal<bool>,
     /// What is typed in it.
     typed: RwSignal<String>,
-    /// Why the name the box holds was refused, for as long as it holds that name.
+    /// Why the name last taken was refused, until the box is typed in or closed. The box holds that name
+    /// to be mended, unless a move of the control's own closed it before the refusal came.
     refused_name: RwSignal<Option<String>>,
     /// Why the control's last move was refused, which may be one the box had no part in, such as
     /// taking the task out of a scope: how it ended says nothing of the name in the box.
@@ -159,7 +160,7 @@ impl NameBox {
         self.typed.with_untracked(|typed| typed.trim().is_empty())
     }
 
-    /// Why the name in the box was refused, then why the control's last move was, of which the
+    /// Why the name last taken was refused, then why the control's last move was, of which the
     /// control says each after itself; the closure asking runs again when either changes.
     pub fn refusals(self) -> Vec<String> {
         [self.refused_name.get(), self.refused_move.get()].into_iter().flatten().collect()
@@ -427,18 +428,23 @@ mod tests {
 
     /// The control's earlier move shows while the daemon is asked about a later name, and the box, which
     /// holds that name, closes. The browser may then tell the box, as it goes, that it was changed and
-    /// left; it holds nothing by then, and the later name still moves the task.
+    /// left; it holds nothing by then, and the later name still moves the task, or is said to be refused.
     #[test]
-    fn a_name_still_moves_the_task_though_the_controls_own_earlier_move_closed_its_box() {
+    fn a_name_is_answered_as_ever_though_the_controls_own_earlier_move_closed_its_box() {
         let owner = Owner::new();
         owner.set();
-        let (name_box, taken) = taken();
-        name_box.close_for_own_move();
-        assert_eq!(shown(name_box), (false, String::new(), vec![]));
-        let blank = name_box.take(id(ME));
-        name_box.dismiss();
-        assert_eq!(name_box.answered(blank, Ok(None)), None);
-        assert_eq!(name_box.answered(taken, Ok(Some(id(NAMED)))), Some(NamedMove { by: id(ME), record: id(NAMED) }));
+        let named_move = Some(NamedMove { by: id(ME), record: id(NAMED) });
+        let why = || "no principal has that name".to_string();
+        for (answer, moves, says) in [(Ok(Some(id(NAMED))), named_move, vec![]), (Err(why()), None, vec![why()])] {
+            let (name_box, taken) = taken();
+            name_box.close_for_own_move();
+            assert_eq!(shown(name_box), (false, String::new(), vec![]));
+            let blank = name_box.take(id(ME));
+            name_box.dismiss();
+            assert_eq!(name_box.answered(blank, Ok(None)), None);
+            assert_eq!(name_box.answered(taken, answer), moves);
+            assert_eq!(shown(name_box), (false, String::new(), says));
+        }
     }
 
     /// What the person did to the box before leaving its panel counts once the panel is gone as it did
