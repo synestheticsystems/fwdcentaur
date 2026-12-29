@@ -7,6 +7,7 @@
 //! budget of characters that leaves out the least important records first, never an intention, and
 //! says what it left out. The command still answers to the name it had before ([`old_name`]).
 
+mod cut;
 pub(crate) mod old_name;
 
 use crate::{
@@ -17,6 +18,7 @@ use ankurah::EntityId;
 use ankurah_commons::records::{ClosedView, TitleView};
 use anyhow::{Context as _, Result};
 use clap::Parser;
+use cut::{whole_command, Shown};
 use fwd_core::daemon;
 use fwd_core::intentions::{self, Assigned, IntentionParts};
 use fwd_core::model::*;
@@ -37,7 +39,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 /// How many ready tasks `fwd context` lists, so that what it puts into an agent's context stays
-/// short; a list it cut says so ([`cut_line`]).
+/// short; a list it cut says so ([`cut::cut_line`]).
 const LISTED_READY: usize = 10;
 /// How many unread notifications `fwd context` lists, for the same reason.
 const LISTED_UNREAD: usize = 20;
@@ -252,30 +254,6 @@ fn directory_project(paths: &Paths) -> Option<Uuid> {
     project::resolve(paths, &here, None).ok().map(|resolved| resolved.project.id)
 }
 
-/// The command that prints the questions and the assigned tasks whole: this one, without a budget,
-/// reading the same working set, with `--project` whenever the project it runs in (`project`) is
-/// not the one the directory finds, the `--as` its caller typed, and the session it named.
-fn whole_command(
-    project: Option<(Uuid, &str)>,
-    directory: Option<Uuid>,
-    typed_as: Option<&str>,
-    session: Option<&str>,
-) -> String {
-    let mut words = vec!["fwd".to_string()];
-    if let Some((_, name)) = project.filter(|(id, _)| directory != Some(*id)) {
-        words.push(runs_in::project_flag(name));
-    }
-    if let Some(name) = typed_as {
-        words.push(format!("--as '{}'", name.replace('\'', r"'\''")));
-    }
-    words.push("context".to_string());
-    if let Some(session) = session {
-        words.push(format!("--session {session}"));
-    }
-    words.push("--format text".to_string());
-    words.join(" ")
-}
-
 /// A part of what `fwd context` prints, which `--include` selects: a caller that keeps the text
 /// where any change costs it, such as a system prompt, takes the parts that change only when what
 /// the agent holds does, and leaves out those that change with each notification and each task
@@ -340,22 +318,11 @@ struct Contents {
     whole_command: String,
 }
 
-/// How many of each section's records are shown: for each holding, for each of its sections.
-type Shown = Vec<Vec<usize>>;
-
 /// What `fwd context` prints: text, or JSON with the line saying what was left out, which is said
 /// beside it.
 enum Answer {
     Text(String),
     Json(Value, Option<String>),
-}
-
-/// One section's records left out.
-struct Cut {
-    what: String,
-    shown: usize,
-    of: usize,
-    command: String,
 }
 
 impl Contents {
@@ -439,45 +406,6 @@ impl Contents {
                 Answer::Text(text)
             }
         }
-    }
-
-    /// How many of each section's records fit in `budget` characters as `measure` counts what they
-    /// print: one record at a time is left out, from the end of the least important section with
-    /// any left, the last holding's first, until the rest fits or nothing is left to leave out. The
-    /// active intentions are in no section, and none is left out.
-    fn fit(&self, budget: Option<usize>, measure: impl Fn(&Shown) -> usize) -> Shown {
-        let mut shown: Shown =
-            self.holdings.iter().map(|h| h.sections.iter().map(|s| s.records.len()).collect()).collect();
-        let Some(budget) = budget else { return shown };
-        // By kind, since holdings need not have the same sections: the ready tasks are read in one.
-        let order: Vec<(usize, usize)> = SectionKind::ALL
-            .iter()
-            .rev()
-            .flat_map(|kind| {
-                self.holdings.iter().enumerate().rev().filter_map(move |(h, holding)| {
-                    holding.sections.iter().position(|s| s.kind == *kind).map(|s| (h, s))
-                })
-            })
-            .collect();
-        while measure(&shown) > budget {
-            let Some(&(h, s)) = order.iter().find(|(h, s)| shown[*h][*s] > 0) else { break };
-            shown[h][s] -= 1;
-        }
-        shown
-    }
-
-    /// How many of the intentions keep their words, of the first `most` in the order they keep them
-    /// ([`Contents::keeping`]), in `budget` characters as `measure` counts what prints with that
-    /// many: all `most`, unless that is longer than the budget, when the last lose theirs first and
-    /// every title stays.
-    fn fit_words(&self, budget: Option<usize>, most: usize, measure: impl Fn(usize) -> usize) -> usize {
-        let mut words = most;
-        if let Some(budget) = budget {
-            while words > 0 && measure(words) > budget {
-                words -= 1;
-            }
-        }
-        words
     }
 
     /// How many of the intentions are active: assigned and not ended.
@@ -739,56 +667,6 @@ impl Contents {
             Some(Origin::NotVouched { .. } | Origin::Conversation) | None => WayIn::NameOrSucceed,
         }
     }
-
-    /// The last line: the active intentions whose words were left out, and each section with
-    /// records left out, of each holding, in the text's order, the project named when the agent
-    /// holds work in several, and the commands that print the rest, each named once; then, given
-    /// `over` (a length and the budget), that the text is longer than its budget although every
-    /// record that can be left out is. None when neither is so.
-    fn last_line(&self, shown: &Shown, words: usize, over: Option<(usize, usize)>) -> Option<String> {
-        let several = self.holdings.len() > 1;
-        let mut cuts = Vec::new();
-        if words < self.active() {
-            let what = "active intentions with their words".to_string();
-            cuts.push(Cut { what, shown: words, of: self.active(), command: self.whole_command.clone() });
-        }
-        for (h, counts) in self.holdings.iter().zip(shown) {
-            for (s, &n) in h.sections.iter().zip(counts).filter(|(s, n)| **n < s.total) {
-                let what =
-                    if several { format!("{} in {}", noun(s.kind), h.project.name) } else { noun(s.kind).into() };
-                let command = self.rest(h, s.kind, s.total + s.listed_elsewhere);
-                cuts.push(Cut { what, shown: n, of: s.total, command });
-            }
-        }
-        let over = over.map(|(length, budget)| {
-            format!("at {length} characters this is longer than the budget of {budget}, which leaves out records alone")
-        });
-        match (cut_line(&cuts), over) {
-            (Some(cut), Some(over)) => Some(format!("{cut}; {over}")),
-            (Some(cut), None) => Some(cut),
-            (None, Some(over)) => Some(format!("fwd: {over}")),
-            (None, None) => None,
-        }
-    }
-
-    /// The command that prints the records of the section `kind` of `h`, of which a whole list
-    /// holds `whole`, for the agent the text is for, whose own commands are stamped: the questions
-    /// and the assigned tasks by this command without the budget that left them out, wherever they
-    /// are; the notifications and the ready tasks by the command that lists them in their project,
-    /// with `--project` when that is not the one the directory finds, the task list given a limit of
-    /// every task it lists, since its own default would cut a long one again.
-    fn rest(&self, h: &Holding, kind: SectionKind, whole: usize) -> String {
-        let project = if self.directory == Some(h.project.uuid) {
-            String::new()
-        } else {
-            format!(" {}", runs_in::project_flag(&h.project.name))
-        };
-        match kind {
-            SectionKind::AskedOfYou | SectionKind::YouAsked | SectionKind::Assigned => self.whole_command.clone(),
-            SectionKind::Unread => format!("fwd{project} inbox --unread"),
-            SectionKind::Ready => format!("fwd{project} task list --ready --limit {whole}"),
-        }
-    }
 }
 
 /// An intention assigned to one of the agent's principals, as `fwd context` prints it in the format
@@ -1011,32 +889,6 @@ fn noun(kind: SectionKind) -> &'static str {
     }
 }
 
-/// What the last line says when records were left out, as `fwd task list` says when its limit cut
-/// it: how many of how many of each section it shows, and the commands that print the rest, each
-/// named once; none when nothing was left out.
-fn cut_line(cuts: &[Cut]) -> Option<String> {
-    if cuts.is_empty() {
-        return None;
-    }
-    let shown: Vec<String> = cuts.iter().map(|c| format!("{} of {} {}", c.shown, c.of, c.what)).collect();
-    let mut commands: Vec<String> = Vec::new();
-    for command in cuts.iter().map(|c| format!("`{}`", c.command)) {
-        if !commands.contains(&command) {
-            commands.push(command);
-        }
-    }
-    let verb = if commands.len() == 1 { "lists" } else { "list" };
-    Some(format!("fwd: {} shown; {} {verb} the rest", and_list(&shown), and_list(&commands)))
-}
-
-/// `a`, `a and b`, `a, b and c`.
-fn and_list(items: &[String]) -> String {
-    match items {
-        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        _ => items.join(""),
-    }
-}
-
 /// Whether `fwd context`'s answer has been written, held while it is written, so that the line a
 /// deadline prints comes neither inside an answer nor after one.
 static ANSWERED: Mutex<bool> = Mutex::new(false);
@@ -1129,7 +981,7 @@ mod tests {
 
     /// A holding in `project` with a section of each `kinds`, each holding the first of its pair of
     /// records of the second, every one a task in progress.
-    fn holding(project_n: u8, sections: &[(SectionKind, usize, usize)]) -> Holding {
+    pub(super) fn holding(project_n: u8, sections: &[(SectionKind, usize, usize)]) -> Holding {
         let sections = sections
             .iter()
             .map(|&(kind, records, total)| Section {
@@ -1167,7 +1019,7 @@ mod tests {
 
     /// The contents of `holdings`, read for the text, run in the first one's project's directory,
     /// the tasks that are not active among them set aside as they are once read.
-    fn contents(mut holdings: Vec<Holding>) -> Contents {
+    pub(super) fn contents(mut holdings: Vec<Holding>) -> Contents {
         let directory = holdings.first().map(|h| h.project.uuid);
         let aside = holdings.iter_mut().map(SetAside::take_from).collect();
         Contents {
@@ -1185,112 +1037,6 @@ mod tests {
     }
 
     use SectionKind::*;
-
-    /// Over its budget, `fwd context` leaves out one record at a time from the least important
-    /// end: the ready tasks first, then every holding's unread notifications, the last holding's
-    /// before the first's, then the assigned tasks, then the questions, though the holdings do not
-    /// have the same sections; and its last line names each section it cut, of how many, and the
-    /// commands that print the rest, with `--project` for a project the directory does not find.
-    #[test]
-    fn a_budget_leaves_out_the_least_important_records_first_and_the_last_line_says_which() {
-        let p = contents(vec![
-            holding(0, &[(AskedOfYou, 1, 1), (YouAsked, 1, 1), (Assigned, 1, 1), (Unread, 1, 1), (Ready, 2, 2)]),
-            holding(1, &[(AskedOfYou, 0, 0), (YouAsked, 0, 0), (Assigned, 0, 0), (Unread, 2, 2)]),
-        ]);
-        // A measure that counts the records shown, so that a budget of n keeps n of them.
-        let records = |shown: &Shown| shown.iter().flatten().sum::<usize>();
-        let kept: [(Vec<usize>, Vec<usize>); 9] = [
-            (vec![1, 1, 1, 1, 2], vec![0, 0, 0, 2]),
-            (vec![1, 1, 1, 1, 1], vec![0, 0, 0, 2]),
-            (vec![1, 1, 1, 1, 0], vec![0, 0, 0, 2]),
-            (vec![1, 1, 1, 1, 0], vec![0, 0, 0, 1]),
-            (vec![1, 1, 1, 1, 0], vec![0, 0, 0, 0]),
-            (vec![1, 1, 1, 0, 0], vec![0, 0, 0, 0]),
-            (vec![1, 1, 0, 0, 0], vec![0, 0, 0, 0]),
-            (vec![1, 0, 0, 0, 0], vec![0, 0, 0, 0]),
-            (vec![0, 0, 0, 0, 0], vec![0, 0, 0, 0]),
-        ];
-        for (budget, (a, b)) in (0..=8).rev().zip(kept.clone()) {
-            assert_eq!(p.fit(Some(budget), records), [a, b], "a budget of {budget} records");
-        }
-        let text = p.text(&vec![kept[3].0.clone(), kept[3].1.clone()], 0, &[], None);
-        assert_eq!(
-            text.lines().last(),
-            Some(
-                "fwd: 0 of 2 ready tasks in alpha and 1 of 2 unread notifications in beta shown; `fwd task list --ready --limit 2` and `fwd --project 'beta' inbox --unread` list the rest"
-            ),
-            "{text}"
-        );
-    }
-
-    /// The last line names each section cut and each command that prints the rest once, the task
-    /// list given a limit of every task it lists, the agent's own ready tasks, which the ready
-    /// tasks leave out, among them; a text that left nothing out ends with how to go on, and with
-    /// neither the ready tasks nor the notifications included, with what the agent is told of
-    /// keeping its lists true.
-    #[test]
-    fn the_last_line_names_each_section_cut_and_each_command_once() {
-        let p = contents(vec![holding(0, &[(Unread, 20, 20), (Ready, 10, 10)])]);
-        let text = p.text(&p.fit(None, |_| 0), 0, &[], None);
-        assert_eq!(
-            text.lines().last(),
-            Some("Use `fwd task next --claim` to take work, `fwd inbox pop` to read notifications.")
-        );
-        let mut held = contents(vec![holding(0, &[(AskedOfYou, 1, 1), (Assigned, 1, 1)])]);
-        let text = held.text(&held.fit(None, |_| 0), 0, &[], None);
-        assert!(text.lines().last().is_some_and(|line| line.starts_with("Keep these lists true")), "{text}");
-
-        held.holdings = vec![holding(0, &[(AskedOfYou, 1, 1), (YouAsked, 1, 1), (Unread, 20, 31), (Ready, 10, 60)])];
-        held.holdings[0].sections[3].listed_elsewhere = 2;
-        let text = held.text(&vec![vec![0, 0, 20, 10]], 0, &[], None);
-        assert_eq!(
-            text.lines().last(),
-            Some("fwd: 0 of 1 questions asked of you, 0 of 1 questions you asked, 20 of 31 unread notifications and 10 of 60 ready tasks shown; `fwd context --format text`, `fwd inbox --unread` and `fwd task list --ready --limit 62` list the rest")
-        );
-    }
-
-    /// At the hook's budget the text, counted in characters as Claude Code keeps them, fits in
-    /// 10,000, its last line saying what was left out; where leaving out every record is not
-    /// enough, the last line says by how much, the length it states being the text's own.
-    #[test]
-    fn the_hook_fits_its_budget_and_says_when_leaving_out_records_is_not_enough() {
-        let mut p = Contents { format: Format::Hook, ..contents(vec![holding(0, &[(Assigned, 400, 400)])]) };
-        for r in &mut p.holdings[0].sections[0].records {
-            r.title = format!("{} {}", r.title, "é".repeat(40));
-        }
-        let Answer::Text(text) = p.answer(None, &[]) else { panic!("text") };
-        assert!(text.chars().count() < HOOK_CHARS, "{} characters", text.chars().count());
-        assert!(text
-            .lines()
-            .last()
-            .is_some_and(|line| line.starts_with("fwd: ") && line.contains("of 400 active tasks shown")));
-
-        p.format = Format::Text;
-        let Answer::Text(text) = p.answer(Some(30), &[]) else { panic!("text") };
-        let length = text.chars().count() + 1;
-        assert!(
-            text.lines().last().is_some_and(|line| line.ends_with(&format!(
-                "; at {length} characters this is longer than the budget of 30, which leaves out records alone"
-            ))),
-            "{text}"
-        );
-
-        // The one line for an agent no principal is bound to says so too.
-        let agent = Some(ReadFor { subject: "claude-code:s1/main".into(), origin: Origin::Conversation });
-        let unbound = Contents { holdings: Vec::new(), agent, ..contents(Vec::new()) };
-        let Answer::Text(text) = unbound.answer(Some(30), &[]) else { panic!("text") };
-        let length = text.chars().count() + 1;
-        assert!(text.starts_with("fwd: nothing to show: no principal is bound to"), "{text}");
-        assert_eq!(
-            text.lines().last(),
-            Some(
-                format!(
-                    "fwd: at {length} characters this is longer than the budget of 30, which leaves out records alone"
-                )
-                .as_str()
-            )
-        );
-    }
 
     /// An agent no principal is bound to is told how it comes to hold work by what fwd knows of its
     /// session: one keyed by its conversation, as in a terminal, to name itself or succeed another;
@@ -1341,113 +1087,6 @@ mod tests {
         let words = "this conversation runs inside the desktop session local_x, whose agents fwd knows, but the desktop app's record of that session does not list this conversation, so fwd acts as none of them here: after going back to an earlier message or a /clear, the session's own agents run the command again shortly, once the app has written the conversation down, and name nothing; an engine started from inside the session is an agent of its own, and names itself with `fwd principal add <name> --role <role>`";
         assert_eq!(awaiting, format!("{}; {words}", unbound_to("c9")));
         assert_eq!(fix(unbound("claude-code:c9/main", nested(true), Format::Json)), words);
-    }
-
-    /// The `n`th intention assigned to the agent, with `words`, active or since fulfilled, as it
-    /// prints in `format`: in the text, one since fulfilled is its one line.
-    fn assigned(n: u8, words: &str, active: bool, format: Format) -> PrintedIntention {
-        let id = EntityId::from_bytes([n; 32]);
-        let printed = match (format, active) {
-            (Format::Json, _) => Printed::Json(
-                json!({"id": id.to_base64(), "kind": "intention", "title": format!("intention {n}"), "words": words}),
-            ),
-            (_, true) => Printed::Text {
-                lines: format!("{} intention {n}\n  @ines, 2026-11-14", short_id(&id)),
-                words: crate::intentions::words_after(words),
-            },
-            (_, false) => {
-                Printed::Text { lines: format!("{} intention {n} [fulfilled]", short_id(&id)), words: String::new() }
-            }
-        };
-        PrintedIntention { active, printed }
-    }
-
-    /// `p` read for `format`, holding `intentions`, each as it prints in `format`.
-    fn with_intentions(p: Contents, format: Format, intentions: &[(u8, &str, bool)]) -> Contents {
-        let intentions = intentions.iter().map(|&(n, words, active)| assigned(n, words, active, format)).collect();
-        Contents { format, intentions, ..p }
-    }
-
-    /// Over its budget `fwd context` leaves out every other record before an intention's words,
-    /// then the last intentions' words first, and never a title; the last line says how many kept
-    /// theirs and names the command that prints them, and the JSON gives the others' words as null.
-    #[test]
-    fn a_budget_leaves_out_the_last_intentions_words_after_every_record_and_never_a_title() {
-        let words: Vec<String> = (1..=3).map(|n| format!("{n}{}", " word".repeat(60))).collect();
-        let three: Vec<(u8, &str, bool)> = (1..=3).map(|n| (n, words[usize::from(n) - 1].as_str(), true)).collect();
-        let read_for = |format| with_intentions(contents(vec![holding(0, &[(Unread, 2, 2)])]), format, &three);
-        let cut = "fwd: 2 of 3 active intentions with their words and 0 of 2 unread notifications shown; `fwd context --format text` and `fwd inbox --unread` list the rest";
-
-        let p = read_for(Format::Text);
-        let budget = p.text(&vec![vec![0]], 2, &[], None).chars().count() + 1;
-        let Answer::Text(text) = p.answer(Some(budget), &[]) else { panic!("text") };
-        for n in 1..=3 {
-            assert!(text.contains(&format!("intention {n}\n")), "every title stays: {text}");
-        }
-        assert!(
-            text.contains("\n    1 word") && text.contains("\n    2 word") && !text.contains("\n    3 word"),
-            "{text}"
-        );
-        assert_eq!(text.lines().last(), Some(cut));
-
-        let p = read_for(Format::Json);
-        let budget = pretty(&p.json(&vec![vec![0]], 2)).chars().count() + 1;
-        let Answer::Json(json, said) = p.answer(Some(budget), &[]) else { panic!("JSON") };
-        let section = &json["sections"][0];
-        assert_eq!(
-            (&section["section"], &section["rest"]),
-            (&json!("active_intentions"), &json!("fwd context --format text"))
-        );
-        let words: Vec<bool> = (0..3).map(|i| section["records"][i]["words"].is_null()).collect();
-        assert_eq!(words, [false, false, true]);
-        assert_eq!((&json["principals"][0]["sections"][0]["shown"], said.as_deref()), (&json!(0), Some(cut)));
-    }
-
-    /// Which intentions keep their words is chosen first, and the records fill the room the words
-    /// left out leave: at a budget that holds the first intention's words and both notifications,
-    /// but not the second's words, `fwd context` prints the first's words and both notifications,
-    /// in the text and in the JSON.
-    #[test]
-    fn the_records_fill_the_room_the_words_left_out_leave() {
-        let words: Vec<String> = (1..=2).map(|n| format!("{n}{}", " word".repeat(200))).collect();
-        let two = [(1, words[0].as_str(), true), (2, words[1].as_str(), true)];
-        let read_for = |format| {
-            let mut p = with_intentions(contents(vec![holding(0, &[(Unread, 2, 2)])]), format, &two);
-            for r in &mut p.holdings[0].sections[0].records {
-                r.title = format!("{} {}", r.title, "on the retry ".repeat(4));
-            }
-            p
-        };
-
-        let p = read_for(Format::Text);
-        let expected = p.text(&vec![vec![2]], 1, &[], None);
-        let Answer::Text(text) = p.answer(Some(expected.chars().count() + 1), &[]) else { panic!("text") };
-        assert_eq!(text, expected);
-
-        let p = read_for(Format::Json);
-        let expected = p.json(&vec![vec![2]], 1);
-        let Answer::Json(json, _) = p.answer(Some(pretty(&expected).chars().count() + 1), &[]) else { panic!("JSON") };
-        assert_eq!(json, expected);
-    }
-
-    /// The JSON holds the words of an intention since ended too, and a budget leaves those out
-    /// before any active intention's: with a fulfilled intention whose words alone pass the budget,
-    /// the active one keeps its words, the fulfilled one's are null, and the JSON fits; the text,
-    /// which gives an ended intention one line, keeps the active one's words too.
-    #[test]
-    fn an_ended_intentions_words_are_left_out_before_an_active_ones() {
-        let fulfilled = "fulfilled ".repeat(2_000);
-        let both = [(1, fulfilled.as_str(), false), (2, "the list stays", true)];
-        let read_for = |format| with_intentions(contents(vec![holding(0, &[])]), format, &both);
-
-        let Answer::Json(json, said) = read_for(Format::Json).answer(Some(10_000), &[]) else { panic!("JSON") };
-        let records = &json["sections"][0]["records"];
-        assert_eq!((&records[0]["words"], &records[1]["words"]), (&Value::Null, &json!("the list stays")));
-        assert!(pretty(&json).chars().count() < 10_000, "{} characters", pretty(&json).chars().count());
-        assert_eq!(said, None, "no active intention's words are left out");
-
-        let Answer::Text(text) = read_for(Format::Text).answer(Some(10_000), &[]) else { panic!("text") };
-        assert!(text.contains("intention 2\n  @ines, 2026-11-14:\n    the list stays\n"), "{text}");
     }
 
     /// `fwd context` lists the tasks an agent works on now and counts the others: a task in
