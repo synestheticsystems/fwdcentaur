@@ -42,9 +42,17 @@ impl ProjectGraph {
 
 /// Whom a project belongs to: not known, no one, or one person. Only a project's record that was
 /// written or read says which of the last two, so a read that fails leaves it not known, and the next
-/// one who asks reads again. Once known it is kept for the graph's life, since no operation of fwd
-/// changes a project's owner and the policy lets no person give a record away. A graph and its clones
-/// share it; the graph of another project has one of its own.
+/// one who asks reads again. A graph and its clones share it; the graph of another project has one of its
+/// own.
+///
+/// Once known it is kept for the graph's life. That rests on a project keeping the owner it was made with:
+/// no write of a project's graph changes whose a record is
+/// ([`ProjectTransaction::edit_part`](super::ProjectTransaction::edit_part)), and the policy of a shared node
+/// lets no person give a record away, or take one. It does not hold against a privileged context, which no
+/// policy limits: by a transaction of its own, past the graph, that can give a project another owner, or an
+/// owner where it had none. Nothing here notices. The project's graphs that knew the owner, and their clones,
+/// then go on making records for the one they know, or for no one, until each is got anew; so whoever
+/// changes a project's owner in that way must first see that no graph of it is in use.
 #[derive(Clone)]
 pub(super) struct Owner(Arc<OnceLock<Option<EntityId>>>);
 
