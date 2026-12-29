@@ -36,6 +36,16 @@ async fn agent(graph: &ProjectGraph, name: &str, subject: Option<&str>) -> Resul
     ops::add_principal(graph, name, Some(AgentRole::Implementer), None, None, None, subject).await
 }
 
+/// Two principals of `graph`'s project bound to one `subject`, the one with the lesser id first.
+async fn two_bound_to(graph: &ProjectGraph, subject: &str) -> Result<[EntityId; 2]> {
+    let mut two = [agent(graph, "lead-1", Some(subject)).await?, agent(graph, "lead-2", None).await?];
+    let trx = graph.begin();
+    trx.edit(&graph.get::<PrincipalView>(two[1]).await?)?.subject()?.set(&Some(subject.to_string()))?;
+    trx.commit().await?;
+    two.sort();
+    Ok(two)
+}
+
 /// The subject of `agent` of the Claude Code session `session`.
 fn claude(session: &str, agent: &str) -> Result<String> {
     subject::claude_code(session, agent)
@@ -166,12 +176,7 @@ async fn the_own_thread_answers_as_its_principal_in_the_askers_project_and_else_
     ops::retire_principal(askers, "impl-a").await?;
     let mut in_order = vec![(askers, agent(askers, "lead-1", Some(&own_thread)).await?)];
     for graph in [lesser, greater] {
-        let mut there = [agent(graph, "lead-1", Some(&own_thread)).await?, agent(graph, "lead-2", None).await?];
-        let trx = graph.begin();
-        trx.edit(&graph.get::<PrincipalView>(there[1]).await?)?.subject()?.set(&Some(own_thread.clone()))?;
-        trx.commit().await?;
-        there.sort();
-        in_order.extend(there.map(|id| (graph, id)));
+        in_order.extend(two_bound_to(graph, &own_thread).await?.map(|id| (graph, id)));
     }
     for (graph, principal) in in_order {
         assert_eq!(p.answerer(asker).await?, Answerer::OwnThread(principal));
@@ -181,34 +186,64 @@ async fn the_own_thread_answers_as_its_principal_in_the_askers_project_and_else_
     Ok(())
 }
 
-/// An own thread that another session's agent succeeded, as a lead is after a hand-over, is answered
-/// for by the last of its successors, once it is at work in no project: by that of its principal in the
-/// asker's project, else by that of its principal in the other project with the lesser id.
+/// An own thread that was succeeded in the asker's project, as a lead is after a hand-over, is answered
+/// for by the last of its successors there, though it has another principal at work in that project and
+/// is at work in others. Once that successor has retired the question passes to the own thread's next
+/// principal, and then to that one's last successor, before the one after it is asked for.
 #[tokio::test]
-async fn the_last_of_the_own_threads_successors_answers_once_the_own_thread_is_at_work_nowhere() -> Result<()> {
+async fn an_own_thread_succeeded_in_the_askers_project_is_answered_for_by_its_successor_there() -> Result<()> {
     let p = projects().await?;
     let [lesser, greater, askers] = p.by_id();
     let asker = agent(askers, "impl-a", Some(&claude("s1", "a1")?)).await?;
     ops::retire_principal(askers, "impl-a").await?;
     let mut in_order = Vec::new();
     for graph in [askers, lesser, greater] {
-        let own_thread = agent(graph, "lead-1", Some(&claude("s1", "main")?)).await?;
-        let second = agent(graph, "lead-2", Some(&claude("s2", "main")?)).await?;
-        let third = agent(graph, "lead-3", Some(&claude("s3", "main")?)).await?;
-        in_order.push((graph, own_thread, second, third));
+        in_order.extend(two_bound_to(graph, &claude("s1", "main")?).await?.map(|id| (graph, id)));
     }
-    for &(graph, own_thread, second, third) in &in_order {
-        assert_eq!(p.answerer(asker).await?, Answerer::OwnThread(own_thread), "at work in a project still");
-        ops::succeed_principal(graph, "lead-1", second).await?;
-        ops::succeed_principal(graph, "lead-2", third).await?;
-    }
-    for (graph, _, _, third) in in_order {
+    for (n, (graph, own_thread)) in in_order.into_iter().enumerate() {
+        assert_eq!(p.answerer(asker).await?, Answerer::OwnThread(own_thread));
+        let second = agent(graph, &format!("second-{n}"), None).await?;
+        ops::succeed_principal(graph, &own_thread.to_base64(), second).await?;
+        let third = agent(graph, &format!("third-{n}"), None).await?;
+        ops::succeed_principal(graph, &second.to_base64(), third).await?;
         let answerer = p.answerer(asker).await?;
         assert_eq!(answerer, Answerer::OwnThreadsSuccessor(third));
         assert_eq!(answerer.principal(), Some(third));
-        ops::retire_principal(graph, "lead-3").await?;
+        ops::retire_principal(graph, &third.to_base64()).await?;
     }
     assert_eq!(p.answerer(asker).await?, Answerer::NoOne);
+    Ok(())
+}
+
+/// Where a record that says whether the own thread, or its successor, answers in the asker's project
+/// does not read, that is what is answered, though the own thread is at work in another project: it is
+/// not known that no one answers in the asker's.
+#[tokio::test]
+async fn an_own_thread_at_work_elsewhere_is_not_taken_where_the_one_in_the_askers_project_does_not_read() -> Result<()>
+{
+    use PrincipalField::*;
+    const OWN_THREAD: usize = 0;
+    const ITS_SUCCESSOR: usize = 1;
+    for (whose, field) in
+        [(OWN_THREAD, Active), (OWN_THREAD, SucceededBy), (ITS_SUCCESSOR, Active), (ITS_SUCCESSOR, SucceededBy)]
+    {
+        let p = projects().await?;
+        let asker = agent(&p.widgets, "impl-a", Some(&claude("s1", "a1")?)).await?;
+        let own_thread = agent(&p.widgets, "lead-1", Some(&claude("s1", "main")?)).await?;
+        let successor = agent(&p.widgets, "lead-2", None).await?;
+        ops::succeed_principal(&p.widgets, "lead-1", successor).await?;
+        let elsewhere = agent(&p.gadgets, "lead-1", Some(&claude("s1", "main")?)).await?;
+        for finished in ["impl-a", "lead-2"] {
+            ops::retire_principal(&p.widgets, finished).await?;
+        }
+        assert_eq!(p.answerer(asker).await?, Answerer::OwnThread(elsewhere));
+
+        let principal = [own_thread, successor][whose];
+        spoil(&p.widgets, principal, field).await?;
+        let principals = p.principals().await?;
+        let not_read = AnswererNotKnown::FieldNotRead { principal, field };
+        assert_eq!(Answering::among(&principals).answers_for(asker), Err(not_read), "{whose}: {field}");
+    }
     Ok(())
 }
 

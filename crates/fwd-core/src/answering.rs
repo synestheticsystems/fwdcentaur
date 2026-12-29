@@ -19,13 +19,16 @@ use std::collections::HashMap;
 ///
 /// 1. the asker;
 /// 2. the last of the principals that succeeded the asker in turn;
-/// 3. the own thread of the session the asker worked in, in whichever project;
-/// 4. the last of the principals that succeeded that own thread in turn.
+/// 3. the own thread of the session the asker worked in, or the last of the principals that succeeded
+///    that own thread in turn, in whichever project.
 ///
 /// An own thread may have principals in several projects, and may have several in one. They are taken
-/// in one order, for the third step and for the fourth, whatever order they were read in: those of the
-/// asker's project first, then those of the other projects by the project's id, and those of one
-/// project by their own id. So every reader names the same principal for one question.
+/// one at a time, each with its own successors: that principal, else the last that succeeded it, and
+/// only then the next one. So where the own thread was succeeded in the asker's project, its successor
+/// there answers, whom a reply to the question reaches, though the own thread is at work in another
+/// project still. The order is the same whatever order they were read in, so that every reader names
+/// the same principal for one question: those of the asker's project first, then those of the other
+/// projects by the project's id, and those of one project by their own id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answerer {
     /// Whoever asked it.
@@ -157,13 +160,10 @@ impl Answering {
         if subject::session_of(subject).is_none() {
             return Ok(Answerer::NoOne);
         }
-        let own_threads = self.own_threads_of_its_session(asked_by, subject)?;
-        for (id, own_thread) in &own_threads {
+        for (id, own_thread) in self.own_threads_of_its_session(asked_by, subject)? {
             if own_thread.at_work? {
-                return Ok(Answerer::OwnThread(*id));
+                return Ok(Answerer::OwnThread(id));
             }
-        }
-        for (id, own_thread) in own_threads {
             if let Some(successor) = self.last_successor_at_work(id, own_thread)? {
                 return Ok(Answerer::OwnThreadsSuccessor(successor));
             }
