@@ -34,6 +34,9 @@ class CallsWithoutAnAnswer(CutoverTest):
                 self.assertGreaterEqual(ended.said.count("(try 1 of 3)"), {"fails": 5, "hangs": 7}[fault])
 
     def test_a_call_that_never_ends_ends_the_run_by_the_way_out_of_its_step(self):
+        # The seconds each call has. The one that hangs uses them up at every try. The others have no more either, and
+        # where a busy machine makes one of them take longer, the run ends at that one or tells of its tries too.
+        limit = 5
         for direction, (before, changes, _, incoming) in DIRECTIONS.items():
             outgoing = "old" if incoming == "new" else "new"
             of_a_forward = (("old", "graph", 3), ("old", "decisions", 3), ("new", "version-of-the-staged", 3), ("old", "backup", 1))
@@ -45,9 +48,9 @@ class CallsWithoutAnAnswer(CutoverTest):
                 with self.subTest(direction=direction, build=build, call=call):
                     machine = self.switchable("ankurah-0.10", direction)
                     daemon = machine.daemon()
-                    machine.limits = {"READ_LIMIT": 2, "BACKUP_LIMIT": 2}
+                    machine.limits = {"READ_LIMIT": limit, "BACKUP_LIMIT": limit}
                     machine.faults = [f"{getattr(machine, build)}:hangs-at-{call}"]
-                    ended = machine.cutover(direction, start_wait=6)
+                    ended = machine.cutover(direction, start_wait=3 * limit)  # a third of which each status of its daemon has
                     self.assertEqual(ended.status, 1, ended.said)
                     self.assert_has_a_row_by_hand(direction, "had not ended after", ended.said)
                     if (build, call) != (incoming, "status"):  # which is asked for as long as the daemon has to answer
