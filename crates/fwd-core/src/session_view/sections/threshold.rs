@@ -6,6 +6,7 @@
 //! pane's document leaves out to stay short is another matter, a guard on its size (`fit`), and
 //! takes nothing from these counts.
 
+use super::lists::UnreadableRecords;
 use super::{List, ListKind};
 use crate::session_view::{Document, HeldRecords};
 
@@ -69,9 +70,14 @@ impl HeldRecords {
     pub(in crate::session_view) fn waiting(&self) -> Waiting {
         let listed = self.listed();
         let count = |sections: &[ListKind]| sections.iter().filter_map(|kind| listed.get(kind)).map(Vec::len).sum();
-        let unreadable = self.unreadable();
-        let whole =
-            self.person.lines().is_empty() && unreadable.assigned.is_empty() && unreadable.asked_of_others.is_empty();
+        // Every field is named, so that a new kind of unread record is weighed here too.
+        let UnreadableRecords {
+            // A question asked of the session's agents would be in neither count.
+            asked_of_agents: _,
+            assigned,
+            asked_of_others,
+        } = self.unreadable();
+        let whole = self.person.lines().is_empty() && assigned.is_empty() && asked_of_others.is_empty();
         Waiting { questions: count(QUESTIONS), tasks: count(TASKS), whole }
     }
 }
