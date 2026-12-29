@@ -36,9 +36,10 @@ pub struct ProjectTransaction {
     project: EntityId,
     /// Whom the project belongs to, shared with the graph.
     owner: Owner,
-    /// The records of an owned project that were begun and not finished. Such a record is in `trx`
-    /// with its `Ownership` alone, where its second step failed or was dropped before its end, and
-    /// must not be written.
+    /// The creations in an owned project that were begun and not finished. Where the second step of
+    /// one failed, or was dropped before its end, its record is in `trx` with its `Ownership` alone
+    /// and must not be written. Where the first step did, `trx` holds nothing of the record, and the
+    /// creation is counted all the same ([`ProjectTransaction::create`]).
     half_made: AtomicUsize,
 }
 
@@ -55,9 +56,10 @@ impl ProjectTransaction {
     ///
     /// In a project that belongs to a person the record belongs to them too, whoever makes it: it
     /// carries `Ownership` from its first event, where the order of the components means nothing.
-    /// Where the project's owner cannot be read, nothing is made. A creation that fails in such a
-    /// project may leave its record half made, and the transaction is then refused at its commit
-    /// ([`ProjectGraphError::HalfMade`]).
+    /// Where the project's owner cannot be read, nothing is made. A creation in such a project that
+    /// fails after that, or is dropped before its end, may leave its record half made, so the
+    /// transaction is then refused at its commit ([`ProjectGraphError::HalfMade`]), also where the
+    /// creation was refused at its first step, as by a policy, and left nothing.
     pub async fn create<R: NewRecord>(&self, record: &R) -> Result<R::Mutables<'_>, ProjectGraphError> {
         let named = record.project_ref().id().map_err(PropertyError::from)?;
         if named != self.project {
@@ -66,7 +68,12 @@ impl ProjectTransaction {
         let Some(owner) = self.owner.ask(&self.ctx, self.project).await? else {
             return Ok(self.trx.create(record).await?);
         };
-        // Not taken back by a guard as the future ends: one that fails, or is dropped, is to stay counted.
+        // Counted before the first step, so that whatever `trx` may hold of the record is counted. A count
+        // made after that step would miss nothing only while Ankurah's `create` attaches a record as the
+        // last thing it does and waits nowhere after it, and what is committed is not to rest on that. A
+        // creation refused at its first step is therefore counted too: the commit refuses too much there,
+        // and never too little. Not taken back by a guard as the future ends: one that fails, or is dropped,
+        // is to stay counted.
         self.half_made.fetch_add(1, Ordering::Relaxed);
         let made = create_owned_by(&self.trx, owner, record.clone()).await?;
         self.half_made.fetch_sub(1, Ordering::Relaxed);

@@ -210,8 +210,10 @@ pub enum ProjectGraphError {
     /// cannot be told: a fault of the build, never taken for a project without an owner.
     #[error("this build of fwd has no id for the component Ownership, by which a project names its owner")]
     OwnershipWithoutId,
-    /// A transaction was to be committed with records of an owned project in it that were begun and
-    /// not finished ([`ProjectTransaction::create`]), as many as it names. Nothing of it is written.
+    /// A transaction was to be committed in which creations of records in an owned project were begun
+    /// and not finished ([`ProjectTransaction::create`]), as many as it names. Each may have left its
+    /// record half made, and one refused at its first step, which left nothing, counts as well.
+    /// Nothing of the transaction is written.
     #[error("{0} of the transaction's records were begun and not finished, so none of it was written")]
     HalfMade(usize),
     /// A record of another project, such as a relation another project made that points at one of
