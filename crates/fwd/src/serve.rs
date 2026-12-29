@@ -1260,7 +1260,9 @@ mod tests {
         std::fs::create_dir(&main).expect("the checkout's folder");
         let in_main = |args: &[&str]| git(&main, args).expect("git runs");
         in_main(&["init", "-q", "-b", "main"]);
-        in_main(&["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "one"]);
+        // Signed by no one, whatever the git config of whoever runs the tests says.
+        let committer = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+        in_main(&[&committer[..], &["commit", "-q", "--allow-empty", "-m", "one"]].concat());
         in_main(&["worktree", "add", "-q", "-b", "backoff", bound.to_str().expect("utf-8")]);
         in_main(&["worktree", "add", "-q", "-b", "gone", gone.to_str().expect("utf-8")]);
         std::fs::remove_dir_all(&gone).expect("the worktree's folder goes");
