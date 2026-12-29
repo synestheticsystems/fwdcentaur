@@ -162,11 +162,13 @@ class DaemonsThatAreSlowToEnd(CutoverTest):
 
     def undone_with_a_daemon_that(self, fault, direction, stop_wait):
         """A run that starts a daemon which listens, though no answer of it comes, and which has `fault` once the undo
-        asks it to end."""
+        asks it to end. The run stands still until that daemon listens, since a signal before then ends any at once."""
         machine = self.switchable("ankurah-0.10", direction)
         incoming = machine.new if direction == "forward" else machine.old
         machine.faults = [f"{incoming}:unseen", f"{incoming}:{fault}"]
-        ended = machine.cutover(direction, stop_wait=stop_wait, start_wait=1)
+        ended = machine.cutover_while(
+            direction, "answer", lambda: wait_until(machine.daemon, "the daemon it started to listen"), stop_wait=stop_wait, start_wait=1,
+        )
         self.assert_undone(machine, ended, undone(direction))
         self.assert_has_a_row_by_hand(direction, "the daemon it started did not answer within", ended.said)
         self.assertIn(f"its process has {stop_wait} s, and is killed after that", ended.said)
@@ -183,7 +185,10 @@ class DaemonsThatAreSlowToEnd(CutoverTest):
 
     def test_an_undo_waits_for_a_daemon_that_is_late_to_end_and_leaves_no_log_beside_the_original(self):
         machine, ended = self.undone_with_a_daemon_that("late-to-end", "back", stop_wait=60)
-        self.assertNotIn("killed", ended.said.replace("is killed after that", ""))
+        # Before its undo the run kills each `fwd daemon status` that does not end in a third of its start wait, and says so.
+        of_the_undo = ended.said.partition("asked the daemon it started")[2]
+        self.assertRegex(of_the_undo, r"\] ended the daemon it started \(pid \d+\)\n")
+        self.assertNotIn("killed", of_the_undo.replace("is killed after that", ""))
         self.assertEqual(list(machine.path("data.old").glob("store.sqlite-*")), [])
         self.assertNotIn("belongs with its database", ended.said)
 
