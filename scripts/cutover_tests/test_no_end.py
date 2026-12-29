@@ -7,7 +7,7 @@ import signal
 
 from cutover_run.hops import HOPS
 from cutover_testing.case import CutoverTest, IN_THE_UNDO, at, undone
-from cutover_testing.machine import PROJECT, Ended, is_running, wait_until
+from cutover_testing.machine import GIVES_UP_AFTER, PROJECT, Ended, is_running, wait_until
 from cutover_testing.states import CONVERTED, DIRECTIONS, NEW_PAIR, OLD_PAIR
 from cutover_testing.steps_by_hand import StepsByHand
 
@@ -101,7 +101,7 @@ class CallsWithoutAnAnswer(CutoverTest):
         self.addCleanup(script.stdout.close)
         wait_until((machine.record / "hangs-at-version").exists, "the new build to hang")
         script.send_signal(signal.SIGTERM)
-        said, _ = script.communicate(timeout=60)
+        said, _ = script.communicate(timeout=GIVES_UP_AFTER)
         self.assertNotIn("(try", said)
         self.assert_undone(machine, Ended(script.returncode, said), CONVERTED)
 

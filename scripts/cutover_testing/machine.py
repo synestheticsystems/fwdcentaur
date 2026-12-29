@@ -23,6 +23,10 @@ STORES = {
     "per-project": PER_PROJECT, "one-store": "store.sqlite",
     "c8df01cc": "store.sqlite", "ankurah-0.10": "store-0.10.sqlite",
 }
+# Seconds after which a test gives up on what it waits for. That comes within a few where all is well, so this costs
+# nothing then. It is so long because macOS looks a program file over as it first starts, which took over two minutes for
+# one file on a busy machine, and because one wait can hold several such starts.
+GIVES_UP_AFTER = 600
 
 
 class ScratchMachine:
@@ -151,7 +155,7 @@ class ScratchMachine:
 
     def run_fwd(self, *args):
         """The installed fwd as a client runs it; its output."""
-        done = subprocess.run([self.fwd, *args], env=self.env(), capture_output=True, text=True, timeout=60)
+        done = subprocess.run([self.fwd, *args], env=self.env(), capture_output=True, text=True, timeout=GIVES_UP_AFTER)
         assert done.returncode == 0, f"fwd {' '.join(args)}: {done.stderr}"
         return done.stdout
 
@@ -159,7 +163,7 @@ class ScratchMachine:
         """Starts a daemon of the build that `program` is, or else of the installed one, with the faults that the
         machine has by then, and with the variables `more` instead of the machine's own."""
         env = self.env(STAND_IN_FAULTS=",".join(self.faults), **more)
-        subprocess.run([program or self.fwd, "daemon", "start"], env=env, check=True, timeout=60)
+        subprocess.run([program or self.fwd, "daemon", "start"], env=env, check=True, timeout=GIVES_UP_AFTER)
 
     def daemon(self, runtime=None):
         """The pid and build of the daemon that answers through the runtime folder, or None."""
@@ -190,7 +194,7 @@ class ScratchMachine:
     def cutover(self, direction, *stops, **options):
         """Runs cutover.py to its end; `stops` are what stopped_at.py takes."""
         script = self.start_cutover(direction, *stops, **options)
-        output, _ = script.communicate(timeout=300)
+        output, _ = script.communicate(timeout=GIVES_UP_AFTER)
         return Ended(script.returncode, output)
 
     def cutover_while(self, direction, change, meanwhile, call=1, *stops, **options):
@@ -203,7 +207,7 @@ class ScratchMachine:
             meanwhile()
         finally:
             script.send_signal(signal.SIGCONT)
-        output, _ = script.communicate(timeout=300)
+        output, _ = script.communicate(timeout=GIVES_UP_AFTER)
         return Ended(script.returncode, output)
 
     def start_cutover(self, direction, *stops, judge=None, report=None, stop_wait=None, start_wait=None, cwd=None):
@@ -247,7 +251,7 @@ def is_running(pid):
 
 
 def wait_until(holds, what):
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + GIVES_UP_AFTER
     while not holds():
-        assert time.monotonic() < deadline, f"waited 60 s for {what}"
+        assert time.monotonic() < deadline, f"waited {GIVES_UP_AFTER} s for {what}"
         time.sleep(0.02)

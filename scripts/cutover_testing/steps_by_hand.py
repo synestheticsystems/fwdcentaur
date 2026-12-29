@@ -5,7 +5,7 @@ import re
 import subprocess
 
 from cutover_testing.by_hand_file import commands, headings, places_linked, told_after_a_kill, told_after_a_run_undone
-from cutover_testing.machine import PROJECT, SCRIPT
+from cutover_testing.machine import GIVES_UP_AFTER, PROJECT, SCRIPT
 from cutover_testing.states import DIRECTIONS
 
 # These end with the status of the last thing they looked for, which need not be there.
@@ -42,7 +42,7 @@ class StepsByHand:
         env = self.machine.env(STAND_IN_FAULTS=",".join(self.machine.faults))
         env["PATH"] = f"{self.stand_ins}:{env['PATH']}"
         done = subprocess.run(
-            ["zsh", "-f", "-c", shell], cwd=self.machine.broken_worktree(), env=env, capture_output=True, text=True, timeout=120,
+            ["zsh", "-f", "-c", shell], cwd=self.machine.broken_worktree(), env=env, capture_output=True, text=True, timeout=GIVES_UP_AFTER,
         )
         self.case.assertEqual(done.stderr != "", complains, f"{heading}: {done.stderr}")
         self.case.assertEqual("nothing changed" in done.stdout, does == "nothing", done.stdout)
