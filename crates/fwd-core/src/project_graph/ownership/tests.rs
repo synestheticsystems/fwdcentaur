@@ -169,8 +169,9 @@ async fn an_owner_that_could_not_be_read_is_read_the_next_time() -> Result<()> {
     Ok(())
 }
 
-/// A project that carries `Ownership` with no owner that reads opens, since reading it needs none, and a
-/// record made in it is refused, never made as in a project that belongs to no one.
+/// A project that carries `Ownership` with no owner that reads opens, and is given another name as a daemon
+/// hosts it, since neither needs its owner; and a record made in it through either graph is refused, never
+/// made as in a project that belongs to no one.
 #[tokio::test]
 async fn a_project_whose_owner_does_not_read_is_not_taken_for_no_ones() -> Result<()> {
     let ctx = root().await?;
@@ -181,9 +182,12 @@ async fn a_project_whose_owner_does_not_read_is_not_taken_for_no_ones() -> Resul
     project.entity().add_membership(ComponentId::EntityId(ownership))?;
     trx.commit().await?;
 
-    let graph = ProjectGraph::open(ctx, uuid).await?;
-    let refused = make_one_in(&graph).await.map(|_| ()).expect_err("it names no one");
-    assert!(matches!(refused, ProjectGraphError::Property(_)), "{refused:?}");
+    let opened = ProjectGraph::open(ctx.clone(), uuid).await?;
+    let renamed = ProjectGraph::ensure(ctx, uuid, "alpha, renamed").await?;
+    for (graph, which) in [(&opened, "opened"), (&renamed, "found and renamed")] {
+        let refused = make_one_in(graph).await.map(|_| ()).expect_err(which);
+        assert!(matches!(refused, ProjectGraphError::Property(_)), "{which}: {refused:?}");
+    }
     Ok(())
 }
 

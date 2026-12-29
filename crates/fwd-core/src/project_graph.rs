@@ -340,7 +340,10 @@ impl ProjectGraph {
         ctx.fetch::<Project>(equals("uuid", Value::String(uuid.to_string()))).await
     }
 
-    /// The graph of the project `uuid` names, for a client of the daemon that hosts it.
+    /// The graph of the project `uuid` names, for a client of the daemon that hosts it, and for a
+    /// person signed in to a server that shares its node among people. It opens also where whom the
+    /// project belongs to cannot be read: the first creation in it then asks again and gives the
+    /// error ([`ProjectTransaction::create`]).
     pub async fn open(ctx: Context, uuid: Uuid) -> Result<ProjectGraph, ProjectGraphError> {
         let found = Self::records_of(&ctx, uuid).await?;
         match found.as_slice() {
@@ -354,7 +357,10 @@ impl ProjectGraph {
     }
 
     /// The graph of the project `uuid` names, for the daemon as it hosts the project: its record
-    /// made when the store has none, and given `name`, the name the index has for it now.
+    /// made when the store has none, and given `name`, the name the index has for it now. A project
+    /// that it makes belongs to no one, so on a node shared among people a person's project is made
+    /// by [`ProjectGraph::create_owned`]. Where whom a project found belongs to cannot be read, it
+    /// gives the graph as [`ProjectGraph::open`] does, and the first creation gives the error.
     pub async fn ensure(ctx: Context, uuid: Uuid, name: &str) -> Result<ProjectGraph, ProjectGraphError> {
         let found = Self::records_of(&ctx, uuid).await?;
         let (project, owner) = match found.as_slice() {
