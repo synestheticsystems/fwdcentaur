@@ -21,7 +21,7 @@ The version an anchor counts its lines in, its *basis*, is git's object id of th
 | `head_blob`, `index_blob` | the file's HEAD and index blobs at that moment, absent when it had none |
 | `nearest_blob`, `basis_patch` | whichever of those two differs least from the basis, and a unified diff from it (from an empty file when there is neither) to the basis, up to 256 KB: a checkout without the basis rebuilds it and checks the rebuilt content's id before trusting it |
 | `pieces` | the anchored lines as runs that were committed, staged only, or in the working tree only at that moment (on an anchor made on a revision, only in that revision), each with its lines in HEAD and in the index |
-| `anchor_key` | `fwd-anchor:1:` and the SHA-256 of the repository's entity id, the path, the basis and the line range: creating an anchor whose key exists returns that anchor |
+| `anchor_key` | `fwd-anchor:1:` and the SHA-256 of the repository's entity id, the path, the basis and the line range: creating an anchor whose key exists returns that anchor, and so does one whose key exists under another record the project has of the same repository, which two commands at once can make; of several such anchors, the one made first |
 | `span_key` | `fwd-span:1:` and the SHA-256 of the anchored text with its whitespace runs made one space, for recognising two anchors on the same text |
 | `start_line`, `end_line` | the range in the basis, 0-based, end exclusive; columns later |
 | `whole_file` | true for an anchor on the whole file, which has no range |
