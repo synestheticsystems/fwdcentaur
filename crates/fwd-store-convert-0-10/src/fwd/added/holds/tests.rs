@@ -1,10 +1,14 @@
+mod by_fwd;
+
 use ankurah::proto::Membership;
 
 use super::*;
-use crate::carry::c8df01cc::shapes::{Id32, Value as Old};
+use crate::carry::c8df01cc::shapes::{Id32, PropertyId as OldProperty, Value as Old};
+use crate::carry::c8df01cc::survey::Record;
 use crate::carry::change::entries_of;
 use crate::carry::translation::Present;
 use crate::fwd::added::tests::form;
+use crate::fwd::former::own::Own;
 use crate::testing::converted::{Converted, FIXTURE, UNMARKED};
 use crate::testing::fixture::{self, ToldHold};
 use crate::testing::made_store::MadeStore;
@@ -27,8 +31,8 @@ fn mark(converted: &Converted) -> (ComponentId, PropertyId) {
 
 /// The project of `task` in the former store.
 fn project_of(converted: &Converted, task: &Id32) -> EntityId {
-    let own = crate::fwd::former::own::Own::of(&converted.old.catalog).unwrap();
-    let property = crate::carry::c8df01cc::shapes::PropertyId::EntityId(own.property("task", "project").unwrap());
+    let own = Own::of(&converted.old.catalog).unwrap();
+    let property = OldProperty::EntityId(own.property("task", "project").unwrap());
     let Some(Old::EntityId(project)) = converted.old.record(task).unwrap().value(&property) else { panic!("{task}") };
     converted.new_id(project)
 }
@@ -78,28 +82,32 @@ fn the_comment_of_each_hold_says_what_the_readme_tells_and_nothing_else() {
     }
 }
 
+/// Holds `comment`, the fixture's for a hold, to the form of `message`, which has no mark: they differ in that alone.
+fn assert_form_of_a_message_but_for_the_mark(comment: &Event, message: &Event) {
+    let (marked, migration) = mark(&FIXTURE);
+    let (mut comment, message) = (form(comment), form(message));
+    assert_eq!(comment.operations.pop(), Some(None), "one membership more, the mark's");
+    assert!(comment.components.remove(&marked));
+    assert!(comment.values.remove(&migration).is_some());
+    assert_eq!((&comment.operations, &comment.components), (&message.operations, &message.components));
+    assert_eq!(comment.texts, message.texts);
+    assert!(comment.values.keys().eq(message.values.keys()));
+    // One that is cleared in either is of no kind that shows.
+    let kinds = comment.values.values().zip(message.values.values());
+    assert!(kinds.into_iter().all(|(one, other)| one.is_none() || other.is_none() || one == other));
+}
+
 /// So that whatever reads a message reads the comment as well.
 #[test]
 fn the_comment_of_a_hold_has_the_form_of_a_message_that_was_never_edited_or_resolved_but_for_the_mark() {
     let of_a_message = FIXTURE.own("message");
     let messages = FIXTURE.conversion.translation.records.iter();
     let messages = messages.filter(|record| record.present().components.contains(&of_a_message));
-    let never_changed = messages.filter(|record| record.present().components.len() == 4);
-    let forms: Vec<_> = never_changed.map(|record| form(&record.events[0].new)).collect();
-    assert!(!forms.is_empty());
-    let (marked, migration) = mark(&FIXTURE);
+    let never_changed: Vec<_> = messages.filter(|record| record.present().components.len() == 4).collect();
+    assert!(!never_changed.is_empty());
     for comment in &FIXTURE.conversion.added.in_order {
-        let mut comment = form(comment);
-        assert_eq!(comment.operations.pop(), Some(None), "one membership more, the mark's");
-        assert!(comment.components.remove(&marked));
-        assert!(comment.values.remove(&migration).is_some());
-        for message in &forms {
-            assert_eq!((&comment.operations, &comment.components), (&message.operations, &message.components));
-            assert_eq!(comment.texts, message.texts);
-            assert!(comment.values.keys().eq(message.values.keys()));
-            // One that is cleared in either is of no kind that shows.
-            let kinds = comment.values.values().zip(message.values.values());
-            assert!(kinds.into_iter().all(|(one, other)| one.is_none() || other.is_none() || one == other));
+        for message in &never_changed {
+            assert_form_of_a_message_but_for_the_mark(comment, &message.events[0].new);
         }
     }
 }
