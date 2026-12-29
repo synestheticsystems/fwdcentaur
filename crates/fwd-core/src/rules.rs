@@ -6,6 +6,7 @@
 //! committing) and in the daemon's validation service (to catch races and misbehaving clients after
 //! the fact). See docs/design/data-model.md, "Rules".
 
+use crate::answering::{Answerer, AnswererNotKnown};
 use crate::model::{
     DecisionStatus, MessageStatus, PrincipalKind, RelationKind, RelationStatus, ScopeStatus, TaskStatus,
 };
@@ -436,16 +437,12 @@ pub enum RuleError {
         /// edit the message; none when no agent succeeded the author.
         successor: Option<EntityId>,
     },
-    #[error("{}", priority_not_theirs_to_set(
-        &short_id(.asker),
-        .successor.as_ref().map(short_id).as_deref(),
-        .person.as_ref().map(short_id).as_deref()
-    ))]
+    #[error(transparent)]
+    AnswererNotKnown(#[from] AnswererNotKnown),
+    #[error("{}", priority_not_theirs_to_set(*.asker, *.answerer, *.person, |id| short_id(&id)))]
     PriorityNotTheirsToSet {
         asker: EntityId,
-        /// The last of the asker's successors, the agent at work in the asker's place; none when no
-        /// agent succeeded the asker.
-        successor: Option<EntityId>,
+        answerer: Answerer,
         /// The person the question asks; none for a question to an agent or to no one in particular.
         person: Option<EntityId>,
     },
@@ -479,37 +476,58 @@ pub fn can_edit_message(author: EntityId, successors: &[EntityId], editor: Entit
     }
 }
 
-/// How soon a question wants its answer is its asker's to say, who knows what waits on it, and the
-/// person's it asks, who knows when they will answer it: the asker sets it, or an agent that
-/// succeeded the asker, as one edits a message ([`can_edit_message`]), and so does the person.
+/// How soon a question wants its answer is for whoever answers for it to say, who knows what waits
+/// on it, and for the person it asks, who knows when they will answer it: `answerer`, which is the
+/// asker while it is at work (`answering::Answering`), sets it, and so does the person. To weigh a
+/// question is not to reword it: who edits its text is [`can_edit_message`]'s to say.
 /// `persons_principals` are those that person acts as where the question is, the one it names first
 /// (`question_priority::set`); none for a question to an agent, which does not lower what it is
-/// asked, or to no one in particular.
+/// asked, or to no one in particular. Where who answers for it is not known, everyone but that person
+/// is refused, and told so: no other agent is taken for the answerer.
 pub fn can_set_question_priority(
     asker: EntityId,
-    successors: &[EntityId],
+    answerer: Result<Answerer, AnswererNotKnown>,
     persons_principals: &[EntityId],
     by: EntityId,
 ) -> Result<(), RuleError> {
-    if persons_principals.contains(&by) || can_edit_message(asker, successors, by).is_ok() {
+    if persons_principals.contains(&by) {
+        return Ok(());
+    }
+    let answerer = answerer?;
+    if answerer.principal() == Some(by) {
         Ok(())
     } else {
-        let (successor, person) = (successors.last().copied(), persons_principals.first().copied());
-        Err(RuleError::PriorityNotTheirsToSet { asker, successor, person })
+        Err(RuleError::PriorityNotTheirsToSet { asker, answerer, person: persons_principals.first().copied() })
     }
 }
 
-/// The refusal of a priority set by anyone else, naming who may: the asker and, when an agent
-/// succeeded it, the last of its successors, and the person the question asks, each as the caller
-/// names a principal to its reader.
-pub(crate) fn priority_not_theirs_to_set(asker: &str, successor: Option<&str>, person: Option<&str>) -> String {
-    let asked_by = match successor {
-        Some(successor) => format!("{asker}, whom {successor} succeeded,"),
-        None => asker.to_string(),
+/// The refusal of a priority set by anyone else, saying who may: who answers for the question and how
+/// it came to, and the person the question asks, each principal as `named` names it to the reader.
+pub(crate) fn priority_not_theirs_to_set(
+    asker: EntityId,
+    answerer: Answerer,
+    person: Option<EntityId>,
+    named: impl Fn(EntityId) -> String,
+) -> String {
+    let asker = named(asker);
+    let answers = match answerer {
+        Answerer::Asker(_) => format!("{asker} asked this one"),
+        Answerer::Successor(id) => format!("{asker}, whom {} succeeded, asked this one", named(id)),
+        Answerer::OwnThread(id) => format!(
+            "{asker}, which has finished, asked this one and {}, its session's own thread, answers for it",
+            named(id)
+        ),
+        Answerer::OwnThreadsSuccessor(id) => format!(
+            "{asker}, which has finished, asked this one and {}, which succeeded its session's own thread, answers for it",
+            named(id)
+        ),
+        Answerer::NoOne => {
+            format!("{asker}, which has finished, asked this one and no agent at work answers for it")
+        }
     };
-    let asks = person.unwrap_or("no person");
+    let asks = person.map_or_else(|| "no person".to_string(), named);
     format!(
-        "only whoever asked a question, or an agent that succeeded its asker, and the person it asks set its priority: {asked_by} asked this one, and it asks {asks}"
+        "only whoever answers for a question and the person it asks set its priority: {answers}, and it asks {asks}"
     )
 }
 
@@ -1742,38 +1760,59 @@ mod tests {
     }
 
     #[test]
-    fn its_asker_its_askers_successors_and_the_person_it_asks_set_a_questions_priority() {
-        let (asker, second, third, person, person_here, stranger) = (id(), id(), id(), id(), id(), id());
-        let chain = [second, third];
+    fn whoever_answers_for_a_question_and_the_person_it_asks_set_its_priority() {
+        let (asker, other, person, person_here, stranger) = (id(), id(), id(), id(), id());
         // The person a question names, and the same person where the question has moved to.
         let asked = [person, person_here];
-        for by in [asker, second, third, person, person_here] {
-            assert_eq!(can_set_question_priority(asker, &chain, &asked, by), Ok(()));
+        let [asker_id, other_id, person_id] = [&asker, &other, &person].map(short_id);
+        for (answerer, answers) in [
+            (Answerer::Asker(asker), format!("{asker_id} asked this one")),
+            (Answerer::Successor(other), format!("{asker_id}, whom {other_id} succeeded, asked this one")),
+            (
+                Answerer::OwnThread(other),
+                format!("{asker_id}, which has finished, asked this one and {other_id}, its session's own thread, answers for it"),
+            ),
+            (
+                Answerer::OwnThreadsSuccessor(other),
+                format!("{asker_id}, which has finished, asked this one and {other_id}, which succeeded its session's own thread, answers for it"),
+            ),
+            (
+                Answerer::NoOne,
+                format!("{asker_id}, which has finished, asked this one and no agent at work answers for it"),
+            ),
+        ] {
+            for by in [Some(person), Some(person_here), answerer.principal()].into_iter().flatten() {
+                assert_eq!(can_set_question_priority(asker, Ok(answerer), &asked, by), Ok(()));
+            }
+            // An asker that does not answer for its question any more is refused as anyone else is.
+            for by in [asker, other, stranger].into_iter().filter(|by| answerer.principal() != Some(*by)) {
+                let refused = can_set_question_priority(asker, Ok(answerer), &asked, by).unwrap_err();
+                assert_eq!(
+                    refused,
+                    RuleError::PriorityNotTheirsToSet { asker, answerer, person: Some(person) },
+                    "the refusal names the person as the question names them"
+                );
+                assert_eq!(
+                    refused.to_string(),
+                    format!(
+                        "only whoever answers for a question and the person it asks set its priority: {answers}, and it asks {person_id}"
+                    )
+                );
+            }
         }
-        let refused = can_set_question_priority(asker, &chain, &asked, stranger).unwrap_err();
-        assert_eq!(
-            refused,
-            RuleError::PriorityNotTheirsToSet { asker, successor: Some(third), person: Some(person) },
-            "the refusal names the last successor, and the person as the question names them"
-        );
+        let refused = can_set_question_priority(asker, Ok(Answerer::Asker(asker)), &[], stranger).unwrap_err();
         assert_eq!(
             refused.to_string(),
             format!(
-                "only whoever asked a question, or an agent that succeeded its asker, and the person it asks set its priority: {}, whom {} succeeded, asked this one, and it asks {}",
-                short_id(&asker),
-                short_id(&third),
-                short_id(&person)
+                "only whoever answers for a question and the person it asks set its priority: {asker_id} asked this one, and it asks no person"
             )
         );
-        let refused = can_set_question_priority(asker, &[], &[], stranger).unwrap_err();
-        assert_eq!(refused, RuleError::PriorityNotTheirsToSet { asker, successor: None, person: None });
-        assert_eq!(
-            refused.to_string(),
-            format!(
-                "only whoever asked a question, or an agent that succeeded its asker, and the person it asks set its priority: {} asked this one, and it asks no person",
-                short_id(&asker)
-            )
-        );
+        let not_known = AnswererNotKnown::AskerNotAmong { asker };
+        for by in [asker, other, stranger] {
+            let refused = can_set_question_priority(asker, Err(not_known), &asked, by).unwrap_err();
+            assert_eq!(refused, RuleError::AnswererNotKnown(not_known));
+        }
+        assert_eq!(can_set_question_priority(asker, Err(not_known), &asked, person), Ok(()));
     }
 
     #[test]

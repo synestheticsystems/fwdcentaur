@@ -2,10 +2,11 @@
 //! may, in the project it was asked in and in one it moved to with its task, what is no question,
 //! and the place the question then takes in the inbox of whoever it asks, over a store in memory.
 
-use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};
+use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId, Value};
 use ankurah_commons::records::EditedView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
+use fwd_core::answering::{Answerer, AnswererNotKnown, PrincipalField};
 use fwd_core::durable;
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateTask, MessageContext, Serves};
@@ -13,6 +14,7 @@ use fwd_core::project::Paths;
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::question_priority::{self, Refused};
 use fwd_core::routing;
+use fwd_core::subject;
 use fwd_core::task_move::{self, Destination, MoveLock};
 
 /// The project widgets: the person `tester`, `lead-1`, which `lead-2` succeeded, and `impl-a`.
@@ -65,6 +67,12 @@ impl Widgets {
         self.told(text, MessageContext { to: Some(whom.to_base64()), ..Default::default() }).await
     }
 
+    /// The agent `agent` of the Claude Code session `s1`, named `name`.
+    async fn of_session(&self, name: &str, agent: &str) -> Result<EntityId> {
+        let bound = subject::claude_code("s1", agent)?;
+        ops::add_principal(&self.graph, name, Some(AgentRole::Implementer), None, None, None, Some(&bound)).await
+    }
+
     async fn priority(&self, message: EntityId) -> Result<MessagePriority> {
         priority_in(&self.graph, message).await
     }
@@ -78,49 +86,130 @@ impl Widgets {
     }
 }
 
-/// Whoever asked a question sets its priority, and so do an agent that succeeded its asker and the
-/// person it asks. It is no edit of the question's text, which says nothing of being edited.
+/// Whoever answers for a question sets its priority, and so does the person it asks: its asker while
+/// that is at work, and the agent that succeeded it once it is not, when the asker is refused. It is no
+/// edit of the question's text, which says nothing of being edited.
 #[tokio::test]
-async fn the_asker_its_successor_and_the_person_asked_set_a_questions_priority() -> Result<()> {
+async fn whoever_answers_for_a_question_and_the_person_it_asks_set_its_priority() -> Result<()> {
     let w = widgets().await?;
-    let question = w.asked(w.tester, "Which size of widget ships first?").await?;
-    for (by, priority) in
-        [(w.old_lead, MessagePriority::Now), (w.lead, MessagePriority::Later), (w.tester, MessagePriority::Next)]
-    {
-        question_priority::set(&w.graph, by, question, priority).await?;
-        assert_eq!(w.priority(question).await?, priority);
+    let to_tester = MessageContext { to: Some(w.tester.to_base64()), ..Default::default() };
+    let own = ops::post_message(&w.graph, w.other, "Which colours?", MessagePriority::Next, to_tester).await?;
+    let of_a_succeeded_lead = w.asked(w.tester, "Which size of widget ships first?").await?;
+    for (question, answers) in [(own, w.other), (of_a_succeeded_lead, w.lead)] {
+        for (by, priority) in [(answers, MessagePriority::Later), (w.tester, MessagePriority::Next)] {
+            question_priority::set(&w.graph, by, question, priority).await?;
+            assert_eq!(w.priority(question).await?, priority);
+        }
+        let placement: PlacementView = w.graph.get(question).await?;
+        assert!(w.graph.component_of::<EditedView>(&placement).await?.is_none(), "it is no edit");
     }
-    let placement: PlacementView = w.graph.get(question).await?;
-    assert!(w.graph.component_of::<EditedView>(&placement).await?.is_none(), "it is no edit");
+    let refused = w.refused(w.old_lead, of_a_succeeded_lead).await?;
+    assert!(matches!(refused, Refused::NotTheirsToSet { answerer, .. } if answerer == Answerer::Successor(w.lead)));
     Ok(())
 }
 
-/// Anyone else is refused, and told who may: the asker, whom its successor succeeded, and the
-/// person asked. A question to an agent asks no person, and the agent it asks is refused too, as is
+/// The own thread of a session lowers what a subagent of it asked once the subagent has finished, and
+/// not while it is at work. Another subagent of the session is refused all the same, and told who may.
+#[tokio::test]
+async fn the_own_thread_lowers_what_a_finished_subagent_of_its_session_asked() -> Result<()> {
+    let w = widgets().await?;
+    let own_thread = w.of_session("lead-3", subject::MAIN).await?;
+    let subagent = w.of_session("impl-b", "a1").await?;
+    let another = w.of_session("impl-c", "a2").await?;
+    let to_tester = MessageContext { to: Some(w.tester.to_base64()), ..Default::default() };
+    let question = ops::post_message(&w.graph, subagent, "Which colours?", MessagePriority::Next, to_tester).await?;
+    assert_eq!(
+        w.refused(own_thread, question).await?.to_string(),
+        "only whoever answers for a question and the person it asks set its priority: @impl-b asked this one, and it asks @tester"
+    );
+    ops::retire_principal(&w.graph, "impl-b").await?;
+    assert_eq!(
+        w.refused(another, question).await?,
+        Refused::NotTheirsToSet {
+            answerer: Answerer::OwnThread(own_thread),
+            who_may: "only whoever answers for a question and the person it asks set its priority: @impl-b, which has finished, asked this one and @lead-3, its session's own thread, answers for it, and it asks @tester".into(),
+        }
+    );
+    question_priority::set(&w.graph, own_thread, question, MessagePriority::Later).await?;
+    assert_eq!(w.priority(question).await?, MessagePriority::Later);
+    Ok(())
+}
+
+/// Where neither the asker, nor a successor of it, nor its session's own thread is at work, no agent
+/// sets the question's priority, and the person it asks still does.
+#[tokio::test]
+async fn a_question_no_agent_at_work_answers_for_is_set_by_the_person_alone() -> Result<()> {
+    let w = widgets().await?;
+    let subagent = w.of_session("impl-b", "a1").await?;
+    let to_tester = MessageContext { to: Some(w.tester.to_base64()), ..Default::default() };
+    let question = ops::post_message(&w.graph, subagent, "Which colours?", MessagePriority::Next, to_tester).await?;
+    ops::retire_principal(&w.graph, "impl-b").await?;
+    for by in [subagent, w.lead] {
+        assert_eq!(
+            w.refused(by, question).await?,
+            Refused::NotTheirsToSet {
+                answerer: Answerer::NoOne,
+                who_may: "only whoever answers for a question and the person it asks set its priority: @impl-b, which has finished, asked this one and no agent at work answers for it, and it asks @tester".into(),
+            }
+        );
+    }
+    question_priority::set(&w.graph, w.tester, question, MessagePriority::Later).await?;
+    assert_eq!(w.priority(question).await?, MessagePriority::Later);
+    Ok(())
+}
+
+/// Where the record that says who succeeded the asker does not read, who answers for the question is
+/// not known: each agent is refused and told which record does not read, the successor and the asker
+/// among them, and the person it asks still sets its priority.
+#[tokio::test]
+async fn where_who_answers_for_a_question_could_not_be_read_no_agent_sets_its_priority() -> Result<()> {
+    let w = widgets().await?;
+    let question = w.asked(w.tester, "Which size of widget ships first?").await?;
+    let trx = w.graph.begin();
+    let succeeded_by = trx.edit(&w.graph.get::<PrincipalView>(w.old_lead).await?)?.succeeded_by()?;
+    // A value of another type than the field has, as no writer of fwd's leaves one.
+    succeeded_by.backend.set(succeeded_by.property, Some(Value::I32(7)));
+    trx.commit().await?;
+    for by in [w.lead, w.old_lead, w.other] {
+        let refused = w.refused(by, question).await?;
+        let not_read = AnswererNotKnown::FieldNotRead { principal: w.old_lead, field: PrincipalField::SucceededBy };
+        assert_eq!(refused, Refused::AnswererNotKnown(not_read));
+        assert_eq!(
+            refused.to_string(),
+            format!(
+                "who answers for this question could not be read: the record of the principal {} does not say who succeeded it (`succeeded_by`); until that is known, no agent sets its priority",
+                &w.old_lead.to_base64()[..8]
+            )
+        );
+    }
+    question_priority::set(&w.graph, w.tester, question, MessagePriority::Later).await?;
+    assert_eq!(w.priority(question).await?, MessagePriority::Later);
+    Ok(())
+}
+
+/// Anyone else is refused, and told who may: the asker's successor, which answers for the question, and
+/// the person asked. A question to an agent asks no person, and the agent it asks is refused too, as is
 /// the triage agent that answers one asked of no one in particular.
 #[tokio::test]
 async fn anyone_else_is_refused_and_told_who_may() -> Result<()> {
     let w = widgets().await?;
+    let refusal = |asks: &str| {
+        Refused::NotTheirsToSet {
+        answerer: Answerer::Successor(w.lead),
+        who_may: format!(
+            "only whoever answers for a question and the person it asks set its priority: @lead-1, whom @lead-2 succeeded, asked this one, and it asks {asks}"
+        ),
+    }
+    };
     let question = w.asked(w.tester, "Which size of widget ships first?").await?;
-    let refused = w.refused(w.other, question).await?;
-    let asker = || ("@lead-1".to_string(), Some("@lead-2".to_string()));
-    let (named, successor) = asker();
-    assert_eq!(refused, Refused::NotTheirsToSet { asker: named, successor, person: Some("@tester".into()) });
-    assert_eq!(
-        refused.to_string(),
-        "only whoever asked a question, or an agent that succeeded its asker, and the person it asks set its priority: @lead-1, whom @lead-2 succeeded, asked this one, and it asks @tester"
-    );
+    assert_eq!(w.refused(w.other, question).await?, refusal("@tester"));
     let to_an_agent = w.asked(w.other, "Can you take the small widget?").await?;
     let serves = Some(Serves::ProjectWide);
     let triage = ops::add_principal(&w.graph, "triage-1", Some(AgentRole::Triage), serves, None, None, None).await?;
     let of_no_one = MessageContext { asks_project: true, ..Default::default() };
     let of_no_one = w.told("Who paints the small widget?", of_no_one).await?;
-    let (named, successor) = asker();
     for (by, question) in [(w.other, to_an_agent), (w.tester, to_an_agent), (triage, of_no_one)] {
-        assert_eq!(
-            w.refused(by, question).await?,
-            Refused::NotTheirsToSet { asker: named.clone(), successor: successor.clone(), person: None }
-        );
+        assert_eq!(w.refused(by, question).await?, refusal("no person"));
     }
     Ok(())
 }
@@ -163,9 +252,8 @@ async fn once_a_question_has_moved_the_person_it_asks_sets_it_from_either_projec
         }
     };
     let told_who_may = Refused::NotTheirsToSet {
-        asker: "@lead-1 in widgets".into(),
-        successor: None,
-        person: Some("@tester in widgets".into()),
+        answerer: Answerer::Successor(w.lead),
+        who_may: "only whoever answers for a question and the person it asks set its priority: @lead-1 in widgets, whom @lead-2 in widgets succeeded, asked this one, and it asks @tester in widgets".into(),
     };
     assert_eq!(refused(stranger).await?, told_who_may);
 
@@ -225,7 +313,7 @@ async fn a_questions_place_in_the_inbox_follows_its_priority() -> Result<()> {
         inbox.iter().map(of).collect::<Result<Vec<_>>>()
     };
     let unread = |question: EntityId, priority| (question.to_base64(), priority, NotificationStatus::Unread, None);
-    question_priority::set(&w.graph, w.old_lead, colours, MessagePriority::Now).await?;
+    question_priority::set(&w.graph, w.lead, colours, MessagePriority::Now).await?;
     assert_eq!(listed().await?, [unread(colours, MessagePriority::Now), unread(sizes, MessagePriority::Next)]);
 
     let told = ops::inbox(&w.graph, w.tester, false).await?[0].id();
@@ -253,7 +341,7 @@ async fn a_priority_set_while_the_question_is_being_told_is_the_one_the_inbox_sh
     let to_tester = MessageContext { to: Some(w.tester.to_base64()), ..Default::default() };
     let question = ops::post_message(&w.graph, w.old_lead, "Which colours?", MessagePriority::Next, to_tester).await?;
     let planned = routing::plan_for_message(&w.graph, &w.graph.get(question).await?).await?;
-    question_priority::set(&w.graph, w.old_lead, question, MessagePriority::Now).await?;
+    question_priority::set(&w.graph, w.lead, question, MessagePriority::Now).await?;
     routing::apply(&w.graph, &planned).await?;
     assert_eq!(w.listed(w.tester).await?, (MessagePriority::Now, NotificationStatus::Unread));
     Ok(())
@@ -271,7 +359,7 @@ async fn a_question_whose_priority_cannot_be_read_keeps_no_other_from_its_notifi
     let mut unreadable = planned[0].clone();
     unreadable.recipient = w.other;
     unreadable.originator["message_id"] = w.tester.to_base64().into();
-    question_priority::set(&w.graph, w.old_lead, question, MessagePriority::Now).await?;
+    question_priority::set(&w.graph, w.lead, question, MessagePriority::Now).await?;
 
     let failed = routing::apply(&w.graph, &[vec![unreadable], planned].concat()).await.expect_err("one failed");
     assert!(failed.to_string().starts_with("the notifications were made, but"), "{failed:#}");
@@ -291,10 +379,10 @@ async fn whoever_a_question_only_mentions_sees_its_new_priority() -> Result<()> 
     let planned = routing::plan_for_message(&w.graph, &w.graph.get(question).await?).await?;
     let told: Vec<_> = planned.iter().map(|p| (p.recipient, p.notification_type)).collect();
     assert_eq!(told, [(w.other, NotificationType::Mentioned)]);
-    question_priority::set(&w.graph, w.old_lead, question, MessagePriority::Now).await?;
+    question_priority::set(&w.graph, w.lead, question, MessagePriority::Now).await?;
     routing::apply(&w.graph, &planned).await?;
     assert_eq!(w.listed(w.other).await?, (MessagePriority::Now, NotificationStatus::Unread));
-    question_priority::set(&w.graph, w.old_lead, question, MessagePriority::Later).await?;
+    question_priority::set(&w.graph, w.lead, question, MessagePriority::Later).await?;
     assert_eq!(w.listed(w.other).await?, (MessagePriority::Later, NotificationStatus::Unread));
     Ok(())
 }
@@ -331,7 +419,7 @@ async fn every_triage_agent_told_of_a_question_sees_its_new_priority() -> Result
     let second = triage("triage-2").await?;
     routing::apply(&w.graph, &routing::plan_for_waiting_questions(&w.graph).await?).await?;
     for priority in [MessagePriority::Now, MessagePriority::Later] {
-        question_priority::set(&w.graph, w.old_lead, question, priority).await?;
+        question_priority::set(&w.graph, w.lead, question, priority).await?;
         for told in [first, second] {
             assert_eq!(w.listed(told).await?, (priority, NotificationStatus::Unread));
         }

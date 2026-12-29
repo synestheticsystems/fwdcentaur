@@ -464,8 +464,8 @@ enum Command {
     ///
     /// Without an agent (no stamp, no hook's JSON, no --session), it reads for the principal the
     /// command acts as, in its project. The text, and the JSON a panel draws, list each record on
-    /// one line by its id, the most important first, and end, when something was left out, with a
-    /// line naming what and the command that prints it.
+    /// one line by its id, and end, when they do not give a list whole, with a line that says so and
+    /// names the command that does.
     // The name it had before is read as it, and listed nowhere (`agent_context::old_name`).
     #[command(alias = agent_context::old_name::NAME)]
     Context {
@@ -474,10 +474,11 @@ enum Command {
         /// this command takes it, and it only reads.
         #[arg(long)]
         session: Option<String>,
-        /// A budget of characters for the whole output: past it the least important records are
-        /// left out, ready tasks first, and when leaving out every record is not enough, the last
-        /// line says by how much. 10000 with --format hook, the most Claude Code keeps of a
-        /// SessionStart hook's output; none otherwise.
+        /// A budget of characters for the whole output, a guard for when the agent holds more than
+        /// can be taken in: past it records are left out, ready tasks first and active tasks last,
+        /// and the last line says so, and by how much it is too long when leaving out every record
+        /// is not enough. 10000 with --format hook, the most Claude Code keeps of a SessionStart
+        /// hook's output; none otherwise.
         #[arg(long)]
         max_chars: Option<usize>,
         /// The sections to print, commas between several: `questions` (those asked of the agent and
@@ -1475,11 +1476,13 @@ enum MessageCommand {
     /// On the page of the asker's session (`fwd session view`) their questions stand in that order,
     /// each question under Waiting On You with its priority's mark before its title, a blocker's
     /// filled and red, so that they answer first what holds up work: say `now` for a question that
-    /// blocks your work, and lower it once it no longer does. Whoever asked the question sets it,
-    /// or an agent that succeeded its asker (`fwd principal add --succeeds`), and so does the
-    /// person it asks; anyone else is refused, and so is a message that asks no one. Once the
-    /// question has moved to another project with its task, its asker cannot yet set it by the
-    /// question's id; the person it asks can.
+    /// blocks your work, and lower it once it no longer does. Whoever answers for the question sets
+    /// it: its asker, while the asker is at work; once it has retired, the last agent that
+    /// succeeded it (`fwd principal add --succeeds`); and where none at work did, the own thread of
+    /// the asker's session, or the last agent that succeeded that. So does the person it asks;
+    /// anyone else is refused, and so is a message that asks no one. Once the question has moved to
+    /// another project with its task, whoever answers for it cannot yet set it by the question's
+    /// id; the person it asks can.
     #[command(after_long_help = "fwd message priority NlBXRW2Z now")]
     Priority {
         /// The question's id, or a notification id for the question behind it.
