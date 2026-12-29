@@ -2,6 +2,8 @@
 //! them from its first event, on a node whose policy admits every read and write, as its root context
 //! sees it.
 
+mod shared_node;
+
 use super::*;
 use crate::durable;
 use crate::model::*;
