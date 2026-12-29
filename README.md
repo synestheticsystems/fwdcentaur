@@ -9,7 +9,7 @@ The CLI and the daemon are one binary, `fwd`, built with stable Rust. The daemon
 ## Try it
 
 ```bash
-cargo build --workspace                        # fwd lands in target/debug (it spawns itself as the daemon), with the two tools that convert a store from before Ankurah 0.10
+cargo build --workspace                        # fwd lands in target/debug (it spawns itself as the daemon), with the tool that converts a store from before Ankurah 0.10 and the one that judges the result
 export PATH="$PWD/target/debug:$PATH"
 cd /path/to/your/repo
 fwd init --handle <your github login>          # joins or creates the project (writes .fwd/project.toml), starts the daemon
