@@ -1246,7 +1246,8 @@ mod tests {
 
     /// Two worktrees beside the reported checkout: one that a session bound to a scope and that has
     /// changed branch since the registry last heard of it, and one whose folder is gone though git
-    /// still lists it.
+    /// still lists it. Git lists them by their paths, so the scan comes first to the one that is
+    /// gone, and has to go on past it to read the other.
     #[tokio::test]
     async fn a_scan_brings_the_registry_every_worktree_it_can_read_and_keeps_their_scopes() {
         let dir = tempfile::tempdir().expect("a temp dir");
@@ -1255,7 +1256,7 @@ mod tests {
         let hosted = Arc::new(host_project(&state.paths, &state.node, &project).await.expect("the project opens"));
         // As git names them, which resolves the links on the way to a temp dir.
         let folder = dir.path().canonicalize().expect("the temp dir's real path");
-        let [main, bound, gone] = ["app", "app-backoff", "app-gone"].map(|name| folder.join(name));
+        let [main, bound, gone] = ["app", "app-retries", "app-gone"].map(|name| folder.join(name));
         std::fs::create_dir(&main).expect("the checkout's folder");
         let in_main = |args: &[&str]| git(&main, args).expect("git runs");
         in_main(&["init", "-q", "-b", "main"]);
