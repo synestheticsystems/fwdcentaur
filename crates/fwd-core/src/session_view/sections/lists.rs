@@ -72,7 +72,7 @@ impl HeldRecord<'_> {
 /// session's agents asked another among those asked of its agents alone.
 pub(super) struct UnreadableRecords {
     /// The questions asked of the session's agents.
-    asked_of_agents: BTreeSet<EntityId>,
+    pub(super) asked_of_agents: BTreeSet<EntityId>,
     /// The tasks assigned to them, what a retired one may have left on hold among them.
     pub(super) assigned: BTreeSet<EntityId>,
     /// The other questions they asked, of the person or of anyone else.
