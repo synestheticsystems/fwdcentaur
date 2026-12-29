@@ -63,10 +63,13 @@ pub(super) fn moved_toward(query: &QueryVector, leaners: &[Leaner], lean: f32) -
     Some(QueryVector { vector, made_by: query.made_by.clone() })
 }
 
-/// Which of `leaners` is nearest to `vector`, of those that are like it at all.
+/// Which of `leaners`, which stand as [`leaners`] gives them, is nearest to `vector`, of those that are like it at
+/// all. Of several that are as near it is the first, which is the most like the query.
 pub(super) fn nearest_leaner<'a>(leaners: &'a [Leaner], vector: &Vector) -> Option<&'a str> {
     let likenesses = leaners.iter().map(|leaner| (leaner.vector.likeness(vector), leaner));
-    let nearest = likenesses.filter(|(likeness, _)| *likeness > 0.0).max_by(|a, b| a.0.total_cmp(&b.0));
+    let like_it = likenesses.filter(|(likeness, _)| *likeness > 0.0);
+    // `max_by` would give the last of equals.
+    let nearest = like_it.reduce(|nearest, next| if next.0 > nearest.0 { next } else { nearest });
     nearest.map(|(_, leaner)| leaner.record.as_str())
 }
 
@@ -74,7 +77,7 @@ pub(super) fn nearest_leaner<'a>(leaners: &'a [Leaner], vector: &Vector) -> Opti
 mod tests {
     use super::*;
     use crate::embedding::embed_query;
-    use crate::made_up_modules::{fingerprint, ComparesAll, CountsWords, LANTERNS_AND};
+    use crate::made_up_modules::{counted, fingerprint, ComparesAll, CountsWords, LANTERNS_AND};
     use crate::search_index::made_up::Tested;
     use fwd_core::search_contract::embedder::Fingerprint;
 
@@ -137,5 +140,19 @@ mod tests {
         assert_eq!(nearest_leaner(&leaners, &vector(&[0.5, 0.5])), Some("a"));
         assert_eq!(nearest_leaner(&leaners, &vector(&[1.0, 0.0])), Some("b"));
         assert_eq!(nearest_leaner(&leaners[1..], &vector(&[0.0, 1.0])), None);
+    }
+
+    #[test]
+    fn of_two_that_are_as_near_to_a_record_the_one_that_is_more_like_the_query_is_named() -> Tested {
+        let vectors = ComparesAll::holding(&[("of-ropes", "lantern rope"), ("of-sails", "lantern sail")])?;
+        let record = vector(&counted("sail rope"));
+        for (query, nearest) in [("lantern lantern sail", "of-sails"), ("lantern lantern rope", "of-ropes")] {
+            let query = embed_query(&mut CountsWords::new("counts"), query)?.ok_or("a vector")?;
+            let leaners = leaners(&query, &vectors, &["of-ropes", "of-sails"].map(str::to_owned))?;
+            assert!(leaners[0].likeness > leaners[1].likeness, "{leaners:?}");
+            assert_eq!(leaners[0].vector.likeness(&record), leaners[1].vector.likeness(&record), "as near");
+            assert_eq!(nearest_leaner(&leaners, &record), Some(nearest));
+        }
+        Ok(())
     }
 }

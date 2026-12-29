@@ -36,9 +36,9 @@ pub struct LeaningRecord {
     /// The record's id.
     #[serde(with = "super::ids")]
     pub record: String,
-    /// Which of [`NearestRecords::leaned_toward`] this record is most like, and none when it is like none of
-    /// them. It is told of every record of the list: whoever answers knows neither which of them the lean
-    /// brought nearer nor which will be printed.
+    /// Which of [`NearestRecords::leaned_toward`] this record is most like, the first of several that it is as
+    /// like, and none when it is like none of them. It is told of every record of the list: whoever answers
+    /// knows neither which of them the lean brought nearer nor which will be printed.
     #[serde(with = "super::ids")]
     pub nearest_to: Option<String>,
 }
