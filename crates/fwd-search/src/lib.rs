@@ -14,8 +14,9 @@
 //!
 //! Likeness brings records forward too. An embedding model turns the opening of a record's text into
 //! a vector, and a vector index says which vectors are nearest to a query's. Each is a module of
-//! another crate, which this one knows by the contract it keeps (`fwd_core::search_contract`). One piece
-//! of logic keeps the two indexes level with the store (`filling`).
+//! another crate, which this one knows by the contract it keeps (`fwd_core::search_contract`), and each is
+//! held by one process. So whatever needs a vector is done there (`nearest_records`), for a search that may
+//! run in any. One piece of logic keeps the two indexes level with the store (`filling`).
 //!
 //! A search starts from its searcher's session, in what it brings forward and in what order (`search`),
 //! and its answer is lines an agent reads, each of which says why it is there (`search::lines`). The tasks
@@ -35,6 +36,7 @@ pub mod embedding;
 pub mod filling;
 #[cfg(test)]
 mod made_up_modules;
+pub mod nearest_records;
 pub mod scope_vote;
 pub mod search;
 pub mod search_index;

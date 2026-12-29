@@ -6,7 +6,7 @@ mod said_of_a_search;
 mod words;
 
 use super::*;
-use crate::made_up_modules::{counted, ComparesAll, CountsWords};
+use crate::made_up_modules::{counted, ComparesAll, CountsWords, LANTERNS_AND};
 use crate::search::candidates::likeness::LikenessModules;
 use crate::search::made_up::{by_number, holds, records, thing, unbound, with_active};
 use crate::search_index::made_up::{self, About, Scratch, Tested};
@@ -23,12 +23,11 @@ impl Indexes {
     fn with(tasks: &[(&str, &str)]) -> Result<Indexes, Box<dyn std::error::Error>> {
         let mut indexes = Indexes {
             index: made_up::search_index()?,
-            vectors: ComparesAll::new("counts"),
+            vectors: ComparesAll::holding(tasks)?,
             embedder: CountsWords::new("counts"),
         };
         for (id, title) in tasks {
             indexes.index.hand_in(&made_up::task(id, title))?;
-            indexes.vectors.hold(id, SearchedKind::Task, counted(title))?;
         }
         Ok(indexes)
     }
@@ -52,17 +51,6 @@ impl Indexes {
 fn no_dial() -> SearchOptions<'static> {
     SearchOptions { dial: 0.0, limit: 100, ..SearchOptions::default() }
 }
-
-/// Two points alike at first: the query is of lanterns, and records are of lanterns and of one other
-/// thing. Which of the others the session works on decides which records are near its work.
-const LANTERNS_AND: [(&str, &str); 6] = [
-    ("lantern", "lantern"),
-    ("lantern-sail", "lantern sail sail"),
-    ("lantern-rope", "lantern rope rope"),
-    ("work-sail", "sail sail sail lantern"),
-    ("work-rope", "rope rope rope lantern"),
-    ("oil", "oil"),
-];
 
 #[test]
 fn the_search_of_a_query_is_its_lookup_and_its_four_steps_in_a_row() -> Tested {
