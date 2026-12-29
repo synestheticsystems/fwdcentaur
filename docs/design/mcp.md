@@ -78,8 +78,8 @@ The texts the CLI writes for a person name CLI commands, such as a notification'
 
 ## Extension points
 
-- `mcp::Hosting`: what the endpoint needs of the daemon (data folder, port, hosted projects, and each open project's graph, which binds every read and write to that project). The daemon implements it on its state. A hosted server would implement its own.
-- `mcp::Caller`: the attested caller. `Caller::from_codex_meta` makes one at the local transport, and a hosted transport would make one from its authenticated session.
+- `mcp::Admission`: how the transport learns, for each call, who calls (`mcp::caller::Caller`) and what the call works in (`mcp::Hosting`). Its contract: both come from one checked credential, and the hosting's context acts as that caller alone. The operations take the two as given and cannot tell when they are two people's, so it is the admission that keeps people apart. The daemon admits a thread, from its metadata, to every project it hosts.
+- `mcp::Hosting`: what one call works in: the folder of the node's move lock, the address of the web page, and the projects, each open one by its graph, which binds every read and write to that project. The daemon implements it on its state. `Operations::call` takes it with each call, and `mcp::Operations`, which every call shares, keeps no caller, no graph and no record.
 - `mcp::Seen`: called after every call that acted as a principal, with the project, the principal and the caller. This is where daemon-owned inbox registration and wake delivery go, which another task builds; the daemon passes `mcp::NoWake` for now.
 
 ## Tests

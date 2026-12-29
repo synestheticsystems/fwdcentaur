@@ -50,8 +50,10 @@ use fwd_core::project_graph::{NodeGraph, ProjectGraph};
 use fwd_core::store_signpost::{FolderState, StoreSignpost, MOVE_THEM};
 use include_dir::{include_dir, Dir};
 use other_generation::ClientOfAnotherGeneration;
+use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
+use rmcp::RoleServer;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::future::Future;
@@ -66,8 +68,9 @@ use tokio::task::JoinError;
 use tracing::{info, warn};
 use uuid::Uuid;
 
+use crate::daemon_page;
 use crate::dev_runner;
-use crate::mcp;
+use crate::mcp::{self, caller::Caller};
 use crate::services;
 use crate::BUILD;
 
@@ -415,18 +418,34 @@ fn router(state: AppState) -> Router {
 /// caller layers over it so that only a process on this machine that is not a web page reaches it),
 /// so rmcp's are not repeated.
 fn mcp_routes(state: &AppState) -> Router<AppState> {
-    let ops = Arc::new(mcp::Operations::new(Arc::new(state.clone()), Arc::new(mcp::NoWake)));
+    let ops = Arc::new(mcp::Operations::new(Arc::new(mcp::NoWake)));
+    let admission = Arc::new(state.clone());
     let config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
         .with_json_response(true)
         .with_sse_keep_alive(None)
         .disable_allowed_hosts();
     let service = StreamableHttpService::new(
-        move || Ok(mcp::Server::new(ops.clone())),
+        move || Ok(mcp::Server::new(ops.clone(), admission.clone())),
         Arc::new(LocalSessionManager::default()),
         config,
     );
     Router::new().route_service("/mcp", service)
+}
+
+/// The daemon admits the Codex thread a call's metadata names to every project it hosts, under the
+/// local trust that `local_process` has already asked for.
+impl mcp::Admission for AppState {
+    type Hosting = AppState;
+
+    async fn admit(
+        &self,
+        _context: &RequestContext<RoleServer>,
+        meta: &serde_json::Map<String, serde_json::Value>,
+    ) -> std::result::Result<(Caller, AppState), String> {
+        let caller = Caller::from_codex_meta(meta).map_err(|e| format!("{e:#}"))?;
+        Ok((caller, self.clone()))
+    }
 }
 
 impl mcp::Hosting for AppState {
@@ -434,8 +453,8 @@ impl mcp::Hosting for AppState {
         &self.paths
     }
 
-    fn port(&self) -> u16 {
-        self.info.port
+    fn page(&self) -> String {
+        daemon_page(self.info.port)
     }
 
     fn projects(&self) -> Vec<(Uuid, String, Option<String>)> {

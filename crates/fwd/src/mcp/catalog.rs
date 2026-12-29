@@ -6,7 +6,7 @@ use rmcp::model::{Tool, ToolAnnotations};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-/// The discovery tool: which projects the daemon hosts, to choose one before anything is made.
+/// The discovery tool: which projects a call may work in, to choose one before anything is made.
 pub(super) const PROJECT_LIST: &str = "project_list";
 /// Who the caller is, and in a project the principal it acts as.
 pub(super) const WHOAMI: &str = "whoami";
@@ -23,9 +23,9 @@ fn writes(words: &str) -> bool {
         || crate::WRITES_TOO.contains(&words)
 }
 
-/// Every tool, as `tools/list` gives it: the two of the endpoint's own, and one per offered
+/// Every tool, as `tools/list` gives it: the three of the endpoint's own, and one per offered
 /// command (`tools::specs`).
-pub fn catalog(specs: &[tools::Spec]) -> Vec<Tool> {
+pub(super) fn catalog(specs: &[tools::Spec]) -> Vec<Tool> {
     let object = |v: Value| Arc::new(v.as_object().cloned().unwrap_or_default());
     let mut out = vec![
         Tool::new(
@@ -73,7 +73,7 @@ pub(super) mod tests {
 
     /// The most bytes the catalog (`tools/list`, each tool's compact JSON summed) may take. Codex
     /// 0.159.2 shows the model plugin tools only within one budget of about 60,000 bytes shared by
-    /// every installed plugin (catalog-limit-report.md; `Server::get_info`), so a compact catalog
+    /// every installed plugin (`Server::get_info`), so a compact catalog
     /// leaves room for the person's other plugins: at 73 KB fwd's alone overflowed it. Each
     /// description is the CLI's short help, abridged (`tools::short`), and the full help is one
     /// `help` call away. The installed-plugin harness's visible count is the acceptance check.

@@ -40,7 +40,7 @@ mod agent_context;
 mod claude_code;
 mod dev_runner;
 mod intentions;
-mod mcp;
+pub mod mcp;
 mod mcp_stdio;
 mod memories;
 mod moved;
@@ -1698,8 +1698,12 @@ struct App {
     /// The CLI's connection to the daemon; none where the daemon runs the command itself, which has
     /// no daemon to ask for the checkouts it has seen ([`App::client`]).
     client: Option<Client>,
-    /// The port the daemon listens on, which `fwd whoami` prints.
-    daemon_port: u16,
+    /// The port of the daemon the CLI joined, which `fwd whoami` prints; none where an MCP endpoint
+    /// runs the command, which reaches its records through no port.
+    daemon_port: Option<u16>,
+    /// The address of the web page that shows the project, which `fwd context` names: the daemon's
+    /// ([`daemon_page`]), or the one an MCP endpoint gives (`mcp::Hosting::page`).
+    page: String,
     /// Where the command's answer goes ([`Output`]).
     out: Output,
     /// The principal the command's writes are attributed to and its reads are about: the one it acts
@@ -3195,7 +3199,8 @@ async fn connect(
         checkout,
         root,
         graph: client.graph.clone(),
-        daemon_port: client.port,
+        daemon_port: Some(client.port),
+        page: daemon_page(client.port),
         client: Some(client),
         out: Output::Stdout,
         me,
@@ -3212,6 +3217,12 @@ async fn connect(
         typed,
         moving: None,
     })
+}
+
+/// The address of the page the daemon on `port` serves, as `fwd ui --no-open` prints it without a
+/// project.
+pub(crate) fn daemon_page(port: u16) -> String {
+    format!("http://127.0.0.1:{port}/")
 }
 
 /// Whom a command acts as, and the scope it works in: the part of [`App`] read from the daemon.

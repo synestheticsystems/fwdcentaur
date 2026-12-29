@@ -1,8 +1,9 @@
-//! The transport half of the MCP endpoint: the [`Server`] that reads who calls from each request, and
-//! a call's outcome as MCP gives a tool's result ([`result_of`]).
+//! The transport half of the MCP endpoint: the [`Server`], which learns from each request who calls
+//! and which projects the call works in ([`Admission`]), and a call's outcome as MCP gives a tool's
+//! result ([`result_of`]).
 
 use super::caller::Caller;
-use super::{Operations, Outcome};
+use super::{Hosting, Operations, Outcome};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, InitializeResult,
     ListToolsResult, PaginatedRequestParams, ServerCapabilities,
@@ -10,22 +11,46 @@ use rmcp::model::{
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 use serde_json::{json, Map, Value};
+use std::future::Future;
 use std::sync::Arc;
 
-/// The endpoint as an MCP server: the transport half, which reads who calls from each request and
-/// hands the call to the [`Operations`].
-#[derive(Clone)]
-pub struct Server {
-    ops: Arc<Operations>,
+/// How an endpoint learns who makes a call and which projects the call may work in.
+///
+/// **What an admission promises.** The caller and the hosting it answers with come from one checked
+/// credential, and the hosting's context acts as that caller alone. The [`Operations`] take both as
+/// given and cannot tell when they are two people's: the call would then write as the one in the
+/// other's projects. So an admission makes both from the credential of the request it is given, for
+/// that call, and never from anything the request's arguments say.
+///
+/// The daemon's credential is local trust: only a process on this machine reaches it, and it gives
+/// every thread the same hosting, over the one context all of them act through (serve.rs).
+pub trait Admission: Send + Sync + 'static {
+    /// What a call admitted here works in.
+    type Hosting: Hosting;
+
+    /// Who makes the call that `context` carries, whose `_meta` is `meta`, and what it works in; or
+    /// why nothing runs for it, which the caller reads as the tool's refusal.
+    fn admit(
+        &self,
+        context: &RequestContext<RoleServer>,
+        meta: &Map<String, Value>,
+    ) -> impl Future<Output = std::result::Result<(Caller, Self::Hosting), String>> + Send;
 }
 
-impl Server {
-    pub fn new(ops: Arc<Operations>) -> Server {
-        Server { ops }
+/// The endpoint as an MCP server: the transport half, which has each call admitted ([`Admission`])
+/// and hands it to the [`Operations`].
+pub struct Server<A> {
+    ops: Arc<Operations>,
+    admission: Arc<A>,
+}
+
+impl<A: Admission> Server<A> {
+    pub fn new(ops: Arc<Operations>, admission: Arc<A>) -> Server<A> {
+        Server { ops, admission }
     }
 }
 
-impl ServerHandler for Server {
+impl<A: Admission> ServerHandler for Server<A> {
     /// The endpoint's name and build, and no `instructions`. Codex 0.159.2 shows the model the tools
     /// of every plugin's MCP servers, in name order, only within one budget of about 60,000 bytes
     /// that all installed plugins share, and charges each tool its definition plus its server's
@@ -61,9 +86,11 @@ impl ServerHandler for Server {
         } else {
             context.meta.0 .0.clone()
         };
-        let outcome = match Caller::from_codex_meta(&meta) {
-            Ok(caller) => self.ops.call(&caller, &request.name, &request.arguments.unwrap_or_default()).await,
-            Err(e) => Outcome::refused(format!("{e:#}")),
+        let outcome = match self.admission.admit(&context, &meta).await {
+            Ok((caller, hosting)) => {
+                self.ops.call(&hosting, &caller, &request.name, &request.arguments.unwrap_or_default()).await
+            }
+            Err(why) => Outcome::refused(why),
         };
         Ok(result_of(outcome).into())
     }
@@ -73,7 +100,7 @@ impl ServerHandler for Server {
 /// refusal under `error`, with what it said beside it under `notes`, as structured content and as
 /// text for a client that reads only text. A refusal is a tool error the model reads, not a
 /// protocol error.
-pub fn result_of(outcome: Outcome) -> CallToolResult {
+fn result_of(outcome: Outcome) -> CallToolResult {
     let Outcome { result, notes, made } = outcome;
     let mut content = Vec::new();
     let (structured, failed) = match result {
@@ -103,19 +130,19 @@ pub fn result_of(outcome: Outcome) -> CallToolResult {
 mod tests {
     use super::super::catalog::catalog;
     use super::super::catalog::tests::{served_bytes, CATALOG_BUDGET};
-    use super::super::{tools, Hosting, NoWake};
+    use super::super::{tools, NoWake};
     use super::*;
     use fwd_core::project::{NamedProject, Paths};
     use fwd_core::project_graph::ProjectGraph;
     use uuid::Uuid;
 
     /// What Codex 0.159.2 charges a plugin's tools against the budget all installed plugins share,
-    /// about 60,000: each tool's definition plus its server's whole `initialize` instructions
-    /// (catalog-limit-report.md). fwd sends no instructions, and its charge stays at most
-    /// `CATALOG_BUDGET`, leaving the rest to the person's other plugins.
+    /// about 60,000: each tool's definition plus its server's whole `initialize` instructions.
+    /// fwd sends no instructions, and its charge stays at most `CATALOG_BUDGET`, leaving the rest to
+    /// the person's other plugins.
     #[test]
     fn what_codex_charges_the_plugins_tools_leaves_room_in_its_shared_budget() {
-        let server = Server::new(Arc::new(Operations::new(Arc::new(NoHosting), Arc::new(NoWake))));
+        let server = Server::new(Arc::new(Operations::new(Arc::new(NoWake))), Arc::new(NoHosting));
         let instructions = server.get_info().instructions.unwrap_or_default();
         assert!(instructions.is_empty(), "Codex charges the instructions once per tool: {instructions}");
         let tools = catalog(&tools::specs());
@@ -123,14 +150,25 @@ mod tests {
         assert!(charged <= CATALOG_BUDGET && CATALOG_BUDGET < 60_000, "{charged}");
     }
 
-    /// A daemon with no project, for the tests that need an `Operations` and read none.
+    /// An endpoint that admits no call and hosts no project, for the test that reads what the server
+    /// says of itself and calls no tool.
     struct NoHosting;
+    impl Admission for NoHosting {
+        type Hosting = NoHosting;
+        async fn admit(
+            &self,
+            _: &RequestContext<RoleServer>,
+            _: &Map<String, Value>,
+        ) -> std::result::Result<(Caller, NoHosting), String> {
+            Err("the test admits no call".into())
+        }
+    }
     impl Hosting for NoHosting {
         fn paths(&self) -> &Paths {
             unimplemented!("the test reads no path")
         }
-        fn port(&self) -> u16 {
-            0
+        fn page(&self) -> String {
+            unimplemented!("the test reads no page")
         }
         fn projects(&self) -> Vec<(Uuid, String, Option<String>)> {
             Vec::new()

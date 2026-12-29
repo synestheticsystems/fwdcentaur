@@ -10,8 +10,8 @@
 pub(crate) mod old_name;
 
 use crate::{
-    autostart, bound_here, format_of, lead_guidance, project_here, runs_in, scope_for_checkout, subject_of,
-    thread_hook_stand_in, unbound_notice, App, Cli, Command, Format, Output,
+    autostart, bound_here, daemon_page, format_of, lead_guidance, project_here, runs_in, scope_for_checkout,
+    subject_of, thread_hook_stand_in, unbound_notice, App, Cli, Command, Format, Output,
 };
 use ankurah::EntityId;
 use ankurah_commons::records::{ClosedView, TitleView};
@@ -167,7 +167,8 @@ pub(crate) async fn for_agent(
         let project = resolved.as_ref().map(|r| (r.project.id, r.project.name.as_str()));
         let whole = whole_command(project, directory, typed_as, session);
         let contents =
-            Contents::new(graph, format, holdings, Some(&read_for), directory, scope, client.port, whole).await?;
+            Contents::new(graph, format, holdings, Some(&read_for), directory, scope, daemon_page(client.port), whole)
+                .await?;
         anyhow::Ok((contents, notices))
     };
     let (contents, notices) = client.while_connected(read).await?;
@@ -201,7 +202,7 @@ pub(crate) async fn for_app(app: &App, max_chars: Option<usize>, include: &[Sect
     };
     let whole = whole_command(Some((app.project.id, &app.project.name)), directory, app.typed_as.as_deref(), None);
     let contents =
-        Contents::new(graph, app.format, holdings, None, directory, app.scope, app.daemon_port, whole).await?;
+        Contents::new(graph, app.format, holdings, None, directory, app.scope, app.page.clone(), whole).await?;
     match (contents.answer(max_chars, &notices.lines()), &app.out) {
         (Answer::Text(text), _) => write_answer(&text)?,
         (Answer::Json(value, cut), Output::Captured(_)) => {
@@ -333,8 +334,8 @@ struct Contents {
     directory: Option<Uuid>,
     /// The scope the command works in: the record of its project, and its title.
     scope: Option<(EntityId, String)>,
-    /// The page's address, as `fwd ui --no-open` prints it without a project, for a panel that
-    /// links to what it draws.
+    /// The page's address, for a panel that links to what it draws: the daemon's
+    /// ([`daemon_page`]), or the one the MCP endpoint that runs the command gives.
     page: String,
     /// The command that prints the questions and the assigned tasks whole ([`whole_command`]).
     whole_command: String,
@@ -368,7 +369,7 @@ impl Contents {
         agent: Option<&ReadFor>,
         directory: Option<Uuid>,
         scope: Option<EntityId>,
-        port: u16,
+        page: String,
         whole_command: String,
     ) -> Result<Contents> {
         let scope = match scope {
@@ -389,7 +390,7 @@ impl Contents {
             agent: agent.cloned(),
             directory,
             scope,
-            page: format!("http://127.0.0.1:{port}/"),
+            page,
             whole_command,
         })
     }

@@ -19,7 +19,7 @@
 
 pub mod caller;
 mod catalog;
-pub mod tools;
+mod tools;
 mod transport;
 
 use crate::{runs_in, App, Captured, Command, Format, Output, PrincipalCommand};
@@ -35,16 +35,18 @@ use fwd_core::subject;
 use rmcp::model::Tool;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
-pub use transport::Server;
+pub use transport::{Admission, Server};
 use uuid::Uuid;
 
-/// What the endpoint needs of the daemon: the data folder, its port, and the projects it hosts,
-/// each by its graph over the daemon's node. The daemon gives it (serve.rs); a hosted server would
-/// give its own.
-pub trait Hosting: Send + Sync + 'static {
+/// What one call works in, which its [`Admission`] gives it: the folders whose runtime folder holds
+/// the node's move lock (`task_move::MoveLock`), and the projects it may work in, each by its graph
+/// over the node. The daemon gives every project it hosts (serve.rs).
+pub trait Hosting: Send + Sync {
     fn paths(&self) -> &Paths;
-    fn port(&self) -> u16;
-    /// Every project hosted, by id and name, with why it could not open when it could not.
+    /// The address of the web page where a person sees these projects, which `context` names.
+    fn page(&self) -> String;
+    /// Every project the call may work in, by id and name, with why it could not open when it could
+    /// not.
     fn projects(&self) -> Vec<(Uuid, String, Option<String>)>;
     /// The project with this id, and its graph, when it is open.
     fn open(&self, id: Uuid) -> Option<(NamedProject, ProjectGraph)>;
@@ -62,9 +64,11 @@ pub trait Seen: Send + Sync + 'static {
 pub struct NoWake;
 impl Seen for NoWake {}
 
-/// The protocol-free half of the endpoint: the tools, and running one for a caller.
+/// The protocol-free half of the endpoint: the tools, and running one for a caller in the projects
+/// its call was given. Every call of the endpoint shares it, so it holds only what may be shared:
+/// the tools, what is told of who called, and the lock under which first principals are made. It
+/// keeps no caller, no graph and no record; those come with each call and end with it.
 pub struct Operations {
-    hosting: Arc<dyn Hosting>,
     seen: Arc<dyn Seen>,
     tools: Vec<tools::Spec>,
     /// Held while a caller's principal is looked for and made, so that two first calls of one
@@ -99,8 +103,8 @@ fn printed(mut values: Vec<Value>) -> Value {
 }
 
 impl Operations {
-    pub fn new(hosting: Arc<dyn Hosting>, seen: Arc<dyn Seen>) -> Operations {
-        Operations { hosting, seen, tools: tools::specs(), attaching: tokio::sync::Mutex::new(()) }
+    pub fn new(seen: Arc<dyn Seen>) -> Operations {
+        Operations { seen, tools: tools::specs(), attaching: tokio::sync::Mutex::new(()) }
     }
 
     /// Every tool, as `tools/list` gives it.
@@ -113,16 +117,17 @@ impl Operations {
         name == PROJECT_LIST || name == WHOAMI || name == HELP || self.tools.iter().any(|t| t.name == name)
     }
 
-    /// Runs the tool `name` for `caller` with `args`.
-    pub async fn call(&self, caller: &Caller, name: &str, args: &Map<String, Value>) -> Outcome {
+    /// Runs the tool `name` for `caller` with `args`, in the projects `hosting` gives this call. That
+    /// the two belong together is their [`Admission`]'s promise; nothing here can check it.
+    pub async fn call(&self, hosting: &dyn Hosting, caller: &Caller, name: &str, args: &Map<String, Value>) -> Outcome {
         let mut captured = Captured::default();
         let ran = match name {
-            PROJECT_LIST => self.project_list(args),
-            WHOAMI => self.whoami(caller, args).await,
+            PROJECT_LIST => project_list(hosting, args),
+            WHOAMI => self.whoami(hosting, caller, args).await,
             HELP => help(args),
             _ => match self.tools.iter().find(|t| t.name == name) {
                 Some(spec) => self
-                    .command(caller, spec, args, &mut captured)
+                    .command(hosting, caller, spec, args, &mut captured)
                     .await
                     .map(|()| printed(std::mem::take(&mut captured.values))),
                 None => Err(anyhow!("no tool is named `{name}`")),
@@ -138,20 +143,7 @@ impl Operations {
         }
     }
 
-    fn project_list(&self, args: &Map<String, Value>) -> Result<Value> {
-        if let Some(key) = args.keys().next() {
-            bail!("`{PROJECT_LIST}` takes no argument `{key}`");
-        }
-        let list: Vec<Value> = self
-            .hosting
-            .projects()
-            .into_iter()
-            .map(|(id, name, error)| json!({"id": id.to_string(), "name": name, "error": error}))
-            .collect();
-        Ok(Value::Array(list))
-    }
-
-    async fn whoami(&self, caller: &Caller, args: &Map<String, Value>) -> Result<Value> {
+    async fn whoami(&self, hosting: &dyn Hosting, caller: &Caller, args: &Map<String, Value>) -> Result<Value> {
         let mut v = json!({
             "subject": caller.subject,
             "thread": caller.thread,
@@ -164,7 +156,7 @@ impl Operations {
             bail!("`{WHOAMI}` takes no argument `{key}`; it takes project");
         }
         let Some(project) = args.get(tools::PROJECT) else { return Ok(v) };
-        let (project, graph) = self.project(project)?;
+        let (project, graph) = project_named(hosting, project)?;
         v["project"] = json!({"id": project.id.to_string(), "name": project.name});
         match subject::principal_of(&graph, &caller.subject).await? {
             Some(p) => v["principal"] = crate::principal_json(&graph, &p).await?,
@@ -179,40 +171,6 @@ impl Operations {
         Ok(v)
     }
 
-    /// The project a call names, by id or name, and its graph.
-    fn project(&self, named: &Value) -> Result<(NamedProject, ProjectGraph)> {
-        let named = named
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .context("`project` is a project's name or id, as project_list gives them")?;
-        let hosted = self.hosting.projects();
-        let by_id = named.parse::<Uuid>().ok().and_then(|id| hosted.iter().find(|(h, _, _)| *h == id));
-        let found: Vec<&(Uuid, String, Option<String>)> = match by_id {
-            Some(one) => vec![one],
-            None => hosted.iter().filter(|(_, name, _)| name == named).collect(),
-        };
-        let (id, name, error) = match found.as_slice() {
-            [one] => *one,
-            [] => {
-                let names: Vec<&str> = hosted.iter().map(|(_, n, _)| n.as_str()).collect();
-                bail!(
-                    "the daemon hosts no project named `{named}`; it hosts {}",
-                    if names.is_empty() { "none".into() } else { names.join(", ") }
-                )
-            }
-            several => bail!(
-                "{} projects are named `{named}`: name one by its id ({})",
-                several.len(),
-                several.iter().map(|(id, _, _)| id.to_string()).collect::<Vec<_>>().join(", ")
-            ),
-        };
-        if let Some(error) = error {
-            bail!("the daemon could not open the project {name}: {error}");
-        }
-        self.hosting.open(*id).with_context(|| format!("the daemon does not have the project {name} open"))
-    }
-
     /// Runs the CLI command `spec` stands for, for `caller`, as the CLI runs it after connecting
     /// (`crate::run_cli`): the command parsed by the CLI's parser, run in the project the call's
     /// `project` names, or in the project of the record the command acts on, or without one of the
@@ -223,12 +181,13 @@ impl Operations {
     /// What the command printed and said goes in `out`, whether it ran or failed.
     async fn command(
         &self,
+        hosting: &dyn Hosting,
         caller: &Caller,
         spec: &tools::Spec,
         args: &Map<String, Value>,
         out: &mut Captured,
     ) -> Result<()> {
-        let (started_in, start) = self.project(args.get(tools::PROJECT).unwrap_or(&Value::Null))?;
+        let (started_in, start) = project_named(hosting, args.get(tools::PROJECT).unwrap_or(&Value::Null))?;
         let argv = spec.argv(args).map_err(|e| anyhow!(e))?;
         // The CLI's grammar with no argument read from the environment: the daemon's FWD_AS,
         // FWD_PROJECT or FWD_SCOPE, inherited from whichever command started it, mean nothing to a
@@ -256,17 +215,15 @@ impl Operations {
         // starts, which every call names, as the directory is for the CLI, so a `scope` of another
         // project places a call that acts on no one record.
         let mut waited = false;
-        let mut placed =
-            runs_in::runs_in(&start, &command, false, scoped, self.hosting.paths(), || waited = true).await?;
+        let mut placed = runs_in::runs_in(&start, &command, false, scoped, hosting.paths(), || waited = true).await?;
         // A failure once the call is placed says where it ran, as the CLI's does
         // (`runs_in::RanIn::failure`).
         let ran_in = placed.ran_in();
         let ran = async {
             let (project, graph) = match &placed.project {
-                Whose::Other(there) => self
-                    .hosting
-                    .open(there.uuid)
-                    .with_context(|| format!("the daemon does not have the project {} open", there.name))?,
+                Whose::Other(there) => {
+                    hosting.open(there.uuid).with_context(|| format!("the project {} is not open here", there.name))?
+                }
                 Whose::This => (started_in, start),
             };
             let joining = crate::joins(&matches);
@@ -305,13 +262,14 @@ impl Operations {
                 None => String::new(),
             };
             let mut app = App {
-                paths: self.hosting.paths().clone(),
-                root: self.hosting.paths().storage_dir(&project),
+                paths: hosting.paths().clone(),
+                root: hosting.paths().storage_dir(&project),
                 project: project.clone(),
                 checkout: None,
                 graph: graph.clone(),
                 client: None,
-                daemon_port: self.hosting.port(),
+                daemon_port: None,
+                page: hosting.page(),
                 out: Output::Captured(Default::default()),
                 // A call that acts as no principal (a read about the graph alone, by a thread that has
                 // not written yet) has no one to attribute anything to; the CLI would put the person
@@ -384,6 +342,53 @@ impl Operations {
         }
         bail!("every name fwd gives {} is taken in this project", subject::words(&caller.subject))
     }
+}
+
+/// The discovery tool: the projects the call may work in, by id and name.
+fn project_list(hosting: &dyn Hosting, args: &Map<String, Value>) -> Result<Value> {
+    if let Some(key) = args.keys().next() {
+        bail!("`{PROJECT_LIST}` takes no argument `{key}`");
+    }
+    let list: Vec<Value> = hosting
+        .projects()
+        .into_iter()
+        .map(|(id, name, error)| json!({"id": id.to_string(), "name": name, "error": error}))
+        .collect();
+    Ok(Value::Array(list))
+}
+
+/// The project a call names, by id or name, of those `hosting` gives it, and its graph.
+fn project_named(hosting: &dyn Hosting, named: &Value) -> Result<(NamedProject, ProjectGraph)> {
+    let named = named
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .context("`project` is a project's name or id, as project_list gives them")?;
+    let hosted = hosting.projects();
+    let by_id = named.parse::<Uuid>().ok().and_then(|id| hosted.iter().find(|(h, _, _)| *h == id));
+    let found: Vec<&(Uuid, String, Option<String>)> = match by_id {
+        Some(one) => vec![one],
+        None => hosted.iter().filter(|(_, name, _)| name == named).collect(),
+    };
+    let (id, name, error) = match found.as_slice() {
+        [one] => *one,
+        [] => {
+            let names: Vec<&str> = hosted.iter().map(|(_, n, _)| n.as_str()).collect();
+            bail!(
+                "no project here is named `{named}`; there are {}",
+                if names.is_empty() { "none".into() } else { names.join(", ") }
+            )
+        }
+        several => bail!(
+            "{} projects are named `{named}`: name one by its id ({})",
+            several.len(),
+            several.iter().map(|(id, _, _)| id.to_string()).collect::<Vec<_>>().join(", ")
+        ),
+    };
+    if let Some(error) = error {
+        bail!("the project {name} could not be opened: {error}");
+    }
+    hosting.open(*id).with_context(|| format!("the project {name} is not open here"))
 }
 
 /// The `help` tool: the CLI's `--help` for the command a tool stands for (`tools::long_help`).
