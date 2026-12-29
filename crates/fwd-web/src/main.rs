@@ -6,7 +6,8 @@
 //! `ReactiveGraphObserver`. See docs/design/web-ui.md.
 //!
 //! Built with the `wallboard` feature, the crate is instead the wallboard, the kiosk display of one
-//! project's graph (`wallboard.rs`; docs/design/wallboard.md).
+//! project's graph (`wallboard.rs`; docs/design/wallboard.md). With `cloud` too it is the hosted
+//! wallboard, which asks its server for what it needs over HTTP (`cloud_api.rs`, `http.rs`).
 
 // The wallboard draws with the Graph page's code and reads through the store, but mounts none of
 // the app, so what only the app uses goes unused in that build. The wallboard's own modules warn of
@@ -24,6 +25,8 @@ mod back;
 mod cards;
 mod claim;
 mod clock;
+#[cfg(all(feature = "cloud", feature = "wallboard"))]
+mod cloud_api;
 mod comment_box;
 mod companion;
 mod decision_row;
@@ -32,6 +35,8 @@ mod empty;
 mod fmt;
 mod followed;
 mod graph;
+#[cfg(all(feature = "cloud", feature = "wallboard"))]
+mod http;
 mod inbox;
 mod keys;
 mod labels;
@@ -58,6 +63,8 @@ mod scope_panel;
 mod scope_row;
 mod scopes;
 mod session;
+#[cfg(all(feature = "cloud", feature = "wallboard"))]
+mod sign_in;
 mod speech;
 mod steps;
 mod store;

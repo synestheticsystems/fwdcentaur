@@ -12,8 +12,14 @@ use fwd_core::model::TaskStatus;
 use fwd_core::rules::{self, NotReadyReason, Readiness, TaskSnapshot};
 use leptos::prelude::*;
 
+#[cfg(feature = "cloud")]
+mod hosted;
+#[cfg(not(feature = "cloud"))]
 mod launched;
 mod settings;
+#[cfg(feature = "cloud")]
+use hosted as host;
+#[cfg(not(feature = "cloud"))]
 use launched as host;
 pub use settings::{Presentation, Settings, TaskSelection};
 

@@ -5,6 +5,9 @@
 //!
 //! The page has no sign-in yet, so `boot` opens nothing and says so.
 
+#[cfg(feature = "wallboard")]
+pub mod wallboard;
+
 use super::restarts::{booted_against, get, named_build};
 use super::{choose, open, own_address, project_list, query_param, remembered, HostedProject, Unopened, Unstarted};
 use ankurah_jwt_auth::{parse_claims_unverified, JwtAgent, JwtContext};

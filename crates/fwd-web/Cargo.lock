@@ -1370,18 +1370,24 @@ dependencies = [
  "ankurah-websocket-client-wasm",
  "any_spawner",
  "anyhow",
+ "base64",
  "console_error_panic_hook",
  "futures",
  "fwd-core",
+ "getrandom 0.2.17",
  "js-sys",
  "leptos",
  "pulldown-cmark",
+ "qrcode",
  "send_wrapper",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
  "tracing",
  "tracing-wasm",
  "unicode-width",
+ "url",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -2455,6 +2461,12 @@ name = "pulldown-cmark-escape"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "007d8adb5ddab6f8e3f491ac63566a7d5002cc7ed73901f72057943fa71ae1ae"
+
+[[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "quote"

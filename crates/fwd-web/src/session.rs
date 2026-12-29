@@ -15,8 +15,12 @@ mod daemon;
 mod restarts;
 mod writing;
 
+#[cfg(all(feature = "cloud", not(feature = "wallboard")))]
+pub use cloud::boot;
+#[cfg(all(feature = "cloud", feature = "wallboard"))]
+pub use cloud::wallboard::{wallboard_node_cloud, WallboardNodeError};
 #[cfg(feature = "cloud")]
-pub use cloud::{boot, page_address, refresh_projects};
+pub use cloud::{page_address, refresh_projects};
 #[cfg(not(any(feature = "cloud", feature = "wallboard")))]
 pub use daemon::boot;
 #[cfg(all(not(feature = "cloud"), feature = "wallboard"))]
