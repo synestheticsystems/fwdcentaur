@@ -2,7 +2,6 @@
 
 mod by_fwd;
 mod found;
-mod intentions;
 mod messages;
 
 use std::collections::{BTreeMap, BTreeSet};
