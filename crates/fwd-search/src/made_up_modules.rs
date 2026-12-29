@@ -104,6 +104,8 @@ pub(crate) struct ComparesAll {
     pub(crate) fingerprint: Fingerprint,
     pub(crate) rows: RefCell<BTreeMap<String, RecordVector>>,
     pub(crate) is_prepared: Cell<bool>,
+    /// How often it was prepared.
+    pub(crate) times_prepared: Cell<usize>,
     /// How often every record it holds was read.
     pub(crate) read_whole: Cell<usize>,
     /// How many it was asked for at the most, each time it was asked for the nearest.
@@ -123,6 +125,7 @@ impl ComparesAll {
             fingerprint: fingerprint(model),
             rows: RefCell::default(),
             is_prepared: Cell::new(false),
+            times_prepared: Cell::new(0),
             read_whole: Cell::new(0),
             asked: RefCell::default(),
             comes_back_short: Cell::new(false),
@@ -218,6 +221,7 @@ impl FillVectorIndex for &ComparesAll {
     fn prepare(&mut self) -> Result<(), VectorIndexError> {
         self.works()?;
         self.is_prepared.set(true);
+        self.times_prepared.set(self.times_prepared.get() + 1);
         Ok(())
     }
 }

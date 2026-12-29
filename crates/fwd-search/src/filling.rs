@@ -108,15 +108,25 @@ impl<V: FillVectorIndex> Filling<V> {
         Ok(self.search_index.words_have_drifted(drift_allowed)?)
     }
 
-    /// Hands one changed record in, as it stands in the store.
+    /// Hands one changed record in, as it stands in the store. What that writes into the vector index does not
+    /// keep it from being asked, so it is not prepared for each change.
     pub fn hand_in(&mut self, record: &VersionedRecord<'_>) -> Result<Handed, FillingError> {
+        let (handed, _) = self.bring_level(record)?;
+        Ok(handed)
+    }
+
+    /// Brings both indexes level with `record`, and says what that did to the search index and whether the vector
+    /// index was written.
+    fn bring_level(&mut self, record: &VersionedRecord<'_>) -> Result<(Handed, bool), FillingError> {
         let handed = self.search_index.hand_in(record)?;
+        let mut vectors_written = false;
         let Some(wanted) = to_be_held(record) else {
             self.waiting.strike_off(record.id);
             if self.vector_index.held_for(record.id)?.is_some() {
                 self.vector_index.take_out(&[record.id])?;
+                vectors_written = true;
             }
-            return Ok(handed);
+            return Ok((handed, vectors_written));
         };
         self.waiting.add(wanted.clone());
         // Compared even when the search index held this very version: a write may have reached the
@@ -125,10 +135,11 @@ impl<V: FillVectorIndex> Filling<V> {
         if let Some(held) = held.filter(|held| held.text_hash == wanted.text_hash) {
             if held != wanted {
                 self.vector_index.change_facts(record.id, &wanted.project, wanted.kind)?;
+                vectors_written = true;
             }
             self.waiting.strike_off(record.id);
         }
-        Ok(handed)
+        Ok((handed, vectors_written))
     }
 
     /// Hands one changed relation in, one that no longer holds among them. A relation has no text, so
@@ -153,16 +164,18 @@ impl<V: FillVectorIndex> Filling<V> {
 
     /// The first step of a batch: hands `records` in, as they stand in the store now, and gives the
     /// texts of those that wait. One whose text says nothing is not a model's to embed: it is held with
-    /// no vector, and waits no more.
+    /// no vector, and waits no more. When any of it wrote into the vector index, that is prepared at the end,
+    /// once.
     ///
     /// When the model then fails on the whole batch, no one can tell which of its texts it failed on. So
     /// whoever runs the model hands the records of that batch in again, each in a batch of its own, and
     /// only the one that the model fails on is left without a vector.
     pub fn batch(&mut self, records: &[VersionedRecord<'_>]) -> Result<Batch, FillingError> {
         let mut batch = Batch { for_index_of: self.vector_index.fingerprint().clone(), waiting: Vec::new() };
-        let mut blank = Vec::new();
+        let (mut blank, mut vectors_written) = (Vec::new(), false);
         for record in records {
-            self.hand_in(record)?;
+            let (_, written) = self.bring_level(record)?;
+            vectors_written |= written;
             let Some(wanted) = self.waiting.wanted(record.id) else { continue };
             let text = record.embedded_text();
             if text.is_blank() {
@@ -171,9 +184,10 @@ impl<V: FillVectorIndex> Filling<V> {
                 batch.waiting.push((wanted.clone(), text));
             }
         }
-        if !blank.is_empty() {
-            self.write(blank)?;
-            // The model may take long over the other texts, or fail, and a search asks meanwhile.
+        vectors_written |= !blank.is_empty();
+        self.write(blank)?;
+        if vectors_written {
+            // The model may take long over the texts, or fail, and a search asks meanwhile.
             self.vector_index.prepare()?;
         }
         Ok(batch)

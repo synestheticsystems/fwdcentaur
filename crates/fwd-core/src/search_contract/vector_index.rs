@@ -38,8 +38,8 @@ use std::error::Error;
 ///
 /// A list that is handed to it may have any length: a sweep takes everything that is gone out in one
 /// call. An index that could be asked before facts were changed or records were taken out can be asked
-/// after it, so [`Self::prepare`] is called when vectors were put and when a sweep ends, and not after
-/// each of these.
+/// after it, so [`Self::prepare`] is not called after each of these. It is called after vectors were put,
+/// at the end of a batch that wrote anything, those two among it, and as a sweep ends.
 pub trait FillVectorIndex {
     /// Whose vectors it was opened to hold.
     fn fingerprint(&self) -> &Fingerprint;
