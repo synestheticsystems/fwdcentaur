@@ -14,9 +14,15 @@ publish = false
 [workspace]
 
 [features]
-# The page of a server that people sign in to, in place of the daemon's: its node presents the
-# person's token (src/session.rs). The page the daemon embeds is built without it.
-cloud = ["dep:ankurah-jwt-auth"]
+# The page of a server that people sign in to, in place of the daemon's: it signs the person in with
+# OpenID Connect (src/sign_in.rs), and its node presents the token of their session (src/session.rs).
+# The page the daemon embeds is built without it.
+cloud = [
+    "dep:ankurah-jwt-auth", "dep:base64", "dep:getrandom", "dep:serde", "dep:sha2", "dep:thiserror",
+    "dep:tracing-subscriber", "dep:url",
+    "web-sys/AbortController", "web-sys/AbortSignal", "web-sys/Headers", "web-sys/History", "web-sys/Request",
+    "web-sys/RequestCache", "web-sys/RequestInit",
+]
 # The wallboard (docs/design/wallboard.md): the kiosk display of one project's graph, built from
 # wallboard.html by scripts/build-wallboard.sh in place of the app. The page the daemon embeds is
 # built without it.
@@ -38,6 +44,15 @@ ankurah-websocket-client-wasm = "0.10.2"
 ankurah-storage-indexeddb-wasm = "0.10.2"
 # The policy agent of the feature `cloud`'s node.
 ankurah-jwt-auth = { version = "0.10.2", optional = true }
+# A sign-in's PKCE verifier, state and nonce: the browser's random bytes as base64url, and the
+# verifier's SHA-256 challenge. getrandom 0.2 draws on the browser only when told to.
+base64 = { version = "0.22", optional = true }
+getrandom = { version = "0.2", features = ["js"], optional = true }
+sha2 = { version = "0.10", optional = true }
+# The sign-in's typed failures, each a sentence for the person.
+thiserror = { version = "2", optional = true }
+# The addresses of the server and the identity provider, and the queries sent to them.
+url = { version = "2", optional = true }
 leptos = { version = "0.8", features = ["csr"] }
 console_error_panic_hook = "0.1"
 wasm-bindgen = "0.2"
@@ -60,7 +75,7 @@ send_wrapper = "0.6"
 # The page reads a project's id, from the daemon's project list, as the UUID its graph is opened by.
 uuid = "1"
 # The wallboard reads its runtime's layout requests as typed values, so that one no frame could give
-# is refused.
+# is refused; a page built with `cloud` reads the server's and the identity provider's answers so.
 serde = { version = "1", features = ["derive"], optional = true }
 # The wallboard reckons the columns a character takes by its East Asian Width; the CJK tables, which
 # count ambiguous characters wide, it never reads.
@@ -69,6 +84,9 @@ serde_json = "1"
 anyhow = "1"
 tracing = "0.1"
 tracing-wasm = "0.2"
+# A page built with `cloud` keeps Ankurah's websocket client out of the console (src/main.rs);
+# tracing-wasm already builds on this version.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"], optional = true }
 
 [dev-dependencies]
 # A test reads what a component draws as HTML, which Leptos gives with `ssr` alone. The page itself is

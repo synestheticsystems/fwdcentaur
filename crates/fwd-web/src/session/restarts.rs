@@ -30,8 +30,13 @@ pub(super) async fn named_build(health: web_sys::Response) -> Result<Option<Stri
         Err(_) => None,
     }
     .ok_or("the health check could not be read")?;
+    build_in(&text)
+}
+
+/// The build that the text of a `/health` answer names, as [`named_build`] gives it.
+pub(super) fn build_in(text: &str) -> Result<Option<String>, String> {
     let health: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("the health check is not JSON: {e}"))?;
+        serde_json::from_str(text).map_err(|e| format!("the health check is not JSON: {e}"))?;
     Ok(health["build"].as_str().map(str::to_string))
 }
 
