@@ -2,7 +2,7 @@
 
 use super::FillingError;
 use crate::embedding::{embed_records, NoVectors};
-use fwd_core::search_contract::embedded_text::EmbeddedText;
+use fwd_core::search_contract::embedded_text::{EmbeddedText, TextHash};
 use fwd_core::search_contract::embedder::{Embedder, Fingerprint};
 use fwd_core::search_contract::vector_index::{RecordVector, VectorFacts};
 
@@ -28,6 +28,9 @@ pub struct MadeVectors {
 pub struct RefusedRecord {
     /// The record's id.
     pub record: String,
+    /// The hash of the text that it was refused for. The record may have been edited while its batch was on its
+    /// way, so by this whoever acts on the refusal sees whether it still waits with that very text.
+    pub text_hash: TextHash,
     pub why: NoVectors,
 }
 
@@ -52,7 +55,10 @@ impl Batch {
         for ((facts, _), vector) in self.waiting.into_iter().zip(vectors) {
             match vector {
                 Ok(vector) => made.vectors.push(RecordVector { facts, vector }),
-                Err(why) => made.refused.push(RefusedRecord { record: facts.record, why }),
+                Err(why) => {
+                    let VectorFacts { record, text_hash, .. } = facts;
+                    made.refused.push(RefusedRecord { record, text_hash, why });
+                }
             }
         }
         Ok(made)

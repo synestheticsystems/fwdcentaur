@@ -102,6 +102,27 @@ fn a_text_without_numbers_is_refused_alone_and_waits_on_behind_the_others() -> T
 }
 
 #[test]
+fn a_refused_record_comes_with_the_hash_of_the_text_that_was_refused_though_it_was_edited_meanwhile() -> Tested {
+    let indexes = Indexes::new()?;
+    let mut embedder = CountsWords::new("counts");
+    embedder.no_numbers_for = Some("dark");
+    let mut filling = indexes.filling()?;
+    let dark = made_up::comment("comment-a", "Seven lanterns were dark");
+    let lit = changed(made_up::comment("comment-a", "Seven lanterns were lit"), b"2");
+    for edited_meanwhile in [false, true] {
+        let batch = filling.batch(&[dark])?;
+        if edited_meanwhile {
+            filling.hand_in(&lit)?;
+        }
+        let refused = batch.embed(&mut embedder)?.refused;
+        let refused: Vec<_> = refused.iter().map(|refused| (refused.record.as_str(), refused.text_hash)).collect();
+        assert_eq!(refused, [("comment-a", dark.embedded_text().hash())], "edited: {edited_meanwhile}");
+    }
+    assert_ne!(dark.embedded_text().hash(), lit.embedded_text().hash());
+    Ok(())
+}
+
+#[test]
 fn a_text_that_a_model_fails_on_keeps_no_other_waiting_once_its_batch_is_handed_in_one_by_one() -> Tested {
     let indexes = Indexes::new()?;
     let mut embedder = CountsWords::new("counts");
