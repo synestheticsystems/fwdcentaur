@@ -2,6 +2,7 @@
 //! with the ids that the conversion gave.
 
 mod catalog;
+mod holds;
 mod intentions;
 mod whole;
 
@@ -11,7 +12,13 @@ use serde_json::{json, Value as Json};
 
 use super::*;
 use crate::carry::c8df01cc::survey::Record;
-use crate::testing::converted::FIXTURE;
+use crate::testing::converted::{Converted, FIXTURE};
+
+/// The one of `projects` that `record` of the former store of `converted` belongs to.
+fn project_of<'p>(converted: &Converted, record: &Id32, projects: &'p [ProjectGraph]) -> &'p ProjectGraph {
+    let project = converted.conversion.kinds.project_record_of(record).unwrap();
+    projects.iter().find(|graph| graph.record() == converted.new_id(&project)).unwrap()
+}
 
 /// A record of the fixture `migrated` as the former store has it.
 struct Former<'a> {
@@ -31,12 +38,6 @@ impl Former<'_> {
     /// Its id in the new store.
     fn id(&self) -> EntityId {
         FIXTURE.new_id(&self.record.id)
-    }
-
-    /// The one of `projects` that it belongs to.
-    fn project<'p>(&self, projects: &'p [ProjectGraph]) -> &'p ProjectGraph {
-        let project = FIXTURE.conversion.kinds.project_record_of(&self.record.id).unwrap();
-        projects.iter().find(|graph| graph.record() == FIXTURE.new_id(&project)).unwrap()
     }
 
     /// What it says under the property `name` of its component, an id as the one that the new store has for it. Null

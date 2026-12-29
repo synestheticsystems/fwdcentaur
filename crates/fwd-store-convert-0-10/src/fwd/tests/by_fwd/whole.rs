@@ -36,7 +36,7 @@ pub(super) fn read_whole<R: RecordViews, const N: usize>(
             listed.extend(of_the_project.into_iter().map(|(id, said)| (id, (project.record(), said))));
         }
         for old in former {
-            let (id, had, project) = (old.id(), old.record.id, old.project(&projects));
+            let (id, had, project) = (old.id(), old.record.id, project_of(&FIXTURE, &old.record.id, &projects));
             let expected = properties.map(|name| old.said(name));
             assert_eq!(listed.remove(&id), Some((project.record(), expected.clone())), "{had} in the list");
             assert_eq!(said(&project.get(id).await.unwrap()), expected, "{had} by its id");
@@ -142,7 +142,7 @@ fn fwd_reads_when_and_by_whom_a_message_was_edited_or_resolved_and_neither_of_an
     let (mut edited, mut resolved) = (0, 0);
     through_fwd(&FIXTURE.store(), |projects| async move {
         for message in &messages {
-            let project = message.project(&projects);
+            let project = project_of(&FIXTURE, &message.record.id, &projects);
             let (placement, _): WholeMessage = project.get(message.id()).await.unwrap();
             let edit = project.component_of::<EditedView>(&placement).await.unwrap();
             let (at, by) = edit.map(|edit| last_edit(&edit).unwrap()).unzip();

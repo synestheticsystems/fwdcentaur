@@ -9,14 +9,8 @@ use crate::carry::change::entries_of;
 use crate::carry::translation::Present;
 use crate::fwd::added::tests::form;
 use crate::fwd::former::own::Own;
-use crate::testing::converted::{Converted, FIXTURE, UNMARKED};
-use crate::testing::fixture::{self, ToldHold};
+use crate::testing::converted::{with_told_holds, Converted, FIXTURE};
 use crate::testing::made_store::MadeStore;
-
-/// The two folders whose stores are converted, each with its conversion and what its README tells.
-fn told() -> [(&'static Converted, Vec<ToldHold>); 2] {
-    [(&*FIXTURE, fixture::holds_told_of("migrated")), (&*UNMARKED, fixture::holds_told_of("unmarked"))]
-}
 
 /// The component of the mark, and its property, wherever the definitions came from.
 fn mark(converted: &Converted) -> (ComponentId, PropertyId) {
@@ -39,7 +33,7 @@ fn project_of(converted: &Converted, task: &Id32) -> EntityId {
 
 #[test]
 fn the_comment_of_each_hold_says_what_the_readme_tells_and_nothing_else() {
-    for (converted, mut told) in told() {
+    for (converted, mut told) in with_told_holds() {
         // Those that ended have none: there is one for each that stands.
         told.sort_by_key(|hold| hold.time);
         let comments = &converted.conversion.added.in_order;
@@ -114,7 +108,7 @@ fn the_comment_of_a_hold_has_the_form_of_a_message_that_was_never_edited_or_reso
 
 #[test]
 fn a_task_that_was_open_or_in_progress_gets_the_status_on_hold_after_its_last_event_and_no_other_does() {
-    for (converted, told) in told() {
+    for (converted, told) in with_told_holds() {
         let status = converted.own_property("task", "status");
         let applies = told.iter().filter(|hold| ["open", "in_progress"].contains(&hold.status.as_str()));
         let applies: Vec<EntityId> = applies.map(|hold| converted.new_id(&hold.task)).collect();

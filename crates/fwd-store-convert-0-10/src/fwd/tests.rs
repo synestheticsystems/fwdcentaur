@@ -60,17 +60,11 @@ fn every_entry_under_hold_stays_in_its_event_and_so_do_the_reasons_that_stand_no
         }
     }
     assert_eq!(entries, 41);
-    let readme = fixture::readme_of("migrated");
-    let over = readme.lines().filter(|line| line.contains("` | ended | ") || line.contains("` | replaced | "));
-    let mut told = 0;
-    for line in over {
-        let columns: Vec<&str> = line.split(" | ").collect();
-        let task = Id32::from_base64(columns[1].trim_matches('`')).unwrap();
-        let reason: String = serde_json::from_str(columns[3].trim_end_matches(" |").trim_matches('`')).unwrap();
-        assert!(reasons[&task].contains(&reason), "{line}");
-        told += 1;
+    let over = fixture::former_holds_told_of("migrated");
+    assert_eq!(over.len(), 3);
+    for hold in over {
+        assert!(reasons[&hold.task].contains(&hold.reason), "{}", hold.task);
     }
-    assert_eq!(told, 3);
 }
 
 #[test]

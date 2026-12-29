@@ -49,6 +49,28 @@ pub fn holds_told_of(name: &str) -> Vec<ToldHold> {
     rows.filter_map(hold).collect()
 }
 
+/// A hold that is over, as the README tells of it, whose reason no comment is to say.
+pub struct ToldFormerHold {
+    pub task: Id32,
+    /// Whether the task was given another reason while it was on hold. Where it was not, the hold ended.
+    pub replaced: bool,
+    pub reason: String,
+}
+
+pub fn former_holds_told_of(name: &str) -> Vec<ToldFormerHold> {
+    let readme = readme_of(name);
+    let rows = readme.lines().map(|line| line.split(" | ").collect::<Vec<_>>());
+    let hold = |columns: Vec<&str>| {
+        let [_, task, was @ ("ended" | "replaced"), reason] = columns[..] else { return None };
+        Some(ToldFormerHold {
+            task: Id32::from_base64(task.trim_matches('`')).unwrap(),
+            replaced: was == "replaced",
+            reason: serde_json::from_str(reason.trim_end_matches(" |").trim_matches('`')).unwrap(),
+        })
+    };
+    rows.filter_map(hold).collect()
+}
+
 /// The scope to which the checkout of the project harbor is bound in `migrated`.
 pub fn scope_with_a_checkout() -> Id32 {
     Id32::from_base64("zXcOCi1zudz5seMWQejnihD4EUVYJJtBtlW-1HnD7mo").unwrap()
