@@ -1,15 +1,14 @@
 //! The document as the pane beside the chat takes it. The pane reads what `fwd session view` prints
 //! line by line, so the document it is given is kept well under 100,000 characters: past a budget,
 //! rows are left out, from what concerns the person least, and each section that lost rows says how
-//! many it shows of how many it holds, with the page's own list of them where there is one. Every
-//! other string is capped where it is made (`text`), and an agent's heading goes with the last of
+//! many it shows of how many it holds. That is a guard, not how a long list is met: a session that
+//! holds more than it should is told so by count, whatever is left out (`threshold`). Every other
+//! string is capped where it is made (`text`), and an agent's heading goes with the last of
 //! its rows, so the budget holds whatever the records hold. The companion view makes its document in
 //! the page and has no such line to keep short, so it shows all of it ([`Held::document`]).
 
 use super::{List, ListKind};
-use crate::route::{page_path, Route};
 use crate::session_view::{Document, Held};
-use crate::working_set::Addressee;
 
 /// The most bytes a document takes, as it is printed. Bytes are never fewer than characters, so it
 /// bounds those too.
@@ -33,90 +32,108 @@ impl Held {
     /// [`Held::document`] cut to the size the pane takes, as `fwd session view` prints it.
     pub fn document_for_pane(&self, page: &str) -> Document {
         let mut document = self.document(page);
-        cut_to_budget(&mut document, |section| self.more(section));
+        cut_to_budget(&mut document);
         document
-    }
-
-    /// The page's own list of what the section `section` holds, where the page has one that lists
-    /// all of it: of what waits on the person, their Questions page in the project every one of
-    /// those questions is in, when each asks their principal there, by its id or by their name as
-    /// the question wrote it, which is all that page lists: a question that moved to a project
-    /// since asks the principal they have where it was asked. No page lists what a session's agents
-    /// hold or what they asked others.
-    fn more(&self, section: ListKind) -> Option<String> {
-        if section != ListKind::WaitsOnYou {
-            return None;
-        }
-        let (_, first, _) = self.waiting_on_the_person().next()?;
-        let project = &first.project;
-        let me = self.person.principal_in(project.record)?;
-        let asks_me = |to: &Addressee| match to {
-            Addressee::Principal(party) => party.id == me,
-            Addressee::Name(name) => self.person.handle.as_ref() == Some(name),
-            Addressee::NoOne => false,
-        };
-        if !self.waiting_on_the_person().all(|(_, r, to)| r.project.record == project.record && asks_me(to)) {
-            return None;
-        }
-        let theirs = Route::Questions { question: None, whose: Some(me.to_base64()), scope: None };
-        Some(page_path(project.uuid, &theirs))
     }
 }
 
-/// Leaves rows out of `document` until it takes [`BUDGET`] bytes or fewer, each from the end of the
-/// section that concerns the person least of those with any left. Each section that lost rows says
-/// how many it shows of how many, and gives `more(section)`, the page's own list of them, where
-/// there is one.
-fn cut_to_budget(document: &mut Document, more: impl Fn(ListKind) -> Option<String>) {
-    let mut total = json_len(document);
+impl List {
+    /// Whether rows were left out of it.
+    pub(in crate::session_view) fn is_cut(&self) -> bool {
+        self.shown < self.of
+    }
+}
+
+/// Leaves rows out of `document` until it takes [`BUDGET`] bytes or fewer, each from the section
+/// that concerns the person least of those with any left, and no more of them than must go in that
+/// order. Each section that lost rows says how many it shows of how many it holds, before anything
+/// else said of it.
+fn cut_to_budget(document: &mut Document) {
+    let mut printed = json_len(document);
     for section in LEAST_CONCERN_FIRST {
-        if total <= BUDGET {
+        if printed <= BUDGET {
             return;
         }
         let Some(list) = document.sections.iter_mut().find(|s| s.section == section) else { continue };
-        let more = more(section);
-        // Its first cut makes a section say so, which takes no more than its line with every row
-        // shown, and the comma before it, and its `more` in place of null.
-        let saying_so = json_len(&cut_line(list.of, list.of, &more))
-            + 1
-            + more.as_ref().map_or(0, |more| json_len(more) - json_len(&()));
-        while total > BUDGET {
-            let Some(freed) = leave_out_last_row(list) else { break };
-            if list.shown == list.of {
-                total += saying_so;
+        if section == ListKind::WaitsOnYou {
+            leave_out_questions(list, &mut printed);
+        } else {
+            leave_out_last_rows(list, &mut printed);
+        }
+        if list.is_cut() {
+            list.lines.insert(0, cut_line(list));
+        }
+    }
+}
+
+/// Leaves rows out of `list` from its end, the last agent's first where it is divided by agent,
+/// while the document, `printed` bytes long, is past the budget. An agent's heading goes with the
+/// last of its rows.
+fn leave_out_last_rows(list: &mut List, printed: &mut usize) {
+    while *printed > BUDGET {
+        let freed = match list.agents.last_mut() {
+            Some(agent) => {
+                let row = take_last(&mut agent.records);
+                let heading = if agent.records.is_empty() { take_last(&mut list.agents) } else { None };
+                row.map(|row| row + heading.unwrap_or(0))
             }
-            list.shown -= 1;
-            total -= freed;
-        }
-        if list.shown < list.of {
-            list.lines.push(cut_line(list.shown, list.of, &more));
-            list.more = more;
-        }
+            None => take_last(&mut list.records),
+        };
+        let Some(freed) = freed else { return };
+        count_one_out(list, freed, printed);
     }
 }
 
-/// Takes the last row out of `list`, and the heading of the agent it stood under where it was the
-/// agent's last, and gives how many bytes that frees in the printed document; none where the list
-/// has no row.
-fn leave_out_last_row(list: &mut List) -> Option<usize> {
-    // What is popped, and the comma before it.
-    fn popped<T: serde::Serialize>(from: &mut Vec<T>) -> Option<usize> {
-        let last = from.pop()?;
-        Some(json_len(&last) + usize::from(!from.is_empty()))
+/// Leaves questions out of `waiting`, what waits on the person in its order, by priority and then
+/// the oldest first, while the document, `printed` bytes long, is past the budget: the least urgent
+/// priority first, and of a priority the oldest first. The oldest question is the likeliest to be
+/// dead, and one an agent asks today must not go unseen behind it.
+fn leave_out_questions(waiting: &mut List, printed: &mut usize) {
+    while *printed > BUDGET {
+        let Some(least_urgent) = waiting.records.last().map(|row| row.priority) else { return };
+        let oldest = waiting.records.partition_point(|row| row.priority != least_urgent);
+        let mut kept_from = oldest;
+        while *printed > BUDGET && kept_from < waiting.records.len() {
+            let freed = json_len(&waiting.records[kept_from]) + usize::from(waiting.shown > 1);
+            count_one_out(waiting, freed, printed);
+            kept_from += 1;
+        }
+        waiting.records.drain(oldest..kept_from);
     }
-    let Some(agent) = list.agents.last_mut() else { return popped(&mut list.records) };
-    let row = popped(&mut agent.records)?;
-    let heading = if agent.records.is_empty() { popped(&mut list.agents)? } else { 0 };
-    Some(row + heading)
 }
 
-/// What a list that shows `shown` of its `of` rows says, given the page's list of them, `more`.
-fn cut_line(shown: usize, of: usize, more: &Option<String>) -> String {
-    let rest = match more {
-        Some(_) => "the page lists them all",
-        None => "the rest are left out to keep this view short",
-    };
-    format!("{shown} of {of} shown; {rest}.")
+/// Takes the last of `from` out and gives how many bytes that frees in the printed document, those
+/// of the comma beside it among them; none where there is nothing to take.
+fn take_last<T: serde::Serialize>(from: &mut Vec<T>) -> Option<usize> {
+    let last = from.pop()?;
+    Some(json_len(&last) + usize::from(!from.is_empty()))
+}
+
+/// Counts one row of `list` as left out, which frees `freed` bytes of the document's `printed` and
+/// changes what `list` says of how many it shows.
+fn count_one_out(list: &mut List, freed: usize, printed: &mut usize) {
+    let said = count_len(list);
+    list.shown -= 1;
+    *printed = *printed + count_len(list) - said - freed;
+}
+
+/// How many bytes `list` takes to say how many rows it shows: the number, and, once it is cut, the
+/// line that says so ([`cut_line`]), which [`cut_to_budget`] has yet to put before its others.
+fn count_len(list: &List) -> usize {
+    let line = if list.is_cut() { json_len(&cut_line(list)) + usize::from(!list.lines.is_empty()) } else { 0 };
+    json_len(&list.shown) + line
+}
+
+/// What `list` says of the rows left out of it: how many it shows of how many it holds, and, of
+/// what waits on the person while any of it is shown, which go first ([`leave_out_questions`]).
+fn cut_line(list: &List) -> String {
+    let shown = format!("{} of {} shown", list.shown, list.of);
+    match list.section {
+        ListKind::WaitsOnYou if list.shown > 0 => {
+            format!("{shown}: the least urgent are left out first, then the oldest.")
+        }
+        _ => format!("{shown}."),
+    }
 }
 
 /// How many bytes `value` takes as the document writes it.
@@ -126,8 +143,9 @@ fn json_len(value: &impl serde::Serialize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{AgentWork, Prominence, Row, RowKind};
+    use super::super::{AgentWork, Row, RowKind};
     use super::*;
+    use crate::model::MessagePriority;
     use crate::session_view::TITLE;
     use ankurah::EntityId;
 
@@ -157,18 +175,7 @@ mod tests {
     }
 
     fn list(section: ListKind, rows: usize) -> List {
-        List {
-            section,
-            prominence: Prominence::Secondary,
-            title: String::new(),
-            lines: Vec::new(),
-            shown: rows,
-            of: rows,
-            blockers: None,
-            more: None,
-            records: (0..rows).map(row).collect(),
-            agents: Vec::new(),
-        }
+        section.list(Vec::new(), (0..rows).map(row).collect())
     }
 
     /// The active tasks of `agents` agents, each with `rows` rows of its own, under a name of 200
@@ -199,7 +206,7 @@ mod tests {
             left -= agent.records.len();
         }
         cut.agents.retain(|agent| !agent.records.is_empty());
-        cut.lines = vec![format!("{shown} of {} shown; the rest are left out to keep this view short.", whole.of)];
+        cut.lines = vec![format!("{shown} of {} shown.", whole.of)];
         cut
     }
 
@@ -212,18 +219,19 @@ mod tests {
         serde_json::to_string(document).unwrap().len()
     }
 
-    /// Past the budget rows go from the end of the section that concerns the person least, and no
-    /// more of them than must: with one more row the document would pass the budget. The section
-    /// that lost some keeps its first rows, and one that lost all of them stays, each saying how
-    /// many it shows of how many it holds; one that lost none says nothing.
+    /// Past the budget rows go from the section that concerns the person least, from its end but for
+    /// what waits on the person (below), and no more of them than must: with one more row the
+    /// document would pass the budget. The section that lost some keeps its first rows, and one
+    /// that lost all of them stays, each saying how many it shows of how many it holds; one that
+    /// lost none says nothing.
     #[test]
-    fn past_the_budget_only_as_many_rows_go_as_must_each_from_the_end_of_its_section() {
+    fn past_the_budget_the_active_tasks_and_what_waits_on_others_lose_as_many_rows_as_must_from_their_ends() {
         // What waits on the person takes about three quarters of the budget, so that the rest holds
         // some of one more section, not all of it.
         let [waits, active, others] =
             [ListKind::WaitsOnYou, ListKind::ActiveTasks, ListKind::WaitsOnOthers].map(|section| list(section, 32));
         let mut cut = document(vec![waits.clone(), active.clone(), others.clone()]);
-        cut_to_budget(&mut cut, |_| None);
+        cut_to_budget(&mut cut);
         let kept = cut.sections[1].shown;
         assert!(kept > 0 && kept < 32, "{kept}");
         let left = |active_rows| document(vec![waits.clone(), first_of(&active, active_rows), first_of(&others, 0)]);
@@ -231,9 +239,47 @@ mod tests {
         assert!(printed_len(&cut) <= BUDGET && printed_len(&left(kept + 1)) > BUDGET, "{kept} of the active tasks");
     }
 
-    /// What a section cut short says of it, and the page's list it gives, are counted against the
-    /// budget with the rows, so that a document of any size is within it once it is cut: here one
-    /// after another, each a few bytes longer than the last, over the length of a whole row.
+    /// No more rows go than must: a document that takes the budget to the byte once some rows of a
+    /// section are gone loses just those, whatever the rest of the section then says of them and
+    /// however many digits that takes; a byte longer, it loses one more. So where the last question
+    /// goes, which leaves the section little to say, every active intention stays. The active tasks
+    /// are cut the same, divided by agent or not.
+    #[test]
+    fn a_cut_that_leaves_the_document_at_the_budget_to_the_byte_takes_no_row_more() {
+        let intentions = list(ListKind::ActiveIntentions, 20);
+        let before = "Said of it before the cut.".to_string();
+        let questions = List { lines: vec![before.clone()], ..list(ListKind::WaitsOnYou, 12) };
+        let newest_questions = |shown: usize| {
+            let rule = if shown > 0 { ": the least urgent are left out first, then the oldest" } else { "" };
+            let lines = vec![format!("{shown} of 12 shown{rule}."), before.clone()];
+            List { shown, lines, records: questions.records[12 - shown..].to_vec(), ..questions.clone() }
+        };
+        let (tasks, divided) = (list(ListKind::ActiveTasks, 12), active_tasks_of(4, 3));
+        for shown in 0..12 {
+            for (whole, left) in [
+                (&questions, newest_questions(shown)),
+                (&tasks, first_of(&tasks, shown)),
+                (&divided, first_of(&divided, shown)),
+            ] {
+                let cut_titled = |title: &str| {
+                    let mut cut = document(vec![intentions.clone(), whole.clone()]);
+                    cut.title = title.into();
+                    cut_to_budget(&mut cut);
+                    cut
+                };
+                let mut left = document(vec![intentions.clone(), left]);
+                left.title = "x".repeat(left.title.len() + BUDGET - printed_len(&left));
+                let case = format!("{shown} of 12, {:?}, {} agents", whole.section, whole.agents.len());
+                assert_eq!(cut_titled(&left.title), left, "{case}");
+                let a_byte_longer = cut_titled(&format!("{}x", left.title));
+                assert!(printed_len(&a_byte_longer) <= BUDGET, "a byte longer than {case}");
+            }
+        }
+    }
+
+    /// What a section cut short says of it is counted against the budget with the rows, so that a
+    /// document of any size is within it once it is cut: here one after another, each a few bytes
+    /// longer than the last, over the length of a whole row.
     #[test]
     fn what_a_section_says_of_its_cut_is_counted_with_its_rows_whatever_size_the_document_is() {
         let short = |n| Row { lines: Vec::new(), ..row(n) };
@@ -242,22 +288,43 @@ mod tests {
             let title = "x".repeat(longer_by);
             let mut cut = Document { title, ..document(vec![rows.clone()]) };
             assert!(printed_len(&cut) > BUDGET);
-            cut_to_budget(&mut cut, |_| Some("#/questions".into()));
+            cut_to_budget(&mut cut);
             assert!(printed_len(&cut) <= BUDGET, "longer by {longer_by}: {} bytes", printed_len(&cut));
         }
     }
 
-    /// A section that lost rows says that the page lists them all, and gives the page's list, where
-    /// the page has one.
+    /// What waits on the person loses its least urgent questions first, and within a priority the
+    /// oldest, so that of the last priority the cut reaches the newest are kept; those that stay
+    /// keep their order, and the section says by which rule the others went. No more go than must
+    /// here either.
     #[test]
-    fn a_section_cut_short_gives_the_pages_list_of_it_where_there_is_one() {
-        let mut many = document(vec![list(ListKind::WaitsOnYou, 80)]);
-        cut_to_budget(&mut many, |section| (section == ListKind::WaitsOnYou).then(|| "#/questions".to_string()));
-        assert!(printed_len(&many) <= BUDGET);
-        let waits = &many.sections[0];
-        assert!(waits.shown < 80);
-        assert_eq!(waits.more.as_deref(), Some("#/questions"));
-        assert_eq!(waits.lines, [format!("{} of 80 shown; the page lists them all.", waits.shown)]);
+    fn what_waits_on_the_person_keeps_the_most_urgent_and_the_newest_of_the_last_priority_kept() {
+        let by_priority = [MessagePriority::Now, MessagePriority::Next, MessagePriority::Later];
+        let question = |n: usize| Row { priority: Some(by_priority[n / 20]), ..row(n) };
+        let whole = ListKind::WaitsOnYou.list(Vec::new(), (0..60).map(question).collect());
+        // Its first twenty, the blockers, and the last of its second twenty.
+        let keeping = |shown: usize| {
+            let kept = whole.records[..20].iter().chain(&whole.records[60 - shown..40]);
+            let said = format!("{shown} of 60 shown: the least urgent are left out first, then the oldest.");
+            document(vec![List { shown, lines: vec![said], records: kept.cloned().collect(), ..whole.clone() }])
+        };
+        let mut cut = document(vec![whole.clone()]);
+        cut_to_budget(&mut cut);
+        let shown = cut.sections[0].shown;
+        assert!(shown > 20 && shown < 40, "every blocker, and some of those wanted next: {shown}");
+        assert_eq!(cut, keeping(shown));
+        assert!(printed_len(&cut) <= BUDGET && printed_len(&keeping(shown + 1)) > BUDGET, "{shown} of 60");
+    }
+
+    /// A section the cut leaves nothing of keeps its place and says how many it holds, what waits on
+    /// the person too, which then says nothing of which went first.
+    #[test]
+    fn a_section_the_cut_empties_stays_and_says_that_none_of_it_is_shown() {
+        let mut cut = document(vec![list(ListKind::ActiveIntentions, 60), list(ListKind::WaitsOnYou, 5)]);
+        cut_to_budget(&mut cut);
+        let waits = &cut.sections[1];
+        assert_eq!((waits.section, waits.shown, waits.of), (ListKind::WaitsOnYou, 0, 5));
+        assert_eq!((waits.records.len(), &waits.lines[..]), (0, &["0 of 5 shown.".to_string()][..]));
     }
 
     /// The sections lose their rows in one order: the memories, then the backlog, the tasks on
@@ -281,7 +348,7 @@ mod tests {
         let mut cut_into = [false; 7];
         for rows in (6..=60).step_by(2) {
             let mut doc = document(as_they_stand.map(|section| list(section, rows)).into());
-            cut_to_budget(&mut doc, |_| None);
+            cut_to_budget(&mut doc);
             assert!(printed_len(&doc) <= BUDGET, "{rows} rows a section");
             let shown: Vec<usize> = cut_first.iter().map(|&at| doc.sections[at].shown).collect();
             for (later, &kept) in shown.iter().enumerate() {
@@ -301,7 +368,7 @@ mod tests {
     fn an_agents_name_goes_with_the_last_of_its_rows_and_the_last_agents_go_first() {
         let whole = active_tasks_of(3, 30);
         let mut cut = document(vec![whole.clone()]);
-        cut_to_budget(&mut cut, |_| None);
+        cut_to_budget(&mut cut);
         let kept = cut.sections[0].shown;
         assert!(kept > 30 && kept < 60, "the third agent's all, then some of the second's: {kept}");
         assert_eq!(cut, document(vec![first_of(&whole, kept)]));
@@ -309,7 +376,7 @@ mod tests {
         assert!(printed_len(&document(vec![first_of(&whole, kept + 1)])) > BUDGET, "{kept} of the active tasks");
 
         let mut names = document(vec![active_tasks_of(400, 1)]);
-        cut_to_budget(&mut names, |_| None);
+        cut_to_budget(&mut names);
         assert!(printed_len(&names) <= BUDGET);
         let active = &names.sections[0];
         assert!(active.shown > 0 && active.agents.len() == active.shown, "{} of 400", active.shown);
@@ -320,7 +387,7 @@ mod tests {
     fn within_the_budget_nothing_is_left_out() {
         let mut doc = document(vec![list(ListKind::WaitsOnYou, 3), active_tasks_of(2, 1)]);
         let before = doc.clone();
-        cut_to_budget(&mut doc, |_| Some("#/x".into()));
+        cut_to_budget(&mut doc);
         assert_eq!(doc, before);
     }
 }

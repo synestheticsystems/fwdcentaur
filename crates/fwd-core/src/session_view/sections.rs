@@ -1,17 +1,19 @@
 //! The sections of the view: what each is, how it stands beside the others, and what it holds, its
 //! rows or, where it is divided by agent, each agent's. Which section a record of the session's
-//! principals stands in is said in `lists`, what its row says in `rows`, and which rows the pane's
-//! document leaves out to stay short in `fit`. The section of the memories attached to the
-//! session is made in `super::memory`.
+//! principals stands in is said in `lists`, what its row says in `rows`, when a section holds more
+//! than it should in `threshold`, and which rows the pane's document leaves out to stay short in
+//! `fit`. The section of the memories attached to the session is made in `super::memory`.
 
 // The page shows all the session holds, so its build has no cut to ask for.
 #[cfg(not(target_arch = "wasm32"))]
 mod fit;
 mod lists;
 mod rows;
+mod threshold;
 
 pub(super) use lists::one_project;
 pub use rows::{status_words, About, Byline, Row, RowAgent, RowKind, Tag, Tone, TOUCHED};
+pub use threshold::{Waiting, WAITING_THRESHOLD};
 
 use crate::model::MessagePriority;
 use ankurah::EntityId;
@@ -24,19 +26,25 @@ pub struct List {
     pub section: ListKind,
     pub prominence: Prominence,
     pub title: String,
-    /// What is said of the list: how its rows stand, where that is not plain from them, records left
-    /// out, and records that could not be read.
+    /// What is said of the list: rows left out, how its rows stand, where that is not plain from
+    /// them, records that could not be read, and what the session's agents must do of a list that is
+    /// over the threshold.
     pub lines: Vec<String>,
     /// How many rows it shows, those under its agents among them, of how many it holds.
     pub shown: usize,
     pub of: usize,
+    /// Whether the session holds more of what this section is counted for than the threshold
+    /// ([`WAITING_THRESHOLD`]), rows left out counted too.
+    pub over: bool,
+    /// The threshold in force, the same for every section.
+    pub threshold: usize,
     /// How many of the questions it holds, shown or not, are blockers ([`Row::priority`]), for
     /// Waiting On You; absent from any other list.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blockers: Option<usize>,
-    /// The page's own list of what it holds, after the page's address, where there is one and
-    /// rows were left out, as they are in the pane's document alone (`Held::document_for_pane`).
-    pub more: Option<String>,
+    /// Always null: no section sends the person to another page for the rest of it (D332). The key
+    /// is there because the pane beside the chat refuses a document that has a section without it.
+    pub more: (),
     /// Its rows; none where it is divided by agent.
     pub records: Vec<Row>,
     /// Its rows by the agent whose work they are, only in [`ListKind::ActiveTasks`], and there only
@@ -133,8 +141,12 @@ impl ListKind {
             lines,
             shown: records.len(),
             of: records.len(),
+            over: false,
+            threshold: WAITING_THRESHOLD,
             blockers: (self == ListKind::WaitsOnYou).then(blockers),
-            more: None,
+            // Null, and given all the same: the pane beside the chat refuses a section without the key
+            // ([`List::more`]).
+            more: (),
             records,
             agents: Vec::new(),
         }
