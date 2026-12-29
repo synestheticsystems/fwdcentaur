@@ -4,12 +4,16 @@
 use super::ownership::{create_owned_by, Owner};
 use super::{InProjectView, NewRecord, ProjectGraph, ProjectGraphError};
 use crate::model::*;
-use ankurah::component::{Component, MutableBorrow};
+use ankurah::component::{Component, Mutable, MutableBorrow};
 use ankurah::error::RetrievalError;
 use ankurah::property::PropertyError;
 use ankurah::transaction::Transaction;
 use ankurah::{Context, EntityId, Ref, View};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
+use written::Written;
+
+mod written;
 
 impl ProjectGraph {
     /// A transaction that makes and edits the project's records alone, but for the two writes
@@ -21,6 +25,7 @@ impl ProjectGraph {
             project: self.project,
             owner: self.owner.clone(),
             half_made: AtomicUsize::new(0),
+            written: Mutex::default(),
         }
     }
 }
@@ -41,6 +46,8 @@ pub struct ProjectTransaction {
     /// and must not be written. Where the first step did, `trx` holds nothing of the record, and the
     /// creation is counted all the same ([`ProjectTransaction::create`]).
     half_made: AtomicUsize,
+    /// Each record that the transaction made, took in or changed, looked at again at the commit.
+    written: Mutex<Vec<Written>>,
 }
 
 impl ProjectTransaction {
@@ -60,14 +67,29 @@ impl ProjectTransaction {
     /// fails after that, or is dropped before its end, may leave its record half made, so the
     /// transaction is then refused at its commit ([`ProjectGraphError::HalfMade`]), also where the
     /// creation was refused at its first step, as by a policy, and left nothing.
+    ///
+    /// The record must still name the project, and belong to whom the project does, when the transaction is
+    /// committed ([`ProjectTransaction::commit`]), whatever was done to it by what this gives back.
     pub async fn create<R: NewRecord>(&self, record: &R) -> Result<R::Mutables<'_>, ProjectGraphError> {
         let named = record.project_ref().id().map_err(PropertyError::from)?;
         if named != self.project {
             return Err(ProjectGraphError::OtherProject { named, bound: self.project });
         }
-        let Some(owner) = self.owner.ask(&self.ctx, self.project).await? else {
-            return Ok(self.trx.create(record).await?);
+        let owner = self.owner.ask(&self.ctx, self.project).await?;
+        let made = match owner {
+            Some(owner) => self.create_for(owner, record).await?,
+            None => self.trx.create(record).await?,
         };
+        self.look_again_at(Written::into_project::<R::Own>(R::record(&made), owner));
+        Ok(made)
+    }
+
+    /// Makes `record` in a project that belongs to `owner`, and counts the creation until it is done.
+    async fn create_for<R: NewRecord>(
+        &self,
+        owner: EntityId,
+        record: &R,
+    ) -> Result<R::Mutables<'_>, ProjectGraphError> {
         // Counted before the first step, so that whatever `trx` may hold of the record is counted. A count
         // made after that step would miss nothing only while Ankurah's `create` attaches a record as the
         // last thing it does and waits nowhere after it, and what is committed is not to rest on that. A
@@ -78,6 +100,11 @@ impl ProjectTransaction {
         let made = create_owned_by(&self.trx, owner, record.clone()).await?;
         self.half_made.fetch_sub(1, Ordering::Relaxed);
         Ok(made)
+    }
+
+    /// Has the commit look at `record` again.
+    fn look_again_at(&self, record: Written) {
+        self.written.lock().unwrap_or_else(PoisonError::into_inner).push(record);
     }
 
     /// Takes the record `view` shows into the transaction's project, from whichever project it is
@@ -101,6 +128,7 @@ impl ProjectTransaction {
     ) -> Result<MutableBorrow<'rec, <V::Model as Component>::Mutable>, ProjectGraphError> {
         let taken = self.trx.edit::<V::Model>(view.entity())?;
         V::name_project(&taken, &Ref::new(self.project))?;
+        self.look_again_at(Written::changed(taken.entity().read(), view));
         Ok(taken)
     }
 
@@ -132,7 +160,9 @@ impl ProjectTransaction {
         view: &V,
     ) -> Result<MutableBorrow<'rec, <V::Model as Component>::Mutable>, ProjectGraphError> {
         self.refuse_of_another_project(view)?;
-        Ok(self.trx.edit::<V::Model>(view.entity())?)
+        let edited = self.trx.edit::<V::Model>(view.entity())?;
+        self.look_again_at(Written::changed(edited.entity().read(), view));
+        Ok(edited)
     }
 
     /// The component `C` of the record `own` shows, to change in this transaction: a component
@@ -151,7 +181,9 @@ impl ProjectTransaction {
         // Looked at after the wait, so that a record moved to another project meanwhile is refused.
         self.ctx.resolve_model_id::<C>().await.map_err(RetrievalError::from)?;
         self.refuse_of_another_project(own)?;
-        Ok(self.trx.edit::<C>(own.entity())?)
+        let edited = self.trx.edit::<C>(own.entity())?;
+        self.look_again_at(Written::changed(edited.entity().read(), own));
+        Ok(edited)
     }
 
     /// Refuses a record of another project.
@@ -163,12 +195,20 @@ impl ProjectTransaction {
     }
 
     /// Writes what the transaction made and changed, all of it or nothing. One in
-    /// which a creation in an owned project did not finish is rolled back ([`ProjectGraphError::HalfMade`]).
+    /// which a creation in an owned project did not finish is rolled back ([`ProjectGraphError::HalfMade`]),
+    /// and so is one that would write a record that no longer names the project
+    /// ([`ProjectGraphError::OtherProject`]), or whose owner is not the project's or was changed
+    /// ([`ProjectGraphError::NotItsProjectsOwner`]).
     pub async fn commit(self) -> Result<(), ProjectGraphError> {
         let half_made = self.half_made.into_inner();
         if half_made > 0 {
             self.trx.rollback();
             return Err(ProjectGraphError::HalfMade(half_made));
+        }
+        let written = self.written.into_inner().unwrap_or_else(PoisonError::into_inner);
+        if let Err(refused) = written::hold(&written, &self.ctx, self.project).await {
+            self.trx.rollback();
+            return Err(refused);
         }
         Ok(self.trx.commit().await?)
     }

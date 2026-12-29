@@ -132,6 +132,9 @@ pub const IDS_PER_READ: usize = 100;
 pub trait InProject: Component + Clone {
     /// The project the record names.
     fn project_ref(&self) -> Ref<Project>;
+
+    /// The project that the record `view` shows names.
+    fn project_of(view: &Self::View) -> Result<EntityId, PropertyAccessError>;
 }
 
 /// The view of a record that names its project: what a [`ProjectGraph`] reads a record through,
@@ -156,10 +159,14 @@ macro_rules! in_project {
             fn project_ref(&self) -> Ref<Project> {
                 self.project
             }
+
+            fn project_of(view: &$view) -> Result<EntityId, PropertyAccessError> {
+                Ok(view.project()?.id().map_err(PropertyError::from)?)
+            }
         }
         impl InProjectView for $view {
             fn project_id(&self) -> Result<EntityId, PropertyAccessError> {
-                Ok(self.project()?.id().map_err(PropertyError::from)?)
+                <$component>::project_of(self)
             }
 
             fn name_project(
@@ -203,9 +210,15 @@ pub enum ProjectGraphError {
     /// of them the project's records name cannot be guessed.
     #[error("the daemon's store holds {} records of project {uuid}: {}", .records.len(), ids(.records))]
     Duplicated { uuid: Uuid, records: Vec<EntityId> },
-    /// A record naming one project was to be made in another project's graph.
-    #[error("a record of project {named} was to be made in the graph of project {bound}")]
+    /// A record that names one project was to be made in another project's graph, or was given that name
+    /// after it was made, taken in or changed in a transaction there. Nothing of the transaction is written.
+    #[error("a record of project {named} was to be written in the graph of project {bound}")]
     OtherProject { named: EntityId, bound: EntityId },
+    /// A record was to be written in a project's graph that would not belong to whom its project belongs to,
+    /// or would belong to someone where the project belongs to no one, or whose owner was changed there.
+    /// Nothing of the transaction is written.
+    #[error("{} would be written with another owner than its project gives it", .record.to_base64())]
+    NotItsProjectsOwner { record: EntityId },
     /// This build has no id of its own for the Commons' `Ownership`, so whether a project carries it
     /// cannot be told: a fault of the build, never taken for a project without an owner.
     #[error("this build of fwd has no id for the component Ownership, by which a project names its owner")]

@@ -13,11 +13,11 @@
 
 use super::{InProject, InProjectView, ProjectGraph};
 use crate::model::{Memory, MemoryView, MessageRouting, MessageRoutingView, Migrated, MigratedView, Project};
-use ankurah::component::{Component, Components, Projection, Views};
+use ankurah::component::{Component, Components, Mutable, Projection, Views};
 use ankurah::error::RetrievalError;
 #[cfg(all(test, feature = "native"))]
 use ankurah::{types::ComponentStructDescriptor, BaseComponent};
-use ankurah::{Ref, View};
+use ankurah::{Entity, Ref, View};
 use ankurah_commons::cognition::{Intention, IntentionView};
 use ankurah_commons::git::{Repository, RepositoryView};
 use ankurah_commons::messaging::{Message, MessageView};
@@ -181,13 +181,25 @@ parts_of_tuples!(A, B, C, D, E, F, G, H, I, J, K);
 /// It is `Clone` because a record of an owned project is given its components after its `Ownership`
 /// (`ownership`), and Ankurah takes components added to a record by value.
 pub trait NewRecord: Components + Clone {
+    /// The component that names the record's project.
+    type Own: InProject;
+
     /// The project the record names.
     fn project_ref(&self) -> Ref<Project>;
+
+    /// The record that was made, as the transaction that made it has it.
+    fn record(made: &Self::Mutables<'_>) -> Entity;
 }
 
 impl<C: InProject> NewRecord for C {
+    type Own = C;
+
     fn project_ref(&self) -> Ref<Project> {
         InProject::project_ref(self)
+    }
+
+    fn record(made: &Self::Mutables<'_>) -> Entity {
+        made.entity().read()
     }
 }
 
@@ -198,8 +210,14 @@ macro_rules! new_records_of_tuples {
         impl<Own: InProject, $first: Component<View: Parts> + Clone $(, $rest: Component<View: Parts> + Clone)*> NewRecord
             for (Own, $first $(, $rest)*)
         {
+            type Own = Own;
+
             fn project_ref(&self) -> Ref<Project> {
                 InProject::project_ref(&self.0)
+            }
+
+            fn record(made: &Self::Mutables<'_>) -> Entity {
+                made.0.entity().read()
             }
         }
         new_records_of_tuples!($($rest),*);

@@ -3,6 +3,7 @@
 //! sees it.
 
 mod shared_node;
+mod written;
 
 use super::*;
 use crate::durable;

@@ -14,7 +14,7 @@ use ankurah::component::Components;
 use ankurah::error::RetrievalError;
 use ankurah::property::PropertyError;
 use ankurah::transaction::Transaction;
-use ankurah::{BaseComponent, ComponentId, Context, EntityId, Ref, View};
+use ankurah::{BaseComponent, ComponentId, Context, Entity, EntityId, Ref, View};
 use ankurah_commons::records::{Ownership, OwnershipView};
 use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
@@ -65,7 +65,7 @@ impl Owner {
     /// yet: whoever only reads the project needs none, and the first to make a record in it asks again
     /// and is told what failed.
     pub(super) async fn of_record(ctx: &Context, project: &ProjectView) -> Owner {
-        match read(ctx, project).await {
+        match read(ctx, project.entity()).await {
             Ok(owner) => Owner(Arc::new(OnceLock::from(owner))),
             Err(_) => Owner::not_known(),
         }
@@ -78,21 +78,33 @@ impl Owner {
         if let Some(owner) = known.get() {
             return Ok(*owner);
         }
-        let owner = read(ctx, &ctx.get_cached::<Project>(project).await?).await?;
+        let owner = read(ctx, ctx.get_cached::<Project>(project).await?.entity()).await?;
         Ok(*known.get_or_init(|| owner))
     }
 }
 
-/// The person that `project` names as its owner; none where it carries no `Ownership`. Binding the
-/// component may write its definition to the node, so it is bound only where the record carries it.
-async fn read(ctx: &Context, project: &ProjectView) -> Result<Option<EntityId>, ProjectGraphError> {
+/// Whether `record` carries `Ownership`, asked by the id the build has for the component, which binds nothing.
+pub(super) fn carries(record: &Entity) -> Result<bool, ProjectGraphError> {
     let ownership = Ownership::descriptor().explicit_id.ok_or(ProjectGraphError::OwnershipWithoutId)?;
-    if !project.entity().has_membership(&ComponentId::EntityId(ownership)) {
+    Ok(record.has_membership(&ComponentId::EntityId(ownership)))
+}
+
+/// The person that `record` names as its owner; none where it carries no `Ownership`. The node must have bound
+/// the component where it does.
+pub(super) fn owner_of(ctx: &Context, record: &Entity) -> Result<Option<EntityId>, ProjectGraphError> {
+    if !carries(record)? {
         return Ok(None);
     }
-    ctx.resolve_model_id::<Ownership>().await.map_err(RetrievalError::from)?;
-    let ownership = project.entity().cast::<OwnershipView>(ctx)?;
-    Ok(Some(ownership.owner()?.id().map_err(PropertyError::from)?))
+    Ok(Some(record.cast::<OwnershipView>(ctx)?.owner()?.id().map_err(PropertyError::from)?))
+}
+
+/// [`owner_of`], on a node that may not have bound `Ownership`. Binding the component may write its definition
+/// to the node, so it is bound only where the record carries it.
+async fn read(ctx: &Context, record: &Entity) -> Result<Option<EntityId>, ProjectGraphError> {
+    if carries(record)? {
+        ctx.resolve_model_id::<Ownership>().await.map_err(RetrievalError::from)?;
+    }
+    owner_of(ctx, record)
 }
 
 /// Creates in `trx` a record of `components` that belongs to `owner`. The record carries `Ownership` from its
