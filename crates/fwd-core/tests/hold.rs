@@ -4,17 +4,26 @@
 //! listed. The comment that gives the reason of a hold is tested in hold_reason.rs, the rules beside
 //! them (src/rules.rs), and the commands in crates/fwd/tests/task_hold.rs.
 
+#[path = "common/peers.rs"]
+mod peers;
 #[path = "common/project.rs"]
 mod project;
 
-use ankurah::EntityId;
+use ankurah::proto::NodeRequestBody;
+use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
+use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
+use fwd_core::durable;
 use fwd_core::hold;
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateTask};
+use fwd_core::project::Paths;
+use fwd_core::project_graph::{ProjectGraph, ProjectGraphError};
 use fwd_core::rules::{NotReadyReason, Readiness, RuleError, Verb};
+use fwd_core::task_move::{self, Destination, MoveLock};
 use fwd_core::working_set::{self, Extent, Holder, RecordKind, SectionKind};
 use project::{project, Project, REASON};
+use std::future::Future;
 use std::time::Duration;
 
 impl Project {
@@ -130,6 +139,91 @@ async fn an_open_task_and_one_in_progress_are_put_on_hold_by_either_way_and_no_f
             assert_eq!(p.stands(task).await?, before, "a task that is {status} stays as it was");
         }
     }
+    Ok(())
+}
+
+/// A task on a daemon's node, for a client to put on hold.
+struct Hosted {
+    daemon: peers::SqliteNode,
+    project: uuid::Uuid,
+    graph: ProjectGraph,
+    ines: EntityId,
+    task: EntityId,
+}
+
+impl Hosted {
+    async fn new() -> Result<Hosted> {
+        let daemon = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+        let project = uuid::Uuid::new_v4();
+        let graph = ProjectGraph::ensure(daemon.context_async(DEFAULT_CONTEXT).await?, project, "test").await?;
+        let ines = ops::ensure_principal(&graph, "ines", "Ines", PrincipalKind::Human, None).await?;
+        let spec = CreateTask { title: "Draw the panel".into(), ..Default::default() };
+        let task = ops::create_task(&graph, ines, spec).await?;
+        Ok(Hosted { daemon, project, graph, ines, task })
+    }
+
+    /// What refuses the hold of the task that a client asks for while someone does `meanwhile` to it on the
+    /// daemon's node, as the hold asks for the task its reason names.
+    async fn refusal_of_a_hold_with(
+        &self,
+        meanwhile: impl Future<Output = Result<()>> + Send + 'static,
+    ) -> Result<anyhow::Error> {
+        let spec = CreateTask { title: "Name the page".into(), ..Default::default() };
+        let named = ops::create_task(&self.graph, self.ines, spec).await?.to_base64();
+        let asked_for = named.clone();
+        let picks = move |request: &NodeRequestBody| format!("{request:?}").contains(&asked_for);
+        let (client, mut done) = peers::client_with_a_moment(&self.daemon, picks, meanwhile).await?;
+        let graph = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, self.project).await?;
+        let held = ops::hold(&graph, self.ines, self.task, &format!("waits for [[{named}]]")).await;
+        done.try_recv()??;
+        Ok(held.expect_err("the task is not one to put on hold any more"))
+    }
+
+    /// The texts of the comments on the task, wherever it is.
+    async fn comments(&self) -> Result<Vec<String>> {
+        let comments = ops::messages_about(&self.graph, "task", self.task).await?;
+        comments.iter().map(|(_, (said, ..))| Ok(ops::text(said.content())?)).collect()
+    }
+}
+
+/// A task finished by someone else while the reason of its hold is read is not put on hold: the hold is
+/// refused as one of a finished task is, the task stays done, and no comment gives a reason.
+#[tokio::test]
+async fn a_task_finished_while_the_reason_of_its_hold_is_read_stays_done() -> Result<()> {
+    let h = Hosted::new().await?;
+    let (graph, ines, task) = (h.graph.clone(), h.ines, h.task);
+    let finish = async move { ops::transition(&graph, ines, task, Verb::Done, None).await.map(drop) };
+    let refused = h.refusal_of_a_hold_with(finish).await?;
+    assert_eq!(refused.downcast_ref(), Some(&RuleError::NotHoldable { status: TaskStatus::Done }), "{refused:#}");
+    assert_eq!(h.graph.get::<TaskView>(task).await?.status()?, TaskStatus::Done);
+    assert!(h.comments().await?.is_empty(), "no comment gives a reason");
+    Ok(())
+}
+
+/// A task moved to another project while the reason of its hold is read is not put on hold: the hold is
+/// refused as one of another project's task is, and the task arrives there as it was, with the comment of
+/// its move alone.
+#[tokio::test]
+async fn a_task_moved_while_the_reason_of_its_hold_is_read_arrives_as_it_was() -> Result<()> {
+    let h = Hosted::new().await?;
+    let ctx = h.daemon.context_async(DEFAULT_CONTEXT).await?;
+    let there = ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "there").await?;
+    let folders = tempfile::tempdir()?;
+    let paths = Paths { runtime_dir: folders.path().join("run"), data_dir: folders.path().join("data") };
+    paths.ensure()?;
+    let (graph, ines, task) = (h.graph.clone(), h.ines, h.task);
+    let move_it = async move {
+        let lock = MoveLock::take(&paths, || panic!("no other move holds the lock")).await?;
+        let to = Destination::named(&graph, "there", None).await?;
+        task_move::place(&graph, &[task], to, lock).await?.make(&graph, ines, None).await.map(drop)
+    };
+    let refused = h.refusal_of_a_hold_with(move_it).await?;
+    assert!(
+        matches!(refused.downcast_ref(), Some(ProjectGraphError::InAnotherProject { .. })),
+        "refused as another project's: {refused:#}"
+    );
+    assert_eq!(there.get::<TaskView>(task).await?.status()?, TaskStatus::Open);
+    assert_eq!(h.comments().await?, ["Moved from test to there."]);
     Ok(())
 }
 

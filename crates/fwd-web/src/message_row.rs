@@ -20,9 +20,9 @@ use crate::referents::{Child, Listing, Models};
 use crate::session::{self, graph};
 use crate::thread::{self, Actions, Editor, Hooks, Link, Model, Query, RowAt, Sending, ThreadState};
 use crate::{empty, fmt, references, steps, store};
+use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
-use ankurah_commons::records::EditedView;
-use fwd_core::messages;
+use fwd_core::messages::{self, LastEdit};
 use fwd_core::model::{MessagePriority, MessageRoutingView, MessageStatus, PlacementView};
 use fwd_core::ops::{self, MessageContext};
 use fwd_core::{routing, rules};
@@ -151,15 +151,37 @@ fn successors_of(author: EntityId) -> Vec<EntityId> {
     routing::Successors::of(&store::principals()).chain(author)
 }
 
-/// When the text of the message `message` was last edited, in milliseconds since the Unix epoch, and by
-/// whom; none for one never edited, and for one whose edit cannot be read. A message carries what says so
-/// only from its first edit on, after the page has drawn it, and no query of the page names it. So it is
-/// looked for at each drawing, with no wait, since a drawing cannot wait and a component of the Commons is
-/// known by the ids it was minted with; and the closure this is read in runs again at any change to the
-/// message, its first edit among them.
-fn last_edit(message: &PlacementView) -> Option<(i64, Option<EntityId>)> {
+/// The last edit of the message `message`; none for one never edited. A message carries what says so only from its first edit on,
+/// after the page has drawn it, and no query of the page names it. So it is looked for at each drawing,
+/// with no wait, since a drawing cannot wait and a component of the Commons is known by the ids it was
+/// minted with; and the closure this is read in runs again at any change to the message, its first edit
+/// among them.
+fn last_edit(message: &PlacementView) -> Result<Option<LastEdit>, PropertyAccessError> {
     message.track();
-    messages::last_edit(&message.cast::<EditedView>().ok()?).ok()
+    messages::last_edit_found(message.cast())
+}
+
+/// `said`, what a message's row says beside its author, `author`, and after it the message's last edit.
+/// Its text changed after it was sent, so a reader who saw it before knows to look again; and when an
+/// agent that succeeded its author changed it, the row names that agent (`name`), since the words are no
+/// longer all the author's. Where the edit could not be read it says that, so that nobody takes the words
+/// for the author's own, unchanged. `when` words the time.
+fn with_edit(
+    said: String,
+    author: Option<EntityId>,
+    edit: Result<Option<LastEdit>, PropertyAccessError>,
+    name: impl FnOnce(EntityId) -> String,
+    when: impl FnOnce(i64) -> String,
+) -> String {
+    let (edited, by) = match edit {
+        Ok(Some(edit)) => edit,
+        Ok(None) => return said,
+        Err(_) => return format!("{said} · its edit could not be read"),
+    };
+    match by.filter(|by| Some(*by) != author) {
+        Some(by) => format!("{said} · edited by {}, {}", name(by), when(edited)),
+        None => format!("{said} · edited, {}", when(edited)),
+    }
 }
 
 #[component]
@@ -179,17 +201,8 @@ pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
                 Some(_) => format!("{ago} · {}", routing.priority().map(|p| p.to_string()).unwrap_or_default()),
                 None => ago,
             };
-            // Its text changed after it was sent, so a reader who saw it before knows to look again;
-            // and when an agent that succeeded its author changed it, the row names that agent,
-            // since the words are no longer all the author's.
             let author = written.by().ok().and_then(|r| r.id().ok());
-            match last_edit(&placement).map(|(edited, by)| (edited, by.filter(|by| Some(*by) != author))) {
-                Some((edited, Some(by))) => {
-                    format!("{said} · edited by {}, {}", store::handle_of(by), fmt::clock(edited))
-                }
-                Some((edited, None)) => format!("{said} · edited, {}", fmt::clock(edited)),
-                None => said,
-            }
+            with_edit(said, author, last_edit(&placement), store::handle_of, fmt::clock)
         })
     };
     let status = move || message.get().and_then(|(_, (_, _, routing))| routing.status().ok());
@@ -307,8 +320,8 @@ fn resolve(me: EntityId, message: EntityId, report: Callback<String>) {
 
 #[cfg(test)]
 mod tests {
-    use super::offers_edit;
-    use ankurah::EntityId;
+    use super::*;
+    use ankurah::property::PropertyError;
 
     #[test]
     fn its_author_and_the_agents_that_succeeded_its_author_are_offered_to_edit_a_message() {
@@ -319,5 +332,19 @@ mod tests {
         assert!(offers_edit(Some(you), &[them, me], me), "one whose author one succeeded through another");
         assert!(!offers_edit(Some(you), &[them], me), "one whose author another agent succeeded");
         assert!(!offers_edit(None, &[me], me), "a message whose author cannot be read");
+    }
+
+    #[test]
+    fn a_row_says_when_and_by_whom_its_message_was_edited_and_that_an_edit_could_not_be_read() {
+        let [me, you] = [1, 2].map(|b| EntityId::from_bytes([b; 32]));
+        let row = |edit| {
+            with_edit("5m ago".into(), Some(me), edit, |by| format!("@{}", by.to_bytes()[0]), |at| format!("at {at}"))
+        };
+        assert_eq!(row(Ok(None)), "5m ago");
+        assert_eq!(row(Ok(Some((7, Some(me))))), "5m ago · edited, at 7", "by its author");
+        assert_eq!(row(Ok(Some((7, None)))), "5m ago · edited, at 7", "by no one it names");
+        assert_eq!(row(Ok(Some((7, Some(you))))), "5m ago · edited by @2, at 7");
+        let unread = Err(PropertyAccessError::Property(PropertyError::Missing));
+        assert_eq!(row(unread), "5m ago · its edit could not be read");
     }
 }

@@ -24,9 +24,10 @@ use std::path::{Path, PathBuf};
 /// What a data folder holds of the daemon's store, which decides what the daemon does there.
 #[derive(Debug, PartialEq, Eq)]
 pub enum FolderState {
-    /// No store and nothing in the way of one: the daemon makes its store, and then the signpost. An
-    /// empty file at the store's name counts as none, with a rollback journal beside it or without,
-    /// since a start cut short may have left them.
+    /// No store, nothing that shows that one was here, and nothing in the way of one: the daemon makes
+    /// its store, and then the signpost. An empty file at the store's name counts as none, with the
+    /// rollback journal of an empty database beside it or without, since a start cut short may have left
+    /// them.
     Fresh,
     /// The store, with nothing at the former name: the daemon writes the signpost and hosts. A daemon
     /// that ended between making its store and writing the signpost leaves this.
@@ -67,27 +68,36 @@ impl FolderState {
                 _ => FolderState::WithoutSignpost,
             });
         }
-        let mut beside = written_beside(&store)?;
+        let beside = LeftBeside::read(&store)?;
         if at_former == Found::Signpost {
             let missing = RefusedFolder::StoreMissing { signpost: former, store, found: at_store, beside };
             return Ok(FolderState::Refused(missing));
         }
-        // SQLite deletes a write-ahead log it finds beside an empty database, so one that holds
-        // something is refused beside an empty file as beside none, and so is a log's index. A
-        // rollback journal beside an empty file is passed over: a start that ends while SQLite writes
-        // the first page of a new store leaves one, which says no more than that the file was empty,
-        // and SQLite deletes it. With no file there no start left it, and it is refused.
-        if at_store == Found::Empty {
-            beside.retain(|path| *path != file_beside(&store, JOURNAL_SUFFIX));
+        let projects: Vec<NamedProject> = Index::load(paths)?.projects.iter().map(NamedProject::from).collect();
+        if let Some(project_folder) = folder_of_a_hosted_project(paths, &projects)? {
+            let missing = RefusedFolder::StoreAndSignpostMissing {
+                project_folder,
+                signpost: former,
+                store,
+                found: at_store,
+                beside,
+            };
+            return Ok(FolderState::Refused(missing));
         }
-        strays.extend(beside.into_iter().map(|path| Stray::BesideNoDatabase { path, database: store.clone() }));
+        // SQLite deletes a write-ahead log it finds beside an empty database, so one that holds
+        // something is refused beside an empty file as beside none, and so is a log's index. It deletes
+        // a rollback journal there too, and one is passed over: the journal a start leaves that ends
+        // while SQLite writes the first page of a new store. With no file there no start left it.
+        let journal = beside.journal_of_an_empty_database.filter(|_| at_store != Found::Empty);
+        let refused = beside.of_the_store.into_iter().chain(journal);
+        strays.extend(refused.map(|path| Stray::BesideNoDatabase { path, database: store.clone() }));
         if !matches!(at_store, Found::Nothing | Found::Empty) {
             strays.insert(0, Stray::Foreign { path: store, found: at_store });
         }
         if !strays.is_empty() {
             return Ok(FolderState::Refused(RefusedFolder::Strays(strays)));
         }
-        Ok(match stores_not_moved(paths)? {
+        Ok(match stores_not_moved(paths, &projects) {
             Some(stores) => FolderState::Refused(RefusedFolder::NotMoved { stores }),
             None => FolderState::Fresh,
         })
@@ -105,16 +115,31 @@ impl FolderState {
 /// Each project's own store, where every project of the folder's index still has its records in one: a
 /// store of the daemon's made there could host none of them. Where some project has none, the daemon
 /// makes its store and refuses the others one by one.
-fn stores_not_moved(paths: &Paths) -> Result<Option<Vec<PathBuf>>> {
-    let projects = Index::load(paths)?.projects;
-    let stores: Vec<PathBuf> =
-        projects.iter().filter_map(|entry| paths.unmoved_store(&NamedProject::from(entry))).collect();
-    Ok((!projects.is_empty() && stores.len() == projects.len()).then_some(stores))
+fn stores_not_moved(paths: &Paths, projects: &[NamedProject]) -> Option<Vec<PathBuf>> {
+    let stores: Vec<PathBuf> = projects.iter().filter_map(|project| paths.unmoved_store(project)).collect();
+    (!projects.is_empty() && stores.len() == projects.len()).then_some(stores)
+}
+
+/// The folder of a project of the index that the daemon hosted here, if there is one. The daemon makes
+/// it only once its store is open, so it stands without one only where the store was lost. A project
+/// with a store of its own has such a folder from an earlier build. Where it cannot be told whether a
+/// folder is there, that is the error, since a store made beside one would be empty.
+fn folder_of_a_hosted_project(paths: &Paths, projects: &[NamedProject]) -> Result<Option<PathBuf>> {
+    for project in projects.iter().filter(|project| paths.unmoved_store(project).is_none()) {
+        let folder = paths.storage_dir(project);
+        if Found::at(&folder)? == Found::Folder {
+            return Ok(Some(folder));
+        }
+    }
+    Ok(None)
 }
 
 /// Where the tool that brings a project's own store into the daemon's one store is found, for the
 /// refusals of such a store to name: at an earlier commit of fwd's source, since this build holds none.
 pub const MOVE_THEM: &str = "the tool that moves every project's store into the daemon's one store is not in this build: fwd's source holds it, with its README, at commit bf9443ec. The store it makes is of the format before Ankurah 0.10, and fwd-store-convert-0-10 converts it after";
+
+/// Why the daemon makes no store where one is missing, and what the person does next.
+const PUT_IT_BACK: &str = "fwd makes no store in its place, since every project would look empty over records that are somewhere else. Put that store back at its name, or restore a backup into a new folder (`fwd admin restore <backup> --into <folder>`)";
 
 /// Why this build does not host a data folder: what it found there, and what the person does next.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -127,8 +152,18 @@ pub enum RefusedFolder {
     TwoStores { former: PathBuf, store: PathBuf },
     /// The signpost to a store that is not there, with the files SQLite left `beside` it that hold
     /// something: SQLite plays them into whatever database is put at the store's name.
-    #[error("{} says that this folder's store is {}, and at that name there is {found}; fwd makes no store in its place, since every project would look empty over records that are somewhere else. Put that store back at its name, or restore a backup into a new folder (`fwd admin restore <backup> --into <folder>`){}", .signpost.display(), .store.display(), left_beside(.beside))]
-    StoreMissing { signpost: PathBuf, store: PathBuf, found: Found, beside: Vec<PathBuf> },
+    #[error("{} says that this folder's store is {}, and at that name there is {found}; {PUT_IT_BACK}{beside}", .signpost.display(), .store.display())]
+    StoreMissing { signpost: PathBuf, store: PathBuf, found: Found, beside: LeftBeside },
+    /// Neither the store nor its signpost, in a folder where a daemon hosted a project, as the
+    /// project's own folder shows; with the files SQLite left `beside` the store.
+    #[error("a daemon that had its store open here made {}, and neither the store {} nor the signpost to it, {}, is there: at the store's name there is {found}; {PUT_IT_BACK}{beside}", .project_folder.display(), .store.display(), .signpost.display())]
+    StoreAndSignpostMissing {
+        project_folder: PathBuf,
+        signpost: PathBuf,
+        store: PathBuf,
+        found: Found,
+        beside: LeftBeside,
+    },
     /// No store of the daemon's, and every project's records in a store of its own, as the builds
     /// before the one store left them. The folder stays so, for such a build or for the tool that
     /// moves its stores.
@@ -139,8 +174,17 @@ pub enum RefusedFolder {
     Strays(Vec<Stray>),
 }
 
+impl RefusedFolder {
+    /// Whether the daemon's one store of the format before Ankurah 0.10 is there, at its former name, alone
+    /// or beside this build's. The stores that projects have of their own are of that format too, and are
+    /// not asked for.
+    pub(crate) fn holds_the_former_store(&self) -> bool {
+        matches!(self, RefusedFolder::FormerStore { .. } | RefusedFolder::TwoStores { .. })
+    }
+}
+
 impl Serialize for RefusedFolder {
-    /// As its sentence, which a backup prints in its JSON.
+    /// As its sentence, which a backup and a restore print in their JSON.
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         serializer.collect_str(self)
     }
@@ -185,13 +229,43 @@ fn and_beside(beside: &Option<Stray>) -> String {
     beside.as_ref().map(|stray| format!(" (and {stray})")).unwrap_or_default()
 }
 
-/// What becomes of the files a missing store left beside it, by which database is put at its name.
-fn left_beside(files: &[PathBuf]) -> String {
-    if files.is_empty() {
-        return String::new();
+/// What SQLite left beside a store that is not there, of what holds something. As text, what becomes of
+/// each file by which database is put at the store's name.
+#[derive(Debug, PartialEq, Eq)]
+pub struct LeftBeside {
+    /// The files that hold writes of the store that stood there, or pages it had before them.
+    of_the_store: Vec<PathBuf>,
+    /// The rollback journal of the first statement on an empty database: SQLite brings the database it finds
+    /// beside one back to no page at all.
+    journal_of_an_empty_database: Option<PathBuf>,
+}
+
+impl LeftBeside {
+    fn read(store: &Path) -> Result<LeftBeside> {
+        let journal = file_beside(store, JOURNAL_SUFFIX);
+        let journal_of_an_empty_database = is_journal_of_an_empty_database(&journal)?.then_some(journal);
+        let mut of_the_store = Vec::new();
+        for path in files_beside(store) {
+            let holds_something = !matches!(Found::at(&path)?, Found::Nothing | Found::Empty);
+            if holds_something && journal_of_an_empty_database.as_ref() != Some(&path) {
+                of_the_store.push(path);
+            }
+        }
+        Ok(LeftBeside { of_the_store, journal_of_an_empty_database })
     }
-    let files = listed_paths(files.iter().map(PathBuf::as_path), " and ");
-    format!(". What SQLite kept beside it, {files}, belongs to the store that stood there: leave it where it is if you put that very file back, and move it out of the folder, deleting nothing, before you put any other copy there")
+}
+
+impl std::fmt::Display for LeftBeside {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if !self.of_the_store.is_empty() {
+            let files = listed_paths(self.of_the_store.iter().map(PathBuf::as_path), " and ");
+            write!(f, ". What SQLite kept beside it, {files}, belongs to the store that stood there: leave it where it is if you put that very file back, and move it out of the folder, deleting nothing, before you put any other copy there")?;
+        }
+        if let Some(journal) = &self.journal_of_an_empty_database {
+            write!(f, ". SQLite may empty any database it finds beside {}, which is the journal of a store that was only begun: move {} out of the folder, deleting nothing, before you put any store there", journal.display(), journal.display())?;
+        }
+        Ok(())
+    }
 }
 
 fn listed(items: &[impl ToString], between: &str) -> String {
@@ -274,15 +348,14 @@ fn files_beside(database: &Path) -> [PathBuf; 3] {
     SQLITE_FILE_SUFFIXES.map(|suffix| file_beside(database, suffix))
 }
 
-/// The files SQLite kept beside `database` that hold something.
-fn written_beside(database: &Path) -> Result<Vec<PathBuf>> {
-    let mut written = Vec::new();
-    for path in files_beside(database) {
-        if !matches!(Found::at(&path)?, Found::Nothing | Found::Empty) {
-            written.push(path);
-        }
+/// Whether the file at `path` is a rollback journal that keeps no page: one whose header gives the
+/// database's size before the statement, in pages, as 0, or that ends before it says so.
+fn is_journal_of_an_empty_database(path: &Path) -> Result<bool> {
+    if !matches!(Found::at(path)?, Found::Other { .. }) {
+        return Ok(false);
     }
-    Ok(written)
+    let header = start_of(path, 20)?;
+    Ok(header.get(16..20).is_none_or(|pages_before| pages_before == [0; 4]))
 }
 
 fn file_beside(database: &Path, suffix: &str) -> PathBuf {
@@ -332,8 +405,8 @@ impl StoreSignpost {
 
     /// Writes the signpost, whole or not at all, and never over a file: its text goes into a draft
     /// beside it, which is then given the signpost's name by a call that fails when something has
-    /// that name. Runs under the daemon's lifetime lock, so that a draft found there is a killed
-    /// start's and no other writer's.
+    /// that name. Runs under the daemon's lifetime lock, so that no draft found there is still being
+    /// written.
     pub fn write(paths: &Paths) -> std::result::Result<(), SignpostNotWritten> {
         let path = paths.former_store_path();
         let draft = Self::draft_path(paths);
@@ -351,15 +424,30 @@ impl StoreSignpost {
         paths.former_store_path().with_extension("sqlite.tmp")
     }
 
-    /// Writes the signpost's text into a new file at `draft`, in place of what a killed start left.
+    /// Writes the signpost's text into a new file at `draft`, in place of what a killed start left,
+    /// which is as much of the text as it had written. Anything else there is someone's, and stays.
     fn write_draft(draft: &Path) -> io::Result<()> {
-        match std::fs::remove_file(draft) {
-            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
-            _ => {}
+        match std::fs::symlink_metadata(draft) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+            Ok(there) if there.is_file() && Self::is_begun(draft)? => std::fs::remove_file(draft)?,
+            Ok(_) => {
+                return Err(io::Error::new(
+                    ErrorKind::AlreadyExists,
+                    format!("{} has the name of the signpost's draft and is none; move it out of the folder, and delete nothing, since it may hold records", draft.display()),
+                ))
+            }
         }
         let mut file = File::create_new(draft)?;
         file.write_all(Self::text().as_bytes())?;
         file.sync_all()
+    }
+
+    /// Whether the file at `draft` holds the signpost's first line, or as much of it as was written.
+    fn is_begun(draft: &Path) -> io::Result<bool> {
+        let line = Self::first_line();
+        let start = start_of(draft, line.len() as u64).map_err(io::Error::other)?;
+        Ok(line.as_bytes().starts_with(&start))
     }
 }
 
@@ -448,6 +536,49 @@ mod tests {
         StoreSignpost::write(&paths).expect("the next start writes it");
         assert_eq!(names(&paths), ["store.sqlite"]);
         assert_eq!(Found::at(&paths.former_store_path()).expect("read"), Found::Signpost);
+    }
+
+    #[test]
+    fn a_draft_cut_short_at_any_length_is_written_anew() {
+        let text = StoreSignpost::text();
+        let line = StoreSignpost::first_line().len();
+        for length in [0, 1, line - 1, line, line + 1, text.len()] {
+            let (_root, paths) = folder();
+            std::fs::write(StoreSignpost::draft_path(&paths), &text[..length]).expect("a draft");
+            StoreSignpost::write(&paths).expect("the signpost is written");
+            assert_eq!(std::fs::read_to_string(paths.former_store_path()).expect("the signpost"), text);
+            assert_eq!(names(&paths), ["store.sqlite"]);
+        }
+    }
+
+    #[test]
+    fn a_file_at_the_drafts_name_that_no_start_wrote_stays_as_it_was_and_the_writing_fails_naming_it() {
+        let database = [DATABASE_HEADER, b"and pages".as_slice()].concat();
+        for there in [database.as_slice(), b"a text of someone's", b"fwd store: elsewhere\n"] {
+            let (_root, paths) = folder();
+            let draft = StoreSignpost::draft_path(&paths);
+            std::fs::write(&draft, there).expect("a file");
+            let failed = StoreSignpost::write(&paths).expect_err("the draft's name is taken");
+            assert!(failed.source.to_string().contains(&draft.display().to_string()), "{}", failed.source);
+            assert_eq!(std::fs::read(&draft).expect("the file"), there);
+            assert_eq!(names(&paths), ["store.sqlite.tmp"], "no signpost is written");
+        }
+    }
+
+    #[test]
+    fn a_project_the_daemon_hosted_keeps_a_folder_from_being_fresh_beside_one_that_has_a_store_of_its_own() {
+        let (_root, paths) = folder();
+        let [unmoved, hosted] =
+            ["unmoved", "hosted"].map(|name| NamedProject { id: uuid::Uuid::new_v4(), name: name.into() });
+        for project in [&unmoved, &hosted] {
+            Index::update(&paths, |index| index.register(project, None)).expect("the index");
+        }
+        std::fs::create_dir_all(paths.storage_dir(&unmoved)).expect("its folder");
+        std::fs::write(paths.storage_dir(&unmoved).join("project.sqlite"), "its records").expect("its store");
+        assert_eq!(FolderState::read(&paths).expect("read"), FolderState::Fresh, "the other was never hosted");
+        std::fs::create_dir_all(paths.storage_dir(&hosted)).expect("its folder");
+        let refusal = FolderState::read(&paths).expect("read").refusal().expect("refused").to_string();
+        assert!(refusal.contains(&paths.storage_dir(&hosted).display().to_string()), "{refusal}");
     }
 
     #[cfg(unix)]
