@@ -44,4 +44,4 @@ pub mod search_index;
 mod word;
 
 pub use fwd_core::search_contract::bounds::{SearchReach, SearchedKind};
-pub use search_index::{SearchIndex, SearchIndexError};
+pub use search_index::{Keeper, SearchIndex, SearchIndexError};

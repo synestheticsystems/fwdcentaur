@@ -1,6 +1,7 @@
 //! The two indexes kept level: each test hands made-up records in as whoever keeps them current would.
 
 mod batches;
+mod keeper;
 mod one_change;
 mod sweeps;
 

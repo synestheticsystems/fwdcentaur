@@ -4,11 +4,12 @@
 //! use; a search opens it to read only. One process fills it at a time (`file/only_filler.rs`), and any
 //! number search it meanwhile: the file is in WAL mode, where a search reads the last state that was
 //! written whole and does not wait for the one being written. At the locks that are left, as when
-//! the file is made, each waits its turn.
+//! the file is made, each waits its turn. A row of the file names the daemon that keeps it (`keeper.rs`).
 
 mod error;
 mod file;
 pub mod handed_in;
+mod keeper;
 #[cfg(test)]
 pub(crate) mod made_up;
 mod replacements;
@@ -17,6 +18,7 @@ mod words;
 
 pub use error::SearchIndexError;
 use file::OnlyFiller;
+pub use keeper::Keeper;
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 use std::path::PathBuf;
 pub use words::ExcerptError;

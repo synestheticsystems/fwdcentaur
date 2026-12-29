@@ -46,7 +46,7 @@ use crate::search_index::handed_in::record::VersionedRecord;
 use crate::search_index::handed_in::relation::VersionedRelation;
 use crate::search_index::handed_in::sweep::{Sweep, Swept};
 use crate::search_index::handed_in::Handed;
-use crate::{SearchIndex, SearchIndexError};
+use crate::{Keeper, SearchIndex, SearchIndexError};
 use fwd_core::search_contract::embedder::Fingerprint;
 use fwd_core::search_contract::vector_index::{FillVectorIndex, RecordVector, VectorFacts, VectorIndexError};
 use std::collections::BTreeMap;
@@ -79,6 +79,11 @@ impl<V: FillVectorIndex> Filling<V> {
     /// Takes the two indexes. What waits is known once a sweep has ended.
     pub fn of(search_index: SearchIndex, vector_index: V) -> Filling<V> {
         Filling { search_index, vector_index, waiting: Waiting::default() }
+    }
+
+    /// Writes into the search index that `keeper` keeps it ([`SearchIndex::name_keeper`]).
+    pub fn name_keeper(&mut self, keeper: &Keeper) -> Result<(), FillingError> {
+        Ok(self.search_index.name_keeper(keeper)?)
     }
 
     /// Begins a sweep of both indexes. It is ended only once everything the store holds was handed in, or

@@ -14,11 +14,11 @@ use std::cmp::Ordering;
 const APPLICATION_ID: i32 = 0x6677_6473;
 
 /// This build's layout, kept in the header field SQLite leaves to an application for a version of
-/// its own (`user_version`). A build counts it up when it changes a table below, and when it changes
-/// what is written there for the same record or relation: what of a record is searched, how a text is
-/// read for the decisions it names, what a kind of relation gives. Every version that is held still
-/// matches then, so the rows would stand as the older build wrote them.
-pub(super) const LAYOUT: i32 = 9;
+/// its own (`user_version`). The first is 1. A build counts it up when it changes a table below, and
+/// when it changes what is written there for the same record or relation: what of a record is searched,
+/// how a text is read for the decisions it names, what a kind of relation gives. Every version that is
+/// held still matches then, so the rows would stand as the older build wrote them.
+pub(super) const LAYOUT: i32 = 1;
 
 /// How the full-text index cuts a text into words and a word to its stem. Whatever else reads a text for the
 /// words of a query cuts it by the same rule, or it would not find what the search found.
@@ -65,6 +65,12 @@ INSERT INTO words_drift (rows_gone) VALUES (0);
 -- what is there of a first filling, and no one can tell from it which records are missing.
 CREATE TABLE first_filling (has_ended INTEGER NOT NULL);
 INSERT INTO first_filling (has_ended) VALUES (0);
+
+-- One row: which daemon keeps the file, by the id of its instance, and null until one has said so. How the
+-- words stand is not written here: a row could go on saying that they are current when nobody can write it
+-- any more. The daemon tells that itself.
+CREATE TABLE keeper (instance_id TEXT);
+INSERT INTO keeper (instance_id) VALUES (NULL);
 
 -- What a record is attached to, one row for each field and each relation that says so. `relation`
 -- is the relation that gives the tie, and null for a tie that a field of the record gives.
@@ -171,7 +177,7 @@ fn empty(conn: &Connection) -> rusqlite::Result<()> {
 mod tests {
     use super::*;
     use crate::search_index::made_up::{self, Tested};
-    use crate::search_index::SearchIndex;
+    use crate::search_index::{Keeper, SearchIndex};
     use crate::SearchIndexError;
 
     fn tables(conn: &Connection) -> rusqlite::Result<Vec<String>> {
@@ -190,6 +196,7 @@ mod tests {
             tables(&index.conn)?,
             [
                 "first_filling",
+                "keeper",
                 "named_decision",
                 "record",
                 "relation_seen",
@@ -287,7 +294,8 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("search.sqlite");
         {
-            let index = SearchIndex::open(&path)?;
+            let mut index = SearchIndex::open(&path)?;
+            index.name_keeper(&Keeper { instance_id: "the older build's".to_owned() })?;
             // What an older build would leave: a row in a table this build has too, tables it has
             // not, one of them virtual, and that build's version.
             index.conn.execute_batch(
@@ -307,6 +315,7 @@ mod tests {
             tables(&index.conn)?,
             [
                 "first_filling",
+                "keeper",
                 "named_decision",
                 "record",
                 "relation_seen",
@@ -323,6 +332,7 @@ mod tests {
         let with_the_word: i64 =
             index.conn.query_row("SELECT count(*) FROM words WHERE words MATCH 'title'", [], |row| row.get(0))?;
         assert_eq!((relations, with_the_word), (0, 0), "no row of the older build's is left");
+        assert_eq!(index.keeper()?, None);
         Ok(())
     }
 }
