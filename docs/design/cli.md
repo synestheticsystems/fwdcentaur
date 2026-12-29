@@ -201,7 +201,7 @@ To beta, in the scope Replication:
   Xy7pQr2W "..." is there already, in the scope Replication
 ```
 
-Refused, writing nothing, with what to do: an id that names no task; tasks of several projects; a project the node does not hold, listing those it holds; a scope that is not the destination's; a task that would take along a relation of a kind this build does not know, or one whose kind cannot be read; and a flag given after the tasks. A relation of an unknown kind written while its task moves fails the move after its writes instead ("What no move takes along", above). The MCP tool `task_move` is the same command (`mcp.md`).
+Refused, writing nothing, with what to do: an id that names no task; tasks of several projects; a project the node does not hold, listing those it holds; a scope that is not the destination's; and a flag given after the tasks. A task that would take along a relation of a kind this build does not know, or one whose kind cannot be read, is refused too, with nothing written, saying which task and why. A relation of an unknown kind written while its task moves fails the move after its writes instead ("What no move takes along", above). The MCP tool `task_move` is the same command (`mcp.md`).
 
 Starting a task makes the starter its assignee, and a person with no scope starts one all the same; `--claim` needs no scope either. Until 2026-09-28 starting created an `assigned_to` relation to the caller's scope, and a claim needed a scope (`../DECISIONS.md`, "Assignment is an optional field on the task, never an edge").
 
