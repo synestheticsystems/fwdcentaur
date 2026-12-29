@@ -110,14 +110,15 @@ export function afterReviewCutOff(due: Phase<'watching' | 'reviewing'>, handedOv
   if (size !== undefined && size < threshold) {
     return WATCHING
   }
-  const written = handedOver ? { handedOver } : {}
   if (due.phase === 'reviewing') {
-    const { told, review, reviewAfter, ...lasting } = due
-    return { ...lasting, cutOffAt: size ?? due.cutOffAt ?? due.askedAt, ...written }
+    const { told, review, reviewAfter, request, ...lasting } = due
+    // A command of the mod's still in the queue has a review to run only while the hand-over is to come.
+    const outstanding = handedOver ? { handedOver } : request === undefined ? {} : { request }
+    return { ...lasting, cutOffAt: size ?? due.cutOffAt ?? due.askedAt, ...outstanding }
   }
   // With no size to read, the last that is known of is the one from which the turn's room was counted.
   const cutOffAt = size ?? roomCountedFrom(due, threshold)
-  return { phase: 'reviewing', askedAt: cutOffAt, attempt: 0, ...(due.reviewAfter === undefined ? {} : { askedAfter: due.reviewAfter }), cutOffAt, ...written }
+  return { phase: 'reviewing', askedAt: cutOffAt, attempt: 0, ...(due.reviewAfter === undefined ? {} : { askedAfter: due.reviewAfter }), cutOffAt, ...(handedOver ? { handedOver } : {}) }
 }
 
 /**

@@ -71,6 +71,18 @@ test('once a review the mod asked for has begun and was cut off, a second comman
   expect(await beginReview()).toEqual({ text: REVIEW_DROPPED })
 })
 
+test('a review the mod asked for that begins after the agent’s own was cut off with the hand-over for its last answer is answered with that line, and the reset follows that hand-over', OPTIONS, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 512_000 }
+  const { seen, end, agentBeginsReview, beginReview } = await session($, on, engine)
+  await end('ok')
+  await agentBeginsReview(520_000)
+  await end(HAND_OVER, 'aborted')
+  engine.since = [{ role: 'assistant', text: HAND_OVER, toolUses: [] }]
+  expect(await beginReview()).toEqual({ text: REVIEW_DROPPED })
+  await end('The review is no longer due.')
+  expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [expect.any(String)], prompts: [expect.any(String)] })
+})
+
 for (const [handOver, answer] of [
   ['no hand-over', 'The review is no longer due.'],
   ['the hand-over', HAND_OVER],
