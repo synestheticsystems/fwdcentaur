@@ -68,6 +68,17 @@ impl HeldRecord<'_> {
     }
 }
 
+/// The records of a session that could not be read, by id, each once, a question one of the
+/// session's agents asked another among those asked of its agents alone.
+pub(super) struct UnreadableRecords {
+    /// The questions asked of the session's agents.
+    asked_of_agents: BTreeSet<EntityId>,
+    /// The tasks assigned to them, what a retired one may have left on hold among them.
+    pub(super) assigned: BTreeSet<EntityId>,
+    /// The other questions they asked, of the person or of anyone else.
+    pub(super) asked_of_others: BTreeSet<EntityId>,
+}
+
 /// What one agent of the session holds of a section: the principals it holds it as, the first of
 /// them in the view's order and then the others, and its records, in the section's order.
 struct AgentRecords<'a> {
@@ -93,7 +104,7 @@ impl Held {
     /// The sections of what the session's principals hold, one with neither rows nor lines left
     /// out, those over the threshold marked, the rows' paths following `page`, the page's address.
     pub(in crate::session_view) fn sections(&self, page: &str) -> Vec<List> {
-        let (mut listed, mut unreadable) = (self.records.listed(), self.unreadable());
+        let (mut listed, mut unreadable) = (self.records.listed(), self.records.unreadable().lines());
         let home = project_of(listed.values().flatten());
         let mut sections = Vec::new();
         for kind in KINDS {
@@ -171,28 +182,32 @@ impl HeldRecords {
     fn waiting_on_the_person(&self) -> impl Iterator<Item = (&Holding, &Record, &Addressee)> {
         self.asked_by_agents().filter(|(_, r, to)| self.person.asked(r, to) && !self.person.answered.contains(&r.id))
     }
-}
 
-impl Held {
-    /// What each section says of the records that could not be read, by count, each record once: a
-    /// question one of the session's agents asked another is said where it would stand, among the
-    /// active tasks of the one it asks. A task that could not be read is in none of the three lists
-    /// of tasks, and is said under the first of them.
-    fn unreadable(&self) -> BTreeMap<ListKind, Vec<String>> {
+    /// The records that could not be read, which [`HeldRecords::listed`] has in no section.
+    pub(super) fn unreadable(&self) -> UnreadableRecords {
         let ids = |kind: SectionKind| -> BTreeSet<EntityId> {
-            let holders = self.records.holdings.iter().chain(&self.records.left_on_hold);
+            let holders = self.holdings.iter().chain(&self.left_on_hold);
             let of_kind = holders.flat_map(|h| &h.sections).filter(|s| s.kind == kind);
             of_kind.flat_map(|s| s.unreadable.iter().copied()).collect()
         };
         let asked_of_agents = ids(SectionKind::AskedOfYou);
         let asked_of_others = &ids(SectionKind::YouAsked) - &asked_of_agents;
+        UnreadableRecords { asked_of_agents, assigned: ids(SectionKind::Assigned), asked_of_others }
+    }
+}
+
+impl UnreadableRecords {
+    /// What each section says of them, by count: a question one of the session's agents asked
+    /// another is said where it would stand, among the active tasks of the one it asks. A task that
+    /// could not be read is in none of the three lists of tasks, and is said under the first of them.
+    fn lines(&self) -> BTreeMap<ListKind, Vec<String>> {
         let mut said: BTreeMap<ListKind, Vec<String>> = BTreeMap::new();
         for (section, ids, which) in [
-            (ListKind::ActiveTasks, asked_of_agents, "questions asked of this session's agents"),
-            (ListKind::ActiveTasks, ids(SectionKind::Assigned), "tasks assigned to this session's agents"),
+            (ListKind::ActiveTasks, &self.asked_of_agents, "questions asked of this session's agents"),
+            (ListKind::ActiveTasks, &self.assigned, "tasks assigned to this session's agents"),
             (
                 ListKind::WaitsOnOthers,
-                asked_of_others,
+                &self.asked_of_others,
                 "questions this session's agents asked, so whom they ask is not known",
             ),
         ] {
@@ -203,7 +218,9 @@ impl Held {
         }
         said
     }
+}
 
+impl Held {
     /// `records` by the agent that holds them, in the order of the principals that hold one, so that
     /// a principal that holds none of them changes nothing.
     fn by_agent<'a>(&'a self, records: &'a [HeldRecord<'a>]) -> Vec<AgentRecords<'a>> {
