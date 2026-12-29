@@ -142,8 +142,9 @@ impl SharedNode {
         Ok(theirs)
     }
 
-    /// Each record that belongs to someone or is in a project, as the root reads it, with the events it now
-    /// ends in: a write to any record, or a record more, makes this another value.
+    /// Each record that belongs to someone, and each project, principal, task and placed record, whether it
+    /// does or not, as the root reads it, with the events it now ends in: a write to one of them, or one
+    /// more, makes this another value.
     async fn holds(&self) -> Result<BTreeMap<EntityId, Clock>> {
         let mut held = BTreeMap::new();
         self.heads_of::<Ownership>(&mut held).await?;
