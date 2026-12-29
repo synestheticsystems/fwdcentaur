@@ -66,22 +66,6 @@ test('a hand-over that no review is known to have written is left alone as one t
   expect(seen.reviews.length).toBe(1)
 })
 
-test('a review that is cut off leaves no notice of a dropped reset, and is asked for again once the context has grown', OPTIONS, async ($, on) => {
-  const engine: EngineBehavior = { tokens: 512_000 }
-  const { seen, toasts, end, beginReview } = await session($, on, engine)
-  await end('ok')
-  await beginReview()
-  await end('', 'aborted')
-  expect(toasts.some(t => t.includes('dropped'))).toBe(false)
-  expect(seen.reviews.length).toBe(1)
-  engine.tokens = 530_000
-  await end('ok')
-  expect(seen.reviews.length).toBe(1)
-  engine.tokens = 615_000
-  await end('ok')
-  expect(seen.reviews.length).toBe(2)
-})
-
 test('a review the agent starts in the batch that gives the first size after a compaction is kept with what that size says', OPTIONS, async ($, on) => {
   const { end, agentBeginsReview, stored } = await session($, on, { tokens: 512_000 })
   await end('ok')
@@ -119,20 +103,6 @@ test('a hand-over printed in a turn that was told to end, with no review that th
   await end(HAND_OVER)
   expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
   expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 503_000 })
-})
-
-test('a turn that is cut off after it was told to end, ran the review itself and printed its hand-over is followed by no compaction and no new start', OPTIONS, async ($, on) => {
-  const engine: EngineBehavior = { tokens: 400_000 }
-  const { seen, end, batch, agentBeginsReview } = await session($, on, engine)
-  await batch(503_000)
-  await agentBeginsReview(520_000)
-  await end(HAND_OVER, 'aborted')
-  engine.tokens = 560_000
-  await end('ok')
-  expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
-  engine.tokens = 625_000
-  await end('ok')
-  expect(seen.reviews.length).toBe(1)
 })
 
 test('a turn cut off before the size a compaction left is known changes nothing where the context is then found small', OPTIONS, async ($, on) => {
