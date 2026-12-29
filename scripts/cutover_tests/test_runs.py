@@ -6,8 +6,8 @@ import time
 from pathlib import Path
 
 from cutover_run.hops import HOPS
-from cutover_run.machine import START_WAIT, STOP_WAIT, Machine
-from cutover_testing.case import CutoverTest
+from cutover_run.machine import files_beside_stores
+from cutover_testing.case import CutoverTest, at
 from cutover_testing.machine import PROJECT, sha256
 from cutover_testing.states import DIRECTIONS, NEW_PAIR, OLD_PAIR
 
@@ -35,16 +35,33 @@ class RunsThatEndWell(CutoverTest):
                     os.rename(machine.path("data.new"), machine.home / f"kept-after-the-{turn}")
                     machine.path("fwd.new").unlink()
 
+    def test_the_first_line_names_what_the_steps_by_hand_begin_with(self):
+        for direction in DIRECTIONS:
+            with self.subTest(direction=direction):
+                machine = self.switchable("ankurah-0.10", direction)
+                ended = machine.cutover(direction, at("rename", "before", "SIGKILL"))
+                self.assertRegex(ended.said, r"^\[[0-9:.]+\] the data folder is ")
+                named = {"the data folder is": machine.data, "the runtime folder": machine.runtime, "the installed fwd": machine.fwd}
+                for words, path in named.items():
+                    self.assertIn(f"{words} {path}", ended.said.splitlines()[0])
+                    self.assert_said_as_the_steps_by_hand_have_it(words, ended.said, "1. Name the paths")
+
     def test_what_tells_the_builds_and_the_projects_apart_is_said_before_the_daemon_is_stopped(self):
-        machine = self.switchable("ankurah-0.10", "forward")
-        ended = machine.cutover("forward")
-        before = ended.said[:ended.said.index("holding the bootstrap lock")]
-        for binary, build in ((machine.fwd, "old"), (machine.staged, "new")):
-            checksum = next(checksum for checksum, its in machine.builds.items() if its == build)
-            self.assertIn(f"SHA-256 {checksum}  {binary}", before)
-        for program in (machine.converter, machine.judge):
-            self.assertIn(f"SHA-256 {sha256(program)}  {program}", before)
-        self.assertIn(f"{PROJECT}: tasks, relations, decisions (4, 2, 1)", before)
+        for direction in DIRECTIONS:
+            with self.subTest(direction=direction):
+                machine = self.switchable("ankurah-0.10", direction)
+                binaries, programs = {
+                    "forward": (((machine.fwd, "old"), (machine.staged, "new")), (machine.converter, machine.judge)),
+                    "back": (((machine.fwd, "new"), (machine.path("fwd.old"), "old")), ()),
+                }[direction]
+                ended = machine.cutover(direction)
+                before = ended.said[:ended.said.index("holding the bootstrap lock")]
+                for binary, build in binaries:
+                    checksum = next(checksum for checksum, its in machine.builds.items() if its == build)
+                    self.assertIn(f"SHA-256 {checksum}  {binary}\n", before)
+                for program in programs:
+                    self.assertIn(f"SHA-256 {sha256(program)}  {program}\n", before)
+                self.assertIn(f"{PROJECT}: tasks, relations, decisions (4, 2, 1)", before)
 
     def test_the_tool_is_called_with_what_its_hop_gives_it_while_both_locks_are_held(self):
         for hop, its in HOPS.items():
@@ -61,10 +78,7 @@ class RunsThatEndWell(CutoverTest):
         for direction, (_, changes, _, incoming) in DIRECTIONS.items():
             with self.subTest(direction=direction):
                 machine = self.switchable("ankurah-0.10", direction)
-                worktree = machine.home / "worktree"
-                worktree.mkdir()
-                (worktree / "broken-worktree").touch()
-                ended = machine.cutover(direction, cwd=worktree)
+                ended = machine.cutover(direction, cwd=machine.broken_worktree())
                 self.assertEqual(ended.status, 0, ended.said)
                 self.assert_rests(machine, changes[-1][2], serving=incoming)
 
@@ -90,5 +104,4 @@ class RunsThatEndWell(CutoverTest):
     def test_the_one_store_is_no_file_beside_the_stores_by_either_name(self):
         machine = self.machine("ankurah-0.10", NEW_PAIR)
         for folder in (machine.data, machine.path("data.old")):
-            its = Machine(folder, machine.runtime, machine.fwd, STOP_WAIT, START_WAIT)
-            self.assertEqual(set(its.files_beside_stores()), {Path("projects.toml")})
+            self.assertEqual(set(files_beside_stores(folder)), {Path("projects.toml")})
