@@ -4,8 +4,8 @@
 //! principals (`fwd_core::intentions::assigned_to`); then the working set, read by
 //! `fwd_core::working_set`, of its tasks the active ones listed and those in its backlog and on
 //! hold counted. Both are printed as the text an agent reads or as the JSON a panel draws, within a
-//! budget of characters that leaves out the least important records first, never an intention, and
-//! says what it left out. The command still answers to the name it had before ([`old_name`]).
+//! budget of characters that leaves out records, the active tasks last and never an intention, and
+//! says what it left out ([`cut`]). The command still answers to the name it had before ([`old_name`]).
 
 mod cut;
 pub(crate) mod old_name;
@@ -972,7 +972,7 @@ mod tests {
     use fwd_core::model::TaskStatus;
     use fwd_core::project_graph::ProjectRecord;
     use fwd_core::route::Route;
-    use fwd_core::working_set::Section;
+    use fwd_core::working_set::{Party, Section};
 
     fn project(n: u8) -> ProjectRecord {
         let name = ["alpha", "beta"][usize::from(n)].to_string();
@@ -980,8 +980,16 @@ mod tests {
     }
 
     /// A holding in `project` with a section of each `kinds`, each holding the first of its pair of
-    /// records of the second, every one a task in progress.
+    /// records of the second: every task in progress, every question to or from one person and wanted
+    /// next.
     pub(super) fn holding(project_n: u8, sections: &[(SectionKind, usize, usize)]) -> Holding {
+        let ines = || Party { id: EntityId::from_bytes([201; 32]), handle: "ines".into() };
+        let record_kind = |kind: SectionKind| match kind {
+            AskedOfYou => RecordKind::Ask(Asking::Of { from: ines() }),
+            YouAsked => RecordKind::Ask(Asking::By { to: Addressee::Principal(ines()) }),
+            Assigned | Ready => RecordKind::Task { status: Some(TaskStatus::InProgress), hold_reason: None },
+            Unread => RecordKind::Notification,
+        };
         let sections = sections
             .iter()
             .map(|&(kind, records, total)| Section {
@@ -992,13 +1000,13 @@ mod tests {
                 records: (0..records)
                     .map(|i| Record {
                         id: EntityId::from_bytes([i as u8; 32]),
-                        kind: RecordKind::Task { status: Some(TaskStatus::InProgress), hold_reason: None },
+                        kind: record_kind(kind),
                         title: format!("{kind} {i}"),
                         text: None,
                         created: None,
                         changed: None,
                         about: None,
-                        priority: None,
+                        priority: matches!(kind, AskedOfYou | YouAsked).then_some(MessagePriority::Next),
                         project: project(project_n),
                         route: Some(Route::task(EntityId::from_bytes([i as u8; 32]))),
                     })

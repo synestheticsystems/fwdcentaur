@@ -4,11 +4,44 @@
 
 use super::{noun, Contents};
 use crate::runs_in;
-use fwd_core::working_set::{Holding, SectionKind};
+use fwd_core::model::MessagePriority;
+use fwd_core::working_set::{Holding, Section, SectionKind};
 use uuid::Uuid;
 
 /// How many of each section's records are shown: for each holding, for each of its sections.
 pub(super) type Shown = Vec<Vec<usize>>;
+
+/// The order in which a budget leaves records out, each list from its end and the last holding's
+/// before the first's. First what the agent does not hold: the ready tasks, which nobody has taken,
+/// and the notifications, which are mail. Then the questions from their tail, the least urgent and of
+/// those the oldest, the ones the agent marked as blocking its work after every other. The active
+/// tasks last of all, so that however many questions it has open, an agent whose context starts over
+/// reads what it is working on (D332).
+const LEFT_OUT: [(SectionKind, DownTo); 6] = [
+    (SectionKind::Ready, DownTo::Nothing),
+    (SectionKind::Unread, DownTo::Nothing),
+    (SectionKind::YouAsked, DownTo::Blockers),
+    (SectionKind::AskedOfYou, DownTo::Nothing),
+    (SectionKind::YouAsked, DownTo::Nothing),
+    (SectionKind::Assigned, DownTo::Nothing),
+];
+
+/// How much of a list a step of [`LEFT_OUT`] leaves in.
+enum DownTo {
+    Nothing,
+    /// The questions marked `now`, that they block their asker's work, as one that asks no
+    /// person is unless its asker says otherwise. They stand at the head of a list of questions.
+    Blockers,
+}
+
+impl DownTo {
+    fn kept_of(&self, section: &Section) -> usize {
+        match self {
+            DownTo::Nothing => 0,
+            DownTo::Blockers => section.records.iter().take_while(|r| r.priority == Some(MessagePriority::Now)).count(),
+        }
+    }
+}
 
 /// One section's records left out.
 struct Cut {
@@ -20,25 +53,24 @@ struct Cut {
 
 impl Contents {
     /// How many of each section's records fit in `budget` characters as `measure` counts what they
-    /// print: one record at a time is left out, from the end of the least important section with
-    /// any left, the last holding's first, until the rest fits or nothing is left to leave out. The
-    /// active intentions are in no section, and none is left out.
+    /// print: one record at a time is left out, in the order of [`LEFT_OUT`], until the rest fits or
+    /// nothing is left to leave out. The active intentions are in no section, and none is left out.
     pub(super) fn fit(&self, budget: Option<usize>, measure: impl Fn(&Shown) -> usize) -> Shown {
         let mut shown: Shown =
             self.holdings.iter().map(|h| h.sections.iter().map(|s| s.records.len()).collect()).collect();
         let Some(budget) = budget else { return shown };
         // By kind, since holdings need not have the same sections: the ready tasks are read in one.
-        let order: Vec<(usize, usize)> = SectionKind::ALL
+        let order: Vec<(usize, usize, usize)> = LEFT_OUT
             .iter()
-            .rev()
-            .flat_map(|kind| {
+            .flat_map(|(kind, down_to)| {
                 self.holdings.iter().enumerate().rev().filter_map(move |(h, holding)| {
-                    holding.sections.iter().position(|s| s.kind == *kind).map(|s| (h, s))
+                    let s = holding.sections.iter().position(|s| s.kind == *kind)?;
+                    Some((h, s, down_to.kept_of(&holding.sections[s])))
                 })
             })
             .collect();
         while measure(&shown) > budget {
-            let Some(&(h, s)) = order.iter().find(|(h, s)| shown[*h][*s] > 0) else { break };
+            let Some(&(h, s, _)) = order.iter().find(|(h, s, kept)| shown[*h][*s] > *kept) else { break };
             shown[h][s] -= 1;
         }
         shown
@@ -165,36 +197,42 @@ mod tests {
     use super::super::{pretty, Answer, Contents, Format, Printed, PrintedIntention, ReadFor, HOOK_CHARS};
     use super::Shown;
     use ankurah::EntityId;
+    use fwd_core::model::MessagePriority;
     use fwd_core::rules::short_id;
     use fwd_core::session_key::Origin;
     use fwd_core::working_set::SectionKind::*;
     use serde_json::{json, Value};
 
-    /// Over its budget, `fwd context` leaves out one record at a time from the least important
-    /// end: the ready tasks first, then every holding's unread notifications, the last holding's
-    /// before the first's, then the assigned tasks, then the questions, though the holdings do not
+    /// A measure that counts the records shown, so that a budget of n keeps n of them.
+    fn records(shown: &Shown) -> usize {
+        shown.iter().flatten().sum()
+    }
+
+    /// Over its budget, `fwd context` leaves out one record at a time: the ready tasks first, then
+    /// every holding's unread notifications, the last holding's before the first's, then the questions
+    /// the agent asked, then those asked of it, and its active tasks last, though the holdings do not
     /// have the same sections; and its last line names each section it cut, of how many, and the
     /// commands that print the rest, with `--project` for a project the directory does not find.
     #[test]
-    fn a_budget_leaves_out_the_least_important_records_first_and_the_last_line_says_which() {
+    fn a_budget_leaves_out_ready_tasks_then_notifications_then_questions_and_the_active_tasks_last() {
         let p = contents(vec![
             holding(0, &[(AskedOfYou, 1, 1), (YouAsked, 1, 1), (Assigned, 1, 1), (Unread, 1, 1), (Ready, 2, 2)]),
-            holding(1, &[(AskedOfYou, 0, 0), (YouAsked, 0, 0), (Assigned, 0, 0), (Unread, 2, 2)]),
+            holding(1, &[(AskedOfYou, 0, 0), (YouAsked, 1, 1), (Assigned, 1, 1), (Unread, 2, 2)]),
         ]);
-        // A measure that counts the records shown, so that a budget of n keeps n of them.
-        let records = |shown: &Shown| shown.iter().flatten().sum::<usize>();
-        let kept: [(Vec<usize>, Vec<usize>); 9] = [
-            (vec![1, 1, 1, 1, 2], vec![0, 0, 0, 2]),
-            (vec![1, 1, 1, 1, 1], vec![0, 0, 0, 2]),
-            (vec![1, 1, 1, 1, 0], vec![0, 0, 0, 2]),
-            (vec![1, 1, 1, 1, 0], vec![0, 0, 0, 1]),
-            (vec![1, 1, 1, 1, 0], vec![0, 0, 0, 0]),
-            (vec![1, 1, 1, 0, 0], vec![0, 0, 0, 0]),
-            (vec![1, 1, 0, 0, 0], vec![0, 0, 0, 0]),
-            (vec![1, 0, 0, 0, 0], vec![0, 0, 0, 0]),
+        let kept: [(Vec<usize>, Vec<usize>); 11] = [
+            (vec![1, 1, 1, 1, 2], vec![0, 1, 1, 2]),
+            (vec![1, 1, 1, 1, 1], vec![0, 1, 1, 2]),
+            (vec![1, 1, 1, 1, 0], vec![0, 1, 1, 2]),
+            (vec![1, 1, 1, 1, 0], vec![0, 1, 1, 1]),
+            (vec![1, 1, 1, 1, 0], vec![0, 1, 1, 0]),
+            (vec![1, 1, 1, 0, 0], vec![0, 1, 1, 0]),
+            (vec![1, 1, 1, 0, 0], vec![0, 0, 1, 0]),
+            (vec![1, 0, 1, 0, 0], vec![0, 0, 1, 0]),
+            (vec![0, 0, 1, 0, 0], vec![0, 0, 1, 0]),
+            (vec![0, 0, 1, 0, 0], vec![0, 0, 0, 0]),
             (vec![0, 0, 0, 0, 0], vec![0, 0, 0, 0]),
         ];
-        for (budget, (a, b)) in (0..=8).rev().zip(kept.clone()) {
+        for (budget, (a, b)) in (0..=10).rev().zip(kept.clone()) {
             assert_eq!(p.fit(Some(budget), records), [a, b], "a budget of {budget} records");
         }
         let text = p.text(&vec![kept[3].0.clone(), kept[3].1.clone()], 0, &[], None);
@@ -204,6 +242,51 @@ mod tests {
                 "fwd: 0 of 2 ready tasks in alpha and 1 of 2 unread notifications in beta shown; `fwd task list --ready --limit 2` and `fwd --project 'beta' inbox --unread` list the rest"
             ),
             "{text}"
+        );
+    }
+
+    /// The questions the agent marked as blocking its work, which head the list of those it asked, are
+    /// the last questions to go: after its other questions and after those asked of it, whatever these
+    /// are marked, and before its active tasks.
+    #[test]
+    fn a_question_marked_as_a_blocker_is_the_last_question_left_out() {
+        let mut p = contents(vec![holding(0, &[(AskedOfYou, 2, 2), (YouAsked, 3, 3), (Assigned, 1, 1)])]);
+        let [asked_of_you, you_asked, _] = p.holdings[0].sections.as_mut_slice() else { panic!("three sections") };
+        asked_of_you.records[0].priority = Some(MessagePriority::Now);
+        you_asked.records[0].priority = Some(MessagePriority::Now);
+        you_asked.records[1].priority = Some(MessagePriority::Now);
+        let kept = [[2, 3, 1], [2, 2, 1], [1, 2, 1], [0, 2, 1], [0, 1, 1], [0, 0, 1], [0, 0, 0]];
+        for (budget, kept) in (0..=6).rev().zip(kept) {
+            assert_eq!(p.fit(Some(budget), records), [kept], "a budget of {budget} records");
+        }
+    }
+
+    /// An agent that has asked 131 questions still open, more than a start can give, reads both tasks
+    /// it is working on as its context starts over: the hook's text leaves out questions, and no task.
+    #[test]
+    fn with_131_open_questions_a_start_shows_the_agents_two_active_tasks() {
+        let held = holding(0, &[(AskedOfYou, 0, 0), (YouAsked, 131, 131), (Assigned, 2, 2)]);
+        let mut p = Contents { format: Format::Hook, ..contents(vec![held]) };
+        for question in &mut p.holdings[0].sections[1].records {
+            question.title = format!("{}: should the retry wait for the next release?", question.title);
+        }
+        let Answer::Text(text) = p.answer(None, &[]) else { panic!("text") };
+        assert!(text.chars().count() < HOOK_CHARS, "{} characters", text.chars().count());
+        assert!(text.contains("Active tasks (2):\n"), "{text}");
+        for task in ["assigned 0 [in_progress]", "assigned 1 [in_progress]"] {
+            assert_eq!(text.lines().filter(|line| line.ends_with(task)).count(), 1, "{task}: {text}");
+        }
+        let questions = text.lines().filter(|line| line.contains(" to @ines: you_asked ")).count();
+        assert!((90..131).contains(&questions), "{questions} questions: {text}");
+        assert!(text.contains("Questions you asked (131):\n"), "{text}");
+        assert_eq!(
+            text.lines().last(),
+            Some(
+                format!(
+                    "fwd: {questions} of 131 questions you asked shown; `fwd context --format text` lists the rest"
+                )
+                .as_str()
+            )
         );
     }
 
