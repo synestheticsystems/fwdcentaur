@@ -8,7 +8,8 @@
 //! Built with the `wallboard` feature, the crate is instead the wallboard, the kiosk display of one
 //! project's graph (`wallboard.rs`; docs/design/wallboard.md). Built with the `cloud` feature, it is
 //! served by the hosted server instead of the daemon: a person signs in, and the page's node acts as
-//! them (`app/cloud.rs`, `session/cloud.rs`).
+//! them (`app/cloud.rs`, `session/cloud.rs`). With both it is the hosted wallboard, which a person
+//! pairs with a project (`wallboard/hosted.rs`, `session/cloud/wallboard.rs`).
 
 // The wallboard draws with the Graph page's code and reads through the store, but mounts none of
 // the app, so what only the app uses goes unused in that build. The wallboard's own modules warn of

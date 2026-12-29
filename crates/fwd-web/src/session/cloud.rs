@@ -4,6 +4,9 @@
 //! about who it is counts beyond that token. It acts as the person's principal in the project it
 //! shows ([`boot`]).
 
+#[cfg(feature = "wallboard")]
+pub mod wallboard;
+
 use super::restarts::{booted_against, build_in};
 use super::{
     acting, choose, graph, keep_projects, open, own_address, project_list, query_param, remembered, HostedProject,

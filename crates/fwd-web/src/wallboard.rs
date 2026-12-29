@@ -1,5 +1,7 @@
 //! The wallboard: a dedicated display of one configured project's graph, with no routes, actions or
-//! editors (docs/design/wallboard.md).
+//! editors (docs/design/wallboard.md). Where the page comes from decides how it learns its project
+//! and joins that project's host: the module `host` names does that, in its `start`, and everything
+//! drawn after it is here.
 // main.rs lets what only the app uses go unused in the wallboard's build; the wallboard's own code may not.
 #![warn(dead_code)]
 
@@ -9,10 +11,16 @@ use ankurah::EntityId;
 use fwd_core::model::TaskStatus;
 use fwd_core::rules::{self, NotReadyReason, Readiness, TaskSnapshot};
 use leptos::prelude::*;
-use wasm_bindgen::JsCast;
-use wasm_bindgen_futures::{spawn_local, JsFuture};
 
+#[cfg(feature = "cloud")]
+mod hosted;
+#[cfg(not(feature = "cloud"))]
+mod launched;
 mod settings;
+#[cfg(feature = "cloud")]
+use hosted as host;
+#[cfg(not(feature = "cloud"))]
+use launched as host;
 pub use settings::{Presentation, Settings, TaskSelection};
 
 /// What the wallboard reads beside its tasks and their relations: the scopes, the assignees' handles
@@ -69,30 +77,6 @@ impl Availability {
     }
 }
 
-/// Loads the project's id and the settings that the wallboard's own server generates from its
-/// wallboard.json. Loading them never reaches the daemon, so a cold start gets this far while no
-/// daemon answers.
-async fn load_configuration() -> Result<(String, Settings), String> {
-    let window = web_sys::window().ok_or("No browser window")?;
-    let response = JsFuture::from(window.fetch_with_str("/wallboard-config.json"))
-        .await
-        .map_err(|_| "Waiting for local wallboard configuration")?
-        .dyn_into::<web_sys::Response>()
-        .map_err(|_| "Invalid wallboard response")?;
-    if !response.ok() {
-        return Err("Waiting for local wallboard configuration".into());
-    }
-    let text = JsFuture::from(response.text().map_err(|_| "Unreadable wallboard configuration")?)
-        .await
-        .ok()
-        .and_then(|text| text.as_string())
-        .ok_or("Unreadable wallboard configuration")?;
-    let configuration: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("Invalid wallboard configuration: {e}"))?;
-    let id = configuration["project_id"].as_str().filter(|id| !id.is_empty()).ok_or("Missing project_id")?;
-    Ok((id.into(), Settings::parse(&configuration)?))
-}
-
 #[wasm_bindgen::prelude::wasm_bindgen(module = "/src/wallboard/wallboard-theme.mjs")]
 extern "C" {
     #[wasm_bindgen(js_name = configureTheme)]
@@ -105,55 +89,96 @@ extern "C" {
     fn mark_boot(stage: &str);
 }
 
-#[component]
-pub fn Wallboard() -> impl IntoView {
-    let started = RwSignal::new(false);
-    // Set once, when the store opens: the task selection its query binds for the page's lifetime.
-    let opened = RwSignal::new(None::<TaskSelection>);
-    let error = RwSignal::new(None::<String>);
-    let presentation = RwSignal::new(Presentation::default());
-    spawn_local(async move {
+/// How long the wallboard shows why it has no configuration before it asks for it again.
+const CONFIGURATION_RETRY_MS: i32 = 3_000;
+
+/// How far the wallboard's start has come: the host's `start` moves it on, and the page draws it.
+#[derive(Clone, Copy)]
+struct Opening {
+    presentation: RwSignal<Presentation>,
+    /// Whether the page's node has started, so that it has a connection to ask after.
+    node_started: RwSignal<bool>,
+    /// Set once, when the store opens: the task selection its query binds for the page's lifetime.
+    opened: RwSignal<Option<TaskSelection>>,
+    /// Why the wallboard shows no graph yet, once something kept it from one.
+    trouble: RwSignal<Option<String>>,
+}
+
+impl Opening {
+    fn new() -> Self {
+        Self {
+            presentation: RwSignal::new(Presentation::default()),
+            node_started: RwSignal::new(false),
+            opened: RwSignal::new(None),
+            trouble: RwSignal::new(None),
+        }
+    }
+
+    /// Asks `load` for the host's configuration until it gives one, puts its presentation on the
+    /// screen, and gives what says where the project is and which of its tasks to show.
+    async fn configure<Source>(
+        self,
+        load: impl AsyncFn() -> Result<(Source, Settings), String>,
+    ) -> (Source, TaskSelection) {
         mark_boot("mounted");
-        let (project_id, settings) = loop {
-            match load_configuration().await {
+        let (source, settings) = loop {
+            match load().await {
                 Ok(configuration) => break configuration,
                 Err(why) => {
-                    error.set(Some(why));
-                    session::sleep_ms(3_000).await;
+                    self.trouble.set(Some(why));
+                    session::sleep_ms(CONFIGURATION_RETRY_MS).await;
                 }
             }
         };
         mark_boot("configuration");
         configure_theme(&settings.json().to_string());
-        presentation.set(settings.presentation);
-        error.set(None);
-        if let Err(why) = session::wallboard_node(&project_id).await {
-            error.set(Some(why));
-            return;
-        }
+        self.presentation.set(settings.presentation);
+        self.trouble.set(None);
+        (source, settings.selection)
+    }
+
+    /// Opens the project's graph on the tasks `selection` chooses, once the page's node has started,
+    /// however long the node takes to join its host.
+    async fn open_graph(self, selection: TaskSelection) -> Result<(), String> {
         mark_boot("node");
-        started.set(true);
-        let predicate = settings.selection.predicate();
-        if let Err(why) =
-            session::wallboard_graph().await.and_then(|_| store::open_with(store::Tasks::Selected(predicate), &READS))
-        {
-            error.set(Some(why));
-            return;
-        }
+        self.node_started.set(true);
+        session::wallboard_graph().await?;
+        store::open_with(store::Tasks::Selected(selection.predicate()), &READS)?;
         mark_boot("context");
-        opened.set(Some(settings.selection));
-    });
-    let ready = move || opened.with(Option::is_some);
-    let connected = move || started.get() && session::client().connection_state().get().to_string() == "Connected";
+        self.opened.set(Some(selection));
+        Ok(())
+    }
+
+    /// Whether the graph is open (tracked).
+    fn is_open(self) -> bool {
+        self.opened.with(Option::is_some)
+    }
+
+    /// Whether the page's node is connected to its host (tracked).
+    fn is_connected(self) -> bool {
+        self.node_started.get() && session::client().connection_state().get().to_string() == "Connected"
+    }
+}
+
+#[component]
+pub fn Wallboard() -> impl IntoView {
+    let opening = Opening::new();
+    // What the host shows of its own while the wallboard starts, and whether that stands in place of
+    // the wallboard's own words.
+    let (host_view, host_speaks) = host::start(opening);
+    let Opening { presentation, opened, trouble, .. } = opening;
+    let ready = move || opening.is_open();
+    let connected = move || opening.is_connected();
     view! {
         <main class="wallboard" data-theme="dark-aubergine" data-ready=move || ready().to_string()>
             {move || opened.get().map(|selection| view! {
                 <graph::WallboardGraph presentation=presentation selection=selection/>
             })}
-            {move || (!ready()).then(|| view! {
-                <p class="wallboard-wait">{move || error.get().unwrap_or_else(|| "Waiting for graph…".into())}</p>
+            {host_view}
+            {move || (!ready() && !host_speaks()).then(|| view! {
+                <p class="wallboard-wait">{move || trouble.get().unwrap_or_else(|| "Waiting for graph…".into())}</p>
             })}
-            <span class="wallboard-connection" class:offline=move || !connected()
+            <span class="wallboard-connection" hidden=host_speaks class:offline=move || !connected()
                 role="status" aria-live="polite" data-connected=move || connected().to_string()>
                 {move || if connected() { "Live" } else if ready() { "Offline · retrying" } else { "Connecting…" }}
             </span>
