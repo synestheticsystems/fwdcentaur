@@ -1,7 +1,6 @@
 mod work_named;
 
 use super::*;
-use ankurah::changes::ChangeSet;
 use ankurah::signals::Subscribe;
 use fwd_core::memories::{Occasion, Touch};
 use fwd_core::ops::{CreateScope, CreateTask};
@@ -154,7 +153,8 @@ async fn the_time_of_the_last_use_never_goes_back() -> Result<()> {
 
 /// A listener on the project's relations, which is called as the commit that brings the touch ends and
 /// before whatever would follow it, finds in the store the touch, its mention of the task and the time on
-/// the memory's attachment: one transaction wrote the three.
+/// the memory's attachment: one transaction wrote the three. It passes over the query's initial rows,
+/// which no commit brings and which it can be given though it subscribes once the query is initialized.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_touch_its_ties_and_the_time_of_the_last_use_are_written_in_one_transaction() -> Result<()> {
     let w = world().await?;
@@ -164,7 +164,10 @@ async fn a_touch_its_ties_and_the_time_of_the_last_use_are_written_in_one_transa
     relations.wait_initialized().await?;
     let stored_when_heard = Arc::new(Mutex::new(Vec::new()));
     let (heard, graph, store) = (stored_when_heard.clone(), w.widgets.clone(), Handle::current());
-    let _listening = relations.subscribe(move |_: ChangeSet<RelationView>| {
+    let _listening = relations.subscribe(move |changes: ChangeSet<RelationView>| {
+        if !from_a_commit(&changes) {
+            return;
+        }
         let stored = async || {
             let mut stored = BTreeMap::new();
             for r in graph.all::<RelationView>().await? {

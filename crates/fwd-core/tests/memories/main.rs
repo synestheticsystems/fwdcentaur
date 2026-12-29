@@ -16,6 +16,8 @@ mod touching;
 mod unreadable;
 mod whole;
 
+use ankurah::changes::{ChangeSet, ItemChange};
+use ankurah::component::Views;
 use ankurah::property::{Json, Ref};
 use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};
 use ankurah_commons::property::Timestamp;
@@ -180,6 +182,13 @@ async fn end(graph: &ProjectGraph, memory: &PlacedMemory, outcome: &str) -> Resu
         Closed { closed: Some(Timestamp::from_unix_millis(1)), by: None, outcome: Some(outcome.into()), reason: None };
     trx.edit(&memory.0)?.add_components(closed).await?;
     Ok(trx.commit().await?)
+}
+
+/// Whether a commit brought `changes`. A live query says that it is initialized before it gives its
+/// listeners its first rows, so one that subscribes after `wait_initialized` can still be given those:
+/// a change set of initial rows alone, or of none where the query found nothing.
+fn from_a_commit<R: Views>(changes: &ChangeSet<R>) -> bool {
+    changes.changes.iter().any(|change| !matches!(change, ItemChange::Initial { .. }))
 }
 
 /// The error `result` failed with, as text.
