@@ -445,7 +445,7 @@ mod tests {
     }
 
     /// The tags `row` shows in the section `section`, their times read by [`instant`].
-    fn shown_tags(section: ListKind, row: &Row) -> Vec<Shown> {
+    fn tags_shown_in(section: ListKind, row: &Row) -> Vec<Shown> {
         super::shown_tags(section, row, instant)
     }
 
@@ -472,38 +472,41 @@ mod tests {
     #[test]
     fn no_tag_says_again_what_its_heading_says_and_a_last_touch_is_its_age_alone() {
         let asked = row(RowKind::Ask, vec![tag("asked", Some(Tone::Attention), Some(AT)), tag("in beta", None, None)]);
-        assert_eq!(shown_tags(ListKind::WaitsOnYou, &asked), [shown(None, Some(AT)), shown(Some("in beta"), None)]);
+        assert_eq!(tags_shown_in(ListKind::WaitsOnYou, &asked), [shown(None, Some(AT)), shown(Some("in beta"), None)]);
         let touched = || tag(TOUCHED, None, Some(AT));
         let edited = row(RowKind::Ask, vec![tag("asked", Some(Tone::Attention), None), touched()]);
-        assert_eq!(shown_tags(ListKind::WaitsOnYou, &edited), [shown(None, Some(AT))]);
+        assert_eq!(tags_shown_in(ListKind::WaitsOnYou, &edited), [shown(None, Some(AT))]);
         let edited = row(RowKind::Ask, vec![tag("to impl-sam", None, None), touched()]);
         assert_eq!(
-            shown_tags(ListKind::WaitsOnOthers, &edited),
+            tags_shown_in(ListKind::WaitsOnOthers, &edited),
             [shown(Some("to impl-sam"), None), shown(None, Some(AT))]
         );
         let task = |state| row(RowKind::Task, vec![tag(state, None, None), tag("in beta", None, None), touched()]);
         let (elsewhere, age) = (shown(Some("in beta"), None), shown(None, Some(AT)));
-        assert_eq!(shown_tags(ListKind::ActiveTasks, &task("in progress")), [elsewhere.clone(), age.clone()]);
+        assert_eq!(tags_shown_in(ListKind::ActiveTasks, &task("in progress")), [elsewhere.clone(), age.clone()]);
         assert_eq!(
-            shown_tags(ListKind::ActiveTasks, &task("in review")),
+            tags_shown_in(ListKind::ActiveTasks, &task("in review")),
             [shown(Some("in review"), None), elsewhere.clone(), age.clone()]
         );
-        assert_eq!(shown_tags(ListKind::Backlog, &task("open")), [elsewhere.clone(), age.clone()]);
+        assert_eq!(tags_shown_in(ListKind::Backlog, &task("open")), [elsewhere.clone(), age.clone()]);
         assert_eq!(
-            shown_tags(ListKind::Backlog, &task("proposed")),
+            tags_shown_in(ListKind::Backlog, &task("proposed")),
             [shown(Some("proposed"), None), elsewhere.clone(), age.clone()]
         );
         let intention = row(RowKind::Intention, vec![tag("fulfilled", Some(Tone::Ended), None), touched()]);
-        assert_eq!(shown_tags(ListKind::ActiveIntentions, &intention), [shown(Some("fulfilled"), None), age.clone()]);
+        assert_eq!(
+            tags_shown_in(ListKind::ActiveIntentions, &intention),
+            [shown(Some("fulfilled"), None), age.clone()]
+        );
         // A project that happens to be named by the word is a project's name: it dates nothing.
         let of_touched = row(RowKind::Intention, vec![tag(TOUCHED, None, None), touched()]);
-        assert_eq!(shown_tags(ListKind::ActiveIntentions, &of_touched), [shown(Some(TOUCHED), None), age.clone()]);
+        assert_eq!(tags_shown_in(ListKind::ActiveIntentions, &of_touched), [shown(Some(TOUCHED), None), age.clone()]);
         let memory = row(RowKind::Memory, vec![tag("in beta", None, None), touched()]);
-        assert_eq!(shown_tags(ListKind::Memories, &memory), [elsewhere, age]);
+        assert_eq!(tags_shown_in(ListKind::Memories, &memory), [elsewhere, age]);
         let from = row(RowKind::Ask, vec![tag("from lead-sam", None, Some(AT))]);
-        assert_eq!(shown_tags(ListKind::ActiveTasks, &from), [shown(Some("from lead-sam"), Some(AT))]);
+        assert_eq!(tags_shown_in(ListKind::ActiveTasks, &from), [shown(Some("from lead-sam"), Some(AT))]);
         let to = row(RowKind::Ask, vec![tag("to no one in particular", None, Some(AT))]);
-        assert_eq!(shown_tags(ListKind::WaitsOnOthers, &to), [shown(Some("to no one in particular"), Some(AT))]);
+        assert_eq!(tags_shown_in(ListKind::WaitsOnOthers, &to), [shown(Some("to no one in particular"), Some(AT))]);
     }
 
     /// A record is found in its section by its id whether the section is one list or is divided by
@@ -572,12 +575,12 @@ mod tests {
     fn a_prioritys_word_is_first_among_the_tags_of_an_opened_row_and_a_closed_one_has_none() {
         let asked = tag("asked", Some(Tone::Attention), Some(AT));
         let mut waits = Row { priority: Some(MessagePriority::Next), ..row(RowKind::Ask, vec![asked]) };
-        let alone = shown_tags(ListKind::WaitsOnYou, &waits);
+        let alone = tags_shown_in(ListKind::WaitsOnYou, &waits);
         assert_eq!(alone, [Shown::Priority("Soon"), shown(None, Some(AT))]);
         assert!(joined_to_the_next(&alone));
         let agent = RowAgent { name: "impl-sam".into(), whose: "asked by impl-sam".into() };
         waits.agent = Some(agent.clone());
-        let beside_the_asker = shown_tags(ListKind::WaitsOnYou, &waits);
+        let beside_the_asker = tags_shown_in(ListKind::WaitsOnYou, &waits);
         assert_eq!(beside_the_asker, [Shown::Priority("Soon"), Shown::Agent(agent), shown(None, Some(AT))]);
         assert!(!joined_to_the_next(&beside_the_asker) && !joined_to_the_next(&beside_the_asker[1..]));
         let styles = include_str!("../app.css");
@@ -598,10 +601,10 @@ mod tests {
     fn a_tag_whose_time_cannot_be_read_shows_its_words_or_is_not_shown() {
         let unreadable = Some("10000-01-01T00:00:00Z");
         let to = row(RowKind::Ask, vec![tag("to impl-sam", None, unreadable)]);
-        assert_eq!(shown_tags(ListKind::WaitsOnOthers, &to), [shown(Some("to impl-sam"), None)]);
+        assert_eq!(tags_shown_in(ListKind::WaitsOnOthers, &to), [shown(Some("to impl-sam"), None)]);
         let asked = tag("asked", Some(Tone::Attention), unreadable);
         let waits = Row { priority: Some(MessagePriority::Next), ..row(RowKind::Ask, vec![asked]) };
-        assert_eq!(shown_tags(ListKind::WaitsOnYou, &waits), [Shown::Priority("Soon")]);
+        assert_eq!(tags_shown_in(ListKind::WaitsOnYou, &waits), [Shown::Priority("Soon")]);
     }
 
     /// Tags that hold a priority's word alone take no room in a closed row, which does not draw the
