@@ -90,6 +90,13 @@ const WORDS: [(&str, &str, &[&str]); 13] = [
 /// How an intention can have ended, under the Commons' `outcome` of `records.closed`.
 const OUTCOMES: &[&str] = &["fulfilled", "withdrawn"];
 
+/// What a store may hold: the components of `minted` by their old ids, fwd's own by their labels, and the built-in
+/// ones; the words that fwd reads, where a property holds one of a fixed set; and the kinds of record that a
+/// placement places.
+///
+/// # Panics
+/// Where `minted` has no line for one of the components `cognition.intention`, `text.quotation`, `git.repository`
+/// and `records.closed`.
 pub fn known(minted: &Minted) -> Known {
     use SystemModel::*;
     let own = |label: &str| ComponentName::NodeMade(label.to_owned());

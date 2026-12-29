@@ -1,5 +1,4 @@
 use super::*;
-use ankurah::changes::ChangeSet;
 use ankurah::signals::Subscribe;
 use std::sync::{Arc, Mutex};
 use tokio::runtime::Handle;
@@ -7,7 +6,9 @@ use tokio::task::block_in_place;
 
 /// Every value of a memory is there from its making, with one attachment, to its writer. A listener on
 /// the project's records, which is called as the commit that brings the memory ends and before
-/// whatever would follow it, finds the attachment in the store: one transaction made both.
+/// whatever would follow it, finds the attachment in the store: one transaction made both. It passes over
+/// the query's initial rows, which no commit brings and which it can be given though it subscribes once
+/// the query is initialized.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_memory_is_made_with_its_attachment_to_whoever_wrote_it_down_or_not_at_all() -> Result<()> {
     let w = world().await?;
@@ -15,7 +16,10 @@ async fn a_memory_is_made_with_its_attachment_to_whoever_wrote_it_down_or_not_at
     placed.wait_initialized().await?;
     let attachments_when_heard = Arc::new(Mutex::new(Vec::new()));
     let (heard, graph, store) = (attachments_when_heard.clone(), w.widgets.clone(), Handle::current());
-    let _listening = placed.subscribe(move |_: ChangeSet<PlacementView>| {
+    let _listening = placed.subscribe(move |changes: ChangeSet<PlacementView>| {
+        if !from_a_commit(&changes) {
+            return;
+        }
         let read = block_in_place(|| store.block_on(graph.all::<RelationView>()));
         heard.lock().expect("not poisoned").push(read.map(|relations| relations.len()).ok());
     });
@@ -75,7 +79,7 @@ async fn a_memory_with_no_description_is_listed_shown_and_held_as_one_with_a_des
     let project = memories::of_project(&w.widgets).await?;
     assert_eq!(project.listed.iter().map(|(m, _)| id(m)).collect::<BTreeSet<_>>(), both);
     for (memory, description) in [(&bare, ""), (&described, "thirty seconds")] {
-        assert_eq!(held_by(&w, memory).await?, [w.sam]);
+        assert_eq!(attached_to(&w, memory).await?, [w.sam]);
         let (_, (.., read, _)): PlacedMemory = w.widgets.get(id(memory)).await?;
         assert_eq!(ops::text(read.description())?, description);
     }
@@ -87,7 +91,7 @@ async fn an_agent_writes_and_attaches_a_memory_and_a_person_does_neither() -> Re
     let w = world().await?;
     let sams = memory(&w.widgets, &w.sam().await?, RETRY).await?;
     memories::attach(&w.widgets, &w.tide().await?, &sams).await?;
-    assert_eq!(held_by(&w, &sams).await?.into_iter().collect::<BTreeSet<_>>(), BTreeSet::from([w.sam, w.tide]));
+    assert_eq!(attached_to(&w, &sams).await?.into_iter().collect::<BTreeSet<_>>(), BTreeSet::from([w.sam, w.tide]));
 
     let before = w.written().await?;
     let omar = w.omar().await?;
