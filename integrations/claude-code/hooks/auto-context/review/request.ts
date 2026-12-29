@@ -31,8 +31,9 @@ export async function askForReview($: EngineInterface, tokens: number, threshold
     $.command.run({ command: 'fwd:auto-context', args: reviewArgs(tokens, threshold, before === 'none') }).catch(async (error: unknown) => {
       await notice($, `/fwd:auto-context did not run (${String(error)})`)
       // Only while the state still waits for this very command: it may have been asked for once more
-      // since, or another command have begun the review. Where a turn has been cut off, the next one's
-      // end asks for it again as it is. A review that runs or is raised meanwhile decides at its turn's
+      // since, or another command have begun the review. One refused before any has begun it, with no
+      // turn cut off, is followed by the wait for growth, as a command that never begins is. After a
+      // cut-off the next turn's end asks for the review again as it is. A review that runs or is raised meanwhile decides at its turn's
       // end, and one of the agent's is then followed by the request again: none stands any more.
       await changeStored($, held => {
         if (held?.phase !== 'reviewing' || held.request !== request) {

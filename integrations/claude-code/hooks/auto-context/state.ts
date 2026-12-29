@@ -113,8 +113,8 @@ export function afterReviewCutOff(due: Phase<'watching' | 'reviewing'>, handedOv
   if (due.phase === 'reviewing') {
     const { told, review, reviewAfter, request, ...lasting } = due
     // A command of the mod's still in the queue has a review to run only while the hand-over is to come.
-    const outstanding = handedOver ? { handedOver } : request === undefined ? {} : { request }
-    return { ...lasting, cutOffAt: size ?? due.cutOffAt ?? due.askedAt, ...outstanding }
+    const kept = handedOver ? { handedOver } : request === undefined ? {} : { request }
+    return { ...lasting, cutOffAt: size ?? due.cutOffAt ?? due.askedAt, ...kept }
   }
   // With no size to read, the last that is known of is the one from which the turn's room was counted.
   const cutOffAt = size ?? roomCountedFrom(due, threshold)
@@ -150,11 +150,13 @@ export async function changeStored($: EngineInterface, change: (stored: AutoCont
  * Whether the mod still stands where a hook found it, but for the mark of a review. The engine's types
  * do not say that the hooks of two events never overlap: another hand's compaction, or a command the
  * person runs, can be taken in between a hook's read of the state and its write. What the hook made
- * of its read then no longer holds.
+ * of its read then no longer holds. A compaction that leaves the state as it found it, as one does
+ * while the mod only watches, is not told from none.
  */
 export function standsAs(found: AutoContextState, now: AutoContextState): boolean {
-  const unmarked = ({ review, reviewAfter, ...rest }: AutoContextState) => JSON.stringify(Object.entries(rest).sort())
-  return unmarked(found) === unmarked(now)
+  const unmarked = ({ review, reviewAfter, ...rest }: AutoContextState) => new Map<string, unknown>(Object.entries(rest))
+  const [before, after] = [unmarked(found), unmarked(now)]
+  return before.size === after.size && [...before].every(([field, value]) => after.get(field) === value)
 }
 
 /**

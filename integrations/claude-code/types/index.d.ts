@@ -19,15 +19,15 @@
  * looked for in what the session wrote after it. A review whose row could not be read has none.
  * `request` is there while a /fwd:auto-context of the mod's is still to begin this review: from when
  * the mod asks until a command of its own begins the review, this one is refused, or a turn is cut
- * off with the hand-over written. It is an id by
- * which the refusal of an earlier command is told from that of this one. The words of a command do
- * not carry it, so of two at one size either can begin the review. `cutOffAt` is there once a turn has been cut off while the mod waited for that review,
- * and is the context's size then, or the smallest that a running turn has shown since. The review
- * stays asked for: a hand-over at the end of a later turn is still its hand-over, and a turn that
- * ends with an answer and without one has the review asked for again. `handedOver` is there where
- * the turn that was cut off had the hand-over for its last answer. A review that the agent ran in a
- * turn that was told to end is waited for likewise once its turn is cut off: `askedAt` is then the
- * size at the cut-off, and `attempt` 0, since the mod has asked for none.
+ * off with the hand-over written. It is an id by which the refusal of an earlier command is told
+ * from that of this one. The words of a command do not carry it, so of two at one size either can
+ * begin the review. `cutOffAt` is there once a turn has been cut off while the mod waited for that
+ * review, and is the context's size then, or the smallest that a running turn has shown since. The
+ * review stays asked for: a hand-over at the end of a later turn is still its hand-over, and a turn
+ * that ends with an answer and without one has the review asked for again. `handedOver` is there
+ * where the turn that was cut off had the hand-over for its last answer. A review that the agent ran
+ * in a turn that was told to end is waited for likewise once its turn is cut off: `askedAt` is then
+ * the size at the cut-off, and `attempt` 0, since the mod has asked for none.
  * `dropped` is there once the reset was dropped while the size was still awaited, and says by what:
  * a turn that was cut off, or a review or a handoff that is left to the person. A context found as
  * large as before then leads to no further /compact.

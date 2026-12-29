@@ -212,7 +212,7 @@ async function turnEndedReviewing(
     await moveTo($, WATCHING)
     return
   }
-  // With no size to read, the last that is known is that of the cut-off, or the one the review was asked for at.
+  // With no size to read, the one recorded of the cut-off stands for it, or the one the review was asked for at.
   const tokens = size ?? asked.cutOffAt ?? asked.askedAt
   const { told, review, reviewAfter, handedOver, ...lasting } = asked
   const written = isReviewedHandOver(turn.answer) ? 'found' : await handOverSince($, asked.askedAfter)

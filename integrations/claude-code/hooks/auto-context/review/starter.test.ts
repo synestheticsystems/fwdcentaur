@@ -235,3 +235,15 @@ for (const by of ['the person', 'a handoff of the agent’s'] as const) {
     expect(stored()).toEqual({ phase: 'watching', review: by === 'the person' ? 'raised' : 'agent-handoff' })
   })
 }
+
+test('a review the person raises while a batch in the agent’s own takes in a smaller size than the cut-off’s leaves no row of the agent’s behind it', OPTIONS, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 560_000 }
+  const { end, batch, beginReview, agentBeginsReview, reviewCommand, stored } = await session($, on, engine)
+  await end('ok')
+  await beginReview()
+  await end('', 'aborted')
+  await agentBeginsReview(565_000)
+  engine.beforeNextReadIsAnswered = () => reviewCommand({ kind: 'sdk' })
+  await batch(555_000)
+  expect(stored()).toEqual({ phase: 'reviewing', askedAt: 560_000, attempt: 1, askedAfter: 'the-newest-row', cutOffAt: 555_000, review: 'raised' })
+})

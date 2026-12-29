@@ -77,10 +77,11 @@ export async function skillExpanded($: EngineInterface, skill: string, text: str
   if (taken) {
     // Decided on the state as it stands when the write lands: the person can raise a review meanwhile.
     await changeStored($, held => {
-      taken = isAwaited(held)
       if (!isAwaited(held)) {
+        taken = false
         return held
       }
+      taken = true
       const { request, ...awaited } = held
       return takenOverBy('mod', awaited)
     })
@@ -137,8 +138,8 @@ export function reviewRuns(current: AutoContextState): boolean {
   return current.review !== undefined && current.review !== 'raised'
 }
 
-/** Where the mod stands next, with the mark of the review that is raised or runs meanwhile, which only its turn's end takes away. */
-export function keepingReview(next: AutoContextState, { review, reviewAfter }: AutoContextState): AutoContextState {
+/** Where the mod stands next, with the mark of the review that is raised or runs meanwhile in place of any it had, which only its turn's end takes away. */
+export function keepingReview({ review: _mark, reviewAfter: _row, ...next }: AutoContextState, { review, reviewAfter }: AutoContextState): AutoContextState {
   return review === undefined ? next : { ...next, review, ...(reviewAfter === undefined ? {} : { reviewAfter }) }
 }
 
