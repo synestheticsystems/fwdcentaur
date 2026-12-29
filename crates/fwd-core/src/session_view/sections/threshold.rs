@@ -28,8 +28,8 @@ fn is_over(count: usize) -> bool {
     count > WAITING_THRESHOLD
 }
 
-/// The two counts of a session held against the threshold ([`crate::session_view::waiting`]), each
-/// whole, whatever the pane's document leaves out.
+/// The two counts of a session held against the threshold ([`crate::session_view::waiting`]),
+/// whatever the pane's document leaves out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Waiting {
     /// The questions of the session's agents that wait on the person.
@@ -37,6 +37,20 @@ pub struct Waiting {
     /// The tasks nobody works on, Backlog and On Hold together, what retired agents left on hold
     /// among them.
     pub tasks: usize,
+    /// Whether both counts are whole, nothing that may belong in either being left out as far as the
+    /// view knows. They are not where the view says one of these in its lines:
+    /// - the reader names no person, so no question is counted;
+    /// - more than one person has the reader's name in a project, so what is asked of them there is
+    ///   not counted;
+    /// - a task assigned to the session's agents, or a question they asked, could not be read, so it
+    ///   is not counted. A question asked of the session's agents would be in neither count, so one
+    ///   that could not be read takes nothing from them.
+    ///
+    /// What is left out only lowers a count, so where the counts are not whole a session that is
+    /// not over may be over all the same. A count can also be too high, and `whole` does not say
+    /// so: a question waits until an answer is known to be the person's, so it is counted still
+    /// where its answer's author cannot be read or is not known for the person.
+    pub whole: bool,
 }
 
 impl Waiting {
@@ -50,11 +64,15 @@ impl Waiting {
 }
 
 impl HeldRecords {
-    /// The two counts of these records: how many the counted sections list.
+    /// The two counts of these records, how many the counted sections list, and whether they are
+    /// whole, by what the view's lines are made from.
     pub(in crate::session_view) fn waiting(&self) -> Waiting {
         let listed = self.listed();
         let count = |sections: &[ListKind]| sections.iter().filter_map(|kind| listed.get(kind)).map(Vec::len).sum();
-        Waiting { questions: count(QUESTIONS), tasks: count(TASKS) }
+        let unreadable = self.unreadable();
+        let whole =
+            self.person.lines().is_empty() && unreadable.assigned.is_empty() && unreadable.asked_of_others.is_empty();
+        Waiting { questions: count(QUESTIONS), tasks: count(TASKS), whole }
     }
 }
 
