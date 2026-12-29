@@ -162,8 +162,8 @@ impl ProjectTransaction {
         }
     }
 
-    /// Writes what the transaction made and changed, all of it or nothing. One that holds a
-    /// half-made record is rolled back ([`ProjectGraphError::HalfMade`]).
+    /// Writes what the transaction made and changed, all of it or nothing. One in
+    /// which a creation in an owned project did not finish is rolled back ([`ProjectGraphError::HalfMade`]).
     pub async fn commit(self) -> Result<(), ProjectGraphError> {
         let half_made = self.half_made.into_inner();
         if half_made > 0 {
