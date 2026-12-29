@@ -2377,6 +2377,12 @@ fn joins(matches: &ArgMatches) -> bool {
     }
 }
 
+/// The process's own entry, which the binary `fwd` calls once: it reads the process's arguments,
+/// starts a runtime of its own, which panics inside another, and runs the command they name. It may
+/// end the process rather than return, after an answer as after an error: `--help`, an argument the
+/// grammar refuses, a deadline (`fwd context --timeout`) and a watch that is over all end it, among
+/// others. A program that links the library to serve commands uses the MCP endpoint's interface
+/// (`mcp`), never this.
 #[tokio::main]
 pub async fn main() -> Result<()> {
     let parsed = Cli::try_parse().ok();
