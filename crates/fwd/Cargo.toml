@@ -8,7 +8,7 @@ repository.workspace = true
 
 [[bin]]
 name = "fwd"
-path = "src/main.rs"
+path = "src/bin/fwd.rs"
 
 [dependencies]
 fwd-core = { path = "../fwd-core" }
