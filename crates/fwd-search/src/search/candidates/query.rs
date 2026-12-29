@@ -18,6 +18,24 @@ pub(crate) fn holds_a_word(query: &str) -> bool {
     word::parts(query).next().is_some()
 }
 
+/// The words of `query` that may be the start of an id, each once, in the query's order: those that a search
+/// looks up as one. An ordinary word of six letters is among them, since an id has letters too, and a word in a
+/// phrase is not.
+///
+/// A search looks a record up by the id it has. A store that keeps the ids its records had before is read by the
+/// search's caller, who looks for these words there and hands the search what it found, as `formerly`
+/// ([`SearchIndex::search`](crate::SearchIndex::search)).
+pub fn starts_of_ids(query: &str) -> Vec<&str> {
+    let mut starts = Vec::new();
+    for address in Query::of(query).addresses() {
+        match address {
+            Address::StartOfAnId(start) if !starts.contains(&start) => starts.push(start),
+            Address::StartOfAnId(_) | Address::DecisionNumbered(_) => {}
+        }
+    }
+    starts
+}
+
 /// A query cut in two: what stands between double quotes is a phrase, and everything else is
 /// plain words. A quote that nothing closes is no quote, so what follows it is plain.
 pub(super) struct Query<'a> {
@@ -42,7 +60,7 @@ impl<'a> Query<'a> {
 
     /// The query in the full-text index's own language: each word, each id and each phrase once, as
     /// alternatives. An id is asked as a phrase, which brings forward the texts that name it, and
-    /// not those that hold a piece of it, and so is the start of one: any of `starts_of_ids`, those by
+    /// not those that hold a piece of it, and so is the start of one: any of `starts_that_name`, those by
     /// which the query names a record. None when the query holds no word at all.
     ///
     /// Every alternative is a string of words between quotes, which that language reads as text
@@ -56,13 +74,13 @@ impl<'a> Query<'a> {
     /// text.
     pub(super) fn as_alternatives<E>(
         &self,
-        starts_of_ids: &[&str],
+        starts_that_name: &[&str],
         mut is_common: impl FnMut(&str) -> Result<bool, E>,
     ) -> Result<Option<String>, E> {
         let mut asked = HashSet::new();
         let (mut alternatives, mut common) = (Vec::new(), Vec::new());
         let runs = self.plain.iter().flat_map(|plain| word::runs(plain));
-        let parts = runs.flat_map(|run| match starts_of_ids.contains(&run) {
+        let parts = runs.flat_map(|run| match starts_that_name.contains(&run) {
             true => vec![Part::Id(run)],
             false => word::parts(run).collect(),
         });
@@ -172,6 +190,20 @@ mod tests {
             addresses,
             [Address::StartOfAnId("a-b_c9XY"), Address::DecisionNumbered(7), Address::DecisionNumbered(8)]
         );
+    }
+
+    #[test]
+    fn the_words_that_may_start_an_id_are_those_that_are_looked_up_as_one_each_once() {
+        let query = r#"whose lanterns [[a-b_c9XY]] by D8-based D7 or "quoted9" lanterns, naïve12 a-b_c9XY?"#;
+        assert_eq!(starts_of_ids(query), ["lanterns", "a-b_c9XY", "D8-based"], "an ordinary word among them");
+        let mut looked_up = Vec::new();
+        for address in Query::of(query).addresses() {
+            if let Address::StartOfAnId(start) = address {
+                looked_up.push(start);
+            }
+        }
+        assert_eq!(looked_up, ["lanterns", "a-b_c9XY", "D8-based", "lanterns", "a-b_c9XY"]);
+        assert_eq!(starts_of_ids("who trims D7?"), [""; 0]);
     }
 
     #[test]

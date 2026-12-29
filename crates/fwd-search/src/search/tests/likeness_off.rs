@@ -8,7 +8,7 @@ use fwd_core::search_contract::likeness::LeaningRecord;
 fn a_search_whose_likeness_is_off_answers_by_words_and_says_so() -> Tested {
     let mut indexes = Indexes::with(&LANTERNS_AND)?;
     let options = no_dial();
-    let absent = indexes.index.search("sail", &unbound(&[]), &options, |_| Err(LikenessOff::NoEmbedder))?;
+    let absent = search_by(&indexes.index, "sail", &unbound(&[]), &options, |_| Err(LikenessOff::NoEmbedder))?;
     assert_eq!(records(&absent.lines), ["work-sail", "lantern-sail"]);
     assert_eq!(absent.likeness_off, Some(LikenessOff::NoEmbedder));
 
@@ -41,7 +41,7 @@ fn an_answer_by_words_alone_has_nothing_that_likeness_would_have_told_it() -> Te
     let indexes = Indexes::with(&LANTERNS_AND)?;
     let active = [holds("work-rope")];
     for why in [LikenessOff::NoEmbedder, LikenessOff::VectorIndexFailed, LikenessOff::DaemonGone] {
-        let answer = indexes.index.search("sail", &with_active(&active), &no_dial(), |_| Err(why))?;
+        let answer = search_by(&indexes.index, "sail", &with_active(&active), &no_dial(), |_| Err(why))?;
         assert_by_words_alone(&answer, why);
     }
     Ok(())
@@ -60,7 +60,8 @@ fn a_reply_that_does_not_fit_its_ask_is_not_taken() -> Tested {
         plain_short_by: 1,
         leaning_short_by: 1,
     };
-    let search = |reply: NearestRecords| indexes.index.search("sail", &with_active(&active), &no_dial(), |_| Ok(reply));
+    let search =
+        |reply: NearestRecords| search_by(&indexes.index, "sail", &with_active(&active), &no_dial(), |_| Ok(reply));
     assert_eq!(search(fits.clone())?.likeness_off, None);
     for does_not_fit in [
         NearestRecords { plain: vec!["oil".into(); 51], plain_short_by: 0, ..fits.clone() },

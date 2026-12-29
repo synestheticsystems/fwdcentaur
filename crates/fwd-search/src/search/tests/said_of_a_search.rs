@@ -24,7 +24,7 @@ fn an_answer_says_how_many_records_still_wait_for_a_vector_and_whether_that_is_k
     let mut indexes = Indexes::with(&LANTERNS_AND)?;
     for waiting in [Some(212), None] {
         let likeness = likeness_by(&mut indexes.embedder, &indexes.vectors, waiting);
-        let answer = indexes.index.search("sail", &unbound(&[]), &no_dial(), likeness)?;
+        let answer = search_by(&indexes.index, "sail", &unbound(&[]), &no_dial(), likeness)?;
         assert_eq!(answer.waiting, waiting);
     }
     Ok(())

@@ -1,5 +1,7 @@
 //! Looking a record up by its address, which is no search: a decision by its number, any record by
-//! the start of its id.
+//! the start of its id, the one it has or one it had before (`lookup/former_ids.rs`).
+
+mod former_ids;
 
 use super::query::{Address, Query};
 use crate::SearchReach;
@@ -29,7 +31,7 @@ pub struct LookedUp {
 pub enum NamedBy {
     /// A decision's number.
     Number,
-    /// Its id, or the start of it.
+    /// Its id, or the start of it, or that of an id it had before.
     Id,
 }
 
@@ -44,12 +46,14 @@ impl Address<'_> {
 
 /// What `query` names by an address, in the query's order: `D<number>`, the decision of that number in
 /// the project the search is asked from; and a word long enough to be the start of an id
-/// (`fwd_core::ops::may_start_an_id`) that starts exactly one record's id in reach. Each record is given by its
-/// id with the address, and one that is named twice is there twice. They are of whatever kind: the kinds a
-/// caller asks for narrow a search, and a lookup is none.
+/// (`fwd_core::ops::may_start_an_id`) that starts exactly one record's id in reach. Where it starts no id that
+/// a record has now, `formerly` says which record had such an id before. Each record is given by its id with the
+/// address, and one that is named twice is there twice. They are of whatever kind: the kinds a caller asks for
+/// narrow a search, and a lookup is none.
 pub(super) fn looked_up<'a>(
     conn: &Connection,
     query: &Query<'a>,
+    formerly: &[(&str, &str)],
     reach: SearchReach<'_>,
 ) -> rusqlite::Result<Vec<(Address<'a>, String)>> {
     let mut numbered = conn.prepare_cached(DECISION_NUMBERED)?;
@@ -60,11 +64,14 @@ pub(super) fn looked_up<'a>(
             Address::DecisionNumbered(number) => numbered
                 .query_map(params![reach.asked_from(), number], |row| row.get(0))?
                 .collect::<rusqlite::Result<_>>()?,
-            Address::StartOfAnId(start) => starting_with
-                .query_row(params![start, reach.only_project()], |row| row.get(0))
-                .optional()?
-                .into_iter()
-                .collect(),
+            Address::StartOfAnId(start) => {
+                let present =
+                    starting_with.query_row(params![start, reach.only_project()], |row| row.get(0)).optional()?;
+                match present {
+                    Some(record) => vec![record],
+                    None => former_ids::once_called(conn, start, formerly, reach)?.into_iter().collect(),
+                }
+            }
         };
         looked_up.extend(found.into_iter().map(|record| (address, record)));
     }
@@ -109,17 +116,17 @@ mod tests {
 
         let here = CandidateBounds::of(SearchReach::of(PROJECT));
         for query in ["what of the lanterns, by D7?", "lanterns (d7)", "D7 lanterns D7", "D7-based lanterns"] {
-            let found = scratch.candidates_by_words(query, here)?;
+            let found = scratch.candidates_by_words(query, &[], here)?;
             assert_eq!(ids(&found), ["decision-7"], "{query}");
             let ranked: Vec<(&str, u32)> = found.candidates.iter().map(|c| (c.record.as_str(), c.rank)).collect();
             assert_eq!(ranked, [("task-a", 1)], "it is not brought forward beside its lookup, and takes no rank");
         }
 
         let widened = CandidateBounds { reach: here.reach.widened(), ..here };
-        let found = scratch.candidates_by_words("lanterns D7", widened)?;
+        let found = scratch.candidates_by_words("lanterns D7", &[], widened)?;
         assert_eq!(ids(&found), ["decision-7"], "a number is one of the project the search is asked from");
-        assert_eq!(ids(&scratch.candidates_by_words("\"D7\"", here)?), NONE, "a phrase is no address");
-        assert_eq!(ids(&scratch.candidates_by_words("D8", here)?), NONE);
+        assert_eq!(ids(&scratch.candidates_by_words("\"D7\"", &[], here)?), NONE, "a phrase is no address");
+        assert_eq!(ids(&scratch.candidates_by_words("D8", &[], here)?), NONE);
         Ok(())
     }
 
@@ -134,16 +141,16 @@ mod tests {
 
         let here = CandidateBounds::of(SearchReach::of(PROJECT));
         for query in ["lanterns aZ-9_b", "lanterns of [[aZ-9_bQ7]]?", &format!("aZ-9_b lanterns {id}")] {
-            let found = scratch.candidates_by_words(query, here)?;
+            let found = scratch.candidates_by_words(query, &[], here)?;
             assert_eq!(ids(&found), [id], "{query}: once, however often it is named");
             assert_eq!(found.candidates.iter().map(|c| c.record.as_str()).collect::<Vec<_>>(), ["task-a"], "{query}");
         }
         for no_address in ["aZ-9_", "AZ-9_B", "aZ-9_bX", &format!("{id}0")] {
-            assert_eq!(ids(&scratch.candidates_by_words(no_address, here)?), NONE, "{no_address}");
+            assert_eq!(ids(&scratch.candidates_by_words(no_address, &[], here)?), NONE, "{no_address}");
         }
-        assert_eq!(ids(&scratch.candidates_by_words("zz9_far", here)?), NONE, "it is out of reach");
+        assert_eq!(ids(&scratch.candidates_by_words("zz9_far", &[], here)?), NONE, "it is out of reach");
         let widened = CandidateBounds { reach: here.reach.widened(), ..here };
-        assert_eq!(ids(&scratch.candidates_by_words("zz9_far", widened)?), ["zz9_far-away"]);
+        assert_eq!(ids(&scratch.candidates_by_words("zz9_far", &[], widened)?), ["zz9_far-away"]);
         Ok(())
     }
 
@@ -157,7 +164,7 @@ mod tests {
         let names_it = format!("Waits on [[{id}]]");
         scratch.hand_in(&made_up::comment("comment-a", &names_it))?;
 
-        let found = scratch.candidates_by_words(id, CandidateBounds::of(SearchReach::of(PROJECT)))?;
+        let found = scratch.candidates_by_words(id, &[], CandidateBounds::of(SearchReach::of(PROJECT)))?;
         assert_eq!(ids(&found), [id], "and not the decision whose number it begins with");
         let candidates: Vec<&str> = found.candidates.iter().map(|c| c.record.as_str()).collect();
         assert_eq!(candidates, ["comment-a"]);
@@ -179,7 +186,7 @@ mod tests {
         let here = CandidateBounds::of(SearchReach::of(PROJECT));
         let candidates = |query: &str| -> Result<Vec<String>, crate::SearchIndexError> {
             let mut found: Vec<String> =
-                scratch.candidates_by_words(query, here)?.candidates.into_iter().map(|c| c.record).collect();
+                scratch.candidates_by_words(query, &[], here)?.candidates.into_iter().map(|c| c.record).collect();
             found.sort();
             Ok(found)
         };
@@ -194,8 +201,8 @@ mod tests {
         scratch.hand_in(&made_up::task("aZ9bQ7-one", "Mend the sails"))?;
         scratch.hand_in(&made_up::task("aZ9bQ7-two", "Count the lanterns"))?;
         let here = CandidateBounds::of(SearchReach::of(PROJECT));
-        assert_eq!(ids(&scratch.candidates_by_words("aZ9bQ7", here)?), NONE);
-        assert_eq!(ids(&scratch.candidates_by_words("aZ9bQ7-t", here)?), ["aZ9bQ7-two"]);
+        assert_eq!(ids(&scratch.candidates_by_words("aZ9bQ7", &[], here)?), NONE);
+        assert_eq!(ids(&scratch.candidates_by_words("aZ9bQ7-t", &[], here)?), ["aZ9bQ7-two"]);
         Ok(())
     }
 
@@ -206,7 +213,7 @@ mod tests {
         scratch.hand_in(&made_up::task("aZ9bQ7-one", "Count the lanterns"))?;
         let comments =
             CandidateBounds { kinds: &[SearchedKind::Comment], ..CandidateBounds::of(SearchReach::of(PROJECT)) };
-        let found = scratch.candidates_by_words("lanterns aZ9bQ7 D7", comments)?;
+        let found = scratch.candidates_by_words("lanterns aZ9bQ7 D7", &[], comments)?;
         assert_eq!(ids(&found), ["aZ9bQ7-one", "decision-7"], "in the order the query names them");
         assert_eq!(found.candidates, []);
         Ok(())
@@ -224,7 +231,7 @@ mod tests {
             ("hereD012 D12", NamedBy::Id),
             ("D12 hereD0", NamedBy::Number),
         ] {
-            let found = scratch.candidates_by_words(query, here)?;
+            let found = scratch.candidates_by_words(query, &[], here)?;
             assert_eq!(found.looked_up, [LookedUp { record: "hereD012".into(), named_by }], "{query}");
         }
         Ok(())

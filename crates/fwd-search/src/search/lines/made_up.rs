@@ -3,6 +3,7 @@
 use super::{PrintedRecord, PrintedScope, ReadError, RecordReader, Said};
 use crate::made_up_modules::{counted, likeness_by, ComparesAll, CountsWords};
 use crate::search::answer::Answer;
+use crate::search::made_up::search_by;
 use crate::search::searcher::Searcher;
 use crate::search::SearchOptions;
 use crate::search_index::handed_in::record::{RecordFields, VersionedRecord};
@@ -137,7 +138,7 @@ impl Quay {
         let mut embedder = CountsWords::new("counts");
         // Whatever the query, a vector is made of it.
         embedder.gives_next = Some(Ok(vec![counted("lantern")]));
-        Ok(self.index.search(query, searcher, options, likeness_by(&mut embedder, &vectors, Some(0)))?)
+        Ok(search_by(&self.index, query, searcher, options, likeness_by(&mut embedder, &vectors, Some(0)))?)
     }
 
     pub(super) fn answer_by_likeness(
@@ -147,7 +148,7 @@ impl Quay {
         options: &SearchOptions<'_>,
     ) -> Outcome<Answer> {
         let likeness = likeness_by(&mut self.embedder, &self.vectors, Some(0));
-        Ok(self.index.search(query, searcher, options, likeness)?)
+        Ok(search_by(&self.index, query, searcher, options, likeness)?)
     }
 
     /// `answer` as it is printed, line by line.

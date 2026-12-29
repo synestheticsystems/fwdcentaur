@@ -283,7 +283,7 @@ mod tests {
     /// The records of `project` that the word "lanterns" brings forward, by id.
     fn found_in(scratch: &made_up::Scratch, project: &str) -> Result<Vec<String>, SearchIndexError> {
         let candidates =
-            scratch.candidates_by_words("lanterns", CandidateBounds::of(SearchReach::of(project)))?.candidates;
+            scratch.candidates_by_words("lanterns", &[], CandidateBounds::of(SearchReach::of(project)))?.candidates;
         Ok(candidates.into_iter().map(|candidate| candidate.record).collect())
     }
 
@@ -309,7 +309,7 @@ mod tests {
         scratch.hand_in(&VersionedRecord { version: b"2", ..comment })?;
         for (kind, found) in [(SearchedKind::Question, 0), (SearchedKind::Comment, 1)] {
             let bounds = CandidateBounds { kinds: &[kind], ..CandidateBounds::of(SearchReach::of(PROJECT)) };
-            assert_eq!(scratch.candidates_by_words("lanterns", bounds)?.candidates.len(), found, "{kind:?}");
+            assert_eq!(scratch.candidates_by_words("lanterns", &[], bounds)?.candidates.len(), found, "{kind:?}");
         }
         Ok(())
     }
@@ -323,7 +323,7 @@ mod tests {
             ..made_up::decision("decision-a", 8, "Lanterns are counted")
         })?;
         let looked_up = |query| -> Result<Vec<String>, SearchIndexError> {
-            let found = scratch.candidates_by_words(query, CandidateBounds::of(SearchReach::of(PROJECT)))?;
+            let found = scratch.candidates_by_words(query, &[], CandidateBounds::of(SearchReach::of(PROJECT)))?;
             Ok(found.looked_up.into_iter().map(|up| up.record).collect())
         };
         assert_eq!(looked_up("D7")?, [] as [&str; 0]);

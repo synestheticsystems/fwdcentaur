@@ -207,8 +207,8 @@ fn a_search_reads_once_what_is_on_each_thing_the_session_holds_wherever_likeness
         indexes.vectors.is_broken.set(false);
         indexes.vectors.breaks_after.set(breaks_after);
         let likeness = likeness_by(&mut indexes.embedder, &indexes.vectors, Some(0));
-        let search =
-            |index: &SearchIndex| index.search("lantern", &with_active(&active), &SearchOptions::default(), likeness);
+        let (searcher, options) = (with_active(&active), SearchOptions::default());
+        let search = |index: &SearchIndex| search_by(index, "lantern", &searcher, &options, likeness);
         let (answer, run) = made_up::statements_of(&mut indexes.index, search);
         let answer = answer?;
         failed += usize::from(answer.likeness_off.is_some());

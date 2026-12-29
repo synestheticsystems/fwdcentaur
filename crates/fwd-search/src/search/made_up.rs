@@ -1,13 +1,26 @@
 //! A searcher a test makes up, and lists of candidates for it to be handed.
 
-use super::answer::AnswerLine;
+use super::answer::{Answer, AnswerLine};
 use super::candidates::joining::join;
 use super::order::placing::BroughtForward;
 use super::searcher::{ActiveThing, ComesBy, Searcher, Session};
+use super::{SearchError, SearchOptions};
 use crate::search::candidates::{LookedUp, NamedBy};
 use crate::search_index::made_up::PROJECT;
-use crate::SearchedKind;
+use crate::{SearchIndex, SearchedKind};
 use fwd_core::search_contract::bounds::Candidate;
+use fwd_core::search_contract::likeness::{LikenessAsk, LikenessOff, NearestRecords};
+
+/// Searches `index` as one does whose query names no former id.
+pub(crate) fn search_by(
+    index: &SearchIndex,
+    query: &str,
+    searcher: &Searcher<'_>,
+    options: &SearchOptions<'_>,
+    likeness: impl FnOnce(&LikenessAsk) -> Result<NearestRecords, LikenessOff>,
+) -> Result<Answer, SearchError> {
+    index.search(query, &[], searcher, options, likeness)
+}
 
 /// The searcher of the tests' project that no session is known for, in `scopes`.
 pub(crate) fn unbound<'a>(scopes: &'a [&'a str]) -> Searcher<'a> {

@@ -116,9 +116,13 @@ impl SearchOptions<'_> {
 }
 
 impl SearchIndex {
-    /// Answers `query` for `searcher`. `likeness` is asked for the records that are like the query, once, and
-    /// gives them or the word that says why it cannot. Whoever holds an embedding model and a vector index
-    /// answers it by [`nearest_records`](crate::nearest_records).
+    /// Answers `query` for `searcher`. `formerly` pairs a word of the query that starts an id which a record had
+    /// before ([`starts_of_ids`](candidates::starts_of_ids)) with the id that the record has now. The search
+    /// index does not know the former ids, so its caller reads them in the store.
+    ///
+    /// `likeness` is asked for the records that are like the query, once, and gives them or the word that says
+    /// why it cannot. Whoever holds an embedding model and a vector index answers it by
+    /// [`nearest_records`](crate::nearest_records).
     ///
     /// When likeness is off, words answer alone and the answer says why. `options` out of their range are
     /// refused before anything is read or asked, whether likeness is on or off. So is a query that is too long,
@@ -129,6 +133,7 @@ impl SearchIndex {
     pub fn search(
         &self,
         query: &str,
+        formerly: &[(&str, &str)],
         searcher: &Searcher<'_>,
         options: &SearchOptions<'_>,
         likeness: impl FnOnce(&LikenessAsk) -> Result<NearestRecords, LikenessOff>,
@@ -144,7 +149,7 @@ impl SearchIndex {
         self.reading_one_state(|| {
             let held_and_on_it = self.held_and_on_it(searcher)?;
             let FoundByWords { looked_up, candidates, words_asked } =
-                self.candidates_by_words(query, options.bounds(searcher))?;
+                self.candidates_by_words(query, formerly, options.bounds(searcher))?;
             let by_likeness =
                 self.candidates_by_likeness(query, searcher, options, &looked_up, &held_and_on_it, likeness)?;
             let (by_likeness, likeness_off) = match by_likeness {

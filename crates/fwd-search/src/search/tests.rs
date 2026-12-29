@@ -8,7 +8,7 @@ mod words;
 
 use super::*;
 use crate::made_up_modules::{counted, likeness_by, ComparesAll, CountsWords, LANTERNS_AND};
-use crate::search::made_up::{by_number, holds, records, thing, unbound, with_active};
+use crate::search::made_up::{by_number, holds, records, search_by, thing, unbound, with_active};
 use crate::search_index::made_up::{self, About, Scratch, Tested};
 
 /// The two indexes, with records handed to both, and a model that counts the words it knows.
@@ -42,7 +42,7 @@ impl Indexes {
         searcher: &Searcher<'_>,
         options: &SearchOptions<'_>,
     ) -> Result<Answer, SearchError> {
-        self.index.search(query, searcher, options, likeness_by(&mut self.embedder, &self.vectors, Some(0)))
+        search_by(&self.index, query, searcher, options, likeness_by(&mut self.embedder, &self.vectors, Some(0)))
     }
 }
 
@@ -64,7 +64,7 @@ fn the_search_of_a_query_is_its_lookup_and_its_four_steps_in_a_row() -> Tested {
 
     let index = &indexes.index;
     let bounds = CandidateBounds::of(searcher.reach(false));
-    let FoundByWords { looked_up, candidates, .. } = index.candidates_by_words(query, bounds)?;
+    let FoundByWords { looked_up, candidates, .. } = index.candidates_by_words(query, &[], bounds)?;
     assert_eq!(looked_up, by_number(&["decision-7"]));
     let held = index.held_and_on_it(&searcher)?;
     let likeness = likeness_by(&mut indexes.embedder, &indexes.vectors, Some(0));
@@ -88,7 +88,7 @@ fn a_search_brings_forward_only_records_of_the_kinds_that_are_asked_for() -> Tes
     let decisions = SearchOptions { kinds: &[SearchedKind::Decision], ..no_dial() };
     let both = indexes.search("lantern", &unbound(&[]), &decisions)?;
     assert_eq!(records(&both.lines), ["decision-7"]);
-    let by_words = indexes.index.search("lantern", &unbound(&[]), &decisions, |_| Err(LikenessOff::NoEmbedder))?;
+    let by_words = search_by(&indexes.index, "lantern", &unbound(&[]), &decisions, |_| Err(LikenessOff::NoEmbedder))?;
     assert_eq!(records(&by_words.lines), ["decision-7"]);
     Ok(())
 }

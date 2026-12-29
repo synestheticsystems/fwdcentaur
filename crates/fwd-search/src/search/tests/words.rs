@@ -7,7 +7,7 @@ fn a_search_asks_once_how_common_a_word_is_and_counts_the_records_for_a_query_wi
     let mut indexes = Indexes::with(&[("task-a", "Count the lanterns"), ("task-b", "Mend sails"), ("task-c", "Coil")])?;
     let mut asked = |query: &str| -> Result<(usize, usize), SearchError> {
         let search =
-            |index: &SearchIndex| index.search(query, &unbound(&[]), &no_dial(), |_| Err(LikenessOff::NoEmbedder));
+            |index: &SearchIndex| search_by(index, query, &unbound(&[]), &no_dial(), |_| Err(LikenessOff::NoEmbedder));
         let (answer, run) = made_up::statements_of(&mut indexes.index, search);
         assert_eq!(records(&answer?.lines), ["task-a"], "{query}");
         let how_common = run.iter().filter(|statement| statement.contains("LIMIT 1 OFFSET")).count();
@@ -26,7 +26,7 @@ fn a_query_without_a_word_is_refused_and_no_module_is_asked() -> Tested {
         indexes.embedder.gives_next = Some(Ok(vec![counted("lantern")]));
         let with_likeness = indexes.search(query, &unbound(&[]), &no_dial());
         assert!(matches!(&with_likeness, Err(SearchError::NoWord { query: asked }) if asked == query), "{query:?}");
-        let by_words = indexes.index.search(query, &unbound(&[]), &no_dial(), |_| Err(LikenessOff::NoEmbedder));
+        let by_words = search_by(&indexes.index, query, &unbound(&[]), &no_dial(), |_| Err(LikenessOff::NoEmbedder));
         assert!(matches!(by_words, Err(SearchError::NoWord { .. })), "{query:?}: {by_words:?}");
     }
     assert_eq!(indexes.embedder.queries_asked, [""; 0]);
@@ -45,7 +45,7 @@ fn a_query_of_more_than_two_thousand_characters_is_refused_without_being_printed
     // Of two bytes each, so that it is the characters that are counted.
     let of = |characters: usize| format!("lantern {}", "é".repeat(characters - 8));
     let too_long = of(2_001);
-    let by_words = indexes.index.search(&too_long, &unbound(&[]), &no_dial(), |_| Err(LikenessOff::NoEmbedder));
+    let by_words = search_by(&indexes.index, &too_long, &unbound(&[]), &no_dial(), |_| Err(LikenessOff::NoEmbedder));
     for refused in [indexes.search(&too_long, &unbound(&[]), &no_dial()), by_words] {
         assert!(matches!(refused, Err(SearchError::QueryTooLong { characters: 2_001 })), "{refused:?}");
         let sentence = refused.unwrap_err().to_string();

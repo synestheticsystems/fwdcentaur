@@ -1,6 +1,7 @@
 //! What a search asks of likeness, and what it does with a record it had no room to leave out.
 
 use super::*;
+use crate::search::candidates::NamedBy;
 use crate::search::searcher::ActiveThing;
 
 /// The ask that a search makes. No one answers it.
@@ -11,7 +12,7 @@ fn ask_of(
     options: &SearchOptions<'_>,
 ) -> Result<LikenessAsk, Box<dyn std::error::Error>> {
     let mut asked = None;
-    indexes.index.search(query, searcher, options, |ask| {
+    search_by(&indexes.index, query, searcher, options, |ask| {
         asked = Some(ask.clone());
         Err(LikenessOff::NoEmbedder)
     })?;
@@ -61,6 +62,29 @@ fn a_search_asks_by_its_query_its_bounds_and_the_work_of_its_searchers_session()
 }
 
 #[test]
+fn a_search_by_a_former_id_asks_by_the_query_as_it_was_typed_and_leaves_out_the_record_that_it_names() -> Tested {
+    let mut indexes = Indexes::with(&LANTERNS_AND)?;
+    let (query, formerly) = ("what became of aZ-9_bQ7?", [("aZ-9_bQ7", "work-rope")]);
+    let options = no_dial();
+    let mut asked = None;
+    let answer = indexes.index.search(query, &formerly, &unbound(&[]), &options, |ask| {
+        asked = Some((ask.query.clone(), ask.left_out.clone()));
+        Err(LikenessOff::NoEmbedder)
+    })?;
+    assert_eq!(asked, Some((query.to_owned(), ids(&["work-rope"]))));
+    assert_eq!(answer.asked.query, query);
+    assert_eq!(records(&answer.lines), ["work-rope"]);
+    assert_eq!(answer.lines[0].asked_for, Some(NamedBy::Id));
+
+    // Likeness brings others, behind it.
+    indexes.embedder.gives_next = Some(Ok(vec![counted("lantern")]));
+    let likeness = likeness_by(&mut indexes.embedder, &indexes.vectors, Some(0));
+    let answer = indexes.index.search(query, &formerly, &unbound(&[]), &options, likeness)?;
+    assert_eq!(records(&answer.lines)[..2], ["work-rope", "lantern"]);
+    Ok(())
+}
+
+#[test]
 fn a_search_that_is_refused_asks_nothing() -> Tested {
     let indexes = Indexes::with(&LANTERNS_AND)?;
     let too_long = "lantern ".repeat(300);
@@ -72,7 +96,7 @@ fn a_search_that_is_refused_asks_nothing() -> Tested {
         ("?", usual(), "holds no word"),
         (too_long.as_str(), usual(), "2400 characters"),
     ] {
-        let refused = indexes.index.search(query, &unbound(&[]), &options, |ask| panic!("it asked: {ask:?}"));
+        let refused = search_by(&indexes.index, query, &unbound(&[]), &options, |ask| panic!("it asked: {ask:?}"));
         let sentence = refused.map(|_| ()).unwrap_err().to_string();
         assert!(sentence.contains(why), "{sentence}");
     }

@@ -49,17 +49,22 @@ impl SearchIndex {
     /// brings none forward by itself, unless the query is of such words alone. A part between
     /// double quotes is one alternative, and brings forward the records that hold it as a phrase.
     /// Nothing in a query is read as syntax.
+    ///
+    /// `formerly` pairs a word of the query that starts an id which a record had before, one of
+    /// [`starts_of_ids`](super::starts_of_ids), with the id that the record has now. The record is looked up by
+    /// the former id as by its present one, and the texts that hold the former one are found.
     pub fn candidates_by_words(
         &self,
         query: &str,
+        formerly: &[(&str, &str)],
         bounds: CandidateBounds<'_>,
     ) -> Result<FoundByWords, SearchIndexError> {
         let query = Query::of(query);
         self.reading(|conn| {
-            let (mut looked_up, mut starts_of_ids) = (Vec::<LookedUp>::new(), Vec::new());
-            for (address, record) in lookup::looked_up(conn, &query, bounds.reach)? {
+            let (mut looked_up, mut starts_that_name) = (Vec::<LookedUp>::new(), Vec::new());
+            for (address, record) in lookup::looked_up(conn, &query, formerly, bounds.reach)? {
                 if let Address::StartOfAnId(start) = address {
-                    starts_of_ids.push(start);
+                    starts_that_name.push(start);
                 }
                 if !looked_up.iter().any(|up| up.record == record) {
                     looked_up.push(LookedUp { record, named_by: address.named_by() });
@@ -68,7 +73,7 @@ impl SearchIndex {
             // As many more are asked for as were looked up, so that leaving those out leaves the
             // list whole.
             let asked_for = i64::from(bounds.at_most) + looked_up.len() as i64;
-            let words_asked = alternatives(conn, &query, &starts_of_ids)?;
+            let words_asked = alternatives(conn, &query, &starts_that_name)?;
             let holding = match &words_asked {
                 Some(words_asked) => holding_one_of(conn, words_asked, bounds, asked_for)?,
                 None => Vec::new(),
@@ -103,9 +108,9 @@ impl SearchIndex {
     }
 }
 
-/// `query` in the full-text index's own language, less the words that are common here. `starts_of_ids`
-/// are those by which it names a record.
-fn alternatives(conn: &Connection, query: &Query<'_>, starts_of_ids: &[&str]) -> rusqlite::Result<Option<String>> {
+/// `query` in the full-text index's own language, less the words that are common here. `starts_that_name`
+/// are the starts of ids by which it names a record.
+fn alternatives(conn: &Connection, query: &Query<'_>, starts_that_name: &[&str]) -> rusqlite::Result<Option<String>> {
     // Counted for the first word that is asked about, and for a query of phrases not at all.
     let mut half = None;
     let is_common = |word: &str| {
@@ -115,7 +120,7 @@ fn alternatives(conn: &Connection, query: &Query<'_>, starts_of_ids: &[&str]) ->
         };
         is_common(conn, word, half)
     };
-    query.as_alternatives(starts_of_ids, is_common)
+    query.as_alternatives(starts_that_name, is_common)
 }
 
 /// The records within `bounds` that hold one of `words_asked`, the best first, `asked_for` of them at
@@ -146,7 +151,7 @@ mod tests {
 
     /// The records the words of `query` bring forward, the best first.
     fn found(scratch: &Scratch, query: &str, bounds: CandidateBounds<'_>) -> Result<Vec<String>, SearchIndexError> {
-        let candidates = scratch.candidates_by_words(query, bounds)?.candidates;
+        let candidates = scratch.candidates_by_words(query, &[], bounds)?.candidates;
         assert!(candidates.iter().zip(1..).all(|(candidate, rank)| candidate.rank == rank), "{candidates:?}");
         Ok(candidates.into_iter().map(|candidate| candidate.record).collect())
     }
@@ -187,11 +192,11 @@ mod tests {
         let another = made_up::another_connection(&scratch)?;
         made_up::just_before("bm25", &mut scratch, move || another.execute_batch("DELETE FROM record"));
 
-        let found = scratch.candidates_by_words("lanterns, by D7", here())?;
+        let found = scratch.candidates_by_words("lanterns, by D7", &[], here())?;
         made_up::it_happened()?;
         assert_eq!(found.looked_up.len(), 1);
         assert_eq!(found.candidates.len(), 1, "the decision was there, so the task was too");
-        assert_eq!(scratch.candidates_by_words("lanterns, by D7", here())?.looked_up, [], "and now neither is");
+        assert_eq!(scratch.candidates_by_words("lanterns, by D7", &[], here())?.looked_up, [], "and now neither is");
         Ok(())
     }
 
