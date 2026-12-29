@@ -10,6 +10,8 @@
 
 #[cfg(feature = "cloud")]
 mod cloud;
+#[cfg(feature = "cloud")]
+mod connections;
 #[cfg(not(feature = "cloud"))]
 mod daemon;
 mod restarts;
@@ -56,6 +58,9 @@ type Credential = <Agent as ankurah::policy::PolicyAgent>::ContextData;
 static NODE: OnceLock<Node<IndexedDBStorageEngine, Agent>> = OnceLock::new();
 static GRAPH: OnceLock<ProjectGraph> = OnceLock::new();
 static CLIENT: OnceLock<SendWrapper<WebsocketClient>> = OnceLock::new();
+/// The connections `CLIENT` makes, counted from its start.
+#[cfg(feature = "cloud")]
+static CONNECTIONS: OnceLock<connections::Connections> = OnceLock::new();
 static PROJECT: OnceLock<HostedProject> = OnceLock::new();
 static PROJECTS: OnceLock<ArcRwSignal<Vec<HostedProject>>> = OnceLock::new();
 static LOCKED: OnceLock<bool> = OnceLock::new();
@@ -225,7 +230,21 @@ async fn start(
         .map_err(|e| Unstarted::NoStorage(e.to_string()))?;
     let node = Node::new(Arc::new(storage), agent);
     let client = WebsocketClient::new(node.clone(), socket).map_err(|e| Unstarted::NoSocket(e.to_string()))?;
+    #[cfg(feature = "cloud")]
+    {
+        let connected = client.connection_state().map(|state| state.to_string() == "Connected");
+        CONNECTIONS.set(connections::Connections::of(&connected)).map_err(|_| Unstarted::Twice)?;
+    }
     Ok((node, client))
+}
+
+/// `graph`, its writes held to the page's connection where a server that people sign in to keeps
+/// the records, and not a daemon on this machine: what the page wrote while the connection was down
+/// would live in the page's memory alone, and go with it.
+fn held_to_connection(graph: ProjectGraph) -> ProjectGraph {
+    #[cfg(feature = "cloud")]
+    let graph = graph.with_write_gate(|| CONNECTIONS.get()?.up());
+    graph
 }
 
 /// Keeps the page's node, its connection and its project for the page's life. From here on, every
@@ -244,8 +263,8 @@ fn keep(
 
 /// Opens the page's node on `project`, under `agent`: a fresh IndexedDB database, the socket at
 /// `socket`, and the project's graph, opened with `credential` once the node has joined the host and
-/// finished initializing, all of that joining within `within_ms`. Then keeps them for the page's
-/// life and remembers the project for this tab.
+/// finished initializing, for all of which it has `within_ms`. Then keeps them for the page's life
+/// and remembers the project for this tab.
 async fn open(
     project: HostedProject,
     agent: Agent,
@@ -258,7 +277,7 @@ async fn open(
     if let Some(session) = window().and_then(|w| w.session_storage().ok().flatten()) {
         let _ = session.set_item(CHOSEN, &project.id);
     }
-    GRAPH.set(graph).map_err(|_| Unstarted::Twice)?;
+    GRAPH.set(held_to_connection(graph)).map_err(|_| Unstarted::Twice)?;
     keep(node, client, project)?;
     Ok(())
 }
@@ -291,7 +310,7 @@ pub async fn wallboard_graph() -> Result<(), String> {
     node.wait_ready().await.map_err(|e| e.to_string())?;
     let context = node.context_async(Credential::clone(credential)).await.map_err(|e| e.to_string())?;
     let graph = ProjectGraph::open(context, project_uuid(&project().id)?).await.map_err(|e| e.to_string())?;
-    GRAPH.set(graph).map_err(|_| "The wallboard graph already opened".to_string())
+    GRAPH.set(held_to_connection(graph)).map_err(|_| "The wallboard graph already opened".to_string())
 }
 
 /// The UUID a project's id names, as the host's project list and the wallboard's configuration give
