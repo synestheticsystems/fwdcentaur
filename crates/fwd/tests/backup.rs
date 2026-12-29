@@ -450,7 +450,7 @@ async fn backups_of_a_folder_whose_store_is_gone_remove_each_other_and_none_that
     let root = Scratch::new()?;
     let (paths, projects) = setup(&root, "data", &["widgets"])?;
     let client = daemon::ensure_daemon(&paths, &projects[0], spawn()).await?;
-    let me = ops::ensure_principal(&client.graph, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
+    let me = ops::ensure_principal(&client.graph, "ines", "Ines", PrincipalKind::Human, None).await?;
     create(&client, me, "stays").await?;
     drop(client);
     assert!(daemon::stop(&paths).await?);

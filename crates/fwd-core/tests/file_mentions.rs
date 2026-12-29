@@ -310,7 +310,7 @@ async fn a_stored_file_mention_reads_again_with_no_checkout_keeping_its_version(
 #[tokio::test]
 async fn an_act_refused_for_what_it_is_on_makes_no_highlight_of_the_file_its_words_name() -> Result<()> {
     let graph = project().await?;
-    let me = ops::ensure_principal(&graph, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
+    let me = ops::ensure_principal(&graph, "ines", "Ines", PrincipalKind::Human, None).await?;
     let dir = tempfile::tempdir()?;
     let (root, _) = checkout(dir.path())?;
     let finished = ops::create_task(&graph, me, CreateTask { title: "Write it".into(), ..Default::default() }).await?;

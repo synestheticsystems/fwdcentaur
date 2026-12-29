@@ -1067,12 +1067,12 @@ mod tests {
     #[tokio::test]
     async fn a_hold_is_told_as_it_is_made_and_its_release_tells_no_one() -> Result<()> {
         let (node, graph) = project().await?;
-        let daniel = ops::ensure_principal(&graph, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
+        let omar = ops::ensure_principal(&graph, "omar", "Omar", PrincipalKind::Human, None).await?;
         let ines = ops::ensure_principal(&graph, "ines", "Ines", PrincipalKind::Human, None).await?;
         let bob = ops::add_principal(&graph, "impl-bob", Some(AgentRole::Implementer), None, None, None, None).await?;
         let spec = CreateTask { title: "Name the page".into(), ..Default::default() };
-        let task = ops::create_task(&graph, daniel, spec).await?;
-        ops::assign(&graph, daniel, task, Some(bob)).await?;
+        let task = ops::create_task(&graph, omar, spec).await?;
+        ops::assign(&graph, omar, task, Some(bob)).await?;
         let _routing = start(node.clone()).await?;
         let (mut bobs, bobs_query, _bobs_guard) = arrivals(&graph, bob)?;
         let (mut iness, iness_query, _iness_guard) = arrivals(&graph, ines)?;
@@ -1092,7 +1092,7 @@ mod tests {
             node.all::<NotificationView>().await?.iter().map(|n| Ok((n.id(), stands(n)?))).collect()
         };
 
-        ops::hold(&graph, daniel, task, "waits for @ines to rule on the name").await?;
+        ops::hold(&graph, omar, task, "waits for @ines to rule on the name").await?;
         assert_eq!(next(&mut bobs).await?.notification_type()?, NotificationType::TaskCommented);
         assert_eq!(next(&mut iness).await?.notification_type()?, NotificationType::Mentioned);
         let mut expected = made().await?;
@@ -1102,7 +1102,7 @@ mod tests {
         // The service handles one change after another, so once this message has arrived, whatever the
         // release told has too.
         let on_nothing = MessageContext::default();
-        ops::post_message(&graph, daniel, "@ines, the page is free", MessagePriority::Next, on_nothing).await?;
+        ops::post_message(&graph, omar, "@ines, the page is free", MessagePriority::Next, on_nothing).await?;
         let last = next(&mut iness).await?;
         expected.insert(last.id(), stands(&last)?);
         assert_eq!(made().await?, expected);
