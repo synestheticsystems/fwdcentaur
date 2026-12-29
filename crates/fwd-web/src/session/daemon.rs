@@ -22,8 +22,8 @@ use super::restarts::{booted_against, get, named_build};
 #[cfg(feature = "wallboard")]
 use super::start_wallboard;
 use super::{
-    acting, choose, graph, open, own_address, project_list, query_param, remembered, HostedProject, Unopened,
-    Unstarted, LOCKED,
+    acting, choose, graph, keep_projects, open, own_address, project_list, query_param, remembered, HostedProject,
+    Unopened, Unstarted, LOCKED,
 };
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId, PermissiveAgent};
 use fwd_core::daemon_socket;
@@ -48,10 +48,7 @@ const JOIN_TIMEOUT_MS: i32 = 8_000;
 pub async fn refresh_projects() {
     let daemon = DAEMON.get().cloned().flatten();
     if let Ok(list) = hosted_projects(daemon.as_deref()).await {
-        let projects = project_list();
-        if projects.with_untracked(|current| *current != list) {
-            projects.set(list);
-        }
+        keep_projects(list);
     }
 }
 

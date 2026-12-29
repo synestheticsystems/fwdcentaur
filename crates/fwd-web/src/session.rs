@@ -18,13 +18,11 @@ mod restarts;
 mod writing;
 
 #[cfg(feature = "cloud")]
-pub use cloud::{boot, page_address, refresh_projects};
-#[cfg(not(any(feature = "cloud", feature = "wallboard")))]
-pub use daemon::boot;
+pub use cloud::{boot, page_address, refresh_projects, BootFailure};
 #[cfg(all(not(feature = "cloud"), feature = "wallboard"))]
 pub use daemon::wallboard_node;
 #[cfg(not(feature = "cloud"))]
-pub use daemon::{page_address, refresh_projects};
+pub use daemon::{boot, page_address, refresh_projects};
 pub use restarts::{booted_on, follow_restarts, newer_build, reload};
 pub use writing::while_writing;
 
@@ -109,6 +107,15 @@ pub fn projects() -> Vec<HostedProject> {
 /// and again by `refresh_projects`, so a project registered while the page is open appears.
 pub fn project_list() -> ArcRwSignal<Vec<HostedProject>> {
     PROJECTS.get_or_init(|| ArcRwSignal::new(Vec::new())).clone()
+}
+
+/// Replaces the list of projects with `list` where it differs, so that the selector is drawn again
+/// only for a change.
+fn keep_projects(list: Vec<HostedProject>) {
+    let projects = project_list();
+    if projects.with_untracked(|current| *current != list) {
+        projects.set(list);
+    }
 }
 
 /// True when the page was opened pinned to one project (`?lock=1`: the VS Code webview shows its
