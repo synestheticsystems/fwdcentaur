@@ -98,6 +98,10 @@ pub struct Kinds {
 impl Kinds {
     /// Tells every record of `survey` that `is_carried`, with those that cannot be told, for which there is
     /// no kind to count them as, or no project that their former id could be made in.
+    ///
+    /// # Panics
+    /// Where `minted` has no line for one of the components `cognition.intention`, `text.quotation` and
+    /// `git.repository`.
     pub fn of(survey: &Survey, minted: &Minted, is_carried: impl Fn(&Id32) -> bool) -> (Self, Vec<Refusal>) {
         let mut told = Self { of: HashMap::new(), projects: HashMap::new() };
         let mut refused = Vec::new();
@@ -187,6 +191,9 @@ fn member_of(minted: &Minted) -> BTreeMap<ComponentName, MemberOf> {
 }
 
 /// The component whose members are the records of `kind`, as any store names it.
+///
+/// # Panics
+/// Where that is one of the Commons' and `minted` has no line for it.
 pub fn name(kind: Kind, minted: &Minted) -> ComponentName {
     match kind.is_placed() {
         true => ComponentName::Minted(minted.component(kind.component()).old),

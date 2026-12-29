@@ -1,53 +1,68 @@
-//! The offer of a newer build, on a page left open while the daemon restarts on one.
+//! The offer of a newer build, on a page left open while its host restarts on one.
 
 use super::client;
-use super::daemon::{fetch, DAEMON};
 use ankurah::signals::Get as AnkurahGet;
 use leptos::prelude::*;
 use std::sync::OnceLock;
+use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::{spawn_local, JsFuture};
 use web_sys::window;
 
-/// The build the daemon named on `/health` when the page booted: for a page the daemon served,
-/// the build the page came from. `None` from a daemon built before `/health` named its build;
-/// unset when the answer could not be read, and the page then never offers a newer build.
-pub(super) static BOOTED_ON: OnceLock<Option<String>> = OnceLock::new();
+/// Where the host answers `/health`, and the build it named there when the page booted: for a page
+/// the host served, the build the page came from. `None` from a host that names no build, as a
+/// daemon built before `/health` named its own; unset when the answer could not be read, and the
+/// page then never offers a newer build.
+static BOOTED_ON: OnceLock<(String, Option<String>)> = OnceLock::new();
 static NEWER_BUILD: OnceLock<ArcRwSignal<Option<String>>> = OnceLock::new();
 
-/// The build a `/health` answer names: `None` from a daemon built before `/health` named its
-/// build, and why not when the answer cannot be read.
+/// `GET url`. `None` when the request did not complete: nothing answered, or, from another origin,
+/// the host's answer did not let this page read it.
+pub(super) async fn get(url: &str) -> Option<web_sys::Response> {
+    let response = JsFuture::from(window()?.fetch_with_str(url)).await.ok()?;
+    response.dyn_into().ok()
+}
+
+/// The build a `/health` answer names: `None` from a host that names no build, and why not when the
+/// answer cannot be read.
 pub(super) async fn named_build(health: web_sys::Response) -> Result<Option<String>, String> {
     let text = match health.text() {
         Ok(promise) => JsFuture::from(promise).await.ok().and_then(|t| t.as_string()),
         Err(_) => None,
     }
-    .ok_or("the daemon's health check could not be read")?;
+    .ok_or("the health check could not be read")?;
     let health: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("the daemon's health check is not JSON: {e}"))?;
+        serde_json::from_str(&text).map_err(|e| format!("the health check is not JSON: {e}"))?;
     Ok(health["build"].as_str().map(str::to_string))
 }
 
-/// How the bar names the build of a daemon that does not name its own.
-const UNNAMED: &str = "an unnamed build";
-
-/// The build the page booted against, as the daemon named it, for the bar that offers a newer
-/// one (`app.rs`, `NewerBuild`).
-pub fn booted_on() -> String {
-    BOOTED_ON.get().cloned().flatten().unwrap_or_else(|| UNNAMED.to_string())
+/// Notes the build that the host named at `health`, its `/health` address, as the page booted.
+/// A page that notes none never offers another, and one that notes a second has booted twice, which
+/// is an error.
+pub(super) fn booted_against(health: String, build: Option<String>) -> Result<(), String> {
+    BOOTED_ON.set((health, build)).map_err(|_| "the page booted twice".to_string())
 }
 
-/// The build the daemon runs now, once the page has seen it come back on a build other than the
+/// How the bar names the build of a host that does not name its own.
+const UNNAMED: &str = "an unnamed build";
+
+/// The build the page booted against, as the host named it, for the bar that offers a newer
+/// one (`app.rs`, `NewerBuild`).
+pub fn booted_on() -> String {
+    BOOTED_ON.get().and_then(|(_, build)| build.clone()).unwrap_or_else(|| UNNAMED.to_string())
+}
+
+/// The build the host runs now, once the page has seen it come back on a build other than the
 /// one the page booted against; none while it runs the page's own. The bar at the top of the page
 /// shows while it holds one (`app.rs`, `NewerBuild`).
 pub fn newer_build() -> ArcRwSignal<Option<String>> {
     NEWER_BUILD.get_or_init(|| ArcRwSignal::new(None)).clone()
 }
 
-/// So that a page left open while the daemon restarts on a new build, which keeps showing what
+/// So that a page left open while its host restarts on a new build, which keeps showing what
 /// the old build drew, says so: each time the page's connection comes back, which it does by
-/// itself when the daemon restarts on the same port (`DECISIONS.md`, D80, "A daemon restart is
+/// itself when the host restarts at the same address (`DECISIONS.md`, D80, "A daemon restart is
 /// silent and never ends a watch; only a long outage surfaces"), this asks `/health` which build
-/// the daemon runs now (`check_build`). The shell calls it once.
+/// the host runs now (`check_build`). The shell calls it once.
 pub fn follow_restarts() {
     Effect::new(move |was: Option<bool>| {
         let connected = client().connection_state().get().to_string() == "Connected";
@@ -64,15 +79,14 @@ fn came_back(was: Option<bool>, connected: bool) -> bool {
     connected && was == Some(false)
 }
 
-/// Asks `/health` which build the daemon runs now, and offers it (`newer_build`) when it is not
-/// the build the page booted against, or takes the offer back when the daemon runs the page's
+/// Asks `/health` which build the host runs now, and offers it (`newer_build`) when it is not
+/// the build the page booted against, or takes the offer back when the host runs the page's
 /// build again. Nothing changes when the answer cannot be read, nor ever when the page could not
 /// read the build it booted against.
 async fn check_build() {
-    let Some(booted) = BOOTED_ON.get() else { return };
-    let daemon = DAEMON.get().cloned().flatten();
-    let Some(health) = fetch(daemon.as_deref(), "/health").await.filter(web_sys::Response::ok) else { return };
-    let Ok(now) = named_build(health).await else { return };
+    let Some((health, booted)) = BOOTED_ON.get() else { return };
+    let Some(answer) = get(health).await.filter(web_sys::Response::ok) else { return };
+    let Ok(now) = named_build(answer).await else { return };
     let offered = offer(booted.as_deref(), now.as_deref());
     let newer = newer_build();
     if newer.get_untracked() != offered {
@@ -80,7 +94,7 @@ async fn check_build() {
     }
 }
 
-/// What the bar offers once the daemon is back: the build it runs now, when that is not the build
+/// What the bar offers once the host is back: the build it runs now, when that is not the build
 /// the page booted against; nothing when it came back on the page's own.
 fn offer(booted: Option<&str>, now: Option<&str>) -> Option<String> {
     (booted != now).then(|| now.unwrap_or(UNNAMED).to_string())

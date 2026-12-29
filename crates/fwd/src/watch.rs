@@ -65,7 +65,7 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Prints `who`'s notifications until it has printed `count` of them, or `timeout` has passed when
 /// one is given, or the daemon has been out of reach for `OUTAGE_LIMIT`, and ends the process when
-/// it is over: after its last line ([`end`]), or after an error (`fail` in main.rs, with exit 1, at
+/// it is over: after its last line ([`end`]), or after an error (`fail` in lib.rs, with exit 1, at
 /// once for the reason [`end`] gives). It never returns.
 pub async fn run(app: App, who: EntityId, timeout: Option<Duration>, count: Option<u64>) -> Infallible {
     let Err(error) = stream(app, who, timeout, count).await;

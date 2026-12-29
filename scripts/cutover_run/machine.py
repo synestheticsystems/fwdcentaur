@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from cutover_run.system import programs, signals
-from cutover_run.system.folders import sha256
+from cutover_run.system.folders import leads_into, sha256
 from cutover_run.system.locks import Lock
 from cutover_run.system.programs import NoAnswer
 from cutover_run.words import Failure, say
@@ -32,6 +32,25 @@ class NoDaemon(Failure):
     it met."""
 
 
+def files_beside_stores(folder):
+    """Every file in a data folder but the stores, which only a daemon writes, by its SHA-256: each
+    project's own store in the per-project layout, else the one store, by the name each format gives it."""
+
+    def store(path):
+        relative = path.relative_to(folder)
+        one_store = relative in (Path("store.sqlite"), Path("store-0.10.sqlite"))
+        return one_store or (path.name == "project.sqlite" and path.parent.parent == folder / "projects")
+
+    return {path.relative_to(folder): sha256(path) for path in sorted(folder.rglob("*")) if path.is_file() and not store(path)}
+
+
+def is_a_daemon_of(command, folder):
+    """Whether a process with this command line is a daemon of the folder, whatever its runtime folder. Its
+    line ends with the folder: that of another folder can begin with the same path, such as the copy on which
+    a hop's tool runs a daemon."""
+    return " daemon serve " in command and command.endswith(f" --data-dir {folder}")
+
+
 class Machine:
     """The data folder, the runtime folder and the installed binary this run switches over."""
 
@@ -44,21 +63,15 @@ class Machine:
     def resting(self, path, pin):
         return path.with_name(f"{path.name}.{pin}")
 
-    def files_beside_stores(self):
-        """Every file in the data folder but the stores, which only a daemon writes, by its SHA-256:
-        each project's own store in the per-project layout, else the one store, by the name each format
-        gives it."""
+    def incoming_binary(self):
+        """Where the copy of the staged fwd stands until it is installed."""
+        return self.installed.with_name(f"{self.installed.name}.incoming")
 
-        def store(path):
-            relative = path.relative_to(self.data)
-            one_store = relative in (Path("store.sqlite"), Path("store-0.10.sqlite"))
-            return one_store or (path.name == "project.sqlite" and path.parent.parent == self.data / "projects")
-
-        return {
-            path.relative_to(self.data): sha256(path)
-            for path in sorted(self.data.rglob("*"))
-            if path.is_file() and not store(path)
-        }
+    def moves(self, path, hop):
+        """Whether a path leads into the data folder or into one of the two that rest beside it in this hop, and so
+        leads elsewhere, or nowhere, once these are exchanged and renamed."""
+        folders = (self.data, self.resting(self.data, hop.old), self.resting(self.data, hop.new))
+        return any(leads_into(path, folder) for folder in folders)
 
     def locks(self):
         """The one that a launcher holds and the one that a daemon does, neither taken yet."""
@@ -68,47 +81,74 @@ class Machine:
         """What the installed fwd prints. It has READ_LIMIT seconds where `limit` gives no other."""
         done = programs.run([str(self.installed), *args], limit or programs.READ_LIMIT, env=self.env)
         if done.returncode != 0:
-            raise NoAnswer(f"`fwd {' '.join(args)}` failed: {programs.first_line(done.stderr)}")
+            raise NoAnswer(f"`fwd {' '.join(args)}` failed: {programs.on_one_line(done.stderr)}")
         return done.stdout
 
     def status(self, limit=None):
         """The answering daemon's status (pid and hosted projects); starts nothing."""
         done = programs.run([str(self.installed), "daemon", "status"], limit or programs.READ_LIMIT, env=self.env)
         if done.returncode != 0 or not done.stdout.startswith("{"):
-            raise NoDaemon(programs.first_line(done.stderr) or programs.first_line(done.stdout) or f"`fwd daemon status` ended with status {done.returncode}")
+            raise NoDaemon(programs.on_one_line(done.stderr) or programs.on_one_line(done.stdout) or f"`fwd daemon status` ended with status {done.returncode}")
         return json.loads(done.stdout)
 
-    def is_served_by(self, command):
-        """Whether a process with this command line is a daemon of the data folder, whatever its runtime
-        folder. Its line ends with the folder: that of another folder can begin with the same path, such
-        as the copy on which a hop's tool runs a daemon."""
-        return " daemon serve " in command and command.endswith(f" --data-dir {self.data}")
+    def answering(self):
+        """The process id of the daemon that answers, or None where none does."""
+        try:
+            return programs.answer_to(self.status)["pid"]
+        except NoDaemon:
+            return None
 
-    def other_daemons(self, own=None):
-        """The process ids of the data folder's daemons beside `own`, the one of this runtime folder."""
-        return sorted(pid for pid, command in programs.processes().items() if pid != own and self.is_served_by(command))
+    def refuse_another_than(self, pid):
+        """For a run that no command can start a daemon under any more. Until then the daemon `pid`, which it
+        looked at, could end and a command start the next one: `fwd daemon stop` would stop that one, whatever
+        folder it serves. Where none answers there is none to refuse, and the lifetime lock tells the rest."""
+        answering = self.answering()
+        if answering not in (None, pid):
+            raise Failure(f"another daemon (pid {answering}) took the place of the one that was looked at (pid {pid}): run this again")
 
-    def refuse_other_daemons(self, own=None):
-        others = self.other_daemons(own)
+    def refuse_a_daemon_of_another_folder(self, pid):
+        """For the daemon that answers through the runtime folder, before it is asked to stop: the runtime
+        folder alone does not tell which data folder it serves."""
+        command = programs.processes().get(pid, "no process has that id")
+        if not is_a_daemon_of(command, self.data):
+            raise Failure(f"the daemon (pid {pid}) that answers through {self.runtime} does not name --data-dir {self.data}: {command}")
+
+    def other_daemons(self, folders, besides=()):
+        """The process ids of each of these folders' daemons but those in `besides`, such as the one of this
+        runtime folder, by the folder; one that has none is left out."""
+        commands = programs.processes()
+        found = {
+            folder: sorted(pid for pid, command in commands.items() if pid not in besides and is_a_daemon_of(command, folder))
+            for folder in folders
+        }
+        return {folder: others for folder, others in found.items() if others}
+
+    def refuse_other_daemons(self, folders, besides=()):
+        """`folders` are the data folder and each that is to take its place: a daemon that serves that one goes
+        on with it there, beside the one that is started then."""
+        others = self.other_daemons(folders, besides)
         if others:
             raise Failure(f"{self.served_by_others(others)}: end it, wait until `ps` lists it no more, and run this again")
 
-    def tell_of_other_daemons(self, what_next, own=None):
-        """Says which other daemons there are and what a person does about them, `what_next`, where a run
-        goes on whatever the look finds, and where it cannot be made."""
+    def tell_of_other_daemons(self, what_next, besides=()):
+        """Says which other daemons there are of each folder that `what_next` has, and what it has a person do about
+        them, where a run goes on whatever the look finds, and where it cannot be made. The process ids it told of."""
         try:
-            others = self.other_daemons(own)
+            others = self.other_daemons(what_next, besides)
         except (NoAnswer, OSError) as error:
-            say(f"to read: whether another daemon serves {self.data} is not known, since the look for one gave no answer: {error}")
-            return
-        if others:
-            say(f"to read: {self.served_by_others(others)}; {what_next}")
+            of_these = " or ".join(map(str, what_next))
+            say(f"to read: whether another daemon serves {of_these} is not known, since the look for one gave no answer: {error}")
+            return []
+        for folder, pids in others.items():
+            say(f"to read: {self.served_by_others({folder: pids})}; {what_next[folder]}")
+        return [pid for pids in others.values() for pid in pids]
 
     def served_by_others(self, others):
-        """What a person is told of the `others` that serve the data folder too."""
-        return (
-            f"{self.data} is served through another runtime folder than {self.runtime} (pid {', '.join(map(str, others))}), "
+        """What a person is told of `others`, as `other_daemons` gives them."""
+        return ", and ".join(
+            f"{folder} is served through another runtime folder than {self.runtime} (pid {', '.join(map(str, pids))}), "
             "by a daemon that the locks of this one do not hold off"
+            for folder, pids in others.items()
         )
 
     def counts(self, projects):
@@ -170,7 +210,7 @@ class Machine:
                     asking.kill()
                     asking.wait()
             printed.seek(0)
-            return status, programs.first_line(printed.read().decode(errors="replace")) or "it said nothing"
+            return status, programs.on_one_line(printed.read().decode(errors="replace")) or "it said nothing"
 
     def start_daemon(self):
         """Starts `fwd daemon serve` as a launcher does (crates/fwd-core/src/daemon.rs,

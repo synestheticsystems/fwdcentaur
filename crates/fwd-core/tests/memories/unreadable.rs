@@ -136,8 +136,8 @@ async fn an_attachment_that_cannot_be_read_stops_the_session_it_is_to_and_no_oth
     let (sam, tide) = (w.sam().await?, w.tide().await?);
     let it = memory(&w.widgets, &sam, RETRY).await?;
     let one = std::slice::from_ref(&it);
-    let broken = Some("attached_to");
-    let broken = make_relation(&w.widgets, w.sam, broken, (id(&it), w.tide), None::<RelationStatus>).await?;
+    let ends = (id(&it), w.tide);
+    let broken = make_relation(&w.widgets, w.sam, Some("attached_to"), ends, None::<RelationStatus>).await?;
     let occasion = Occasion { words: "the reconnect", scope: None, at: 10 };
 
     assert_not_read(memories::standing(&w.widgets, &it).await, id(&it), broken);
@@ -184,8 +184,8 @@ async fn a_touch_that_another_covers_asks_nothing_of_the_attachments() -> Result
 }
 
 /// Of six memories, one value that a list gives is of another type: four of their attachments, two of
-/// their endings. Each memory is among those that could not be read, by every list that it would be on,
-/// and fails none.
+/// their endings. The list of what is attached to the agent, which holds no memory that has ended, and the
+/// project's each count all six among those that could not be read, and give the rest.
 #[tokio::test]
 async fn a_value_that_a_list_gives_and_cannot_be_read_makes_that_one_memory_unread() -> Result<()> {
     let w = world().await?;
@@ -297,7 +297,7 @@ async fn a_memory_that_cannot_be_read_stops_no_other_from_being_written_down_and
     let new = NewMemory { title: RETRY, why: RETRY_WHY, description: "" };
     let made = memories::create(&w.widgets, &w.lead().await?, new).await?;
     assert_eq!(ids(&made.not_compared), BTreeSet::from([id(&unknown)]));
-    assert_eq!(held_by(&w, &made.memory).await?, [w.lead]);
+    assert_eq!(attached_to(&w, &made.memory).await?, [w.lead]);
     let of_another_session = NewMemory { title: "The backoff has a cap", ..new };
     let made = memories::create(&w.widgets, &w.tide().await?, of_another_session).await?;
     assert_eq!(ids(&made.not_compared), BTreeSet::new(), "attached to another session");

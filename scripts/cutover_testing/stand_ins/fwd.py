@@ -2,15 +2,20 @@
 
 Its store is a file that begins as an SQLite database does and names the build that wrote it, and a
 daemon of another build refuses it, as fwd's do. While a daemon serves it, and after one that was
-killed, a write-ahead log stands beside it. `note` and `task create` are a client's writes, and `init`
-registers a project by the id it is given, each with the same records. No call can be made in a folder
-that holds the file `broken-worktree`.
+killed or that a SIGTERM met before it listened, a write-ahead log stands beside it. `note` and
+`task create` are a client's writes, and `init` registers a project by the id it is given, each with the
+same records. No call can be made in a folder that holds the file `broken-worktree`.
 
 STAND_IN_FAULTS makes one build fail in a named way, as `<build>:<fault>`. Of a call that CALLS names,
 `hangs-at-<call>` has it answer and then not end, and `fails-at-<call>` has it do nothing but end with an
-error; `hangs-once-at-<call>` and `fails-once-at-<call>` do so the first time alone. With
+error; `hangs-once-at-<call>` and `fails-once-at-<call>` do so the first time alone. `ends-the-daemon-at-<call>`
+has the daemon end as the first such call begins, which then starts another as any call does where none answers, and
+`ends-the-daemon-after-<call>` once the first such call has answered, so that none is at work.
+`project-error` has the daemon not open the first project that its index lists, and each call that names this
+project fail. `stops-once-it-listens` has the daemon end as one does that is asked to stop as soon as it listens. With
 `starts-another-at-<call>` a second daemon, which has none of these faults, is at work on the data folder
-from the first such call on, through the runtime folder that STAND_IN_ANOTHER_RUNTIME names."""
+from the first such call on, through the runtime folder that STAND_IN_ANOTHER_RUNTIME names. Once another folder
+has the name of its own, that one writes a project's checkouts by the path that it began with, as fwd's do."""
 
 import fcntl
 import json
@@ -25,6 +30,7 @@ BUILD, STORE = "unnamed", "unnamed"  # the scratch machine writes in what this c
 DATABASE = b"SQLite format 3\0"
 data, runtime = os.environ.get("FWD_DATA_DIR", ""), os.environ.get("FWD_RUNTIME_DIR", "")
 port_file = os.path.join(runtime, "daemon.ws")
+NOT_OPENED = "this project is made not to open"
 CALLS = {
     ("--version",): "version", ("daemon", "status"): "status", ("daemon", "stop"): "stop",
     ("admin", "backup"): "backup", ("graph", "--all"): "graph", ("decision", "list"): "decisions",
@@ -34,22 +40,34 @@ CALLS = {
 def main(args):
     if os.path.exists("broken-worktree"):
         sys.exit("the project of this folder cannot be told")
+    project = None
     if args[0] == "--project":
-        args = args[2:]
+        _, project, *args = args
     call = CALLS.get(tuple(args[:2]))
     if call == "version" and os.path.basename(os.path.dirname(sys.argv[0])) == "staged":
         call = "version-of-the-staged"
     if faulty(f"fails-at-{call}") or faulty(f"fails-once-at-{call}") and is_first(call):
         sys.exit("this call is made to fail")
+    if faulty("project-error") and project == registered()[0]["id"]:
+        sys.exit(f"Error: the daemon could not open {project}\n\nCaused by:\n    {NOT_OPENED}")
+    if faulty(f"ends-the-daemon-at-{call}") and is_first(call):
+        end_the_daemon()
     if faulty(f"starts-another-at-{call}") and is_first(call):
-        its_own = {"FWD_RUNTIME_DIR": os.environ["STAND_IN_ANOTHER_RUNTIME"], "STAND_IN_FAULTS": ""}
+        its_own = {"FWD_RUNTIME_DIR": os.environ["STAND_IN_ANOTHER_RUNTIME"], "STAND_IN_FAULTS": f"{BUILD}:writes-checkouts-once-moved"}
         subprocess.run([sys.argv[0], "daemon", "start"], env=os.environ | its_own, check=True)
     carry_out(args)
+    if faulty(f"ends-the-daemon-after-{call}") and is_first(call):
+        end_the_daemon()
     if faulty(f"hangs-at-{call}") or faulty(f"hangs-once-at-{call}") and is_first(call):
         sys.stdout.flush()
         open(os.path.join(os.environ["STAND_IN_RECORD"], f"hangs-at-{call}"), "w").close()
         while os.path.exists(runtime):  # a scratch machine that is gone needs no command
             time.sleep(0.2)
+
+
+def end_the_daemon():
+    os.kill(answering()["pid"], signal.SIGTERM)
+    lock("daemon.lock", wait=30).close()  # which it has until it has done its last
 
 
 def is_first(call):
@@ -68,7 +86,7 @@ def carry_out(args):
         case ["daemon", "status"]:
             answer = answering()
             if answer is None or faulty("unseen"):
-                sys.exit("no daemon is answering")
+                sys.exit("no daemon is answering:\n  nothing listens where the last one did")
             print(json.dumps(answer))
         case ["daemon", "start"]:
             start_if_none_answers()
@@ -77,7 +95,7 @@ def carry_out(args):
                 if not is_first("stop"):  # once it has taken a stop it listens no more
                     sys.exit("`fwd daemon stop` stopped nothing, as it sends no signal")
                 os.kill(answering()["pid"], signal.SIGTERM)
-                sys.exit("the daemon acknowledged the stop but has not exited")
+                sys.exit("a warning that comes before it\nError: the daemon acknowledged the stop but has not exited")
             print("stopped" if stop() else "no daemon was running")
         case ["daemon", "serve", "--runtime-dir", _, "--data-dir", _]:
             serve()
@@ -140,10 +158,20 @@ def register(project):
         index.write(f'\n[[project]]\nid = "{project}"\nname = "made up"\n')
 
 
+def write_checkouts(project):
+    folder = os.path.join(data, "projects", project)
+    os.makedirs(folder, exist_ok=True)
+    write_whole(os.path.join(folder, "checkouts.json"), [{"root": "/a/checkout", "scope": f"a scope by its id in {BUILD}"}])
+
+
 def write_port_file(answer):
-    with open(f"{port_file}.tmp", "w") as file:
-        json.dump(answer, file)
-    os.rename(f"{port_file}.tmp", port_file)
+    write_whole(port_file, answer)
+
+
+def write_whole(path, content):
+    with open(f"{path}.tmp", "w") as file:
+        json.dump(content, file)
+    os.rename(f"{path}.tmp", path)
 
 
 def lock(name, wait):
@@ -205,7 +233,6 @@ def end(*_):
 
 def serve():
     lifetime = lock("daemon.lock", wait=0)
-    signal.signal(signal.SIGTERM, end)
     if faulty("tries-for-long"):  # to open its store
         time.sleep(3)
     read_store()
@@ -215,15 +242,22 @@ def serve():
     if faulty("refuses"):
         sys.exit("this daemon is made to refuse its folder")
     if faulty("project-error"):
-        projects[0]["error"] = "this project is made not to open"
+        projects[0]["error"] = NOT_OPENED
     if faulty("hosts-none"):
         projects = []
     write_ahead_log = os.path.join(data, f"{STORE}-wal")
     open(write_ahead_log, "a").close()
-    if not faulty("silent"):
-        write_port_file({"pid": os.getpid(), "build": BUILD, "projects": projects})
+    served, writes_checkouts = os.stat(data).st_ino, faulty("writes-checkouts-once-moved")
     try:
+        if not faulty("silent"):
+            signal.signal(signal.SIGTERM, end)  # which ends it at once until it listens, as it does fwd's daemon
+            write_port_file({"pid": os.getpid(), "build": BUILD, "projects": projects})
+        if faulty("stops-once-it-listens"):
+            end()
         while os.path.exists(runtime):  # a scratch machine that is gone needs no daemon
+            if writes_checkouts and os.stat(data).st_ino != served:
+                write_checkouts(projects[0]["id"])
+                writes_checkouts = False
             time.sleep(0.2)
     finally:
         for its in (port_file, write_ahead_log):
@@ -251,7 +285,7 @@ def back_up(into, most):
     import shutil
 
     if faulty("backup-fails"):
-        sys.exit("this backup is made to fail")
+        sys.exit(f"Error: nothing was backed up into {into}, and no backup was removed\n\nCaused by:\n    this backup is made to fail")
     if faulty("a-project-is-registered-at-backup"):  # by another command, which needs no daemon for it
         register("3d813cbb-47fb-42ba-91df-831e1593ac29")
     whole = os.path.join(into, f"backup-{os.getpid()}")

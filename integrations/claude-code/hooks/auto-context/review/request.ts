@@ -5,7 +5,6 @@ import { changeStored, moveTo, waitingForGrowth } from '../state'
 import { notice, reviewArgs, thousands } from '../words'
 import { rowBeforeReview } from './hand-over'
 import type { HandOverSearch } from './hand-over'
-import { isLeftToThePerson } from './starter'
 
 /**
  * Runs the review's command once this hook has returned: `$.command.run` refuses a call made inside
@@ -18,7 +17,8 @@ export async function askForReview($: EngineInterface, tokens: number, threshold
   // The start an earlier reset still owes is overtaken by this one.
   dropNewStart()
   const askedAfter = await rowBeforeReview($)
-  await moveTo($, { phase: 'reviewing', askedAt: tokens, attempt, ...(askedAfter === undefined ? {} : { askedAfter }) })
+  const request = crypto.randomUUID()
+  await moveTo($, { phase: 'reviewing', askedAt: tokens, attempt, request, ...(askedAfter === undefined ? {} : { askedAfter }) })
   await notice(
     $,
     before === undefined
@@ -30,12 +30,18 @@ export async function askForReview($: EngineInterface, tokens: number, threshold
   $.clock.after(0, () => {
     $.command.run({ command: 'fwd:auto-context', args: reviewArgs(tokens, threshold, before === 'none') }).catch(async (error: unknown) => {
       await notice($, `/fwd:auto-context did not run (${String(error)})`)
-      // Only while the state still waits for this review: a turn may have been cut off since, or the
-      // review asked for once more. One of the person's, or a handoff, that runs meanwhile decides
-      // at its turn's end.
-      await changeStored($, held =>
-        held?.phase === 'reviewing' && held.askedAt === tokens && !isLeftToThePerson(held) ? waitingForGrowth(tokens) : held,
-      )
+      // Only while the state still waits for this very command: it may have been asked for once more
+      // since, or another command have begun the review. One refused before any has begun it, with no
+      // turn cut off, is followed by the wait for growth, as a command that never begins is. After a
+      // cut-off the next turn's end asks for the review again as it is. A review that runs or is raised meanwhile decides at its turn's
+      // end, and one of the agent's is then followed by the request again: none stands any more.
+      await changeStored($, held => {
+        if (held?.phase !== 'reviewing' || held.request !== request) {
+          return held
+        }
+        const { request: _refused, ...waiting } = held
+        return held.cutOffAt === undefined && held.review === undefined ? waitingForGrowth(tokens) : waiting
+      })
     })
   })
 }
