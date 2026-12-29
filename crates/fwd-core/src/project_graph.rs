@@ -81,6 +81,10 @@
 //!   out are the engine's own and can change any of a record's components
 //!   ([`ProjectTransaction::commit`]).
 //!
+//! - A graph on a page whose node keeps nothing durable of its own can hold its writes to the page's
+//!   connection to the node that keeps the records ([`ProjectGraph::with_write_gate`],
+//!   `write_gate`).
+//!
 //! The Ankurah context the graph wraps never leaves this module, so an operation that left the
 //! project out of a list would not compile. A record's project is read each time and never
 //! remembered, so a record moved to another project leaves this graph's lists and live queries and
@@ -110,6 +114,7 @@ mod ownership;
 mod record;
 mod selections;
 mod transaction;
+mod write_gate;
 
 pub use live::LiveFollow;
 pub use node::NodeGraph;
@@ -123,6 +128,7 @@ use selections::{
     among, answers_to, equals, named_by_start, open_questions_by, open_questions_to, relations_to_any, selecting,
     starting, touching, unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
 };
+use write_gate::WriteGate;
 
 /// The most ids one read of [`ProjectGraph::messages_about_any`] selects by. SQLite binds a value for each
 /// id and one for each message found, 32,766 at most in one statement, and refuses the whole read past
@@ -257,6 +263,15 @@ pub enum ProjectGraphError {
     /// ends with this, and runs there when it is run again.
     #[error("{} is a record of project `{project}`, not of `{here}`, whose graph read it by its id", .record.to_base64())]
     InAnotherProject { record: EntityId, project: String, here: String },
+    /// A write through a graph held to a connection ([`ProjectGraph::with_write_gate`]) began while no
+    /// connection was up. Nothing of it was sent.
+    #[error("not connected to the node that keeps the records, so nothing was sent")]
+    NotConnected,
+    /// The connection that a graph's writes are held to ([`ProjectGraph::with_write_gate`]) was lost
+    /// while a write was committed, whose own error this holds where it ended with one. The node that
+    /// keeps the records may have the write or not, so that sending it again may make a record twice.
+    #[error("the connection was lost while this was being saved, so it may or may not have been saved: look before sending it again")]
+    MayNotHaveReached(#[source] Option<Box<MutationError>>),
     #[error(transparent)]
     Retrieval(Box<RetrievalError>),
     #[error(transparent)]
@@ -336,6 +351,8 @@ pub struct ProjectGraph {
     former_ids_held: held::KnownHeld,
     /// Whom the project belongs to, once it is known.
     owner: Owner,
+    /// The connection the graph's writes are held to, where they are held to one.
+    gate: Option<WriteGate>,
 }
 
 impl ProjectGraph {
@@ -346,12 +363,13 @@ impl ProjectGraph {
             conversations_held: Default::default(),
             former_ids_held: Default::default(),
             owner,
+            gate: None,
         }
     }
 
     /// The graph of the project `project` is the record of, made from this one: it shares what
-    /// this one knows of the node ([`held::KnownHeld`]), and nothing of whom this one's project
-    /// belongs to.
+    /// this one knows of the node ([`held::KnownHeld`]) and the connection its writes are held to
+    /// (`write_gate`), and nothing of whom this one's project belongs to.
     fn sibling(&self, project: EntityId) -> ProjectGraph {
         ProjectGraph { project, owner: Owner::not_known(), ..self.clone() }
     }
@@ -419,7 +437,7 @@ impl ProjectGraph {
         let record = self.ctx.get::<Project>(self.project).await?;
         let trx = self.ctx.begin();
         record.edit(&trx)?.name()?.set(&name.to_string())?;
-        Ok(trx.commit().await?)
+        write_gate::commit(self.gate.as_ref(), trx).await
     }
 
     /// `args` narrowed to the project's records.
