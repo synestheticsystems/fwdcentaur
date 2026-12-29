@@ -1,5 +1,6 @@
 //! What becomes of the fixture's records under fwd's plan.
 
+mod by_fwd;
 mod found;
 mod intentions;
 mod messages;
