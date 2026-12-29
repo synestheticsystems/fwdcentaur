@@ -2,6 +2,7 @@
 //! project's records alone, but for the two that [`ProjectTransaction`] names.
 
 use super::ownership::{create_owned_by, Owner};
+use super::write_gate::{self, WriteGate};
 use super::{InProjectView, NewRecord, ProjectGraph, ProjectGraphError};
 use crate::model::*;
 use ankurah::component::{Component, Mutable, MutableBorrow};
@@ -27,6 +28,7 @@ impl ProjectGraph {
             owner: self.owner.clone(),
             half_made: AtomicUsize::new(0),
             written: Mutex::default(),
+            gate: self.gate.clone(),
         }
     }
 }
@@ -49,6 +51,8 @@ pub struct ProjectTransaction {
     half_made: AtomicUsize,
     /// Each record that the transaction made, took in or changed, looked at again at the commit.
     written: Mutex<Vec<Written>>,
+    /// The connection the commit is held to, where the graph's writes are held to one.
+    gate: Option<WriteGate>,
 }
 
 impl ProjectTransaction {
@@ -207,7 +211,9 @@ impl ProjectTransaction {
     /// which a creation in an owned project did not finish is rolled back ([`ProjectGraphError::HalfMade`]),
     /// and so is one that would write a record that no longer names the project
     /// ([`ProjectGraphError::OtherProject`]), or whose owner is not the project's or was changed
-    /// ([`ProjectGraphError::NotItsProjectsOwner`]).
+    /// ([`ProjectGraphError::NotItsProjectsOwner`]). Where the graph's writes are held to a connection
+    /// ([`ProjectGraph::with_write_gate`]), one begun while none is up is rolled back too, and one
+    /// during which the connection was lost is reported so, whatever became of it.
     pub async fn commit(self) -> Result<(), ProjectGraphError> {
         let half_made = self.half_made.into_inner();
         if half_made > 0 {
@@ -219,6 +225,6 @@ impl ProjectTransaction {
             self.trx.rollback();
             return Err(refused);
         }
-        Ok(self.trx.commit().await?)
+        write_gate::commit(self.gate.as_ref(), self.trx).await
     }
 }

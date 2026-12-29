@@ -14,6 +14,9 @@ publish = false
 [workspace]
 
 [features]
+# The page of a server that people sign in to, in place of the daemon's: its node presents the
+# person's token (src/session.rs). The page the daemon embeds is built without it.
+cloud = ["dep:ankurah-jwt-auth"]
 # The wallboard (docs/design/wallboard.md): the kiosk display of one project's graph, built from
 # wallboard.html by scripts/build-wallboard.sh in place of the app. The page the daemon embeds is
 # built without it.
@@ -33,6 +36,8 @@ ankurah-commons = { git = "https://github.com/ankurah/commons", rev = "0af4df6df
 ankurah-signals = { version = "0.10.2", features = ["reactive-graph"] }
 ankurah-websocket-client-wasm = "0.10.2"
 ankurah-storage-indexeddb-wasm = "0.10.2"
+# The policy agent of the feature `cloud`'s node.
+ankurah-jwt-auth = { version = "0.10.2", optional = true }
 leptos = { version = "0.8", features = ["csr"] }
 console_error_panic_hook = "0.1"
 wasm-bindgen = "0.2"

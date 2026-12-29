@@ -1,22 +1,36 @@
-//! The browser's ephemeral node, the connection to the daemon, and who is acting through it.
+//! The browser's ephemeral node, the connection to the node that hosts the page's project, and who
+//! is acting through it.
 //!
-//! Here is what every page needs. What only the daemon's page does, its boot first of all, is in
-//! `daemon.rs`, and the offer of a newer build in `restarts.rs`.
+//! Two hosts serve the page, and the feature `cloud` says which one a build is for. The local
+//! daemon (`daemon.rs`) admits whoever reaches it, so the page names its project and the principal
+//! it acts as in its own address. A server that people sign in to (`cloud.rs`) admits each person to
+//! their own projects alone, so the page's node presents that person's token with every request.
+//! Here is what a page of either host needs: the types of its node (`Agent`, `Credential`), and the
+//! node's opening on a project (`open`). The offer of a newer build is in `restarts.rs`.
 
+#[cfg(feature = "cloud")]
+mod cloud;
+#[cfg(feature = "cloud")]
+mod connections;
+#[cfg(not(feature = "cloud"))]
 mod daemon;
 mod restarts;
 mod writing;
 
-#[cfg(not(feature = "wallboard"))]
+#[cfg(feature = "cloud")]
+pub use cloud::{boot, page_address, refresh_projects};
+#[cfg(not(any(feature = "cloud", feature = "wallboard")))]
 pub use daemon::boot;
-#[cfg(feature = "wallboard")]
+#[cfg(all(not(feature = "cloud"), feature = "wallboard"))]
 pub use daemon::wallboard_node;
+#[cfg(not(feature = "cloud"))]
 pub use daemon::{page_address, refresh_projects};
 pub use restarts::{booted_on, follow_restarts, newer_build, reload};
 pub use writing::while_writing;
 
 use crate::route::Route;
-use ankurah::{policy::DEFAULT_CONTEXT, EntityId, Node, PermissiveAgent};
+use ankurah::{EntityId, Node};
+use ankurah_signals::{CurrentObserver, ReactiveGraphObserver};
 use ankurah_storage_indexeddb_wasm::IndexedDBStorageEngine;
 use ankurah_websocket_client_wasm::WebsocketClient;
 use fwd_core::model::PrincipalView;
@@ -25,42 +39,54 @@ use leptos::prelude::*;
 use send_wrapper::SendWrapper;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::{spawn_local, JsFuture};
 use web_sys::window;
 
-static NODE: OnceLock<Node<IndexedDBStorageEngine, PermissiveAgent>> = OnceLock::new();
+/// The policy agent of the page's node. The daemon admits every request; a server that people sign
+/// in to checks each one against its policy, so there the page's node takes that policy from the
+/// server and sends the person's token with what it asks.
+#[cfg(not(feature = "cloud"))]
+type Agent = ankurah::PermissiveAgent;
+#[cfg(feature = "cloud")]
+type Agent = ankurah_jwt_auth::JwtAgent;
+/// What the page's node presents with each request, as its agent takes it.
+type Credential = <Agent as ankurah::policy::PolicyAgent>::ContextData;
+
+static NODE: OnceLock<Node<IndexedDBStorageEngine, Agent>> = OnceLock::new();
 static GRAPH: OnceLock<ProjectGraph> = OnceLock::new();
 static CLIENT: OnceLock<SendWrapper<WebsocketClient>> = OnceLock::new();
+/// The connections `CLIENT` makes, counted from its start.
+#[cfg(feature = "cloud")]
+static CONNECTIONS: OnceLock<connections::Connections> = OnceLock::new();
 static PROJECT: OnceLock<HostedProject> = OnceLock::new();
 static PROJECTS: OnceLock<ArcRwSignal<Vec<HostedProject>>> = OnceLock::new();
 static LOCKED: OnceLock<bool> = OnceLock::new();
 static ACTING: OnceLock<ArcRwSignal<Option<PrincipalView>>> = OnceLock::new();
-/// How long the node may take to join the daemon and be ready before the page gives up with a
-/// sentence instead of a blank screen.
-const JOIN_TIMEOUT_MS: i32 = 8_000;
-const POLL_STEP_MS: i32 = 50;
+/// What the wallboard's node presents, kept from its start until its graph opens.
+#[cfg(feature = "wallboard")]
+static CREDENTIAL: OnceLock<SendWrapper<Credential>> = OnceLock::new();
 
 /// The project this tab last opened, so a page opened without `?p=` returns to it. Written only
-/// once the project has opened: a project the daemon cannot open is never remembered, so a
+/// once the project has opened: a project its host cannot open is never remembered, so a
 /// reload does not keep returning to it.
 const CHOSEN: &str = "fwd.web.project";
 
 const NO_PROJECTS: &str = "No projects yet: run `fwd init` in a repository.";
 
-/// A project the daemon hosts, as its project list reports it.
+/// A project the page's host has, as the host's project list reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostedProject {
     pub id: String,
     pub name: String,
-    /// Why the daemon could not open it, when it could not.
+    /// Why the host could not open it, when it could not.
     pub error: Option<String>,
 }
 
 /// The project's graph, which every read and transaction goes through: the one `boot` opened once
-/// the node had joined the daemon and finished initializing. Valid once `boot` has returned `Ok`.
+/// the node had joined its host and finished initializing. Valid once `boot` has returned `Ok`.
 pub fn graph() -> ProjectGraph {
     GRAPH.get().expect("the page has not booted").clone()
 }
@@ -74,12 +100,12 @@ pub fn project() -> HostedProject {
     PROJECT.get().cloned().unwrap_or(HostedProject { id: String::new(), name: String::new(), error: None })
 }
 
-/// Every project the daemon hosts, as last read.
+/// Every project the host has for the page, as last read.
 pub fn projects() -> Vec<HostedProject> {
     project_list().get_untracked()
 }
 
-/// Every project the daemon hosts, as a signal the header's selector redraws from: read at boot,
+/// Every project the host has for the page, as a signal the header's selector redraws from: read at boot,
 /// and again by `refresh_projects`, so a project registered while the page is open appears.
 pub fn project_list() -> ArcRwSignal<Vec<HostedProject>> {
     PROJECTS.get_or_init(|| ArcRwSignal::new(Vec::new())).clone()
@@ -163,26 +189,138 @@ pub fn load(url: &str) {
     }
 }
 
-/// Waits, with no deadline, for the wallboard's node to join the daemon, then opens the
-/// project's graph. A daemon that answers later admits this same node and connector, and once they
-/// are set up an ordinary disconnect replaces neither.
+/// Why the page's node did not start, for the host's part of the session to put in its own words.
+enum Unstarted {
+    /// The browser refused the IndexedDB database the node keeps its copy in.
+    NoStorage(String),
+    /// The browser would not open the socket, in its own words, which may name the socket's address:
+    /// a server that people sign in to admits a socket by a ticket in its address, so its page shows
+    /// and logs none of them.
+    NoSocket(#[cfg_attr(feature = "cloud", expect(dead_code))] String),
+    /// The page had already started its node.
+    Twice,
+}
+
+/// Why the page's node did not open its project, for the host's part of the session to put in its
+/// own words.
+enum Unopened {
+    Unstarted(Unstarted),
+    /// Joining the host, the node's initialization or the graph's opening failed, in the words of
+    /// what failed.
+    NotJoined(String),
+    /// Not all of that was done within the time the host's part of the session set.
+    Late,
+}
+
+impl From<Unstarted> for Unopened {
+    fn from(unstarted: Unstarted) -> Unopened {
+        Unopened::Unstarted(unstarted)
+    }
+}
+
+/// A new node under `agent` for the project `project` names, on an IndexedDB database of its own,
+/// and its connection to the socket at `socket`.
+async fn start(
+    project: &str,
+    agent: Agent,
+    socket: &str,
+) -> Result<(Node<IndexedDBStorageEngine, Agent>, WebsocketClient), Unstarted> {
+    let storage = IndexedDBStorageEngine::open(&fresh_database(project).await)
+        .await
+        .map_err(|e| Unstarted::NoStorage(e.to_string()))?;
+    let node = Node::new(Arc::new(storage), agent);
+    let client = WebsocketClient::new(node.clone(), socket).map_err(|e| Unstarted::NoSocket(e.to_string()))?;
+    #[cfg(feature = "cloud")]
+    {
+        let connected = client.connection_state().map(|state| state.to_string() == "Connected");
+        CONNECTIONS.set(connections::Connections::of(&connected)).map_err(|_| Unstarted::Twice)?;
+    }
+    Ok((node, client))
+}
+
+/// `graph`, its writes held to the page's connection where a server that people sign in to keeps
+/// the records, and not a daemon on this machine: what the page wrote while the connection was down
+/// would live in the page's memory alone, and go with it.
+fn held_to_connection(graph: ProjectGraph) -> ProjectGraph {
+    #[cfg(feature = "cloud")]
+    let graph = graph.with_write_gate(|| CONNECTIONS.get()?.up());
+    graph
+}
+
+/// Keeps the page's node, its connection and its project for the page's life. From here on, every
+/// Ankurah signal read inside a Leptos closure registers a dependency.
+fn keep(
+    node: Node<IndexedDBStorageEngine, Agent>,
+    client: WebsocketClient,
+    project: HostedProject,
+) -> Result<(), Unstarted> {
+    NODE.set(node).map_err(|_| Unstarted::Twice)?;
+    CLIENT.set(SendWrapper::new(client)).map_err(|_| Unstarted::Twice)?;
+    PROJECT.set(project).map_err(|_| Unstarted::Twice)?;
+    CurrentObserver::set(ReactiveGraphObserver::new());
+    Ok(())
+}
+
+/// Opens the page's node on `project`, under `agent`: a fresh IndexedDB database, the socket at
+/// `socket`, and the project's graph, opened with `credential` once the node has joined the host and
+/// finished initializing, for all of which it has `within_ms`. Then keeps them for the page's life
+/// and remembers the project for this tab.
+async fn open(
+    project: HostedProject,
+    agent: Agent,
+    socket: &str,
+    credential: Credential,
+    within_ms: i32,
+) -> Result<(), Unopened> {
+    let (node, client) = start(&project.id, agent, socket).await?;
+    let graph = join(&node, credential, &project.id, within_ms).await?;
+    if let Some(session) = window().and_then(|w| w.session_storage().ok().flatten()) {
+        let _ = session.set_item(CHOSEN, &project.id);
+    }
+    GRAPH.set(held_to_connection(graph)).map_err(|_| Unstarted::Twice)?;
+    keep(node, client, project)?;
+    Ok(())
+}
+
+/// Starts the wallboard's node: one ephemeral browser node for the page's whole life, under
+/// `agent`, on the project `project_id` names, presenting `credential` once it opens the graph
+/// (`wallboard_graph`). Its connector starts even while the host does not answer, since the
+/// connector retries. Unlike `open`, it sets no deadline for joining. Its IndexedDB database is a
+/// cache for this page load, not a durable node's store.
+#[cfg(feature = "wallboard")]
+async fn start_wallboard(
+    project_id: &str,
+    agent: Agent,
+    socket: &str,
+    credential: Credential,
+) -> Result<(), Unstarted> {
+    let (node, client) = start(project_id, agent, socket).await?;
+    CREDENTIAL.set(SendWrapper::new(credential)).map_err(|_| Unstarted::Twice)?;
+    // The wallboard lists no projects, so it knows the project by no name, and shows none.
+    keep(node, client, HostedProject { id: project_id.into(), name: String::new(), error: None })
+}
+
+/// Waits, with no deadline, for the wallboard's node to join its host, then opens the project's
+/// graph with what the node presents. A host that answers later admits this same node and
+/// connector, and once they are set up an ordinary disconnect replaces neither.
 #[cfg(feature = "wallboard")]
 pub async fn wallboard_graph() -> Result<(), String> {
     let node = NODE.get().ok_or("The wallboard node has not started")?;
+    let credential = CREDENTIAL.get().ok_or("The wallboard node has not started")?;
     node.wait_ready().await.map_err(|e| e.to_string())?;
-    let context = node.context_async(DEFAULT_CONTEXT).await.map_err(|e| e.to_string())?;
+    let context = node.context_async(Credential::clone(credential)).await.map_err(|e| e.to_string())?;
     let graph = ProjectGraph::open(context, project_uuid(&project().id)?).await.map_err(|e| e.to_string())?;
-    GRAPH.set(graph).map_err(|_| "The wallboard graph already opened".to_string())
+    GRAPH.set(held_to_connection(graph)).map_err(|_| "The wallboard graph already opened".to_string())
 }
 
-/// The UUID a project's id names, as the daemon's project list and the wallboard's configuration
-/// give it.
+/// The UUID a project's id names, as the host's project list and the wallboard's configuration give
+/// it.
 fn project_uuid(id: &str) -> Result<uuid::Uuid, String> {
     id.parse().map_err(|_| format!("`{id}` is not a project's id"))
 }
 
-/// The project the URL names (with its error, when the daemon could not open it), else the one
-/// this tab last opened when the daemon has it open, else the first one that opened. A page
+/// The project the URL names (with its error, when the host could not open it), else the one this
+/// tab last opened when the host has it open, else the first one that opened. A page
 /// pinned to a project the daemon does not host says so rather than showing another.
 fn choose(
     projects: &[HostedProject],
@@ -207,10 +345,24 @@ fn choose(
     projects.iter().find(|p| p.error.is_none()).or(projects.first()).cloned().ok_or_else(|| NO_PROJECTS.to_string())
 }
 
+/// The project this tab last opened, as `open` remembered it.
+fn remembered() -> Option<String> {
+    let session = window()?.session_storage().ok().flatten()?;
+    session.get_item(CHOSEN).ok().flatten().filter(|v| !v.is_empty())
+}
+
+/// This page's own origin and path.
+fn own_address() -> String {
+    let location = window().map(|w| w.location());
+    let origin = location.as_ref().and_then(|l| l.origin().ok()).unwrap_or_default();
+    let path = location.and_then(|l| l.pathname().ok()).unwrap_or_else(|| "/".into());
+    format!("{origin}{path}")
+}
+
 /// A new, empty IndexedDB database for this load, and the ones nobody uses any more deleted.
 ///
-/// The page is an ephemeral node with a local daemon, so there is nothing worth persisting, and
-/// a cache that outlives the daemon has shown stale live-query members after a restart. Every
+/// The page is an ephemeral node of its host, so there is nothing worth persisting, and a cache
+/// that outlives the host has shown stale live-query members after a restart. Every
 /// load therefore names its own database (the project's id and a random suffix; two tabs never
 /// share one) and holds a Web Lock named after it for as long as the page lives. At boot the
 /// page lists the project's databases and deletes those whose lock it can take, which is
@@ -301,13 +453,20 @@ async fn sweep_unused(w: &web_sys::Window, prefix: &str, keep: &str) {
     }
 }
 
-/// Waits, at most `JOIN_TIMEOUT_MS`, for the node to join the daemon over the socket, then
-/// to finish its own initialization and open the graph of project `id`, which it returns. A
+const POLL_STEP_MS: i32 = 50;
+
+/// Waits, at most `within_ms`, for the node to join its host over the socket, then to finish its
+/// own initialization and open the graph of project `id` with `credential`, which it returns. A
 /// joined node is not initialized yet (its synchronous `context` refuses until it is), and
 /// `wait_ready` has no timeout of its own and only resolves over the socket, so the waits
 /// run as one task while this polls, since the wasm executor offers no select.
-async fn join(node: &Node<IndexedDBStorageEngine, PermissiveAgent>, id: &str) -> Result<ProjectGraph, String> {
-    let uuid = project_uuid(id)?;
+async fn join(
+    node: &Node<IndexedDBStorageEngine, Agent>,
+    credential: Credential,
+    id: &str,
+    within_ms: i32,
+) -> Result<ProjectGraph, Unopened> {
+    let uuid = project_uuid(id).map_err(Unopened::NotJoined)?;
     // None while waiting, then the graph or the reason there is none.
     let outcome: Rc<RefCell<Option<Result<ProjectGraph, String>>>> = Rc::new(RefCell::new(None));
     spawn_local({
@@ -316,25 +475,20 @@ async fn join(node: &Node<IndexedDBStorageEngine, PermissiveAgent>, id: &str) ->
         async move {
             let result = async {
                 node.wait_ready().await.map_err(|e| e.to_string())?;
-                let context = node.context_async(DEFAULT_CONTEXT).await.map_err(|e| e.to_string())?;
+                let context = node.context_async(credential).await.map_err(|e| e.to_string())?;
                 ProjectGraph::open(context, uuid).await.map_err(|e| e.to_string())
             };
             *outcome.borrow_mut() = Some(result.await);
         }
     });
-    for _ in 0..(JOIN_TIMEOUT_MS / POLL_STEP_MS) {
+    for _ in 0..(within_ms / POLL_STEP_MS) {
         let done = outcome.borrow_mut().take();
         if let Some(result) = done {
-            return result.map_err(|e| {
-                format!("The page's node could not join the project on the daemon: {e}. `fwd daemon logs` shows why.")
-            });
+            return result.map_err(Unopened::NotJoined);
         }
         sleep_ms(POLL_STEP_MS).await;
     }
-    Err(format!(
-        "The daemon did not accept the connection within {} seconds; `fwd daemon logs` shows why.",
-        JOIN_TIMEOUT_MS / 1000
-    ))
+    Err(Unopened::Late)
 }
 
 pub async fn sleep_ms(ms: i32) {
