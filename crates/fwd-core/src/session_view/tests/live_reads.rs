@@ -29,12 +29,12 @@ fn the_live_reads_cover_what_the_document_is_made_from() {
     view.assigned = vec![id(50), id(51)];
     view.quoted = vec![id(60)];
     let left = vec![section(SectionKind::Assigned, vec![on_hold(40, "waits for the merge", "")])];
-    view.left_on_hold = vec![Holding {
+    view.records.left_on_hold = vec![Holding {
         sections: left,
         hold_reasons_read_of: vec![id(40)],
         ..holding(70, "impl-done", "a2", Vec::new())
     }];
-    view.retired = BTreeSet::from([id(70), id(71)]);
+    view.records.retired = BTreeSet::from([id(70), id(71)]);
     let session = |n| LiveRead::SessionPrincipals { project: project(n), session: "s1".into() };
     let expected = BTreeSet::from([
         LiveRead::Projects,
@@ -78,6 +78,6 @@ fn the_attachments_of_all_the_sessions_principals_are_one_live_read_whatever_the
     assert_eq!(attached(&held(Vec::new(), person(&[]))), []);
     let subagents = (30..60).map(|n| holding(n, "impl-sam", &format!("a{n}"), Vec::new()));
     let mut view = held(subagents.collect(), person(&[]));
-    view.retired = (60..90).map(id).collect();
+    view.records.retired = (60..90).map(id).collect();
     assert_eq!(attached(&view), [LiveRead::MemoriesAttachedToAny((30..90).map(id).collect())]);
 }

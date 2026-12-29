@@ -12,7 +12,9 @@
 //! conversation no command has recorded, followed on a store too large to read whole, and of a
 //! recorded one, followed through a record that gives the conversation to another session, and the
 //! memories attached to the session, followed as one is attached, touched or detached, on such a
-//! store too. How a read becomes a document is tested beside it (src/session_view/tests.rs).
+//! store too, and the counts held against the threshold, read without the view
+//! (`session_view::waiting`). How a read becomes a document is tested beside it
+//! (src/session_view/tests.rs).
 
 mod active_intentions;
 mod conversations;
@@ -21,6 +23,7 @@ mod memories;
 mod principals;
 mod questions;
 mod tasks;
+mod waiting;
 
 use ankurah::property::{Json, Ref};
 use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};

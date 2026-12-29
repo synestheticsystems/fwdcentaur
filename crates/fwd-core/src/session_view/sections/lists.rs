@@ -24,13 +24,14 @@
 //! agent if several have work there, and every other row says whose it is ([`Row::agent`]).
 
 use super::rows::Asked;
+use super::threshold::mark_over;
 use super::{AgentWork, List, ListKind, Row, RowAgent, Tag};
 use crate::model::TaskStatus;
 use crate::ops::and_list;
 use crate::project_graph::ProjectRecord;
 use crate::rules::ListedAs;
 use crate::session_view::text::{plain, LINE_LIMIT, TITLE_LIMIT};
-use crate::session_view::Held;
+use crate::session_view::{Held, HeldRecords};
 use crate::working_set::{Addressee, Holding, Record, SectionKind};
 use ankurah::EntityId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,7 +41,7 @@ const KINDS: [ListKind; 5] =
     [ListKind::WaitsOnYou, ListKind::ActiveTasks, ListKind::Backlog, ListKind::OnHold, ListKind::WaitsOnOthers];
 
 /// A record of a section, with the principal of the session that holds it.
-struct HeldRecord<'a> {
+pub(super) struct HeldRecord<'a> {
     holder: &'a Holding,
     record: &'a Record,
     entry: Entry<'a>,
@@ -90,9 +91,9 @@ impl AgentRecords<'_> {
 
 impl Held {
     /// The sections of what the session's principals hold, one with neither rows nor lines left
-    /// out, the rows' paths following `page`, the page's address.
+    /// out, those over the threshold marked, the rows' paths following `page`, the page's address.
     pub(in crate::session_view) fn sections(&self, page: &str) -> Vec<List> {
-        let (mut listed, mut unreadable) = (self.listed(), self.unreadable());
+        let (mut listed, mut unreadable) = (self.records.listed(), self.unreadable());
         let home = project_of(listed.values().flatten());
         let mut sections = Vec::new();
         for kind in KINDS {
@@ -112,13 +113,16 @@ impl Held {
             let row = |r: &HeldRecord<'_>| Row { agent: names_agents.then(|| r.agent()), ..self.row_of(r, home, page) };
             sections.push(kind.list(lines, records.iter().map(row).collect()));
         }
+        mark_over(&mut sections, self.has_active_principal());
         sections
     }
+}
 
+impl HeldRecords {
     /// The records of each section, in the section's order. A question one of the session's agents
     /// asked another, or asked of no one where an agent of the session answers first for it, stands
     /// among the active tasks of that agent alone, since it waits on no one outside the session.
-    fn listed(&self) -> BTreeMap<ListKind, Vec<HeldRecord<'_>>> {
+    pub(super) fn listed(&self) -> BTreeMap<ListKind, Vec<HeldRecord<'_>>> {
         let mut lists: BTreeMap<ListKind, Vec<HeldRecord<'_>>> = BTreeMap::new();
         let mut asked_of_agents = BTreeSet::new();
         for holder in &self.holdings {
@@ -164,17 +168,19 @@ impl Held {
     }
 
     /// Those of them that wait on the person: that ask them, and that they have not answered.
-    pub(super) fn waiting_on_the_person(&self) -> impl Iterator<Item = (&Holding, &Record, &Addressee)> {
+    fn waiting_on_the_person(&self) -> impl Iterator<Item = (&Holding, &Record, &Addressee)> {
         self.asked_by_agents().filter(|(_, r, to)| self.person.asked(r, to) && !self.person.answered.contains(&r.id))
     }
+}
 
+impl Held {
     /// What each section says of the records that could not be read, by count, each record once: a
     /// question one of the session's agents asked another is said where it would stand, among the
     /// active tasks of the one it asks. A task that could not be read is in none of the three lists
     /// of tasks, and is said under the first of them.
     fn unreadable(&self) -> BTreeMap<ListKind, Vec<String>> {
         let ids = |kind: SectionKind| -> BTreeSet<EntityId> {
-            let holders = self.holdings.iter().chain(&self.left_on_hold);
+            let holders = self.records.holdings.iter().chain(&self.records.left_on_hold);
             let of_kind = holders.flat_map(|h| &h.sections).filter(|s| s.kind == kind);
             of_kind.flat_map(|s| s.unreadable.iter().copied()).collect()
         };
@@ -203,7 +209,7 @@ impl Held {
     fn by_agent<'a>(&'a self, records: &'a [HeldRecord<'a>]) -> Vec<AgentRecords<'a>> {
         let mut agents: Vec<AgentRecords<'_>> = Vec::new();
         let holds_one = |p: &&Holding| records.iter().any(|r| r.holder.principal == p.principal);
-        for principal in self.holdings.iter().filter(holds_one) {
+        for principal in self.records.holdings.iter().filter(holds_one) {
             match agents.iter_mut().find(|agent| agent.first.subject == principal.subject) {
                 Some(agent) => agent.others.push(principal),
                 None => {

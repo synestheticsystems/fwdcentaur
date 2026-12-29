@@ -1,6 +1,6 @@
 //! The document the pane beside the chat takes: the view's, which holds everything, cut to a size,
-//! and the page that Waiting On You gives where it is cut short. Which rows a cut takes is tested
-//! beside it (sections/fit.rs).
+//! and what the cut leaves as it was, the counts of what the session holds. How many rows a cut
+//! takes, and from which section, is tested beside it (sections/fit.rs).
 
 use super::*;
 
@@ -20,7 +20,8 @@ fn printed_len(document: &Document) -> usize {
 /// The view holds everything the session holds, however much that is, for the page to show: every
 /// question and the one task its agent works on, with nothing said of rows left out. The pane's
 /// document of the same session is cut to the size the pane takes, the task before any question,
-/// and each section that lost rows says how many it holds.
+/// and each section that lost rows says so before anything else said of it, and gives no other page
+/// for the rest.
 #[test]
 fn the_document_holds_every_row_and_the_panes_is_cut_to_the_size_the_pane_takes() {
     let asked = section(SectionKind::YouAsked, long_questions(80));
@@ -33,15 +34,72 @@ fn the_document_holds_every_row_and_the_panes_is_cut_to_the_size_the_pane_takes(
         document.sections.iter().skip(1).map(|s| (s.section, s.rows().count(), s.of)).collect()
     };
     assert_eq!(counts(&whole), [(ListKind::WaitsOnYou, 80, 80), (ListKind::ActiveTasks, 1, 1)]);
-    assert!(whole.sections[1..].iter().all(|s| s.lines.is_empty() && s.more.is_none() && s.shown == s.of));
+    assert!(whole.sections.iter().all(|s| !s.is_cut()));
+    let [over] = &whole.sections[1].lines[..] else { panic!("80 questions are over the threshold and no more") };
+    assert_eq!(whole.sections[2].lines, [""; 0]);
 
     let cut = view.document_for_pane(PAGE);
     assert!(printed_len(&cut) <= PANE_TAKES);
     let shown = cut.sections[1].shown;
     assert_eq!(counts(&cut), [(ListKind::WaitsOnYou, shown, 80), (ListKind::ActiveTasks, 0, 1)]);
     assert!(shown > 0 && shown < 80, "{shown}");
-    assert_eq!(cut.sections[1].lines, [format!("{shown} of 80 shown; the page lists them all.")]);
-    assert_eq!(cut.sections[2].lines, ["0 of 1 shown; the rest are left out to keep this view short."]);
+    let said = format!("{shown} of 80 shown: the least urgent are left out first, then the oldest.");
+    assert_eq!(cut.sections[1].lines, [said.as_str(), over]);
+    assert_eq!(cut.sections[2].lines, ["0 of 1 shown."]);
+    let json = printed(&cut);
+    assert!(
+        json["sections"].as_array().expect("sections").iter().all(|s| s.get("more") == Some(&Value::Null)),
+        "{json}"
+    );
+}
+
+/// The threshold is held against what the session holds and not against the rows a cut leaves: the
+/// questions are over it still where the pane is shown no more of them than it, and so are the
+/// backlog and the tasks on hold where the pane is shown none.
+#[test]
+fn a_section_is_over_the_threshold_by_what_the_session_holds_whatever_the_pane_is_shown() {
+    let waiting = |n: u8| {
+        let asked = section(SectionKind::YouAsked, long_questions(n));
+        let open = (100..104).map(|n| task(n, TaskStatus::Open, "", 0));
+        let parked = (104..104 + WAITING_THRESHOLD as u8).map(|n| on_hold(n, "waits", ""));
+        let assigned = section(SectionKind::Assigned, open.chain(parked).collect());
+        held(vec![holding(20, "lead-sam", "main", vec![asked, assigned])], person(&[]))
+    };
+    let mut view = waiting(WAITING_THRESHOLD as u8 + 1);
+    // Active intentions as long as questions, which lose rows last, leave the questions little room.
+    view.intentions = waiting(22).document(PAGE).section(ListKind::WaitsOnYou).expect("what waits").records.clone();
+    let (whole, cut) = (view.document(PAGE), view.document_for_pane(PAGE));
+    for kind in [ListKind::WaitsOnYou, ListKind::Backlog, ListKind::OnHold] {
+        let [whole, cut] = [&whole, &cut].map(|document| document.section(kind).expect("a section over the threshold"));
+        assert!(cut.is_cut() && cut.shown <= WAITING_THRESHOLD, "{kind:?}: {} shown", cut.shown);
+        assert!(whole.over && cut.over, "{kind:?}");
+        assert_eq!((cut.of, cut.lines.last()), (whole.of, whole.lines.last()), "{kind:?}");
+    }
+}
+
+/// The questions a cut takes from Waiting On You are the least urgent of all the session's agents
+/// asked, and of the last priority it reaches the oldest, whatever the order they were asked and
+/// read in: those it leaves stand as the whole document has them. Here two agents asked them, of
+/// the three priorities by turns, each agent's read newest first.
+#[test]
+fn questions_asked_by_turns_of_each_priority_leave_the_pane_least_urgent_first_and_then_oldest() {
+    const EACH: u8 = 20;
+    let urgencies = [MessagePriority::Later, MessagePriority::Now, MessagePriority::Next];
+    let long = |n: u8| Record { text: Some("word ".repeat(400)), ..asked_you(n, urgencies[usize::from(n % 3)]) };
+    let asks = |first: u8| vec![section(SectionKind::YouAsked, (first..3 * EACH).step_by(2).rev().map(long).collect())];
+    let agents = vec![holding(200, "lead-sam", "main", asks(0)), holding(201, "impl-sam", "a1", asks(1))];
+    let view = held(agents, person(&[]));
+    let shown = |document: Document| -> Vec<EntityId> {
+        document.section(ListKind::WaitsOnYou).expect("what waits").records.iter().map(|row| row.id).collect()
+    };
+    let of = |remainder: u8| (0..EACH).map(move |n| id(3 * n + remainder));
+    let whole: Vec<EntityId> = of(1).chain(of(2)).chain(of(0)).collect();
+    assert_eq!(shown(view.document(PAGE)), whole, "the blockers, then Soon, then Someday, each oldest first");
+
+    let left = shown(view.document_for_pane(PAGE));
+    let (blockers, soon) = (usize::from(EACH), left.len() - usize::from(EACH));
+    assert!(soon > 0 && soon < blockers, "every blocker and some asked for soon: {}", left.len());
+    assert_eq!(left, [&whole[..blockers], &whole[2 * blockers - soon..2 * blockers]].concat());
 }
 
 /// The blockers are counted before the section is cut to the size the pane takes, so that the person
@@ -88,46 +146,4 @@ fn the_panes_last_document_given_again_is_longer_by_no_more_than_the_line_that_s
         let without_it = Document { lines: Vec::new(), ..again };
         assert!(printed_len(&without_it) <= PANE_TAKES, "{state}: {} bytes", printed_len(&without_it));
     }
-}
-
-/// What waits on the person, cut to keep the pane's document short, gives a page only where that
-/// page lists every question of it: the person's own Questions page in the one project all of them
-/// are in, whichever of the session's principals asked, when each asks their principal there, by its
-/// id or by their name. A question they have answered waits no longer, wherever it is. With a
-/// question in another project there is no such page, nor with one that asks the principal they have
-/// in another project, as one that moved to this project since does, nor where they have no
-/// principal of their own; the line then says no more than that rows are left out.
-#[test]
-fn what_waits_on_the_person_cut_short_gives_their_questions_page_only_where_it_lists_them_all() {
-    // The page and the line the pane's document gives, where alpha's principal asked the 80 long
-    // questions and beta's asked `theirs`, the person having answered `answered`.
-    let cut = |theirs: Record, answered: &[EntityId]| {
-        let asks = |questions| vec![section(SectionKind::YouAsked, questions)];
-        let in_beta = Holding { project: project(1), ..holding(21, "lead-sam", "main", asks(vec![theirs])) };
-        let view = held(vec![holding(20, "lead-sam", "main", asks(long_questions(80))), in_beta], person(answered));
-        let waits = view.document_for_pane(PAGE).section(ListKind::WaitsOnYou).expect("what waits").clone();
-        assert!(waits.shown < waits.of, "{} of {}", waits.shown, waits.of);
-        (waits.more, waits.lines.concat())
-    };
-    let listed_in_alpha = Some(format!("?p={}#/questions?for={}", project(0).uuid, id(1).to_base64()));
-    for all_in_alpha in [ask(90, by(to(1)), 0), ask(90, by(Addressee::Name("tester".into())), 0)] {
-        let (more, line) = cut(all_in_alpha, &[]);
-        assert_eq!(more, listed_in_alpha);
-        assert!(line.ends_with(" of 81 shown; the page lists them all."), "{line}");
-    }
-    assert_eq!(cut(ask(90, by(to(2)), 1), &[id(90)]).0, listed_in_alpha, "beta's one question is answered");
-    for (elsewhere, why) in [
-        (ask(90, by(to(2)), 1), "in beta, whose questions are on a page of their own"),
-        (ask(90, by(to(2)), 0), "moved to alpha since, it asks the person's principal in beta"),
-    ] {
-        let (more, line) = cut(elsewhere, &[]);
-        assert_eq!(more, None, "{why}");
-        assert!(line.ends_with(" of 81 shown; the rest are left out to keep this view short."), "{why}: {line}");
-    }
-
-    // Every question now in gamma, where the person has no principal.
-    let in_gamma = long_questions(80).into_iter().map(|r| Record { project: project(2), ..r }).collect();
-    let lead = holding(20, "lead-sam", "main", vec![section(SectionKind::YouAsked, in_gamma)]);
-    let view = held(vec![lead], person(&[]));
-    assert_eq!(view.document_for_pane(PAGE).section(ListKind::WaitsOnYou).expect("what waits").more, None);
 }
