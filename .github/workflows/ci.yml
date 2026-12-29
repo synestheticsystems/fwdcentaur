@@ -47,7 +47,7 @@ jobs:
       - run: cargo test --manifest-path crates/fwd-web/Cargo.toml --features cloud
       - run: cargo test --manifest-path crates/fwd-web/Cargo.toml --features cloud,wallboard
       - run: python3 -m unittest discover -s deploy/wallboard/checks/launcher -p 'test_*.py' -v   # the wallboard's launcher and its settings contract
-      - run: python3 -m unittest discover -s scripts -p 'test_wallboard_*.py' -v   # the wallboard build's identity covers what Cargo reads for it and names only a dist built under it, its notice what it compiles in, an official build refuses the flags that would undo its remapping, and the hosted wallboard's settings are of the contract
+      - run: python3 -m unittest discover -s scripts -p 'test_wallboard_*.py' -v   # the wallboard build's identity covers what Cargo reads for it and names only a dist built under it, its notice what it compiles in, an official build and the hosted pages' builds refuse the flags that would undo their remapping, a hosted bundle that names its builder's directories is refused, and the hosted wallboard's settings are of the contract
       - run: bash scripts/build-web.sh   # the web UI into crates/fwd-web/dist; the next build embeds it
       - run: cargo build --workspace
       - run: bash scripts/smoke-roles.sh   # the fixed roles through the CLI against a scratch workspace; checks the served UI
