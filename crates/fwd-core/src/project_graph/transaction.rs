@@ -8,7 +8,8 @@ use ankurah::component::{Component, Mutable, MutableBorrow};
 use ankurah::error::RetrievalError;
 use ankurah::property::PropertyError;
 use ankurah::transaction::Transaction;
-use ankurah::{Context, EntityId, Ref, View};
+use ankurah::{BaseComponent, Context, EntityId, Ref, View};
+use ankurah_commons::records::Ownership;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use written::Written;
@@ -115,20 +116,22 @@ impl ProjectTransaction {
     /// other change to a record of another project is refused ([`ProjectTransaction::edit`]), but
     /// the one [`ProjectTransaction::rebind_of_any_project`] makes.
     ///
-    /// The record's `Ownership` stays as it is (`ownership`), which is right only where both projects
-    /// belong to one person, or to no one. Nothing here looks at that. On a node that a server shares
-    /// among people, a person's context reads only the projects that are theirs, and a move goes to a
-    /// project the mover's context reads. A root context reads every project, so whoever moves a record
-    /// as root must first see that both projects have one owner: a record moved between two people's
-    /// would stand in one's project and belong to the other.
+    /// The record's `Ownership` stays as it is (`ownership`), so the record is taken only where it belongs to
+    /// whom the project does, or both to no one, and is refused otherwise, before anything is staged
+    /// ([`ProjectGraphError::NotItsProjectsOwner`]): it would stand in one person's project and belong to
+    /// another. It waits, since the project's owner may still have to be read.
     #[cfg(feature = "native")]
-    pub(crate) fn take_in<'rec, 'trx: 'rec, V: InProjectView>(
+    pub(crate) async fn take_in<'rec, 'trx: 'rec, V: InProjectView>(
         &'trx self,
         view: &V,
     ) -> Result<MutableBorrow<'rec, <V::Model as Component>::Mutable>, ProjectGraphError> {
+        let owner = self.owner.ask(&self.ctx, self.project).await?;
+        if super::ownership::read(&self.ctx, view.entity()).await? != owner {
+            return Err(ProjectGraphError::NotItsProjectsOwner { record: view.id() });
+        }
         let taken = self.trx.edit::<V::Model>(view.entity())?;
         V::name_project(&taken, &Ref::new(self.project))?;
-        self.look_again_at(Written::changed(taken.entity().read(), view));
+        self.look_again_at(Written::into_project::<V::Model>(taken.entity().read(), owner));
         Ok(taken)
     }
 
@@ -173,11 +176,17 @@ impl ProjectTransaction {
     /// there to change (`RetrievalError::MissingComponent`). It waits, where `edit` does not: a
     /// node that has not used `C` yet, as one that read the record through its placement alone,
     /// binds it first, where the edit alone would be refused
-    /// (`RetrievalError::UnboundDeclaration`).
+    /// (`RetrievalError::UnboundDeclaration`). `Ownership` is not changed here, nor by any other write of a
+    /// project's graph, and is refused before it is bound ([`ProjectGraphError::OwnershipIsTheProjects`]):
+    /// a daemon's store has no definition of it, and gains none by the attempt.
     pub async fn edit_part<'rec, 'trx: 'rec, C: Component>(
         &'trx self,
         own: &impl InProjectView,
     ) -> Result<MutableBorrow<'rec, C::Mutable>, ProjectGraphError> {
+        // By its label, since the node takes any component declared with that one for the Commons'.
+        if C::descriptor().label == Ownership::descriptor().label {
+            return Err(ProjectGraphError::OwnershipIsTheProjects { record: own.id() });
+        }
         // Looked at after the wait, so that a record moved to another project meanwhile is refused.
         self.ctx.resolve_model_id::<C>().await.map_err(RetrievalError::from)?;
         self.refuse_of_another_project(own)?;

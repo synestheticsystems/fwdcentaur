@@ -100,7 +100,7 @@ pub(super) fn owner_of(ctx: &Context, record: &Entity) -> Result<Option<EntityId
 
 /// [`owner_of`], on a node that may not have bound `Ownership`. Binding the component may write its definition
 /// to the node, so it is bound only where the record carries it.
-async fn read(ctx: &Context, record: &Entity) -> Result<Option<EntityId>, ProjectGraphError> {
+pub(super) async fn read(ctx: &Context, record: &Entity) -> Result<Option<EntityId>, ProjectGraphError> {
     if carries(record)? {
         ctx.resolve_model_id::<Ownership>().await.map_err(RetrievalError::from)?;
     }

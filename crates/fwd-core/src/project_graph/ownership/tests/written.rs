@@ -137,3 +137,56 @@ async fn a_change_leaves_a_record_its_project_and_its_owner() -> Result<()> {
     }
     Ok(())
 }
+
+/// A record is taken into another project of its owner's, or from one of no one's into another, and keeps its
+/// owner; into a project that belongs to someone else, or to no one, or from no one's into a person's, it is
+/// refused before anything is staged, and stays where it is.
+#[tokio::test]
+async fn a_record_moves_between_projects_of_one_owner_alone() -> Result<()> {
+    let projects = projects().await?;
+    let Projects { ctx, adas, iness, no_ones } = &projects;
+    let adas_other = ProjectGraph::create_owned(ctx.clone(), Uuid::new_v4(), "ada's other", person(ADA)).await?;
+    let no_ones_other = ProjectGraph::ensure(ctx.clone(), Uuid::new_v4(), "no one's other").await?;
+
+    for (from, to, taken) in [
+        (adas, &adas_other, true),
+        (no_ones, &no_ones_other, true),
+        (adas, iness, false),
+        (adas, no_ones, false),
+        (no_ones, adas, false),
+    ] {
+        let record = make_one_in(from).await?;
+        let owner = owner_of(ctx, &record)?;
+        // A graph that has not asked yet whom its project belongs to.
+        let trx = from.graph_of_project(&listed(to)).begin();
+        let moved = trx.take_in(&record).await.map(|_| ());
+        if !taken {
+            assert!(
+                matches!(moved, Err(ProjectGraphError::NotItsProjectsOwner { record: named }) if named == record.id()),
+                "{moved:?}"
+            );
+        }
+        trx.commit().await?;
+        let now = ctx.get::<Placement>(record.id()).await?;
+        let project = if taken { to } else { from };
+        assert_eq!((now.project_id()?, owner_of(ctx, &now)?), (project.record(), owner));
+    }
+    Ok(())
+}
+
+/// A person's project's record, as the `Ownership` it carries, is not there to change, and is as it was.
+#[tokio::test]
+async fn the_ownership_of_a_record_is_not_changed_through_the_graph() -> Result<()> {
+    let projects = projects().await?;
+    let record = make_one_in(&projects.adas).await?;
+    let before = projects.placed().await?;
+    let trx = projects.adas.begin();
+    let refused = trx.edit_part::<Ownership>(&record).await.map(|_| ()).expect_err("whose it is");
+    assert!(
+        matches!(refused, ProjectGraphError::OwnershipIsTheProjects { record: named } if named == record.id()),
+        "{refused:?}"
+    );
+    trx.commit().await?;
+    assert_eq!(projects.placed().await?, before);
+    Ok(())
+}

@@ -68,7 +68,7 @@ mod tests {
     use super::*;
     use crate::model::{PrincipalKind, PrincipalView, TaskView};
     use crate::project_graph::{
-        components_in_project, components_of_parts, Followed, NodeGraph, ProjectGraph, ProjectRecord,
+        components_in_project, components_of_parts, Followed, NodeGraph, ProjectGraph, ProjectGraphError, ProjectRecord,
     };
     use crate::project_work::{work_in, Checkout};
     use crate::{naming, ops};
@@ -221,6 +221,36 @@ mod tests {
         read_too.sort();
         assert_eq!(definitions(&path)?, read_too, "read");
         assert_eq!(components_of_records(&path)?, kinds_of_record, "read");
+        Ok(())
+    }
+
+    /// An attempt to change the `Ownership` of a daemon's record, by the Commons' component or by another that is
+    /// declared with its label, is refused and leaves the store's definitions as they were.
+    #[tokio::test]
+    async fn a_refused_change_of_ownership_defines_nothing_in_a_daemons_store() -> Result<()> {
+        mod alike {
+            #[derive(ankurah::Component, Debug, Clone, serde::Serialize, serde::Deserialize)]
+            #[component(label = "org.ankurah.commons.records.ownership", no_ffi)]
+            pub struct Ownership {
+                pub owner: ankurah::EntityId,
+            }
+        }
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("fwd.sqlite");
+        let node = open(SqliteStorageEngine::open(&path).await?).await?;
+        let graph = ProjectGraph::ensure(node.context_async(DEFAULT_CONTEXT).await?, Uuid::new_v4(), "alpha").await?;
+        let record = a_record_of(&graph).await?;
+        let defined = definitions(&path)?;
+
+        let trx = graph.begin();
+        for (refused, which) in [
+            (trx.edit_part::<Ownership>(&record).await.map(|_| ()), "the Commons'"),
+            (trx.edit_part::<alike::Ownership>(&record).await.map(|_| ()), "one declared alike"),
+        ] {
+            assert!(matches!(refused, Err(ProjectGraphError::OwnershipIsTheProjects { .. })), "{which}: {refused:?}");
+        }
+        trx.commit().await?;
+        assert_eq!(definitions(&path)?, defined);
         Ok(())
     }
 

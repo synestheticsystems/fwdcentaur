@@ -73,10 +73,13 @@
 //!   move to another project makes (`task_move`), and a record of another project is changed
 //!   where it is in one other, [`ProjectTransaction::rebind_of_any_project`], which the move of a
 //!   principal session's principals to its key makes (`session_key`); every other write of a
-//!   project's graph makes and changes that project's records alone. Neither of the two looks at whom
-//!   the projects belong to: the first leaves the record its owner, so whoever makes it as a root
-//!   context must first see that both projects have one, and the second changes a principal's subject
-//!   alone.
+//!   project's graph makes and changes that project's records alone. The first leaves the record its
+//!   owner, and is refused where the project it goes to has another; the second changes a principal's
+//!   subject alone.
+//!
+//! - A transaction looks at each record it writes again as it is committed, since the borrows it gives
+//!   out are the engine's own and can change any of a record's components
+//!   ([`ProjectTransaction::commit`]).
 //!
 //! The Ankurah context the graph wraps never leaves this module, so an operation that left the
 //! project out of a list would not compile. A record's project is read each time and never
@@ -214,11 +217,16 @@ pub enum ProjectGraphError {
     /// after it was made, taken in or changed in a transaction there. Nothing of the transaction is written.
     #[error("a record of project {named} was to be written in the graph of project {bound}")]
     OtherProject { named: EntityId, bound: EntityId },
-    /// A record was to be written in a project's graph that would not belong to whom its project belongs to,
-    /// or would belong to someone where the project belongs to no one, or whose owner was changed there.
+    /// A record was to be written in a project's graph, or taken into the project from another, that would not
+    /// belong to whom its project belongs to, or would belong to someone where the project belongs to no one,
+    /// or whose owner was changed there.
     /// Nothing of the transaction is written.
     #[error("{} would be written with another owner than its project gives it", .record.to_base64())]
     NotItsProjectsOwner { record: EntityId },
+    /// The `Ownership` of a record was to be changed, which no write of a project's graph does: a record
+    /// belongs to whom its project belongs to, from its first event ([`ProjectTransaction::edit_part`]).
+    #[error("{} belongs to whom its project belongs to, which no command changes", .record.to_base64())]
+    OwnershipIsTheProjects { record: EntityId },
     /// This build has no id of its own for the Commons' `Ownership`, so whether a project carries it
     /// cannot be told: a fault of the build, never taken for a project without an owner.
     #[error("this build of fwd has no id for the component Ownership, by which a project names its owner")]

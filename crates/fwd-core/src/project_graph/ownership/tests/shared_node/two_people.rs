@@ -163,8 +163,9 @@ async fn a_live_query_open_while_another_person_writes_hears_nothing_of_it() -> 
 }
 
 /// Each person changes a record of theirs. The other, who holds it as its owner's context read it, is
-/// refused it by the policy: as an edit in its own project, as a move into their own project, as a principal
-/// to bind, and as a record to take for themselves. Nothing of the refused writes is there afterwards.
+/// refused it by the policy: as an edit in its own project, as a principal to bind, and as a record to take for
+/// themselves. A move into their own project is refused before the policy is asked, since the record belongs to
+/// another than that project does. Nothing of the refused writes is there afterwards.
 #[tokio::test]
 async fn each_person_changes_their_own_record_and_is_refused_the_others() -> Result<()> {
     let shared = SharedNode::in_memory(&policy()).await?;
@@ -180,7 +181,8 @@ async fn each_person_changes_their_own_record_and_is_refused_the_others() -> Res
         refused(trx.edit(&task).map(|_| ()), "an edit of another's task");
         trx.commit().await?;
         let trx = me.graph.begin();
-        refused(trx.take_in(&task).map(|_| ()), "a move of another's task into one's own project");
+        let taken = trx.take_in(&task).await.map(|_| ()).expect_err("another's task moved into one's own project");
+        assert!(matches!(taken, ProjectGraphError::NotItsProjectsOwner { record } if record == task.id()), "{taken:?}");
         refused(trx.rebind_of_any_project(&principal, "mine"), "a change to another's principal");
         trx.commit().await?;
         let trx = me.ctx.begin();
@@ -191,7 +193,7 @@ async fn each_person_changes_their_own_record_and_is_refused_the_others() -> Res
         // The same acts by the record's owner.
         let trx = other.graph.begin();
         trx.edit(&task)?.needs_review()?.set(&true)?;
-        trx.take_in(&task)?;
+        trx.take_in(&task).await?;
         trx.rebind_of_any_project(&principal, "theirs")?;
         trx.commit().await?;
         let trx = other.ctx.begin();
