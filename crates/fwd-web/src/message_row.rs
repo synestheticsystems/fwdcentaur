@@ -203,7 +203,8 @@ pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
     // The box opens on the text as its author would type it again: names, not ids.
     let start_edit = move || {
         let stored = message.get_untracked().map(|(_, (said, ..))| ops::text(said.content()).unwrap_or_default());
-        state.start_edit(row, references::editable(&stored.unwrap_or_default()));
+        let text = references::editable(&stored.unwrap_or_default(), store::current, references::as_typed);
+        state.start_edit(row, text);
     };
     let text = move || {
         if editing.get() {

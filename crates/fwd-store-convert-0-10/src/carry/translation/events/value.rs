@@ -67,13 +67,36 @@ impl Values<'_> {
         Ok(json)
     }
 
-    /// Text that names no record stays byte for byte, however it is spaced.
+    /// Text that names no record stays byte for byte, however it is written. One that names a record is refused
+    /// where it is not as serde_json writes it: written anew it could lose a member that is given twice, or the
+    /// digits of a large number, and one that serde_json does not read would keep the old id.
     fn json_as_text(&mut self, property: &old::PropertyId, text: &str) -> Result<String, CannotCarry> {
         let Ok(mut json) = serde_json::from_str(text) else {
+            if self.has_a_record_in_quotation_marks(text) {
+                return Err(CannotCarry::JsonNotAsWritten { property: *property });
+            }
             *self.met.no_json.entry(*property).or_default() += 1;
             return self.string(property, text);
         };
-        Ok(if self.repoint(property, &mut json)? { json.to_string() } else { text.to_owned() })
+        let as_written = Json::to_string(&json) == text;
+        let names_a_record = self.repoint(property, &mut json)?;
+        if as_written {
+            return Ok(json.to_string());
+        }
+        // A member that is given twice is in `json` once, so the text itself is asked too.
+        match names_a_record || self.has_a_record_in_quotation_marks(text) {
+            true => Err(CannotCarry::JsonNotAsWritten { property: *property }),
+            false => Ok(text.to_owned()),
+        }
+    }
+
+    /// Whether the id of a record stands between two quotation marks of `text`, for what of it no parsed JSON shows.
+    /// An id that is written with an escape is not seen.
+    fn has_a_record_in_quotation_marks(&self, text: &str) -> bool {
+        let from_the_first = text.split_once('"').map(|(_, rest)| rest);
+        let to_the_last = from_the_first.and_then(|rest| rest.rsplit_once('"'));
+        to_the_last
+            .is_some_and(|(marked, _)| marked.split('"').any(|part| self.ids.record_of_the_store(part).is_some()))
     }
 
     /// Writes the new id of a record for its old one wherever a string of `json` is that id. Says whether

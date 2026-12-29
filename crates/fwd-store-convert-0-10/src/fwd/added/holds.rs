@@ -27,10 +27,11 @@ const FROM_A_HOLD: &str = "ankurah-0.10/hold-reason";
 pub fn statuses(places: &Places, holds: &Holds, time: u64) -> Result<BTreeMap<EntityId, Event>, WriteError> {
     let records = &places.translation.records;
     let records: HashMap<_, _> = records.iter().map(|record| (record.old, record)).collect();
-    let status = places.property(Kind::Task.component(), "status");
-    let on_hold = [(status, Some(Value::String(ON_HOLD.to_owned())))].into();
     let status = |hold: &Hold| {
         let task = records[&hold.task];
+        // Looked for where there is a hold alone: a store in which nobody made a task need not define it.
+        let status = places.property(Kind::Task.component(), "status");
+        let on_hold = [(status, Some(Value::String(ON_HOLD.to_owned())))].into();
         Ok((task.new, update(task, &on_hold, nonce("status of a hold", &hold.task.0), time)?))
     };
     holds.standing.iter().filter(|hold| hold.applies()).map(status).collect()
@@ -48,7 +49,7 @@ fn comment(places: &Places, mark: &Mark, kinds: &Kinds, hold: &Hold) -> Result<E
     let own = |name| places.property(Kind::Message.component(), name);
     let commons = PropertyId::EntityId;
     let string = |string: &str| Some(Value::String(string.to_owned()));
-    let reference = |old| Some(Value::Ref(places.translation.reference(&old)));
+    let reference = |old| Some(Value::Ref(places.translation.record_ids[&old]));
     let project = kinds.project_record_of(&hold.task).expect("a hold is of a task, which has a project");
     let entries = [
         (places.property(PLACEMENT, PROJECT_OF), reference(project)),

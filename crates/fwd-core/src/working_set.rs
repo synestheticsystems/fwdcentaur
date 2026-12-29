@@ -98,6 +98,21 @@ impl Holding {
         })
     }
 
+    /// Whether the principal is bound to its session's own thread, not to a subagent.
+    pub fn is_own_thread(&self) -> bool {
+        self.subject.as_deref().is_some_and(subject::is_main_thread)
+    }
+
+    /// What the principal is, as a sentence or a tag beside its name says it: its role, `agent` for
+    /// one that has none, and `person` for a person, who has none.
+    pub fn role_word(&self) -> String {
+        match (self.kind, self.role) {
+            (PrincipalKind::Human, _) => "person".to_string(),
+            (PrincipalKind::Agent, Some(role)) => role.to_string(),
+            (PrincipalKind::Agent, None) => "agent".to_string(),
+        }
+    }
+
     /// The questions asked of the principal, each with whom it is from.
     pub fn asked_of(&self) -> impl Iterator<Item = (&Record, &Party)> {
         self.records(SectionKind::AskedOfYou).filter_map(|r| match &r.kind {
@@ -127,9 +142,12 @@ impl Holding {
         self.sections.iter().filter(move |s| s.kind == kind).flat_map(|s| &s.records)
     }
 
-    /// The live queries whose changes can change what this holding's sections hold: the live form
-    /// of each read the sections came from, given the principal's id, or in its project its name.
-    /// The ready tasks have none, since the frontier is read across the project's whole graph.
+    /// The live queries whose changes can change the questions and the assigned tasks this
+    /// holding's sections hold, the reasons of those on hold among them: the live form of each read
+    /// they came from, given the principal's id, or in its project its name. The ready tasks have
+    /// none, since the frontier is read across the project's whole graph, nor have the unread
+    /// notifications, which the one reader that follows a holding, the person's view of a session
+    /// (`session_view`), does not show.
     pub fn live_reads(&self) -> Vec<LiveRead> {
         let has = |kind| self.sections.iter().any(|s| s.kind == kind);
         let mut reads = Vec::new();
@@ -146,9 +164,6 @@ impl Holding {
             reads.push(LiveRead::TasksAssignedTo(self.principal));
         }
         reads.extend(self.live_hold_reasons());
-        if has(SectionKind::Unread) {
-            reads.push(LiveRead::Unread { project: self.project.clone(), principal: self.principal });
-        }
         reads
     }
 
@@ -226,6 +241,8 @@ pub struct Record {
     pub changed: Option<i64>,
     /// The task it is about, for a question asked about one; none for any other record.
     pub about: Option<EntityId>,
+    /// How soon a question wants its answer; none for any other record.
+    pub priority: Option<MessagePriority>,
     /// The project the record is in, which a moved record has as another than its principal's.
     pub project: ProjectRecord,
     /// Where the page shows it; none where the page has no route of its own for it.
@@ -377,9 +394,7 @@ pub async fn read_session(
     let (mut active, mut left_on_hold) = (Vec::new(), Vec::new());
     for (project, principals) in &known.projects {
         let there = graph.graph_of_project(project);
-        let mut bound: Vec<&PrincipalView> = subject::of_session(principals, session);
-        bound.sort_by_key(|p| (p.handle().ok(), p.id()));
-        for p in bound {
+        for p in subject::by_name(subject::of_session(principals, session)) {
             if !retired.contains(&p.id()) {
                 active.push(read.holding(&there, project, p, principals).await?);
             } else if let Some(mut tasks) = left.remove(&p.id()) {
@@ -395,7 +410,7 @@ pub async fn read_session(
     }
     // A stable sort, so that those of each thread keep the order they were read in.
     for holdings in [&mut active, &mut left_on_hold] {
-        holdings.sort_by_key(|h| !h.subject.as_deref().is_some_and(subject::is_main_thread));
+        holdings.sort_by_key(|h| !h.is_own_thread());
     }
     Ok(SessionHoldings { active, left_on_hold, retired })
 }
@@ -527,6 +542,7 @@ impl Read<'_> {
             let written = Written {
                 changed: facts.edited,
                 about: facts.about,
+                priority: Some(facts.priority),
                 ..Written::at(&title, Some(facts.content), facts.created)
             };
             listed.records.push(self.record(
@@ -642,8 +658,14 @@ impl Read<'_> {
         let mut records = Vec::new();
         for n in unread.iter().take(self.extent.unread) {
             let sentence = reason::plain(&reason::gather(graph, n, None).await?);
-            let written =
-                Written { title: &sentence, text: None, created: n.created().ok(), changed: None, about: None };
+            let written = Written {
+                title: &sentence,
+                text: None,
+                created: n.created().ok(),
+                changed: None,
+                about: None,
+                priority: None,
+            };
             records.push(self.record(n.id(), RecordKind::Notification, written, project.record, None)?);
         }
         Ok(Section {
@@ -682,6 +704,7 @@ impl Read<'_> {
                         created: t.created().ok(),
                         changed: None,
                         about: None,
+                        priority: None,
                     },
                     project.record,
                     Some(Route::task(t.id())),
@@ -708,9 +731,9 @@ impl Read<'_> {
             .find(|p| p.record == project)
             .ok_or_else(|| anyhow!("{} is a record of a project the node holds no record of", id.to_base64()))?
             .clone();
-        let Written { title, text, created, changed, about } = written;
+        let Written { title, text, created, changed, about, priority } = written;
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-        Ok(Record { id, kind, title, text, created, changed, about, project, route })
+        Ok(Record { id, kind, title, text, created, changed, about, priority, project, route })
     }
 
     /// The handle of `principal` as a reader in `graph`'s project is shown it (`ops::handle_of`),
@@ -801,12 +824,14 @@ struct Written<'a> {
     created: Option<i64>,
     changed: Option<i64>,
     about: Option<EntityId>,
+    priority: Option<MessagePriority>,
 }
 
 impl<'a> Written<'a> {
-    /// What a record made at `created` says of itself, with no change read and about no task.
+    /// What a record made at `created` says of itself, with no change read, about no task and of no
+    /// priority.
     fn at(title: &'a str, text: Option<String>, created: i64) -> Written<'a> {
-        Written { title, text, created: Some(created), changed: None, about: None }
+        Written { title, text, created: Some(created), changed: None, about: None, priority: None }
     }
 }
 
@@ -833,9 +858,36 @@ pub fn questions_by_name(handle: &str, of_no_one: bool) -> Result<Selection<Pars
 
 #[cfg(test)]
 mod tests {
-    use super::questions_by_name;
+    use super::*;
     use crate::query::evaluate;
     use ankurah::Value;
+    use uuid::Uuid;
+
+    /// A principal is named by its role; an agent that selected none is an `agent`, never a blank
+    /// or a role it did not select; and a person is a `person`.
+    #[test]
+    fn a_principal_is_what_its_role_says_and_an_agent_with_none_is_an_agent() {
+        let word = |kind, role| {
+            let holding = Holding {
+                project: ProjectRecord {
+                    record: EntityId::from_bytes([1; 32]),
+                    uuid: Uuid::nil(),
+                    name: "alpha".into(),
+                },
+                principal: EntityId::from_bytes([2; 32]),
+                handle: "sam".into(),
+                kind,
+                role,
+                subject: None,
+                sections: Vec::new(),
+                hold_reasons_read_of: Vec::new(),
+            };
+            holding.role_word()
+        };
+        assert_eq!(word(PrincipalKind::Agent, Some(AgentRole::Implementer)), "implementer");
+        assert_eq!(word(PrincipalKind::Agent, None), "agent");
+        assert_eq!(word(PrincipalKind::Human, None), "person");
+    }
 
     /// The questions asked of a principal by its name skip a message that lacks the paths they
     /// compare, as SQL skips it, where the browser's engine would fail the whole fetch (Ankurah task

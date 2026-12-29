@@ -80,7 +80,7 @@ pub fn survey(from: &Path, report: &Path) -> Result<String, RunError> {
     let minted = Minted::of_the_table()?;
     let folder = DataFolder::open(from)?;
     let mut report = Report::begin(folder.new_beside(report, &[])?)?;
-    WorkedOut::of(&folder, &minted, &mut report).map_err(|error| error.told_in(&report))?;
+    WorkedOut::of(&folder, &minted, &mut report, Stop::NEVER).map_err(|error| error.told_in(&report))?;
     Ok(report.into_text())
 }
 
@@ -102,7 +102,8 @@ pub struct Given {
 
 /// Makes the data folder that `given.from` becomes, once the old build of fwd has nothing left to carry over in it
 /// and the judge has passed what was made. Gives what the report says to a person. Where it fails, nothing is at
-/// `given.to`. A run that is asked to end does so until that folder has its name, and not after.
+/// `given.to`. The last look at whether the run is asked to end is right before that folder gets its name. What is
+/// asked after that look no longer ends the run.
 pub fn convert(given: &Given, stop: Stop) -> Result<String, RunError> {
     let mut run = Run::begin();
     let minted = Minted::of_the_table()?;
@@ -143,8 +144,9 @@ impl Work {
         let before = folder.checksums()?;
         let projects = folder.projects()?;
         run.used(format!("{OLD_STORE}, the former store"), before.of_the_store());
-        let WorkedOut { conversion, checkouts } = WorkedOut::of(folder, minted, report)?;
+        let WorkedOut { conversion, checkouts } = WorkedOut::of(folder, minted, report, stop)?;
         run.did("the former folder is read, and what it becomes is worked out");
+        stop.look()?;
 
         let mut told = String::new();
         let nothing_left = old_build.require_nothing_to_migrate(folder, &projects, to, &mut told, stop);
@@ -170,8 +172,7 @@ impl Work {
         folder.require_unchanged(&before)?;
         run.did("the new store is copied into the report, and the former folder is as it was");
         report.of_the_run(run)?;
-        stop.look()?;
-        staging.become_the(to, folder.path())?;
+        staging.become_the(to, folder.path(), stop)?;
         copy.keep();
         Ok(())
     }
@@ -186,9 +187,10 @@ struct WorkedOut {
 
 impl WorkedOut {
     /// Reads `folder` and works out what it becomes, and has `report` say that.
-    fn of(folder: &DataFolder, minted: &Minted, report: &mut Report) -> Result<Self, RunError> {
+    fn of(folder: &DataFolder, minted: &Minted, report: &mut Report, stop: Stop) -> Result<Self, RunError> {
         let survey = Survey::read(&OldStore::open(&folder.store()).map_err(SurveyError::from)?)?;
         report.of_the_old_store(&survey, &known(minted).words)?;
+        stop.look()?;
         let conversion = Conversion::of(&survey, minted).map_err(RunError::Refused)?;
         let mut checkouts = BTreeMap::new();
         for (file, text) in folder.checkouts()? {

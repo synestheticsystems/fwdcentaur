@@ -129,6 +129,7 @@ async fn populate(node: &Node<SqliteStorageEngine, PermissiveAgent>) -> Result<I
             closed_by: None,
             closed: None,
             closed_reason: None,
+            last_used: None,
         })
         .await?
         .id();

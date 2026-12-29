@@ -17,7 +17,8 @@
 //! inboxes; highlights; decisions; scopes; and principals. Every reference to a principal (an
 //! author, an assignee, a submitter, a question's addressee, a relation's maker) stays as it is,
 //! naming the principal of the project the task left, which a reader shows with that project's
-//! name.
+//! name. A relation of a kind this build does not know can be neither taken along, which would change
+//! it, nor left behind, so tasks that hold one that is not in the destination are not moved.
 //!
 //! The scope: the task's `worked_in` relations to scopes of the project it leaves are retracted,
 //! with the move as the reason, and one to the destination's scope the move names, if it names one,
@@ -76,6 +77,14 @@ pub enum Refused {
     /// whose principal `by` is not: the CLI and the MCP make it where they placed it.
     #[error("a move runs in the project of the tasks it moves, {project}, as whoever moves them is there")]
     RunsElsewhere { project: String },
+    /// What belongs to the tasks holds relations of kinds this build does not know, which would go with
+    /// them, each task with its own: a move changes the project of every relation it takes along, and
+    /// this build changes none whose kind it does not know (`model::ChangeRefused`).
+    #[error(
+        "nothing was moved, since a task takes its relations with it and this build changes none whose kind it does not know: {}",
+        .0.iter().map(|(task, unknown)| format!("`{task}` has {unknown}")).collect::<Vec<_>>().join("; ")
+    )]
+    UnknownKinds(Vec<(String, RelationsOfUnknownKinds)>),
 }
 
 /// The first eight characters of an id, as a refusal names a record.
@@ -249,19 +258,27 @@ impl Move {
     /// the caller's principal in `graph`'s project, which must be the project the move runs in, and
     /// records each move with a comment by `by` saying where the task came from and went, with
     /// `note`, whose references are read as a post's are before anything is written. A task there
-    /// already is reported so, with whatever of it was left behind taken in.
+    /// already is reported so, with whatever of it was left behind taken in. What belongs to every
+    /// task is read first, and where a relation among it that is not there yet is of a kind this build
+    /// does not know, no task is moved ([`Refused::UnknownKinds`]), nor where its kind cannot be read
+    /// ([`ChangeRefused::KindNotRead`]).
     pub async fn make(&self, graph: &ProjectGraph, by: EntityId, note: Option<&str>) -> Result<Vec<Moved>> {
         if graph.record() != self.runs_in.record {
             return Err(Refused::RunsElsewhere { project: self.runs_in.name.clone() }.into());
         }
+        let there = graph.graph_of_project(&self.to.project);
+        let mut held: Vec<Belongings> = Vec::with_capacity(self.tasks.len());
+        for &task in &self.tasks {
+            held.push(Belongings::of(graph, task).await?);
+        }
+        refuse_unknown_kinds(&there, &held)?;
         let reason = match note.map(str::trim).filter(|n| !n.is_empty()) {
             Some(note) => Some(ops::read_move_reason(graph, by, note).await?),
             None => None,
         };
-        let there = graph.graph_of_project(&self.to.project);
-        let mut done: Vec<Moved> = Vec::with_capacity(self.tasks.len());
-        for &task in &self.tasks {
-            done.push(move_one(graph, &there, &self.to, by, task, reason.as_ref()).await?);
+        let mut done: Vec<Moved> = Vec::with_capacity(held.len());
+        for held in &held {
+            done.push(move_one(graph, &there, &self.to, by, held, reason.as_ref()).await?);
         }
         Ok(done)
     }
@@ -300,16 +317,41 @@ pub struct Brought {
     pub former_ids: usize,
 }
 
-/// Moves `task`, as [`Move::make`] says, by `by`, of `graph`'s project, where the move runs, to
-/// `to`, whose graph is `there`.
+/// Refuses a move of the tasks `held` belongs to into the destination's graph `there`, where a relation
+/// it would take in is of a kind this build does not know ([`Refused::UnknownKinds`]), or of one that
+/// cannot be read, which is named with its task ([`ChangeRefused::KindNotRead`]). One that is there
+/// already is changed by no move.
+fn refuse_unknown_kinds(there: &ProjectGraph, held: &[Belongings]) -> Result<()> {
+    let mut kept: Vec<(String, RelationsOfUnknownKinds)> = Vec::new();
+    for belongings in held {
+        let task = short(belongings.task);
+        let mut unknown = RelationsOfUnknownKinds::default();
+        for r in belongings.relations.iter().filter(|r| !there.owns(*r)) {
+            let counted = unknown.count_if_unknown(r).map_err(|e| ChangeRefused::kind_not_read(r, e));
+            counted
+                .with_context(|| format!("nothing was moved, since the task `{task}` takes its relations with it"))?;
+        }
+        if !unknown.is_empty() {
+            kept.push((task, unknown));
+        }
+    }
+    if kept.is_empty() {
+        return Ok(());
+    }
+    Err(Refused::UnknownKinds(kept).into())
+}
+
+/// Moves the task `held` belongs to, as [`Move::make`] says, by `by`, of `graph`'s project, where the
+/// move runs, to `to`, whose graph is `there`.
 async fn move_one(
     graph: &ProjectGraph,
     there: &ProjectGraph,
     to: &Destination,
     by: EntityId,
-    task: EntityId,
+    held: &Belongings,
     reason: Option<&MoveReason>,
 ) -> Result<Moved> {
+    let task = held.task;
     // Read through the destination's graph, a task there already is `This`, and another names its
     // project. The move lock keeps it where it was placed.
     let (view, from) = match there.follow::<TaskView>(task).await? {
@@ -318,7 +360,6 @@ async fn move_one(
         Followed::NotHeld => return Err(Refused::NoTask(task).into()),
     };
     let moving = from.record != to.project.record;
-    let held = Belongings::of(graph, task).await?;
 
     // The scopes of the project it leaves that it is worked in, which it is taken off; and the
     // destination's scope, unless it is worked in that one already. A task there already keeps
@@ -344,7 +385,7 @@ async fn move_one(
     }
 
     let why = format!("the task moved from {} to {}", from.name, to.project.name);
-    let brought = bring(there, by, task, &held, (&leaving, &why), joining).await?;
+    let brought = bring(there, by, held, (&leaving, &why), joining).await?;
     // Last, the task itself, so that a move interrupted before this point is run again from a
     // known place, and one that got this far is the task in the destination.
     let comment = if moving { Some(arrive(there, to, by, &view, &from, reason).await?) } else { None };
@@ -354,14 +395,13 @@ async fn move_one(
 }
 
 /// Takes into the destination's graph `there`, in one transaction, what of `held`, the
-/// belongings of `task`, is not there yet; retracts the relations `leaving` names, the task's
+/// belongings of a task, is not there yet; retracts the relations `leaving` names, the task's
 /// scopes of the project it leaves, with `by` as who took it off them and the reason `why`; and
-/// makes `task` worked in the scope `joining`, by `by`. Answers how many of each kind it took in,
+/// makes the task worked in the scope `joining`, by `by`. Answers how many of each kind it took in,
 /// and commits nothing when there is nothing to write.
 async fn bring(
     there: &ProjectGraph,
     by: EntityId,
-    task: EntityId,
     held: &Belongings,
     (leaving, why): (&[EntityId], &str),
     joining: Option<EntityId>,
@@ -398,7 +438,7 @@ async fn bring(
         trx.create(&Relation {
             project: trx.project(),
             kind: RelationKind::WorkedIn,
-            from_id: task,
+            from_id: held.task,
             to_id: scope,
             status: RelationStatus::Accepted,
             created_by: Ref::new(by),
@@ -409,6 +449,7 @@ async fn bring(
             closed_by: None,
             closed: None,
             closed_reason: None,
+            last_used: None,
         })
         .await?;
     }
@@ -454,6 +495,7 @@ fn worked_in(r: &RelationView, task: EntityId) -> bool {
 /// What belongs to a task and changes project with it, wherever each is now: read by the task's
 /// id and its messages' ids, with no project term.
 struct Belongings {
+    task: EntityId,
     /// The placements of the messages about the task, and of the replies in their threads.
     messages: Vec<PlacementView>,
     /// The relations from the task and from its messages, whatever their kind or state: a step
@@ -487,6 +529,6 @@ impl Belongings {
         let ids: Vec<EntityId> =
             std::iter::once(task).chain(messages.iter().map(View::id)).chain(relations.iter().map(View::id)).collect();
         let former_ids = graph.former_ids_of(&ids).await?;
-        Ok(Belongings { messages, relations, former_ids })
+        Ok(Belongings { task, messages, relations, former_ids })
     }
 }

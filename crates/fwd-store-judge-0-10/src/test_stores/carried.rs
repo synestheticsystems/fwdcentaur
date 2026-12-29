@@ -211,6 +211,11 @@ pub fn new_component(label: &str) -> Component {
     Component::Defined(partner(OLD.catalog.labelled(label).next().unwrap()))
 }
 
+/// What the report calls the component of the old store with this label.
+pub fn component_name(label: &str) -> String {
+    OLD.catalog.name_of_component(Component::Defined(OLD.catalog.labelled(label).next().unwrap()))
+}
+
 /// What a property of fwd's own that did not move has become.
 pub fn new_property(label: &str, name: &str) -> Property {
     Property::Defined(partner(own_property(&OLD, label, name)))

@@ -64,14 +64,20 @@ impl<'a> Carrying<'a> {
             let property = own_property(old, label, name);
             definitions.insert(property, now);
             not_carried.insert(property);
-            let declarations = old.catalog.declarations.iter();
-            not_carried
-                .extend(declarations.filter(|(_, declares)| declares.property == Some(property)).map(|(id, _)| *id));
+            let component = old.catalog.properties[&property].component;
+            let declarations = old
+                .catalog
+                .declarations
+                .iter()
+                .filter(|(_, declares)| declares.property == Some(property) && declares.component == component);
+            not_carried.extend(declarations.map(|(id, _)| *id));
         }
+        let conversations = Component::Defined(old.catalog.labelled("sessionconversation").next().unwrap());
         let undone = Property::Defined(own_property(old, "sessionconversation", "undone"));
         for (id, record) in &old.records {
             let root = record.components.contains(&Component::BuiltIn(BuiltInComponent::System));
-            if root || record.value(undone).is_some() {
+            let conversation = record.components.contains(&conversations);
+            if root || (conversation && record.value(undone).is_some()) {
                 not_carried.insert(*id);
             }
         }
@@ -276,7 +282,7 @@ impl<'a> Carrying<'a> {
             Some(Value::Bool(true)) => String::new(),
             _ => format!("{}-{}", number("start_line"), number("end_line")),
         };
-        let repository = partner(value("repo").and_then(Value::as_reference).unwrap());
+        let repository = self.record(value("repo").and_then(Value::as_reference).unwrap());
         let parts = format!("{repository}\0{}\0{}\0{lines}\0", text("path"), text("basis_blob"));
         let digits: String = Sha256::digest(parts).iter().map(|byte| format!("{byte:02x}")).collect();
         format!("fwd-anchor:1:{digits}")

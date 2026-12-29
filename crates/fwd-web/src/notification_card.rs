@@ -158,7 +158,7 @@ pub fn cards(notifications: &[NotificationView], keep: impl Fn(&NotificationView
 /// The names a sentence mentions, from the page's store, each record of another project with that
 /// project's name after it, as `fwd inbox` names it (`fwd_core::reason::fetch`): read inside a
 /// closure, the sentence redraws as the names arrive or change.
-pub struct StoreNames;
+struct StoreNames;
 
 impl Names for StoreNames {
     fn handle(&self, principal: EntityId) -> Option<String> {
@@ -186,17 +186,76 @@ impl Names for StoreNames {
     }
     fn relation(&self, id: EntityId) -> Option<RelationFacts> {
         let r = store::relation(id)?;
-        Some(RelationFacts { kind: r.kind().ok()?, from: r.from_id().ok()?, to: r.to_id().ok()? })
+        Some(RelationFacts { kind: r.stored_kind().ok()?, from: r.from_id().ok()?, to: r.to_id().ok()? })
+    }
+}
+
+/// The names `names` finds, each asked for by the id its record has now, which `current` gives. A
+/// sentence quotes the first words of a thread, whose text may name a record by an id it had
+/// before it was renumbered, and `fwd inbox` names that record too (`fwd_core::reason::fetch`).
+/// An intention's title is not among them: the page holds no intention, so the daemon would be
+/// asked which one an id names now for nothing, and the sentence says "an intention".
+struct ByPresentId<N> {
+    names: N,
+    current: fn(EntityId) -> EntityId,
+}
+
+/// Where the page's sentences find their names.
+const NAMES: ByPresentId<StoreNames> = ByPresentId { names: StoreNames, current: store::current };
+
+impl<N: Names> Names for ByPresentId<N> {
+    fn handle(&self, principal: EntityId) -> Option<String> {
+        self.names.handle((self.current)(principal))
+    }
+    fn task_title(&self, id: EntityId) -> Option<String> {
+        self.names.task_title((self.current)(id))
+    }
+    fn decision(&self, id: EntityId) -> Option<DecisionFacts> {
+        self.names.decision((self.current)(id))
+    }
+    fn scope_name(&self, id: EntityId) -> Option<String> {
+        self.names.scope_name((self.current)(id))
+    }
+    fn anchor(&self, id: EntityId) -> Option<(String, Option<(i64, i64)>)> {
+        self.names.anchor((self.current)(id))
+    }
+    fn message(&self, id: EntityId) -> Option<MessageFacts> {
+        self.names.message((self.current)(id))
+    }
+    fn relation(&self, id: EntityId) -> Option<RelationFacts> {
+        self.names.relation((self.current)(id))
+    }
+}
+
+/// What a notification says of why it was made, which its sentence is told from.
+struct NotificationFacts {
+    notification_type: NotificationType,
+    target: Value,
+    originator: Value,
+}
+
+impl NotificationFacts {
+    /// What `n` says; none while its type cannot be read.
+    fn of(n: &NotificationView) -> Option<NotificationFacts> {
+        Some(NotificationFacts {
+            notification_type: n.notification_type().ok()?,
+            target: n.target().map(Into::into).unwrap_or(Value::Null),
+            originator: n.originator().map(Into::into).unwrap_or(Value::Null),
+        })
+    }
+
+    /// Why the notification is in `me`'s inbox, naming `reply` as the one to answer by, where there
+    /// is one (`reason::sentence`). It takes names asked for by present ids alone, so that no
+    /// sentence of the page misses a record named by an id it had before.
+    fn sentence<N: Names>(&self, names: &ByPresentId<N>, me: EntityId, reply: Option<EntityId>) -> Vec<Part> {
+        reason::sentence(names, me, reply, self.notification_type, &self.target, &self.originator)
     }
 }
 
 /// Why the notification `n` is in `me`'s inbox, as plain words (for reading aloud), without the
 /// line's `fwd reply` and the notification's id, which help no listener.
 pub fn sentence(me: EntityId, n: &NotificationView) -> String {
-    let Ok(t) = n.notification_type() else { return String::new() };
-    let target: Value = n.target().map(Into::into).unwrap_or(Value::Null);
-    let originator: Value = n.originator().map(Into::into).unwrap_or(Value::Null);
-    reason::plain(&reason::sentence(&StoreNames, me, None, t, &target, &originator))
+    NotificationFacts::of(n).map(|facts| reason::plain(&facts.sentence(&NAMES, me, None))).unwrap_or_default()
 }
 
 /// A sentence drawn for the page: the tasks and decisions it names lead to them, and what a
@@ -263,18 +322,16 @@ fn batch_view(batch: Batch) -> AnyView {
 /// items it holds.
 fn reason_line(me: EntityId, reader: EntityId, n: &NotificationView) -> AnyView {
     let reply = n.recipient().ok().and_then(|recipient| reason::reply_id(n.id(), recipient.id().ok()?, Some(reader)));
-    let t = n.notification_type().ok();
-    let target: Value = n.target().map(Into::into).unwrap_or(Value::Null);
-    let originator: Value = n.originator().map(Into::into).unwrap_or(Value::Null);
+    let facts = NotificationFacts::of(n);
     let unread = n.status().ok() == Some(NotificationStatus::Unread);
     let meta = format!(
         "{} · {}",
         fmt::ago(ops::notification_time(n)),
         n.priority().map(|p| p.to_string()).unwrap_or_default()
     );
-    let kind = t.map(|t| t.to_string().replace('_', " ")).unwrap_or_default();
+    let kind = facts.as_ref().map(|f| f.notification_type.to_string().replace('_', " ")).unwrap_or_default();
     // Worked out again as what it names arrives or changes, and drawn again only when its words do.
-    let parts = Memo::new(move |_| t.map(|t| reason::sentence(&StoreNames, me, reply, t, &target, &originator)));
+    let parts = Memo::new(move |_| facts.as_ref().map(|facts| facts.sentence(&NAMES, me, reply)));
     let words = move || parts.get().map(parts_view);
     view! {
         <li class="why-line" class:unread=unread title=kind>
@@ -356,6 +413,8 @@ pub fn NotificationCard(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fwd_core::model::{RelationKind, StoredRelationKind};
+    use serde_json::json;
 
     fn e(id: u32, key: u32, at: i64) -> Entry<u32> {
         Entry { id, key, at }
@@ -373,5 +432,100 @@ mod tests {
     fn cards_made_at_the_same_time_list_alike_everywhere() {
         let cards = group(&[e(21, 5, 7), e(20, 4, 7), e(22, 4, 7)]);
         assert_eq!(cards, vec![(4, vec![20, 22]), (5, vec![21])]);
+    }
+
+    fn id(n: u8) -> EntityId {
+        EntityId::from_bytes([n; 32])
+    }
+
+    fn named(n: u8) -> String {
+        format!("[[{}]]", id(n).to_base64())
+    }
+
+    /// The records renumbered, in miniature: each of [`SmallStore`]'s had the id ten above its own
+    /// before; every other id is its record's own.
+    fn current(named: EntityId) -> EntityId {
+        match named.to_bytes()[0] {
+            n @ 11..=17 => id(n - 10),
+            _ => named,
+        }
+    }
+
+    /// The page's store in miniature, one record of each kind, found by its present id alone: the
+    /// person 1, the task 2, the decision 3, the anchor 4, the scope 5, the message 6, which opens
+    /// a thread, and the relation 7.
+    struct SmallStore {
+        opening: String,
+    }
+
+    impl Names for SmallStore {
+        fn handle(&self, principal: EntityId) -> Option<String> {
+            (principal == id(1)).then(|| "lead-sam".into())
+        }
+        fn task_title(&self, task: EntityId) -> Option<String> {
+            (task == id(2)).then(|| "Retry".into())
+        }
+        fn decision(&self, decision: EntityId) -> Option<DecisionFacts> {
+            let facts = || DecisionFacts { number: 12, title: "Use SQLite".into(), elsewhere: None };
+            (decision == id(3)).then(facts)
+        }
+        fn anchor(&self, anchor: EntityId) -> Option<(String, Option<(i64, i64)>)> {
+            (anchor == id(4)).then(|| ("docs/cli.md".into(), None))
+        }
+        fn scope_name(&self, scope: EntityId) -> Option<String> {
+            (scope == id(5)).then(|| "sync".into())
+        }
+        fn message(&self, message: EntityId) -> Option<MessageFacts> {
+            (message == id(6)).then(|| MessageFacts { content: self.opening.clone(), ..Default::default() })
+        }
+        fn relation(&self, relation: EntityId) -> Option<RelationFacts> {
+            let kind = StoredRelationKind::Known(RelationKind::DependsOn);
+            let facts = || RelationFacts { kind, from: id(2), to: id(2) };
+            (relation == id(7)).then(facts)
+        }
+    }
+
+    #[test]
+    fn a_sentence_names_what_the_thread_it_quotes_names_by_ids_from_before_the_renumbering() {
+        let says = |opening: String| {
+            let names = ByPresentId { names: SmallStore { opening }, current };
+            let facts = NotificationFacts {
+                notification_type: NotificationType::Replied,
+                target: json!({"type": "Message", "id": id(6).to_base64()}),
+                originator: json!({"actor_id": id(1).to_base64(), "why": "thread"}),
+            };
+            reason::plain(&facts.sentence(&names, id(20), None))
+        };
+        let file = |n: u8| format!("[[{}@worktree]]", id(n).to_base64());
+        // The same words, naming each record by its present id and by the id it had before.
+        let now = says(format!("{}: {} by {}, {}?", named(1), named(2), named(3), file(4)));
+        let before = says(format!("{}: {} by {}, {}?", named(11), named(12), named(13), file(14)));
+        assert!(now.contains("“@lead-sam: Retry by D12, docs/cli.md on disk?”"), "{now}");
+        assert_eq!(before, now);
+    }
+
+    #[test]
+    fn a_name_of_each_other_kind_is_found_by_an_id_its_record_had_before() {
+        let names = ByPresentId { names: SmallStore { opening: "it drops".into() }, current };
+        assert_eq!(names.scope_name(id(15)).as_deref(), Some("sync"));
+        assert_eq!(names.message(id(16)).map(|m| m.content).as_deref(), Some("it drops"));
+        let kind = StoredRelationKind::Known(RelationKind::DependsOn);
+        assert_eq!(names.relation(id(17)).map(|r| r.kind), Some(kind));
+    }
+
+    #[test]
+    fn a_comment_on_an_intention_is_told_without_asking_which_intention_its_id_names() {
+        let current = |named| {
+            assert_ne!(named, id(8), "the page holds no intention's title to find by the answer");
+            named
+        };
+        let names = ByPresentId { names: SmallStore { opening: String::new() }, current };
+        let facts = NotificationFacts {
+            notification_type: NotificationType::IntentionCommented,
+            target: json!({"type": "Intention", "id": id(8).to_base64()}),
+            originator: json!({"actor_id": id(1).to_base64()}),
+        };
+        let said = reason::plain(&facts.sentence(&names, id(20), None));
+        assert_eq!(said, "lead-sam commented on an intention");
     }
 }

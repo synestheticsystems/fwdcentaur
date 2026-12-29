@@ -110,6 +110,7 @@ async fn a_dependency_on_another_projects_task_gates_readiness_in_each_state_and
         closed_by: None,
         closed: None,
         closed_reason: None,
+        last_used: None,
     })
     .await?;
     trx.commit().await?;

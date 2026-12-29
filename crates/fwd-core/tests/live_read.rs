@@ -1,12 +1,13 @@
 //! The live forms of the reads of what an agent holds (`ProjectGraph::query_unfinished_tasks_assigned_to`,
-//! `query_unfinished_tasks_assigned_to_any`, `query_open_questions_by`, `query_open_questions_to`,
-//! `query_answers_to`, `query_messages_about`), over two projects of one node: each holds what its
-//! read reads, by the principal's id, several principals', the question's or the task's, wherever the
-//! records are, and lets a record go once it no longer matches, so that a view following a session
-//! hears of what was added, changed or closed in any project; and the live form of following an id
-//! one of those records holds (`query_followed`), which holds the record that id names.
+//! `query_unfinished_tasks_assigned_to_any`, `query_relations_to_any`, `query_open_questions_by`,
+//! `query_open_questions_to`, `query_answers_to`, `query_messages_about`), over two projects of one
+//! node: each holds what its read reads, by the principal's id, several principals', the question's or
+//! the task's, wherever the records are, and lets a record go once it no longer matches, so that a view
+//! following a session hears of what was added, changed or closed in any project; and the live form of
+//! following an id one of those records holds (`query_followed`), which holds the record that id names.
 
 use ankurah::changes::{ChangeSet, ItemChange};
+use ankurah::property::{Json, Ref};
 use ankurah::signals::{Peek, Subscribe};
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId, LiveQuery, View};
 use ankurah_storage_sqlite::SqliteStorageEngine;
@@ -17,6 +18,7 @@ use fwd_core::model::*;
 use fwd_core::ops::{self, CreateTask, MessageContext};
 use fwd_core::project_graph::{ProjectGraph, RecordViews};
 use fwd_core::rules::Verb;
+use serde_json::json;
 use std::collections::BTreeSet;
 
 /// alpha and beta over one store in memory; `agent` is alpha's agent, `person` beta's person.
@@ -93,6 +95,69 @@ async fn the_tasks_assigned_to_any_of_several_principals_are_followed_wherever_t
     ops::transition(&t.beta, t.person, theirs, Verb::Done, None).await?;
     assert_eq!(held(&assigned).await?, ids(&[ours]), "a finished task leaves");
     assert!(t.alpha.unfinished_tasks_assigned_to_any(&BTreeSet::new()).await?.is_empty());
+    Ok(())
+}
+
+/// The relations of one kind to any of several principals are held by one live read, whichever project
+/// made them, and read at once by the read it is the live form of; one of another kind to one of them,
+/// and one of that kind to another principal, are not among them, and no principal has none. One that
+/// is retracted stays among them, and its retraction is told.
+#[tokio::test]
+async fn the_relations_of_one_kind_to_any_of_several_principals_are_followed_wherever_they_were_made() -> Result<()> {
+    let t = two().await?;
+    let other = ops::ensure_principal(&t.beta, "impl-sam", "impl-sam", PrincipalKind::Agent, None).await?;
+    let from = EntityId::from_bytes([9; 32]);
+    let relate = async |graph: &ProjectGraph, to: EntityId, kind: RelationKind| {
+        let relation = Relation {
+            project: graph.project(),
+            from_id: from,
+            kind,
+            to_id: to,
+            status: RelationStatus::Accepted,
+            created_by: Ref::new(t.person),
+            created: 0,
+            via: Json::new(json!({})),
+            note: None,
+            position: None,
+            closed_by: None,
+            closed: None,
+            closed_reason: None,
+            last_used: None,
+        };
+        let trx = graph.begin();
+        let made = trx.create(&relation).await?.id();
+        trx.commit().await?;
+        Ok::<_, anyhow::Error>(made)
+    };
+    let both = ids(&[t.agent, other]);
+    let attached = t.beta.query_relations_to_any(&both, RelationKind::AttachedTo)?;
+    assert_eq!(held(&attached).await?, ids(&[]));
+    let ours = relate(&t.alpha, t.agent, RelationKind::AttachedTo).await?;
+    let theirs = relate(&t.beta, other, RelationKind::AttachedTo).await?;
+    relate(&t.alpha, t.agent, RelationKind::TouchedBy).await?;
+    relate(&t.beta, t.person, RelationKind::AttachedTo).await?;
+    assert_eq!(held(&attached).await?, ids(&[ours, theirs]));
+    let read = t.alpha.relations_to_any(&both, RelationKind::AttachedTo).await?;
+    assert_eq!(read.iter().map(|r| r.id()).collect::<BTreeSet<_>>(), ids(&[ours, theirs]));
+
+    let (told, mut changed) = tokio::sync::mpsc::unbounded_channel();
+    let _telling = attached.subscribe(move |changes: ChangeSet<RelationView>| {
+        for change in &changes.changes {
+            if let ItemChange::Update { item, .. } = change {
+                let _ = told.send((item.id(), item.status().ok()));
+            }
+        }
+    });
+    let trx = t.alpha.begin();
+    trx.edit(read.iter().find(|r| r.id() == ours).expect("read"))?.status()?.set(&RelationStatus::Retracted)?;
+    trx.commit().await?;
+    let told = tokio::time::timeout(std::time::Duration::from_secs(60), changed.recv()).await?;
+    assert_eq!(told, Some((ours, Some(RelationStatus::Retracted))));
+    assert_eq!(held(&attached).await?, ids(&[ours, theirs]), "a retracted one stays");
+
+    let none = BTreeSet::new();
+    assert!(t.alpha.relations_to_any(&none, RelationKind::AttachedTo).await?.is_empty());
+    assert_eq!(held(&t.alpha.query_relations_to_any(&none, RelationKind::AttachedTo)?).await?, ids(&[]));
     Ok(())
 }
 

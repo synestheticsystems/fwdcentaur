@@ -12,7 +12,7 @@ use super::answer::send;
 use super::record::{answer_of, PageLink};
 use super::Connected;
 use ankurah::EntityId;
-use fwd_core::session_view::{Document, Row};
+use fwd_core::session_view::{Document, List};
 use leptos::prelude::*;
 use std::collections::BTreeMap;
 
@@ -74,8 +74,11 @@ impl Replies {
     /// The questions of the replies kept here that `document` draws no Answer for, so that the page
     /// shows those replies apart from its rows.
     pub fn apart(&self, document: Option<&Document>) -> Vec<EntityId> {
-        let drawn =
-            |question: EntityId| document.is_some_and(|d| rows(d).any(|r| r.id == question && answer_of(r).is_some()));
+        let drawn = |question: EntityId| {
+            document.is_some_and(|d| {
+                d.sections.iter().flat_map(List::rows).any(|r| r.id == question && answer_of(r).is_some())
+            })
+        };
         self.0.keys().copied().filter(|question| !drawn(*question)).collect()
     }
 }
@@ -85,12 +88,6 @@ impl Reply {
     pub fn sending(&self) -> bool {
         self.ended.is_none()
     }
-}
-
-/// Every row of `document`, the session's own sections' and then each principal's.
-fn rows(document: &Document) -> impl Iterator<Item = &Row> {
-    let sections = document.sections.iter().chain(document.principals.iter().flat_map(|g| &g.sections));
-    sections.flat_map(|s| &s.records)
 }
 
 /// The replies kept here whose questions the page no longer draws, under its title, so that the
@@ -164,14 +161,13 @@ fn ReplyApart(question: EntityId) -> impl IntoView {
 mod tests {
     use super::*;
     use anyhow::anyhow;
-    use fwd_core::session_view::{Action, Group, Input, List, ListKind, Prominence, RowKind, TITLE};
+    use fwd_core::session_view::{Action, Input, ListKind, Prominence, Row, RowKind, TITLE, WAITING_THRESHOLD};
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
     }
 
-    /// A document whose one principal waits on the person for the questions `asking`, each with the
-    /// document's Answer.
+    /// A document whose questions `asking` wait on the person, each with the document's Answer.
     fn waiting_on(asking: &[u8]) -> Document {
         let answer = Action {
             label: "Answer".into(),
@@ -185,11 +181,14 @@ mod tests {
             kind: RowKind::Ask,
             title: String::new(),
             title_is_cut: false,
+            priority: None,
             about: None,
+            agent: None,
             hold_reason: None,
             tags: Vec::new(),
             lines: Vec::new(),
             attribution: None,
+            holders: None,
             path: None,
             actions: vec![answer.clone()],
         };
@@ -200,25 +199,14 @@ mod tests {
             lines: Vec::new(),
             shown: asking.len(),
             of: asking.len(),
-            more: None,
+            over: false,
+            threshold: WAITING_THRESHOLD,
+            blockers: None,
+            more: (),
+            agents: Vec::new(),
             records: asking.iter().map(row).collect(),
         };
-        let principal = Group {
-            id: id(9),
-            title: String::new(),
-            own_thread: true,
-            tags: Vec::new(),
-            lines: Vec::new(),
-            sections: vec![waits],
-        };
-        Document {
-            title: TITLE.into(),
-            page: None,
-            companion: None,
-            lines: Vec::new(),
-            sections: Vec::new(),
-            principals: vec![principal],
-        }
+        Document { title: TITLE.into(), page: None, companion: None, lines: Vec::new(), sections: vec![waits] }
     }
 
     const QUESTION: &str = "Which shelf takes the atlas?";

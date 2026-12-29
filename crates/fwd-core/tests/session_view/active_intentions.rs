@@ -55,9 +55,10 @@ async fn the_active_intentions_are_those_assigned_to_the_sessions_own_thread() -
         shown,
         json!({
             "id": ours.0.id().to_base64(), "kind": "intention", "title": "Readers keep their place",
-            "title_is_cut": false, "about": null, "hold_reason": null, "tags": [],
+            "title_is_cut": false, "about": null, "agent": null, "hold_reason": null, "tags": [],
             "lines": ["The list stays where I left it.", "In the words of Ines Moreau (design), who alone can retitle or withdraw it."],
-            "attribution": {"by": "Ines Moreau (design)", "at": day}, "path": null, "actions": [],
+            "attribution": {"by": "Ines Moreau (design)", "at": day}, "holders": ["lead-sam"], "path": null,
+            "actions": [],
         })
     );
     assert_eq!(
@@ -81,9 +82,10 @@ async fn the_active_intentions_are_those_assigned_to_the_sessions_own_thread() -
 /// Each action on an intention acts as the person's principal in the project the intention is
 /// placed in, whichever principal of the session holds it: beta's intention as their principal of
 /// beta, and alpha's as their principal of alpha. Its "Not for this session" takes it off every
-/// principal of the session's own thread that holds it, of any project, and not the subagent's. One
-/// in the person's own words, open, can be retitled and withdrawn; one in an agent's words says so
-/// in a tag, so that the list shows which intentions the person never stated.
+/// principal of the session's own thread that holds it, of any project, and not the subagent's, and
+/// the row names those principals, by each name they go by. One in the person's own words, open, can
+/// be retitled and withdrawn; one in an agent's words says so in a tag, so that the list shows which
+/// intentions the person never stated.
 #[tokio::test]
 async fn a_row_acts_as_the_persons_principal_where_the_intention_is_placed() -> Result<()> {
     let t = two().await?;
@@ -94,6 +96,7 @@ async fn a_row_acts_as_the_persons_principal_where_the_intention_is_placed() -> 
         intentions::assign(&t.beta, t.their_lead, it, t.their_lead).await?;
     }
     intentions::assign(&t.alpha, t.subagent, &inferred, t.subagent).await?;
+    ops::rename_principal(&t.alpha, t.lead, "lead-ines").await?;
 
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
     let row = |record: &(PlacementView, intentions::IntentionParts)| -> Value {
@@ -112,20 +115,21 @@ async fn a_row_acts_as_the_persons_principal_where_the_intention_is_placed() -> 
     let by = |row: &Value| -> Vec<Value> {
         row["actions"].as_array().into_iter().flatten().map(|a| a["by"].clone()).collect()
     };
-    let holders = json!({"unassign": {"from": [t.lead.to_base64(), t.their_lead.to_base64()]}});
+    let off_both = json!({"unassign": {"from": [t.lead.to_base64(), t.their_lead.to_base64()]}});
 
     let in_beta = row(&theirs);
     let all = ["Respond", "Edit title", "This is not my intention", "Not for this session"];
     assert_eq!(labels(&in_beta), all, "{in_beta}");
     assert!(by(&in_beta).iter().all(|p| *p == json!(t.their_tester.to_base64())), "{in_beta}");
-    assert_eq!(in_beta["actions"][3]["act"], holders);
+    assert_eq!((&in_beta["actions"][3]["act"], &in_beta["holders"]), (&off_both, &json!(["lead-ines", "lead-sam"])));
 
     let in_alpha = row(&inferred);
     assert_eq!(labels(&in_alpha), ["Respond", "Not for this session"], "{in_alpha}");
     assert!(by(&in_alpha).iter().all(|p| *p == json!(t.tester.to_base64())), "{in_alpha}");
-    assert_eq!(in_alpha["actions"][1]["act"], holders, "the subagent's assignment stays");
-    assert_eq!(tags_but_touched(&in_alpha), json!([{"text": "in lead-sam's words", "tone": null, "at": null}]));
-    assert_eq!(in_alpha["lines"], json!(["In the words of lead-sam, who alone can retitle or withdraw it."]));
+    assert_eq!(in_alpha["actions"][1]["act"], off_both, "the subagent's assignment stays");
+    assert_eq!(in_alpha["holders"], in_beta["holders"], "and the subagent is none of the holders named");
+    assert_eq!(tags_but_touched(&in_alpha), json!([{"text": "in lead-ines's words", "tone": null, "at": null}]));
+    assert_eq!(in_alpha["lines"], json!(["In the words of lead-ines, who alone can retitle or withdraw it."]));
     Ok(())
 }
 
@@ -174,8 +178,8 @@ async fn a_change_to_an_active_intentions_quotation_or_its_relation_alone_wakes_
 
 /// An active intention is listened to where it is recorded, by a read of its own: its title set and
 /// its closing given to it, each in a transaction that writes nothing else, as another of the
-/// Commons' writers may, call that read. fwd's own acts write a comment as well, whose notification
-/// wakes the view whether this read hears the intention or not.
+/// Commons' writers may, call that read. fwd's own acts write a comment as well, which no read of
+/// the view hears.
 #[tokio::test]
 async fn a_change_to_an_active_intention_alone_calls_the_views_read_of_it() -> Result<()> {
     let t = two().await?;
@@ -202,6 +206,43 @@ async fn a_change_to_an_active_intention_alone_calls_the_views_read_of_it() -> R
     trx.edit(&it.0)?.add_components(closed).await?;
     trx.commit().await?;
     following.until(&assigned, 3).await;
+    Ok(())
+}
+
+/// An intention assigned by an id it had before it was renumbered is listened to by the id it has
+/// now, which its record has and the relations of its quotations name: its title set anew and its
+/// quotation's relation retracted, each alone, call the view's reads of it.
+#[tokio::test]
+async fn an_intention_assigned_by_a_former_id_is_listened_to_by_the_id_it_has_now() -> Result<()> {
+    let t = two().await?;
+    let words = "The list stays where I left it.".to_string();
+    let it = intentions::create(&t.alpha, t.lead, "Readers keep their place", words, Some(t.tester)).await?;
+    let former = EntityId::from_bytes([7; 32]);
+    let trx = t.alpha.begin();
+    trx.create(&FormerId { project: t.alpha.project(), former: former.to_base64(), record: it.0.id() }).await?;
+    trx.commit().await?;
+    assigned_at(&t, former, t.lead, 1_000).await?;
+    assert_eq!(byline(&t.alpha).await?["by"], "tester", "the view shows it, with whose words it holds");
+
+    let (assigned, joined) = (LiveRead::AssignedIntention(it.0.id()), LiveRead::QuotationsOf(it.0.id()));
+    let reads = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?.live_reads();
+    assert!(reads.contains(&assigned) && reads.contains(&joined), "{reads:?}");
+    let mut following = Following::open(&t.alpha, BTreeSet::from([assigned.clone(), joined.clone()]))?;
+    following.until(&assigned, 1).await;
+    following.until(&joined, 1).await;
+
+    let trx = t.alpha.begin();
+    trx.edit_part::<Title>(&it.0).await?.title()?.set(&"Readers keep their places".to_string())?;
+    trx.commit().await?;
+    following.until(&assigned, 2).await;
+
+    let [joining] = &t.alpha.relations_to(it.0.id(), Some(RelationKind::RelatesTo)).await?[..] else {
+        panic!("one quotation")
+    };
+    let trx = t.alpha.begin();
+    trx.edit(joining)?.status()?.set(&RelationStatus::Retracted)?;
+    trx.commit().await?;
+    following.until(&joined, 2).await;
     Ok(())
 }
 
@@ -247,6 +288,7 @@ async fn assigned_at(t: &Two, intention: EntityId, principal: EntityId, created:
         closed_by: None,
         closed: None,
         closed_reason: None,
+        last_used: None,
     })
     .await?;
     trx.commit().await?;
@@ -315,6 +357,7 @@ async fn an_assignment_that_cannot_be_followed_is_counted_beside_the_rest() -> R
         closed_by: None,
         closed: None,
         closed_reason: None,
+        last_used: None,
     })
     .await?;
     trx.commit().await?;

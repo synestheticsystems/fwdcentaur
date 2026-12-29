@@ -1,4 +1,4 @@
-//! The Commons' components that fwd's operations write (`intentions`, `messages`,
+//! The Commons' components that fwd's operations write (`intentions`, `memories`, `messages`,
 //! `ops::create_scope`, `ops::create_decision`, `ops::create_task`, `ops::ensure_repo`), which a
 //! durable node binds before anyone joins it (`durable::open`).
 //!
@@ -35,7 +35,7 @@ pub(crate) async fn bind(ctx: &Context) -> Result<(), RetrievalError> {
     // The quotation of its words, and whose they are where someone else wrote them down.
     ctx.resolve_model_id::<Quotation>().await?;
     ctx.resolve_model_id::<Attribution>().await?;
-    // What a task carries beside its title and its description.
+    // What a task carries beside its title and its description, and a memory its `Reason`.
     ctx.resolve_model_id::<Reason>().await?;
     ctx.resolve_model_id::<AcceptanceCriteria>().await?;
     ctx.resolve_model_id::<Priority>().await?;

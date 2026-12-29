@@ -32,7 +32,7 @@
 
 use crate::panel::PanelSize;
 use crate::route::{self, Route};
-use crate::scope_filter::ScopeChoice;
+use crate::scope_filter::PageScope;
 use crate::{decision_row, task_row};
 use ankurah::EntityId;
 use leptos::prelude::*;
@@ -70,6 +70,8 @@ struct Opened {
     from: Option<Route>,
     /// Whether it fills the page, as it last did while it showed, which Back to it puts back.
     full: bool,
+    /// Whether the person made that so since the panel opened ([`Trail::fill`]).
+    chosen: bool,
 }
 
 /// The panels the page opened one from another, the one it shows last, and where Back last led.
@@ -85,6 +87,9 @@ struct Trail {
     /// Where Back last led, until the page gets there: that page, or that panel, comes back as it
     /// was left.
     returning: Option<Route>,
+    /// The panel whose former id the page last replaced in its route, by that id and by its present
+    /// one. The page comes to it under both, and it is one panel ([`Trail::arrive`]).
+    renumbered: Option<(Panel, Panel)>,
 }
 
 impl Trail {
@@ -100,7 +105,13 @@ impl Trail {
     /// decision there without Back) or from nothing (VS Code showing the page at it) has no Back,
     /// and the trail is let go of, since the page has moved on from every panel on it. A decision
     /// without Back whose lozenge opened a task comes back from Back on the task without Back
-    /// still, though it comes back from another page.
+    /// still, though it comes back from another page. The panel on top of the trail coming again by
+    /// its present id, once the page has put that id in its route
+    /// ([`Trail::remember_renumbered`]), is the same panel: it stays as it is, with what Back on it
+    /// returns to. When the panel beneath it is that same panel, which an address named by its
+    /// former id while it showed, the page never left it, and the one beneath alone stays: Back from
+    /// one to the other would leave the page where it is. It fills the page or not as it did, or as
+    /// the person has made it do since the address named it.
     fn arrive(&mut self, panel: Panel, from: Option<Route>, full: bool) -> bool {
         let returning = self.returning.take();
         let top = self.opened.last().map(|o| o.panel);
@@ -109,6 +120,19 @@ impl Trail {
             return self.opened.last().map_or(full, |o| o.full);
         }
         let from_top = top.is_some() && from.as_ref().and_then(Panel::of) == top;
+        let same = from_top && top.zip(Some(panel)) == self.renumbered;
+        if same {
+            if matches!(self.opened.as_slice(), [.., beneath, _] if beneath.panel == panel) {
+                let named_again = self.opened.pop().filter(|o| o.chosen);
+                if let Some((beneath, chosen)) = self.opened.last_mut().zip(named_again) {
+                    beneath.full = chosen.full;
+                }
+            }
+            if let Some(shown) = self.opened.last_mut() {
+                shown.panel = panel;
+                return shown.full;
+            }
+        }
         let from_another_page = !came_back && from.as_ref().is_some_and(|from| from.section() != "decisions");
         let fills = match (panel, top) {
             (Panel::Task(_), _) => true,
@@ -129,14 +153,17 @@ impl Trail {
                 oldest.from = None;
             }
         }
-        self.opened.push(Opened { panel, from, full: fills });
+        self.opened.push(Opened { panel, from, full: fills, chosen: false });
         fills
     }
 
     /// The panel `shown`, on top of the trail, fills the page or not (`full`), as the person made
-    /// it do with the full screen toggle or Escape: Back to it puts it so again.
+    /// it do with the full screen toggle or Escape: Back to it puts it so again. Told `full` as the
+    /// trail has it, which the page tells when it has only done what [`Trail::arrive`] answered, the
+    /// person has chosen nothing.
     fn fill(&mut self, shown: Panel, full: bool) {
         if let Some(top) = self.opened.last_mut().filter(|o| o.panel == shown) {
+            top.chosen |= top.full != full;
             top.full = full;
         }
     }
@@ -185,6 +212,16 @@ impl Trail {
         self.returning.as_ref().is_some_and(|to| to.section() == section)
     }
 
+    /// The page puts the route `now` in place of `was`, whose ids it brought to the ones their
+    /// records have now. The panel both show is remembered where its own id is one of them, and not
+    /// renamed here: the page may learn of the id before the panel has arrived by the old one.
+    fn remember_renumbered(&mut self, was: &Route, now: &Route) {
+        let panels = Panel::of(was).zip(Panel::of(now));
+        if let Some(panels) = panels.filter(|(was, now)| was != now) {
+            self.renumbered = Some(panels);
+        }
+    }
+
     /// The list, the form for a new task or the Decisions page's list has the page: every panel on
     /// the trail is behind it.
     fn clear(&mut self) {
@@ -213,6 +250,12 @@ pub fn brought_back(section: &str) -> bool {
 /// led there (`page_state.rs`), and start over when anything else did.
 pub fn returning_to(section: &str) -> bool {
     trail().try_with_untracked(|t| t.returning_to(section)).unwrap_or(false)
+}
+
+/// The page is about to put the route `now` in place of `was`, which names a record by an id it had
+/// before it was renumbered: a panel the route shows stays the panel it is, with Back where it led.
+pub fn remember_renumbered(was: &Route, now: &Route) {
+    trail().update_untracked(|t| t.remember_renumbered(was, now));
 }
 
 /// A page whose panels go on the trail.
@@ -278,22 +321,23 @@ impl Back {
     }
 }
 
-/// Keeps the trail as the Tasks page's panel changes, `selected` being the task the panel shows
-/// and `scope` the scope the list keeps: each task the panel comes to fills the page
-/// (`size.full`), except one Back came back to, which is as it was when the page went on from it,
-/// and the list or the form for a new task taking the page empties the trail. Called in the page's
-/// component, in the webview only.
-pub fn follow(size: PanelSize, selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) -> Back {
-    follow_page(Page::Tasks, size, selected, Signal::derive(move || Route::tasks(None, scope.get())))
+/// Keeps the trail as the Tasks page's panel changes, `selected` being the task the panel shows and
+/// `scope` the page's scope choice, which the list Back leads to carries as a link does
+/// ([`PageScope::linked`]): each task the panel comes to fills the page (`size.full`), except one
+/// Back came back to, which is as it was when the page went on from it, and the list or the form
+/// for a new task taking the page empties the trail. Called in the page's component, in the webview
+/// only.
+pub fn follow(size: PanelSize, selected: Memo<Option<EntityId>>, scope: PageScope) -> Back {
+    follow_page(Page::Tasks, size, selected, Signal::derive(move || Route::tasks(None, scope.linked.get())))
 }
 
 /// Keeps the trail as the Decisions page's panel changes, `selected` being the decision the panel
-/// shows and `scope` the list's scope filter: a decision a panel on the trail opened joins it, one
-/// opened from another page begins it anew ([`Trail::arrive`] says whether either fills the page),
-/// one opened any other way has no Back, and the list alone taking the page empties the trail.
-/// Called in the page's component, in the webview only.
-pub fn follow_decisions(size: PanelSize, selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) -> Back {
-    let list = Signal::derive(move || Route::Decisions { decision: None, scope: scope.get() });
+/// shows and `scope` the page's scope choice, carried as in [`follow`]: a decision a panel on the
+/// trail opened joins it, one opened from another page begins it anew ([`Trail::arrive`] says
+/// whether either fills the page), one opened any other way has no Back, and the list alone taking
+/// the page empties the trail. Called in the page's component, in the webview only.
+pub fn follow_decisions(size: PanelSize, selected: Memo<Option<EntityId>>, scope: PageScope) -> Back {
+    let list = Signal::derive(move || Route::Decisions { decision: None, scope: scope.linked.get() });
     follow_page(Page::Decisions, size, selected, list)
 }
 
@@ -376,6 +420,9 @@ fn place(to: &Route) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scope_filter::ScopeChoice;
+
+    mod former_ids;
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])

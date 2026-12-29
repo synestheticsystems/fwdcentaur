@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::sha256;
+use crate::raw_bytes::sha256;
 use crate::store::Id;
 
 /// The table the judge knows. The program that carries a store over hands it the file, and another file would be

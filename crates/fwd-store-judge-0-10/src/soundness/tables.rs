@@ -6,8 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::types::Value as Sql;
 
 use crate::findings::{Check, Findings, Side};
+use crate::raw_bytes::json_text;
 use crate::store::{
-    property_of_column, Column, Component, FileError, Format, Id, NewFormat, Property, Record, Store, StoreFile, Value,
+    name_of_row, property_of_column, Column, ColumnKind, Component, FileError, Format, Id, NewFormat, Property, Record,
+    Store, StoreFile, Value, PROPERTY_COLUMNS,
 };
 
 /// Whether every table is the engine's or a component's, in a store of either format.
@@ -25,7 +27,7 @@ pub fn check_tables(store: &Store, file: &StoreFile, side: Side, findings: &mut 
 /// and in each component's table every present value of every member.
 pub fn check_rows(store: &Store, file: &StoreFile, findings: &mut Findings) -> Result<(), FileError> {
     check_memberships(store, findings);
-    let columns = columns_by_component(file, findings)?;
+    let columns = columns_by_component(store, file, findings)?;
     let none = BTreeMap::new();
     let mut members: BTreeMap<Component, BTreeSet<Id>> = BTreeMap::new();
     for (id, record) in &store.records {
@@ -39,7 +41,7 @@ pub fn check_rows(store: &Store, file: &StoreFile, findings: &mut Findings) -> R
     for (component, expected) in &members {
         let name = store.catalog.name_of_component(*component);
         let ids = store.tables.get(component).map(|table| table.ids.as_slice()).unwrap_or_default();
-        if ids.len() != expected.len() || !ids.iter().all(|id| expected.contains(id)) {
+        if ids.len() != expected.len() || ids.iter().copied().collect::<BTreeSet<_>>() != *expected {
             findings.in_store(Check::TableRowsNotTheMembers, Side::New, None, Some(name));
         }
         if let Some(table) = store.tables.get(component) {
@@ -62,19 +64,36 @@ fn check_memberships(store: &Store, findings: &mut Findings) {
     }
 }
 
-/// The column of each property in the table of each component. The record's own id has one everywhere,
-/// which the rows are found by.
+/// The column of the record's own id in the table of every component.
+const ID_COLUMN: &str = "id";
+
+/// The column of each property in the table of each component. The record's own id, which the rows are found by, is
+/// not among them. The engine's map has a row for it too, and one that is missing is no fault: the engine writes it
+/// when it opens the table.
 type Columns = BTreeMap<Component, BTreeMap<Property, String>>;
 
-fn columns_by_component(file: &StoreFile, findings: &mut Findings) -> Result<Columns, FileError> {
+fn columns_by_component(store: &Store, file: &StoreFile, findings: &mut Findings) -> Result<Columns, FileError> {
     let mut columns = Columns::new();
-    for row in file.property_columns()? {
+    for (place, row) in (1..).zip(file.property_columns()?) {
         match (NewFormat::component(&row.component), property_of_column(&row.property)) {
             (Ok(component), Ok(Some(property))) => {
-                columns.entry(component).or_default().insert(property, row.column);
+                if columns.entry(component).or_default().insert(property, row.column).is_some() {
+                    let catalog = &store.catalog;
+                    let name =
+                        format!("{}: {}", catalog.name_of_component(component), catalog.name_with_id_of(property));
+                    findings.in_store(Check::RecordedTwice, Side::New, None, Some(name));
+                }
             }
-            (Ok(_), Ok(None)) => {}
-            _ => findings.in_store(Check::Undecodable, Side::New, None, Some("a key of the map of columns".to_owned())),
+            (Ok(_), Ok(None)) if row.column == ID_COLUMN => {}
+            (Ok(component), Ok(None)) => {
+                let name = format!("{}: {}", store.catalog.name_of_component(component), row.column);
+                findings.in_store(Check::IdInAnotherColumn, Side::New, None, Some(name));
+            }
+            (Err(error), _) | (_, Err(error)) => {
+                let name =
+                    format!("{}, a key of the column {}: {error}", name_of_row(PROPERTY_COLUMNS, place), row.column);
+                findings.in_store(Check::Undecodable, Side::New, None, Some(name));
+            }
         }
     }
     Ok(columns)
@@ -101,9 +120,13 @@ fn check_table(
     if present.is_empty() {
         return Ok(()); // A table that was never made. That its members are not in it is found above.
     }
+    let named: BTreeSet<&str> = columns.values().map(String::as_str).chain([ID_COLUMN]).collect();
+    for column in present.keys().filter(|column| !named.contains(column.as_str())) {
+        findings.in_store(Check::ColumnOfNoProperty, Side::New, None, Some(format!("{table}.{column}")));
+    }
     let read: Vec<(Property, &str)> = columns
         .iter()
-        .filter(|(_, column)| present.contains(*column))
+        .filter(|(_, column)| present.get(*column) == Some(&ColumnKind::Written))
         .map(|(property, column)| (*property, column.as_str()))
         .collect();
     let selected: Vec<Column<'_>> =
@@ -124,7 +147,7 @@ fn check_table(
             }
         }
         for property in expected.into_keys() {
-            let name = format!("{table}: {}", store.catalog.name_of(property));
+            let name = format!("{table}: {}", store.catalog.name_with_id_of(property));
             findings.in_store(Check::PresentValueWithoutColumn, Side::New, Some(id), Some(name));
         }
     }
@@ -168,9 +191,7 @@ fn stands_for(held: &Sql, present: Option<Present<'_>>) -> bool {
     match (held, value) {
         (Sql::Text(held), Value::Text(text)) => held == text,
         (Sql::Text(held), Value::Reference(id)) => *held == id.to_string(),
-        (Sql::Text(held), Value::Json(json)) => {
-            serde_json::from_str::<serde_json::Value>(held).is_ok_and(|held| held == *json)
-        }
+        (Sql::Text(held), Value::Json(json)) => json_text::read(held.as_bytes()).is_ok_and(|held| held == *json),
         (Sql::Integer(held), Value::I16(number)) => *held == i64::from(*number),
         (Sql::Integer(held), Value::I32(number)) => *held == i64::from(*number),
         (Sql::Integer(held), Value::I64(number)) => held == number,

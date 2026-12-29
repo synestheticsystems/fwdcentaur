@@ -4,9 +4,10 @@ use super::{check_lines, check_required};
 use crate::definitions::general::GeneralComponent;
 use crate::definitions::{DefinitionTable, DefinitionTableError, Kind, Line, GENERAL};
 use crate::findings::{Check, Findings};
-use crate::store::{BuiltInProperty, Component, Entries, Id, Operation, Property, Store, Value};
+use crate::store::{BuiltInProperty, Component, Entries, Event, Id, Operation, Property, Store, Value};
 use crate::test_stores::carried::{
-    carried, commons, commons_component, creation, entries, general, record, text_written, Events, OLD, TABLE,
+    carried, commons, commons_component, creation, entries, general, own_property, record, text_written, Events, OLD,
+    TABLE,
 };
 use crate::test_stores::pair_of_folders::NEW;
 
@@ -190,6 +191,24 @@ fn a_component_that_no_carried_record_is_in_may_be_missing_with_all_that_is_its(
         let definitions: BTreeSet<Id> = lines.filter_map(|line| line.new_id).collect();
         assert_eq!(faults_after(|new| new.events.retain(|event| !definitions.contains(&event.id))), [].into());
     }
+}
+
+#[test]
+fn a_second_property_of_one_name_in_a_component_of_fwds_own_is_a_fault_though_nothing_declares_it() {
+    let mut old = Events::of(&OLD);
+    let title = old.event(own_property(&OLD, "task", "title")).clone();
+    old.events.push(Event { id: Id([9; 32]), hash: Id([9; 32]), record: Id([9; 32]), ..title });
+    let old = old.store();
+    assert_eq!(faults(&TABLE, &old, &carried(&old).store()), [Check::NameOfTwoProperties].into());
+}
+
+#[test]
+fn a_second_property_of_one_name_in_a_component_of_the_commons_is_no_fault_of_its_name() {
+    let mut old = Events::of(&OLD);
+    let said = old.event(line(Kind::Property, "text.quotation", "said").old_id).clone();
+    old.events.push(Event { id: Id([9; 32]), hash: Id([9; 32]), record: Id([9; 32]), ..said });
+    let old = old.store();
+    assert_eq!(faults(&TABLE, &old, &carried(&old).store()), [].into());
 }
 
 #[test]

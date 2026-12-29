@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use ankurah::property::backend::{LWWBackend, PropertyBackend, YrsBackend};
 use ankurah::proto::{self, EventBody, EventId, Membership, SystemComponent, SystemProperty};
 use ankurah::{ComponentId, PropertyId};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 
 use super::{attested, change_entries, decode, state_values, DecodeError, Format, LAST_WRITER_WINS, TEXT};
 use crate::store::file::EventRow;
@@ -21,7 +23,7 @@ impl Format for NewFormat {
         let record = Id::from_text(&row.record).ok_or(DecodeError::Id)?;
         let event = proto::Event {
             entity_id: ankurah::EntityId::from_bytes(record.0),
-            parent: published_clock(&row.parents)?,
+            parent: json_as_written(&row.parents)?,
             body: decode::<EventBody>(&row.body)?,
         };
         let operations = event.operations().iter().map(operation).collect::<Result<_, _>>()?;
@@ -40,7 +42,7 @@ impl Format for NewFormat {
     }
 
     fn clock(text: &str) -> Result<Clock, DecodeError> {
-        Ok(clock(&published_clock(text)?))
+        Ok(clock(&json_as_written(text)?))
     }
 
     fn values(buffer: &[u8]) -> Result<Values, DecodeError> {
@@ -80,18 +82,19 @@ impl Format for NewFormat {
 
 /// A property as the engine's map of columns names it; `None` for the id of the record itself.
 pub fn property_of_column(key: &str) -> Result<Option<Property>, DecodeError> {
-    match serde_json::from_str(key).map_err(|_| DecodeError::Shape)? {
+    match json_as_written(key)? {
         PropertyId::Id => Ok(None),
         property => set_property(property).map(Some),
     }
 }
 
-fn published_clock(text: &str) -> Result<proto::Clock, DecodeError> {
-    let clock: proto::Clock = serde_json::from_str(text).map_err(|_| DecodeError::Shape)?;
-    if serde_json::to_string(&clock).map_err(|_| DecodeError::Shape)? != text {
+/// What `text` says as JSON, which must be the text that writing it again gives.
+fn json_as_written<T: Serialize + DeserializeOwned>(text: &str) -> Result<T, DecodeError> {
+    let read: T = serde_json::from_str(text).map_err(|_| DecodeError::Shape)?;
+    if serde_json::to_string(&read).map_err(|_| DecodeError::Shape)? != text {
         return Err(DecodeError::NotAsWritten);
     }
-    Ok(clock)
+    Ok(read)
 }
 
 fn clock(clock: &proto::Clock) -> Clock {

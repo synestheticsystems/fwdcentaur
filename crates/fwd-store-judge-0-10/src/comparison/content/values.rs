@@ -7,6 +7,7 @@ use serde_json::Value as Json;
 
 use crate::definitions::{own_property, Translation};
 use crate::findings::{Check, Findings, Pair};
+use crate::raw_bytes::json_text;
 use crate::store::{Event, Id, Property, Store, Value};
 
 mod anchor_keys;
@@ -29,6 +30,7 @@ pub struct AbsentReference {
 
 pub struct ValueRules<'a> {
     old: &'a Store,
+    new: &'a Store,
     translation: &'a Translation<'a>,
     json: JsonIds<'a>,
     /// Properties of fwd's own whose values have a rule of their own, where the old catalog has them.
@@ -41,9 +43,10 @@ pub struct ValueRules<'a> {
 }
 
 impl<'a> ValueRules<'a> {
-    pub fn new(old: &'a Store, new: &Store, translation: &'a Translation<'a>) -> Self {
+    pub fn new(old: &'a Store, new: &'a Store, translation: &'a Translation<'a>) -> Self {
         Self {
             old,
+            new,
             translation,
             json: JsonIds::new(old, translation.partners()),
             serves: own_property(old, "principal", "serves"),
@@ -128,19 +131,30 @@ impl<'a> ValueRules<'a> {
         findings.between_named(check, pair, self.old.catalog.name_of(property));
     }
 
+    /// The id that a record is named by now: its partner's, or its own where the old store does not hold it. `None`
+    /// for a record that is not carried.
+    fn record_now(&self, id: Id) -> Option<Id> {
+        if self.old.records.contains_key(&id) {
+            self.translation.record(id)
+        } else {
+            Some(id)
+        }
+    }
+
     fn check_reference(&self, pair: Pair, property: Property, id: Id, new: &Value, findings: &mut Findings) {
-        let expected = match (self.old.records.contains_key(&id), property) {
-            (false, _) => id,
-            // The catalog's own references are to definitions, which the table carries too.
-            (true, Property::BuiltIn(_)) => match self.translation.definition(id) {
-                Some(partner) => partner,
-                None => return self.differs(Check::NamesARecordNotCarried, pair, property, findings),
-            },
-            (true, Property::Defined(_)) => match self.translation.record(id) {
-                Some(partner) => partner,
-                None => return self.differs(Check::NamesARecordNotCarried, pair, property, findings),
-            },
+        let expected = match property {
+            // The catalog's own references are to definitions, which can stand elsewhere now and have no partner.
+            Property::BuiltIn(_) if self.old.records.contains_key(&id) => self.translation.definition(id),
+            _ => self.record_now(id),
         };
+        let Some(expected) = expected else {
+            return self.differs(Check::NamesARecordNotCarried, pair, property, findings);
+        };
+        // The table gives a minted definition its id whether or not the new store has it, and what a carried one names
+        // must be there. The finding is of the definition that is not, and names the property that leads to it.
+        if self.old.records.contains_key(&id) && !self.new.records.contains_key(&expected) {
+            self.differs(Check::DefinitionMissing, Pair { old: id, new: expected }, property, findings);
+        }
         if *new != Value::Reference(expected) {
             self.differs(Check::ReferenceDiffers, pair, property, findings);
         }
@@ -175,23 +189,24 @@ impl<'a> ValueRules<'a> {
         }
     }
 
-    /// The scopes that a principal answers for stand as JSON in a string.
+    /// The scopes that a principal answers for stand as JSON in a string. One that is no JSON, or gives a key twice, is
+    /// the same string.
     fn check_serves(&self, pair: Pair, property: Property, old: &str, new: &Value, findings: &mut Findings) {
-        let parsed = serde_json::from_str::<Json>(old).ok().filter(|json| self.json.holds_an_old_id(json));
+        let parsed = json_text::read(old.as_bytes()).ok().filter(|json| self.json.holds_an_old_id(json));
         let Some(parsed) = parsed else {
             if new.as_text() != Some(old) {
                 self.differs(Check::ValueDiffers, pair, property, findings);
             }
             return;
         };
-        match new.as_text().and_then(|new| serde_json::from_str::<Json>(new).ok()) {
+        match new.as_text().and_then(|new| json_text::read(new.as_bytes()).ok()) {
             Some(new) => self.check_json(pair, property, &parsed, &new, findings),
             None => self.differs(Check::ValueDiffers, pair, property, findings),
         }
     }
 
-    /// An anchor's key is a hash over its repository's id, so it is another now. Both keys are worked out
-    /// from the anchor's own values as they stand after the event that sets the key.
+    /// An anchor's key is a hash over its repository's id, so it is another now wherever that id is. Both keys are
+    /// worked out from the anchor's own values as they stand after the event that sets the key.
     fn check_anchor_key(
         &self,
         event: &Event,
@@ -203,7 +218,7 @@ impl<'a> ValueRules<'a> {
     ) {
         let anchor = self.anchor.as_ref().and_then(|properties| properties.after(self.old, event));
         let keys = anchor.and_then(|anchor| {
-            let repository = self.translation.record(anchor.repository)?;
+            let repository = self.record_now(anchor.repository)?;
             Some((anchor.key_in(anchor.repository), anchor.key_in(repository)))
         });
         match keys {

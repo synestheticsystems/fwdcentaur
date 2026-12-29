@@ -28,6 +28,10 @@ use ankurah_commons::records::{
 };
 use serde::{Deserialize, Serialize};
 
+mod stored_relation_kind;
+
+pub use stored_relation_kind::{ChangeRefused, RelationsOfUnknownKinds, StoredRelationKind};
+
 /// Implements `ankurah::Property` for a unit enum by storing its strum `Display` string and
 /// parsing it back with `FromStr`. Used instead of `#[derive(Property)]`, which stores the
 /// serde JSON encoding (`"\"open\""`) and makes predicates awkward.
@@ -312,8 +316,13 @@ pub type TaskParts = (TitleView, DescriptionView, ReasonView, AcceptanceCriteria
 // ---------------------------------------------------------------------------------------------
 // Relation
 
+/// What a relation says of its two ends. A store may hold relations of kinds another build added, so a
+/// read that must answer for every relation it meets reads the kind as a [`StoredRelationKind`]
+/// ([`RelationView::stored_kind`]); a read that goes by the kinds it names, as the page's do, may read
+/// `kind()` and skip a relation whose kind does not read.
 #[cfg_attr(feature = "wasm", ::wasm_bindgen::prelude::wasm_bindgen)]
 #[cfg_attr(feature = "uniffi", derive(::uniffi::Enum))]
+#[cfg_attr(test, derive(strum::EnumIter))]
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, strum::Display, strum::EnumString,
 )]
@@ -339,6 +348,14 @@ pub enum RelationKind {
     /// Intention -> Principal: the intention is assigned to the principal, one of the principals it
     /// is assigned to, each by a relation of its own (`crate::intentions::assign`).
     AssignedTo,
+    /// Memory -> Principal: the memory is attached to the principal, and so to the session its agent
+    /// is of, each principal by a relation of its own (`crate::memories::attach`). Detaching
+    /// retracts it with who, when and why on the relation itself, which stays.
+    AttachedTo,
+    /// Memory -> Principal: the memory bore on the principal's work when the relation was made, on
+    /// what its `note` says (`crate::memories::touch`). `via` holds the scope the principal worked in
+    /// and the work the note names. Never retracted.
+    TouchedBy,
     /// Message -> Task, Relation, Scope or Intention: a comment linked to what it concerns. A comment
     /// on an intention is joined to it by one as it is written (`ops::Post::concerning`), which
     /// routing reads to tell whoever holds the intention (docs/DECISIONS.md, D274).
@@ -357,7 +374,9 @@ pub enum RelationKind {
     StepOf,
     /// Message -> any entity: the message's text names `to` inline (`@handle`, `[[id]]`,
     /// `[[D12]]`), one edge per reference, written with the text; `via` records that it was
-    /// inline and its place among the message's references.
+    /// inline and its place among the message's references. From a `touched_by` relation, the words
+    /// the memory was touched for name the task, the question or the intention `to`, with one edge
+    /// for each, however often they name it.
     Mention,
 }
 string_enum_property!(RelationKind);
@@ -411,6 +430,14 @@ pub struct Relation {
     pub closed: Option<i64>,
     #[active_type(LWW)]
     pub closed_reason: Option<String>,
+    /// When the memory an `attached_to` is of was last touched by an agent of the session it is
+    /// attached to, in milliseconds since the epoch, set by the touch (`crate::memories::touch`), so
+    /// that a reader of what a session has attached reads no touch. None before the first, and on every
+    /// other kind. No read selects by it: until the first touch dates an attachment no relation of the
+    /// store has it, and the store's engine answers a selection that names a property no record has by
+    /// loading every record it holds (`crate::project_graph`, `conversations`).
+    #[active_type(LWW)]
+    pub last_used: Option<i64>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -474,10 +501,11 @@ impl Piece {
 /// identity of its own, or with no line range, the whole file at that version (Daniel,
 /// 2026-09-28, "A whole-file reference is an anchor with no line range"). The version is named by
 /// git's object id of the content the person was looking at, whether or not it was ever
-/// committed, so the same span of the same content is the same anchor on every machine. Nothing
-/// here changes after creation, except that an anchor made before these fields existed gains its
-/// key and basis once a checkout can supply them. Where the span is now in another version is
-/// computed on demand and cached outside the graph (`sidecar`). See docs/design/anchoring.md.
+/// committed, so the same span of the same content is the same anchor on every machine under one
+/// record of the repository (`crate::anchoring::anchor_key`). Nothing here changes after creation,
+/// except that an anchor made before these fields existed gains its key and basis once a checkout
+/// can supply them. Where the span is now in another version is computed on demand and cached
+/// outside the graph (`sidecar`). See docs/design/anchoring.md.
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct CodeAnchor {
     /// The project the record belongs to, set when it is made; only a move to another project
@@ -628,7 +656,9 @@ string_enum_property!(MessageStatus);
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 #[component(label = "message")]
 pub struct MessageRouting {
-    /// How soon it wants an answer or a look, set by its author.
+    /// How soon it wants an answer or a look, set by its author. A question's may be set again once
+    /// it is asked, by its asker, an agent that succeeded its asker, or the person it asks
+    /// (`question_priority::set`).
     #[active_type(LWW)]
     pub priority: MessagePriority,
     /// Whether it is still open. The reads of open messages select by it, and no reader goes by when
@@ -891,13 +921,24 @@ pub struct Decision {
 // Placement
 
 /// The project a record is placed in, as a component on the record's own entity, where no other of its
-/// components names one: an intention, a quotation, a repository and a message. The Commons' components
-/// name no project, and a project's lists are read by this one as they are by the `project` field of
-/// fwd's own (`crate::project_graph`).
+/// components names one: an intention, a memory, a quotation, a repository and a message. The Commons'
+/// components name no project, and a project's lists are read by this one as they are by the `project`
+/// field of fwd's own (`crate::project_graph`).
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Placement {
     pub project: Ref<Project>,
 }
+
+// ---------------------------------------------------------------------------------------------
+// Memory
+
+/// That the record is something an agent learned that a later reader should know or act on
+/// (`crate::memories`), as a component on the record's own entity. What it says is in the Commons'
+/// `Title`, `Reason` and `Description` beside it, which other kinds of record carry too, so a read of
+/// memories names this one beside the [`Placement`], and has nothing in it to select one by: a memory is
+/// selected by its project or by its id.
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
+pub struct Memory {}
 
 // ---------------------------------------------------------------------------------------------
 // Migrated
@@ -921,10 +962,10 @@ pub struct Migrated {
 
 /// An id a record had before it was renumbered, which people may have cited for months in messages,
 /// commits and notes, kept so that what they wrote still finds the record. Moving the projects'
-/// separate stores into the daemon's one store gives every record a new id, and a later change of
-/// Ankurah's stored format may give it another, so a record can have several former ids, one
+/// separate stores into the daemon's one store gave every record a new id, and the move to the
+/// format that began with Ankurah 0.10 gave it another, so a record can have several former ids, one
 /// entity each. Every place that takes an id (`ops::resolve_id`, the page's router, the reference
-/// parser) accepts a former id, whole or as a prefix, beside current ids. Only the move that
+/// parser) accepts a former id, whole or as a prefix, beside current ids. Only a move that
 /// renumbers records writes these.
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct FormerId {

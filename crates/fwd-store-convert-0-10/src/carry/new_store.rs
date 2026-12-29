@@ -26,6 +26,7 @@ use super::added::Added;
 use super::c8df01cc::shapes::Id32;
 use super::translation::Translation;
 use crate::files::sqlite::sidecar_of;
+use crate::files::FileError;
 use crate::stop::{Stop, Stopped};
 
 #[derive(Debug, thiserror::Error)]
@@ -62,6 +63,8 @@ pub enum NewStoreError {
     Damaged(Vec<String>),
     #[error("{0} is still beside the new store, which should be one file")]
     NotOneFile(PathBuf),
+    #[error(transparent)]
+    File(#[from] FileError),
 }
 
 /// All that a new store is to hold.
@@ -124,7 +127,7 @@ fn close(path: &Path) -> Result<(), NewStoreError> {
     }
     // The last connection to a database takes its write-ahead log into the file, and the log away.
     store.close().map_err(|(_, error)| error)?;
-    sidecar_of(path).map_or(Ok(()), |beside| Err(NewStoreError::NotOneFile(beside)))
+    sidecar_of(path)?.map_or(Ok(()), |beside| Err(NewStoreError::NotOneFile(beside)))
 }
 
 #[cfg(test)]

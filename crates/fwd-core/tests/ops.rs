@@ -5,7 +5,8 @@
 mod message;
 
 use ankurah::policy::DEFAULT_CONTEXT;
-use ankurah::EntityId;
+use ankurah::property::{Json, Ref};
+use ankurah::{EntityId, Value};
 use ankurah_commons::messaging::MessageView;
 use ankurah_commons::property::Timestamp;
 use ankurah_commons::records::{
@@ -18,7 +19,7 @@ use fwd_core::former_ids::FormerIds;
 use fwd_core::intentions;
 use fwd_core::messages::{self, MessageParts};
 use fwd_core::model::*;
-use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, EditScope, MessageContext};
+use fwd_core::ops::{self, AssigneeChange, CreateDecision, CreateScope, CreateTask, EditScope, MessageContext};
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::routing;
 use fwd_core::rules::{DecisionMove, NotReadyReason, Readiness, Verb};
@@ -171,6 +172,66 @@ async fn dependencies_readiness_claims_and_review() -> Result<()> {
     assert_eq!(ops::readiness(&graph, &pv).await?, Readiness::NotReady(vec![NotReadyReason::BlockedBy(b)]));
     assert_eq!(ops::unlink(&graph, c.daniel, RelationKind::DependsOn, p, b, "not needed").await?, 1);
     assert!(ops::readiness(&graph, &pv).await?.is_ready());
+    Ok(())
+}
+
+/// Eight dependencies recorded two at a moment, the last moment first: the reasons a task is not ready
+/// name them from the first the task came to depend on, and the two of one moment by their relations' ids.
+#[tokio::test]
+async fn the_reasons_a_task_is_not_ready_come_in_the_order_it_came_to_depend_on_each() -> Result<()> {
+    let graph = project().await?;
+    let c = cast(&graph).await?;
+    let waiting = ops::create_task(&graph, c.daniel, task("Waits on eight")).await?;
+    let mut made = Vec::new();
+    for created in [4, 4, 3, 3, 2, 2, 1, 1] {
+        let first = ops::create_task(&graph, c.daniel, task("Comes first")).await?;
+        let trx = graph.begin();
+        let relation = Relation {
+            project: graph.project(),
+            kind: RelationKind::DependsOn,
+            from_id: waiting,
+            to_id: first,
+            status: RelationStatus::Accepted,
+            created_by: Ref::new(c.daniel),
+            created,
+            via: Json::new(json!({"actor_id": c.daniel.to_base64()})),
+            note: None,
+            position: None,
+            closed_by: None,
+            closed: None,
+            closed_reason: None,
+            last_used: None,
+        };
+        made.push((created, trx.create(&relation).await?.id(), first));
+        trx.commit().await?;
+    }
+    made.sort();
+    let reasons = made.into_iter().map(|(_, _, first)| NotReadyReason::BlockedBy(first)).collect();
+    assert_eq!(ops::readiness(&graph, &graph.get(waiting).await?).await?, Readiness::NotReady(reasons));
+    Ok(())
+}
+
+/// The time a dependency was made is of another type than it has, as no writer of fwd's leaves one: the
+/// task's readiness is not told while the dependency holds, and is once it was taken back.
+#[tokio::test]
+async fn a_dependency_whose_time_cannot_be_read_is_an_error_while_it_holds() -> Result<()> {
+    let graph = project().await?;
+    let c = cast(&graph).await?;
+    let first = ops::create_task(&graph, c.daniel, task("Comes first")).await?;
+    let waiting = ops::create_task(&graph, c.daniel, CreateTask { after: vec![first], ..task("Waits") }).await?;
+    let relations = graph.relations_from(waiting, Some(RelationKind::DependsOn)).await?;
+    let [relation] = &relations[..] else { panic!("one dependency: {relations:?}") };
+    let trx = graph.begin();
+    let created = trx.edit(relation)?.created()?;
+    created.backend.set(created.property, Some(Value::Bool(true)));
+    trx.commit().await?;
+
+    let waiting: TaskView = graph.get(waiting).await?;
+    assert!(ops::readiness(&graph, &waiting).await.is_err());
+    let trx = graph.begin();
+    trx.edit(relation)?.status()?.set(&RelationStatus::Retracted)?;
+    trx.commit().await?;
+    assert!(ops::readiness(&graph, &waiting).await?.is_ready());
     Ok(())
 }
 
@@ -3071,6 +3132,54 @@ async fn a_step_lists_nothing_to_the_successor_of_a_threads_writer() -> Result<(
     Ok(())
 }
 
+/// Whoever assigns a task as one that nobody is assigned may not have read yet that someone was assigned
+/// it a moment before: that assignment stays, and the later one is refused, naming who has the task. It is
+/// made where nobody is assigned, and over an assignee the caller says it may take the place of.
+/// Unassigning takes off whoever has the task.
+#[tokio::test]
+async fn a_change_of_assignee_is_not_set_over_an_assignee_its_maker_did_not_know_of() -> Result<()> {
+    let graph = project().await?;
+    let c = cast(&graph).await?;
+    let unassigned = ops::create_task(&graph, c.daniel, task("A")).await?;
+    let assigned = ops::create_task(&graph, c.daniel, task("B")).await?;
+    ops::assign(&graph, c.daniel, assigned, Some(c.implementer)).await?;
+    let has = |task: EntityId| {
+        let graph = graph.clone();
+        async move {
+            let view = graph.get::<TaskView>(task).await?;
+            let by = serde_json::Value::from(view.context()?)[ops::ASSIGNED_BY_KEY].clone();
+            Ok::<_, anyhow::Error>((ops::assignee_of(&view)?, by))
+        }
+    };
+    let assign = |assignee: EntityId, or_assigned_to: &[EntityId]| AssigneeChange::AssignIfUnassigned {
+        assignee,
+        or_assigned_to: or_assigned_to.to_vec(),
+    };
+    let by = |principal: EntityId| serde_json::json!(principal.to_base64());
+
+    ops::change_assignee(&graph, c.daniel, unassigned, assign(c.triage, &[])).await?;
+    assert_eq!(has(unassigned).await?, (Some(c.triage), by(c.daniel)), "nobody was assigned");
+
+    for known in [&[][..], &[c.daniel]] {
+        let refused = ops::change_assignee(&graph, c.triage, assigned, assign(c.triage, known)).await;
+        assert_eq!(has(assigned).await?, (Some(c.implementer), by(c.daniel)), "the first assignment stays");
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "task is assigned to @impl-alice already; unassign it first to assign someone else"
+        );
+    }
+    // Assigning whom the task has already changes nothing, whoever is known.
+    ops::change_assignee(&graph, c.triage, assigned, assign(c.implementer, &[])).await?;
+    assert_eq!(has(assigned).await?, (Some(c.implementer), by(c.daniel)));
+
+    ops::change_assignee(&graph, c.triage, assigned, assign(c.triage, &[c.daniel, c.implementer])).await?;
+    assert_eq!(has(assigned).await?, (Some(c.triage), by(c.triage)), "she was one it may take the place of");
+
+    ops::change_assignee(&graph, c.daniel, assigned, AssigneeChange::Unassign).await?;
+    assert_eq!(has(assigned).await?, (None, by(c.daniel)), "whoever had it is taken off");
+    Ok(())
+}
+
 /// Assignment is a field on the task (Daniel, 2026-09-28): set and cleared by `assign`, set by
 /// starting; a task assigned to someone is started by them alone; a person with no scope starts a
 /// task all the same; each scope a task is worked in is one `worked_in` relation, and a task may be
@@ -3409,7 +3518,9 @@ async fn decisions_are_numbered_moved_by_verbs_and_named_by_number() -> Result<(
         .unwrap_err()
         .to_string()
         .contains("names a decision"));
-    assert!(ops::resolve_id(&graph, "D9", ops::ANY).await.unwrap_err().to_string().contains("no decision D9"));
+    let no_such = ops::resolve_id(&graph, "D9", ops::ANY).await.unwrap_err();
+    assert_eq!(no_such.to_string(), "there is no decision D9");
+    assert!(matches!(no_such.downcast_ref(), Some(ops::NamesNothing::DecisionNumber(9))), "said by its type too");
     assert!(ops::resolve_id(&graph, &d1.to_base64()[..5], ops::ANY).await.is_err(), "five characters are too few");
     assert!(ops::resolve_id(&graph, &d1.to_base64()[..8], &[ops::Kind::Task]).await.is_err(), "not among tasks");
 
@@ -3825,7 +3936,7 @@ async fn a_start_no_id_can_have_is_refused_as_one_no_id_starts_with() -> Result<
         let refused = ops::resolve_id(&graph, &typed, ops::ANY).await.expect_err("no id starts so").to_string();
         assert_eq!(
             refused,
-            format!("no task, message, decision, scope, anchor, relation, intention has an id starting with `{typed}`")
+            format!("no task, message, decision, scope, anchor, relation, intention, memory has an id starting with `{typed}`")
         );
         assert!(graph.ids_starting::<TaskView>(&typed, &[]).await?.is_empty(), "`{typed}` read a task");
     }

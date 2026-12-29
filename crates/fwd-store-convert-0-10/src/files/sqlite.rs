@@ -6,18 +6,23 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags};
 
+use crate::files::{is_there, FileError};
+
 /// What the name of a file ends with that SQLite keeps beside a database it has open: its
 /// write-ahead log, its shared-memory file, its rollback journal.
 const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
 
 /// The first file there is that SQLite keeps beside the database `path` while it is open.
-pub fn sidecar_of(path: &Path) -> Option<PathBuf> {
-    let beside = |suffix| {
+pub fn sidecar_of(path: &Path) -> Result<Option<PathBuf>, FileError> {
+    for suffix in SIDECARS {
         let mut beside = path.as_os_str().to_owned();
         beside.push(suffix);
-        PathBuf::from(beside)
-    };
-    SIDECARS.into_iter().map(beside).find(|beside| beside.exists())
+        let beside = PathBuf::from(beside);
+        if is_there(&beside)? {
+            return Ok(Some(beside));
+        }
+    }
+    Ok(None)
 }
 
 /// The database that SQLite keeps `file` beside, where it has the name of such a file.
@@ -46,6 +51,7 @@ pub fn open_immutable(path: &Path) -> Result<Connection, rusqlite::Error> {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::os::unix::fs::symlink;
 
     use tempfile::TempDir;
 
@@ -55,12 +61,16 @@ mod tests {
     fn a_file_that_sqlite_keeps_beside_an_open_database_is_found_by_any_of_its_names() {
         let scratch = TempDir::new().unwrap();
         let store = scratch.path().join("store.sqlite");
-        assert_eq!((sidecar_of(&store), database_beside(&store)), (None, None));
+        assert_eq!((sidecar_of(&store).unwrap(), database_beside(&store)), (None, None));
         for suffix in ["-wal", "-shm", "-journal"] {
             let beside = scratch.path().join(format!("store.sqlite{suffix}"));
-            fs::write(&beside, "").unwrap();
-            assert_eq!(sidecar_of(&store).as_ref(), Some(&beside));
             assert_eq!(database_beside(&beside).as_ref(), Some(&store));
+            fs::write(&beside, "").unwrap();
+            assert_eq!(sidecar_of(&store).unwrap().as_ref(), Some(&beside));
+            fs::remove_file(&beside).unwrap();
+            // SQLite would write through a link that leads nowhere yet.
+            symlink(scratch.path().join("nowhere"), &beside).unwrap();
+            assert_eq!(sidecar_of(&store).unwrap().as_ref(), Some(&beside));
             fs::remove_file(&beside).unwrap();
         }
     }

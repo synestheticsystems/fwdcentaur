@@ -89,9 +89,7 @@ fn a_records_events_come_parents_first_whatever_their_order_in_the_file() {
 
 /// The first record with at least `events` events, one after the other, that is no definition.
 pub(super) fn with_events(survey: &Survey, events: usize) -> &Record {
-    let in_line = |record: &&Record| record.events.iter().all(|event| event.parent.0.len() < 2);
-    let enough = |record: &&Record| record.events.len() >= events && record.state.head.0.len() == 1;
-    survey.records.iter().filter(in_line).find(enough).unwrap()
+    survey.records.iter().find(|record| record.in_line && record.events.len() >= events).unwrap()
 }
 
 fn a_definition(survey: &Survey) -> &Record {
@@ -275,6 +273,83 @@ fn a_stored_membership_of_no_record_is_a_fault() {
         db.execute(r#"INSERT INTO "_ankurah_entity_model" VALUES (?, ?)"#, row).unwrap();
     });
     assert!(matches!(faults.as_slice(), [Fault::MembershipOfNoRecord { record }] if *record == absent), "{faults:?}");
+}
+
+/// Asserts that a store is refused for the table of a component alone, once `alter` has changed it. It is given the
+/// table's name and a record that is in the component.
+fn assert_not_the_members(alter: impl FnOnce(&Connection, &str, Id32)) {
+    let survey = fixture::survey("migrated");
+    let member = with_events(&survey, 2);
+    let component = member.memberships[0];
+    let mut names = fixture::store("migrated").table_names().unwrap().into_iter();
+    let (_, table) = names.find(|(of, _)| *of == component).unwrap();
+    let faults = faults_after(|db| alter(db, &table, member.id));
+    assert!(
+        matches!(faults.as_slice(), [Fault::RowsAreNotTheMembers { component: of }] if *of == component),
+        "{faults:?}"
+    );
+}
+
+#[test]
+fn a_component_whose_table_lacks_the_row_of_a_member_is_a_fault() {
+    assert_not_the_members(|db, table, member| {
+        assert_eq!(db.execute(&format!(r#"DELETE FROM "{table}" WHERE "id" = ?"#), [member.to_base64()]).unwrap(), 1);
+    });
+}
+
+#[test]
+fn a_component_with_members_and_no_table_is_a_fault() {
+    assert_not_the_members(|db, table, _| {
+        db.execute(&format!(r#"DROP TABLE "{table}""#), []).unwrap();
+        let of_table = r#"DELETE FROM "_ankurah_sqlite_model_map" WHERE "materialization_table_name" = ?"#;
+        assert_eq!(db.execute(of_table, [table]).unwrap(), 1);
+    });
+}
+
+#[test]
+fn a_row_of_a_record_that_is_not_in_the_component_and_one_of_no_record_are_faults() {
+    let of_another_component = a_definition(&fixture::survey("migrated")).id;
+    for stray in [of_another_component, Id32([7; 32])] {
+        assert_not_the_members(|db, table, _| {
+            db.execute(&format!(r#"INSERT INTO "{table}" ("id") VALUES (?)"#), [stray.to_base64()]).unwrap();
+        });
+    }
+}
+
+/// The engine's table has the id for its key. This makes the table anew with none, so that two rows can have one id.
+fn take_the_key_away(db: &Connection, table: &str) {
+    db.execute_batch(&format!(
+        r#"CREATE TABLE "copy" AS SELECT * FROM "{table}"; DROP TABLE "{table}"; ALTER TABLE "copy" RENAME TO "{table}";"#
+    ))
+    .unwrap();
+}
+
+/// There are as many rows as members still, here and in the next test.
+#[test]
+fn a_member_whose_row_has_the_id_of_no_record_is_a_fault() {
+    assert_not_the_members(|db, table, member| {
+        let stray = format!(r#"UPDATE "{table}" SET "id" = ? WHERE "id" = ?"#);
+        assert_eq!(db.execute(&stray, [Id32([7; 32]).to_base64(), member.to_base64()]).unwrap(), 1);
+    });
+}
+
+#[test]
+fn a_member_whose_row_has_the_id_of_another_member_is_a_fault() {
+    assert_not_the_members(|db, table, member| {
+        take_the_key_away(db, table);
+        let of_another = format!(
+            r#"UPDATE "{table}" SET "id" = (SELECT min("id") FROM "{table}" WHERE "id" <> ?1) WHERE "id" = ?1"#
+        );
+        assert_eq!(db.execute(&of_another, [member.to_base64()]).unwrap(), 1);
+    });
+}
+
+#[test]
+fn a_member_with_two_rows_in_the_table_is_a_fault() {
+    assert_not_the_members(|db, table, member| {
+        take_the_key_away(db, table);
+        db.execute(&format!(r#"INSERT INTO "{table}" ("id") VALUES (?)"#), [member.to_base64()]).unwrap();
+    });
 }
 
 #[test]

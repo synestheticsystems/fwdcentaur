@@ -1,10 +1,11 @@
 //! fwd: the fwdcentaur CLI, an ephemeral Ankurah node. Grammar in docs/design/cli.md; this is
-//! the proof-of-concept subset.
+//! the proof-of-concept subset. The binary `fwd` (src/bin/fwd.rs) runs it, through [`main`].
 
 use ankurah::EntityId;
 use ankurah_commons::git::RepositoryView;
 use ankurah_commons::records::{EditedView, TitleView};
 use anyhow::{anyhow, bail, Context as _, Result};
+use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use fwd_core::anchor_name::{self, AnchorName};
@@ -22,6 +23,7 @@ use fwd_core::not_before;
 use fwd_core::ops::{self, Amend, CreateDecision, CreateScope, CreateTask, EditScope, Kind, MessageContext};
 use fwd_core::project::{self, Checkout, InitOptions, NamedProject, Paths, Resolved};
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
+use fwd_core::question_priority;
 use fwd_core::rules::{self, DecisionMove, Verb};
 use fwd_core::session_key::{self, Key, Origin};
 use fwd_core::subject::{self, AgentIds};
@@ -40,7 +42,9 @@ mod dev_runner;
 mod intentions;
 mod mcp;
 mod mcp_stdio;
+mod memories;
 mod moved;
+mod relations;
 mod runs_in;
 mod serve;
 mod services;
@@ -313,9 +317,12 @@ enum Command {
         about: Option<String>,
         #[arg(allow_hyphen_values = true)]
         text: String,
-        /// How soon it wants an answer: now, next or later.
-        #[arg(long, default_value = "now", value_parser = priority_arg)]
-        priority: PriorityArg,
+        /// How soon it wants an answer, which a person it asks reads as a word: now, a blocker,
+        /// for what holds up your work and nothing else; next, wanted soon; later, fine to answer
+        /// someday. Without it, next where it asks a person, saying so, and now where it asks an
+        /// agent or no one in particular.
+        #[arg(long, value_parser = priority_arg)]
+        priority: Option<PriorityArg>,
         /// The file the question is about: relative to the checkout's root, or absolute inside the
         /// checkout (stored relative); creates an anchor on --lines of it first, or without
         /// --lines on the whole file, as `fwd comment --path` does.
@@ -400,6 +407,12 @@ enum Command {
     Intention {
         #[command(subcommand)]
         command: intentions::IntentionCommand,
+    },
+    /// What an agent learned that a later reader should know or act on, attached to its session:
+    /// create, list, show, attach, touch, detach.
+    Memory {
+        #[command(subcommand)]
+        command: memories::MemoryCommand,
     },
     /// Your notifications.
     Inbox {
@@ -653,7 +666,7 @@ fn relation_kinds_help() -> String {
         help.push_str(&format!("  {kind}: {}\n", ops::joins_words(*kind)));
     }
     help.push_str(
-        "`fwd link <x> step_of <task>` is `fwd step add <task> <x>`; a decision supersedes another with `fwd decision supersede`; a mention is made by posting a message whose text names something, and `assigned_to` by `fwd intention assign`.",
+        "`fwd link <x> step_of <task>` is `fwd step add <task> <x>`; a decision supersedes another with `fwd decision supersede`; a mention is made by posting a message whose text names something, `assigned_to` by `fwd intention assign`, `attached_to` by `fwd memory attach`, and `touched_by` by `fwd memory touch`.",
     );
     help
 }
@@ -1048,15 +1061,28 @@ enum TaskCommand {
     },
 }
 
-/// A task `fwd task move` takes, which comes after its flags: a flag of the command given after the
-/// first task, read as a task since an id may start with `-`, is refused with a sentence that says
-/// so, where the parser would say that `--to` was not given. An id has six characters at least,
-/// so only one that starts with `--note` could read as a flag here, and it is named by more of it.
+/// A task `fwd task move` takes, which comes after its flags ([`after_the_flags`]).
 fn task_after_the_flags(typed: &str) -> std::result::Result<String, String> {
+    const USAGE: &str = "fwd task move --to <project> [--to-scope <scope>] [--note <text>] <id>...";
+    after_the_flags(typed, ("task", "tasks"), &["--to", "--to-scope", "--note"], USAGE)
+}
+
+/// One of the ids a command takes last, after its `flags`, each naming a record of the kind `one`
+/// (`several` its plural): a flag of the command given after the first of them, read as an id since
+/// an id may start with `-`, is refused with a sentence that says so and gives the command's
+/// `usage`, where the parser would say that a flag it wants was not given. An id has six characters
+/// at least, so only one that starts with a flag's own could read as that flag here, and it is
+/// named by more of it.
+fn after_the_flags(
+    typed: &str,
+    (one, several): (&str, &str),
+    flags: &[&str],
+    usage: &str,
+) -> std::result::Result<String, String> {
     let flag = typed.split('=').next().unwrap_or(typed);
-    if ["--to", "--to-scope", "--note"].contains(&flag) {
+    if flags.contains(&flag) {
         return Err(format!(
-            "`{flag}` comes before the tasks, which come last: an id may start with `-`, so every word after the first task is read as another task; give `fwd task move --to <project> [--to-scope <scope>] [--note <text>] <id>...`"
+            "`{flag}` comes before the {several}, which come last: an id may start with `-`, so every word after the first {one} is read as another {one}; give `{usage}`"
         ));
     }
     Ok(typed.to_string())
@@ -1251,6 +1277,12 @@ fn priority_arg(arg: &str) -> Result<PriorityArg, String> {
     }
 }
 
+/// A question's priority as `fwd message priority` takes it: one of the three words, never a number,
+/// which only the commands that once took one still read.
+fn priority_words() -> impl TypedValueParser<Value = MessagePriority> {
+    PossibleValuesParser::new(["now", "next", "later"]).try_map(|word| word.parse::<MessagePriority>())
+}
+
 impl PriorityArg {
     /// The number a task stores: the word's, or the number given, saying on standard error that
     /// the next build refuses a number.
@@ -1437,6 +1469,27 @@ enum MessageCommand {
         #[arg(allow_hyphen_values = true)]
         text: String,
     },
+    /// Set how soon a question wants its answer, once it is asked: now, next or later, which the
+    /// person it asks reads as a blocker, wanted soon, or fine to answer someday.
+    ///
+    /// On the page of the asker's session (`fwd session view`) their questions stand in that order,
+    /// each question under Waiting On You with its priority's mark before its title, a blocker's
+    /// filled and red, so that they answer first what holds up work: say `now` for a question that
+    /// blocks your work, and lower it once it no longer does. Whoever asked the question sets it,
+    /// or an agent that succeeded its asker (`fwd principal add --succeeds`), and so does the
+    /// person it asks; anyone else is refused, and so is a message that asks no one. Once the
+    /// question has moved to another project with its task, its asker cannot yet set it by the
+    /// question's id; the person it asks can.
+    #[command(after_long_help = "fwd message priority NlBXRW2Z now")]
+    Priority {
+        /// The question's id, or a notification id for the question behind it.
+        #[arg(allow_hyphen_values = true)]
+        id: String,
+        /// How soon it wants its answer: now, a blocker; next, wanted soon; later, fine to answer
+        /// someday.
+        #[arg(value_parser = priority_words())]
+        priority: MessagePriority,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -1591,17 +1644,26 @@ enum SessionCommand {
     /// which fwd reads as the agent that runs it. For any other command it prints nothing, and the
     /// command runs as it would without the plugin. It needs no project and starts no daemon.
     Stamp,
-    /// The person's view of a Claude Code session, for a pane beside the chat: what each principal
-    /// bound to the session's own thread, then to its subagents, holds, in every project, as one
-    /// JSON document on one line, each record with its text and what the person can do from it.
+    /// The person's view of a Claude Code session, for a pane beside the chat: what the session's
+    /// agents, its own thread and its subagents, hold in every project, as one JSON document on one
+    /// line, each record with its text and what the person can do from it.
     ///
-    /// For each principal: the questions it asked the person that the person has not answered,
-    /// what it holds (the questions asked of it, then the tasks assigned to it), and the questions
-    /// it asked anyone else or no one in particular; its unread notifications are counted. It reads
-    /// for the person this machine's identity file names (`fwd init --handle`), or the person --as or
-    /// FWD_AS names by a name or a principal's id, from any directory, and writes no record of the
-    /// project's work. No visible text holds an id, and an action acts as the person's principal it
-    /// names by its id.
+    /// Each section stands once, for the whole session, in this order: Active Intentions, those of
+    /// the session's own thread; Waiting On You, the questions its agents asked the person that the
+    /// person has not answered, the most pressing first; Active Tasks, the questions its agents are
+    /// asked, those they ask one another among them, then the tasks assigned to them that are in
+    /// progress or in review, under each agent's name where several have work there; Backlog, the
+    /// tasks assigned to them that are open or proposed; On Hold, those that are on hold; Waiting
+    /// On Others, the other questions its agents asked, of anyone else or of no one in particular;
+    /// and Memories, those attached to any of its agents, the ones that have finished among them.
+    /// Active Intentions always stands; another section that holds nothing is left out. A document
+    /// longer than a pane takes loses rows, those that concern the person least first, and each
+    /// section that lost some says so.
+    ///
+    /// It reads for the person this machine's identity file names (`fwd init --handle`), or the
+    /// person --as or FWD_AS names by a name or a principal's id, from any directory, and writes no
+    /// record of the project's work. No visible text holds an id, and an action acts as the
+    /// person's principal it names by its id.
     View {
         /// The Claude Code session's id.
         session: String,
@@ -1721,9 +1783,9 @@ impl App {
         self.session_key.as_ref().filter(|_| self.subject.is_none()).map(|key| key.id.as_str())
     }
 
-    /// Whose working set the command reads (`fwd context`, `fwd intention list --active`): every
-    /// principal bound to the agent its subject names, in every project, else the principal it acts
-    /// as.
+    /// Whose working set the command reads (`fwd context`, `fwd intention list --active`), and who
+    /// acts on a memory or lists those attached to it (`fwd memory`): every principal bound to the
+    /// agent its subject names, in every project, else the principal it acts as.
     fn holder(&self) -> Holder<'_> {
         match &self.subject {
             Some(agent) => Holder::Agent(agent),
@@ -2248,6 +2310,7 @@ const JOINING: &[(&str, Writes)] = &[
     ("message resolve", Writes::Yes),
     ("message unresolve", Writes::Yes),
     ("message edit", Writes::Yes),
+    ("message priority", Writes::Yes),
     ("decision create", Writes::Yes),
     ("decision list", Writes::No),
     ("decision show", Writes::No),
@@ -2268,6 +2331,12 @@ const JOINING: &[(&str, Writes)] = &[
     ("intention withdraw", Writes::Yes),
     ("intention assign", Writes::Yes),
     ("intention unassign", Writes::Yes),
+    ("memory create", Writes::Yes),
+    ("memory list", Writes::No),
+    ("memory show", Writes::No),
+    ("memory attach", Writes::Yes),
+    ("memory touch", Writes::Yes),
+    ("memory detach", Writes::Yes),
     ("inbox", Writes::No),
     ("inbox pop", Writes::No),
     ("read", Writes::No),
@@ -2309,7 +2378,7 @@ fn joins(matches: &ArgMatches) -> bool {
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
+pub async fn main() -> Result<()> {
     let parsed = Cli::try_parse().ok();
     let pane = parsed.as_ref().is_some_and(|cli| cli.format == Some(Format::Pane));
     // A pane runs only the commands the view's actions name, and the others print outside it; so
@@ -2457,8 +2526,8 @@ async fn run_cli() -> Result<()> {
                 serde_json::to_string_pretty(&json!({
                     "protocol": 0,
                     "build": BUILD,
-                    "features": ["project", "checkouts", "daemon", "tasks", "relations", "scopes", "messages", "inbox", "watch", "hooks", "ui", "decisions", "steps", "assignees", "mentions", "labels", "roles", "principals"],
-                    "relation_kinds": ["depends_on","subtask_of","motivated_by","discovered_from","relates_to","supersedes","duplicates","anchored_at","worked_in","concerns","cites","step_of","mention"],
+                    "features": ["project", "checkouts", "daemon", "tasks", "relations", "scopes", "messages", "inbox", "watch", "hooks", "ui", "decisions", "steps", "assignees", "mentions", "labels", "roles", "principals", "memories"],
+                    "relation_kinds": ["depends_on","subtask_of","motivated_by","discovered_from","relates_to","supersedes","duplicates","anchored_at","worked_in","concerns","cites","step_of","mention","attached_to","touched_by"],
                     "task_statuses": TaskStatus::all().map(|status| status.to_string()).collect::<Vec<_>>(),
                     "decision_statuses": ["proposed","accepted","rejected","superseded","repealed"],
                 }))?
@@ -3353,9 +3422,9 @@ fn stamps(joining: bool, words: &str) -> bool {
 
 /// Whether `command` reads about the principal it acts as, which a command that acts as no one is
 /// refused rather than run for the person (task JFASz_E2): `inbox` and `watch` for no one else
-/// (`--for` naming no one, or `me`), `context`, `session stop-check`, `task list --mine`, and `task
-/// next`, which offers the caller's own tasks first. `--for` naming someone says whose inbox it
-/// reads, so that read runs.
+/// (`--for` naming no one, or `me`), `context`, `session stop-check`, `task list --mine`, `task
+/// next`, which offers the caller's own tasks first, and `memory list` but for `--all`. `--for`
+/// naming someone says whose inbox it reads, so that read runs.
 fn reads_about_caller(command: &Command) -> bool {
     let own = |whose: &Option<String>| whose.as_deref().is_none_or(|w| w == "me");
     match command {
@@ -3363,6 +3432,7 @@ fn reads_about_caller(command: &Command) -> bool {
         Command::Context { .. } | Command::Session { command: SessionCommand::StopCheck } => true,
         Command::Task { command: TaskCommand::List { mine, .. } } => *mine,
         Command::Task { command: TaskCommand::Next { .. } } => true,
+        Command::Memory { command: memories::MemoryCommand::List { all, .. } } => !all,
         _ => false,
     }
 }
@@ -3715,17 +3785,17 @@ async fn checkout_for(app: &App, upstreams: &[String], basis: Option<&str>, agai
 
 /// `id` may name a message or a notification. Returns the message to act on, wherever in the node
 /// it is, and, when `id` was a notification, that notification, which `reply` and `forward` settle
-/// as they post their message (`ops::post_settling`) and `message edit` leaves as it is. A
-/// notification is its recipient's, in the recipient's project, where the command runs, and the
-/// message behind it may be another project's. A notification
+/// as they post their message (`ops::post_settling`) and the commands that change the message leave
+/// unsettled. A notification is its recipient's, in the recipient's project, where the command runs,
+/// and the message behind it may be another project's. A notification
 /// that names no message behind it is refused, and so is one that lists several messages and names
 /// none of them, as a step added with several threads on its lines does
 /// (`routing::Batch::message_behind`): acting on one of them through it would settle the
 /// notification that told of them all and leave the rest unanswered, so the refusal names each
 /// one's id. A command that `settles` (`reply`, `forward`) and is run by `caller`, the notification's
 /// recipient, is told to dismiss the notification once it has acted on them, since given a
-/// message's id it settles nothing; `message edit` settles nothing either way, and another
-/// principal's dismiss is refused, so neither is told to.
+/// message's id it settles nothing; `message edit` and `message priority` settle nothing either
+/// way, and another principal's dismiss is refused, so neither is told to.
 async fn message_behind(app: &App, id: &str, settles: bool) -> Result<(EntityId, Option<EntityId>)> {
     let (graph, caller) = (app.graph(), app.me);
     let id = app.id(id, &[Kind::Message, Kind::Notification]).await?;
@@ -3758,7 +3828,8 @@ async fn message_behind(app: &App, id: &str, settles: bool) -> Result<(EntityId,
 }
 
 /// The message `id`, wherever in the node it is: a reply or a forward through a notification is
-/// made in the project of the message it answers.
+/// made in the project of the message it answers, and a question whose priority is set through one
+/// stays in its own.
 async fn message_anywhere(graph: &ProjectGraph, id: EntityId) -> Result<(PlacementView, MessageParts)> {
     match graph.follow::<(PlacementView, MessageParts)>(id).await? {
         Followed::Held { found, .. } => Ok(found),
@@ -3863,11 +3934,12 @@ const NO_HEARTBEAT: &str = "`fwd inbox pop --heartbeat` is refused: `--heartbeat
 /// What `fwd ask` and `fwd forward` say on standard error when `--to` gives the old role word.
 const OLD_TO_SENTENCE: &str = "fwd: took `--to supervisor` as a question asked of no one in particular, which the triage agent of the scope it concerns answers: the supervisor role became the fixed roles (lead, triage, implementer, reviewer) on 2026-09-29, and the next build refuses the word, so leave --to off to ask no one in particular";
 
-/// The sentence that refuses a name no principal of the project has, with the command that makes
+/// The refusal of a name no principal of the project has, with the command that makes
 /// one: an agent names itself, with a name no other principal of the project has as a matter of
 /// practice (docs/DECISIONS.md, D110), and a person comes with their own `fwd init`.
-fn no_principal_named(handle: &str) -> String {
-    format!(
+fn no_principal_named(name: &str) -> anyhow::Error {
+    let handle = naming::bare(name);
+    anyhow!(
         "no principal of this project is named `{handle}`: an agent names itself and selects its role with `fwd principal add {handle} --role {}`, choosing a name no other principal of the project has, and a person joins with `fwd init`",
         ops::ROLE_WORDS
     )
@@ -3880,11 +3952,8 @@ fn no_principal_named(handle: &str) -> String {
 /// second principal; a name two or more principals share is refused, listing each by its id, which
 /// the command then takes.
 async fn act_as(graph: &ProjectGraph, name: &str) -> Result<EntityId> {
-    let name = naming::bare(name);
-    match naming::principal_named(graph, name, None).await? {
-        Some(p) => Ok(p.id()),
-        None => bail!(no_principal_named(name)),
-    }
+    let named = naming::principal_named(graph, name, None).await?;
+    named.map(|p| p.id()).ok_or_else(|| no_principal_named(name))
 }
 
 /// Refuses a command that writes work into the project when `principal` is an agent that holds no
@@ -3982,6 +4051,16 @@ async fn say_waiting(app: &App, message: &(PlacementView, MessageParts)) {
     }
 }
 
+/// What `fwd ask` says once it has asked a person the question `question` with no `--priority`:
+/// that the person reads it as wanted soon, which is how an agent learns that the choice is its
+/// own, the two other choices, and how to make one for this question.
+fn filed_as_soon_notice(question: EntityId) -> String {
+    format!(
+        "fwd: no --priority was given, so this question was filed as wanted soon (next): give --priority now if it blocks your work, or --priority later if it can wait; `fwd message priority {} now` changes this one",
+        rules::short_id(&question)
+    )
+}
+
 /// What `fwd ask` and `fwd forward` say once they have asked no one in particular in `message`,
 /// while no triage agent answers first for the scope it asks: that it waits, listed under that
 /// scope on the Questions page, until an agent serves the scope or the whole project, and reaches
@@ -4074,13 +4153,32 @@ async fn unbound_notice(graph: &ProjectGraph, principal: EntityId) -> Result<Opt
     Ok(ops::serves_nothing_yet(&p).then(|| fwd_core::guidance::unbound(&p.handle().unwrap_or_default())))
 }
 
+/// The principal of this project that `named` names on the command line: `me` for the principal the
+/// command acts as; any other name, or an id, the principal that has it, and none where no one does.
+async fn principal_here(app: &App, named: &str) -> Result<Option<EntityId>> {
+    if named == "me" {
+        return Ok(Some(app.me));
+    }
+    Ok(naming::principal_named(app.graph(), named, None).await?.map(|p| p.id()))
+}
+
 /// The principal a handle names on the command line (`--to`, `--for`, `task assign`,
-/// `--decided-by`): `me`, or none, for the principal the command acts as; any other handle the
-/// principal that has it, and a name none has is refused with the command that makes it.
+/// `--decided-by`), as [`principal_here`] reads it, or, without one, the principal the command acts as;
+/// a name no one has is refused with the command that makes it.
 async fn principal_for(app: &App, handle: Option<&str>) -> Result<EntityId> {
-    match handle {
-        None | Some("me") => Ok(app.me),
-        Some(h) => act_as(app.graph(), h).await,
+    let named = handle.unwrap_or("me");
+    principal_here(app, named).await?.ok_or_else(|| no_principal_named(named))
+}
+
+/// The principal `named` names, for an argument that takes one of any project: by name, one of this
+/// project's principals ([`principal_here`]); by id, whole or its start, one of any project's. An id of
+/// another project's is sought only where nobody here has the name: one that several here share, and a
+/// read that failed, are refused as they are.
+async fn principal_anywhere(app: &App, named: &str) -> Result<EntityId> {
+    let named = naming::bare(named);
+    match principal_here(app, named).await? {
+        None if ops::may_start_an_id(named) => app.id(named, &[Kind::Principal]).await,
+        here => here.ok_or_else(|| no_principal_named(named)),
     }
 }
 
@@ -4097,16 +4195,30 @@ fn given_text(app: &App, typed: String) -> Result<String> {
     Ok(text)
 }
 
+/// Reads standard input whole into the one of the texts a command was given as `-` ([`given_text`]),
+/// leaving each other as typed. Standard input is read once, so two given as `-` are refused rather
+/// than the second read as nothing.
+fn given_texts<const N: usize>(app: &App, texts: [Option<&mut String>; N]) -> Result<()> {
+    let mut texts: Vec<&mut String> = texts.into_iter().flatten().collect();
+    if texts.iter().filter(|t| t.as_str() == "-").count() > 1 {
+        bail!("standard input is read once, so give `-` to one of the texts alone");
+    }
+    for text in &mut texts {
+        **text = given_text(app, std::mem::take(*text))?;
+    }
+    Ok(())
+}
+
 /// Whom `fwd ask` or `fwd forward` asks, from `--to`: the id of the principal it names, or none for
 /// a question asked of no one in particular (`asks: project`), which the triage agent of the scope
 /// it asks answers (`asks_scope`). `supervisor`, the old role word, is read as no one in
 /// particular for this build, with a sentence on standard error ([`OLD_ROLE_WORD`]). A question
 /// that waits, since no triage agent answers first for its scope, says so once it is asked
 /// ([`say_waiting`]).
-async fn asked_of(app: &App, to: Option<&str>) -> Result<Option<String>> {
+async fn asked_of(app: &App, to: Option<&str>) -> Result<Option<EntityId>> {
     let to = to.map(|t| t.trim_start_matches('@'));
     if let Some(to) = to.filter(|t| *t != OLD_ROLE_WORD) {
-        return Ok(Some(principal_for(app, Some(to)).await?.to_base64()));
+        return Ok(Some(principal_for(app, Some(to)).await?));
     }
     if to == Some(OLD_ROLE_WORD) {
         app.note(OLD_TO_SENTENCE);
@@ -4179,21 +4291,24 @@ async fn show_message(app: &App, id: EntityId) -> Result<()> {
 
 /// A message's text for reading: each inline reference by the name its JSON's `references` give,
 /// a person as `@handle` and anything else in brackets; with `ids`, for an agent, a bracketed name
-/// keeps the first eight characters of the id, which a command takes (`fwd task show <them>`).
+/// keeps the first eight characters of the record's id, which a command takes (`fwd task show
+/// <them>`). It is the id the record has now, also where the text was written before the record was
+/// renumbered and names it by the id it had then.
 fn readable(m: &Value, ids: bool) -> String {
     let content = m["content"].as_str().unwrap_or("");
-    // By the id and, for a file mention, the version it names: one whole-file highlight can be
-    // named at two versions in one text.
-    let names: std::collections::HashMap<(&str, Option<&str>), (&str, &str)> = m["references"]
+    // By the id as the text holds it, which is the entry's `former_id` where it has one
+    // (`ops::named_json`), and, for a file mention, the version it names: one whole-file highlight
+    // can be named at two versions in one text.
+    let references: std::collections::HashMap<(&str, Option<&str>), &Value> = m["references"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|r| Some(((r["id"].as_str()?, r["version"].as_str()), (r["kind"].as_str()?, r["name"].as_str()?))))
+        .filter_map(|r| Some(((r["former_id"].as_str().or(r["id"].as_str())?, r["version"].as_str()), r)))
         .collect();
     fwd_core::references::render_named(content, |named| {
-        let full = named.id.to_base64();
-        let (kind, name) = names.get(&(full.as_str(), named.version.as_ref().map(|v| v.as_str())))?;
-        reference_text(kind, name, &full, ids)
+        let held = named.id.to_base64();
+        let r = references.get(&(held.as_str(), named.version.as_ref().map(|v| v.as_str())))?;
+        reference_text(r["kind"].as_str()?, r["name"].as_str()?, r["id"].as_str()?, ids)
     })
 }
 
@@ -4532,23 +4647,6 @@ async fn task_details(app: &App, id: EntityId) -> Result<Value> {
         json!({"checked": steps.iter().filter(|s| s["checked"] == json!(true)).count(), "total": steps.len()});
     v["steps"] = Value::Array(steps);
     Ok(v)
-}
-
-/// Each of `relations`, oldest first, with `other`, the thing at the end that is not the record
-/// they touch (its `to` for a relation `out` of it, else its `from`), followed wherever in the node
-/// it is and named as a message's references name things (`ops::reference_json`: its id, kind and
-/// name, and `project` for a record of another project), as `fwd relations`, `fwd task explain` and
-/// `fwd task show --include relations` give them.
-async fn relations_named(graph: &ProjectGraph, mut relations: Vec<RelationView>, out: bool) -> Result<Vec<Value>> {
-    // By the id last, since a task's relations are made with it at one moment.
-    relations.sort_by_key(|r| (r.created().unwrap_or(0), r.id()));
-    let mut named = Vec::with_capacity(relations.len());
-    for r in &relations {
-        let mut v = ops::json_of_relation(r)?;
-        v["other"] = ops::reference_json(graph, if out { r.to_id()? } else { r.from_id()? }).await?;
-        named.push(v);
-    }
-    Ok(named)
 }
 
 /// A task's comments and questions and their replies, oldest first, as `fwd task show --include
@@ -5412,15 +5510,19 @@ async fn run(app: &App, command: Command) -> Result<()> {
             TaskCommand::Show { id, include } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
                 let mut v = task_details(app, id).await?;
+                let mut passed_over = RelationsOfUnknownKinds::default();
                 if include.contains(&Include::Relations) {
-                    let out = relations_named(graph, ops::relations_from(graph, id, None).await?, true).await?;
-                    let inc = relations_named(graph, ops::relations_to(graph, id, None).await?, false).await?;
-                    v["relations"] = json!({"out": out, "in": inc});
+                    let relations = relations::of_record(graph, id, None).await?;
+                    v["relations"] = json!({"out": relations.out, "in": relations.into});
+                    passed_over = relations.passed_over;
                 }
                 if include.contains(&Include::Messages) {
                     v["messages"] = Value::Array(task_messages(graph, id).await?);
                 }
-                app.print_task(v).await
+                let after = relations::say_in(app, &mut v, &passed_over);
+                app.print_task(v).await?;
+                relations::say_after(app, after);
+                Ok(())
             }
             TaskCommand::Next { claim } => {
                 // A claim starts the task where the command works, so it needs a scope, and is
@@ -5503,13 +5605,12 @@ async fn run(app: &App, command: Command) -> Result<()> {
             TaskCommand::Explain { id } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
                 let mut v = task_json(app, id).await?;
-                let out = relations_named(graph, ops::relations_from(graph, id, None).await?, true).await?;
-                let inc = relations_named(graph, ops::relations_to(graph, id, None).await?, false).await?;
-                v["relations_out"] = Value::Array(out);
-                v["relations_in"] = Value::Array(inc);
+                let relations = relations::of_record(graph, id, None).await?;
+                v["relations_out"] = Value::Array(relations.out);
+                v["relations_in"] = Value::Array(relations.into);
                 v["messages"] = Value::Array(messages_about_json(graph, "task", id).await?);
                 with_scopes(graph, &mut v, id, false).await?;
-                app.print(v)
+                relations::print(app, v, &relations.passed_over)
             }
             TaskCommand::Move { note, .. } => {
                 let placed =
@@ -5595,9 +5696,9 @@ async fn run(app: &App, command: Command) -> Result<()> {
         }
         Command::Relations { id, kind } => {
             let id = app.id(&id, ops::ANY).await?;
-            let mut all = relations_named(graph, ops::relations_from(graph, id, kind).await?, true).await?;
-            all.extend(relations_named(graph, ops::relations_to(graph, id, kind).await?, false).await?);
-            app.print(Value::Array(all))
+            let relations = relations::of_record(graph, id, kind).await?;
+            let both = relations.out.into_iter().chain(relations.into).collect();
+            relations::print(app, Value::Array(both), &relations.passed_over)
         }
         Command::Relation { command } => {
             let (id, approve, reason) = match command {
@@ -5813,7 +5914,19 @@ async fn run(app: &App, command: Command) -> Result<()> {
         },
         Command::Ask { to, about, text, priority, path, lines, version } => {
             let to = asked_of(app, to.as_deref()).await?;
-            let mut mc = MessageContext { asks_project: to.is_none(), to, written_in: app.scope, ..Default::default() };
+            let (priority, filed_as_soon) = match priority {
+                Some(given) => (given.of_message(), false),
+                None => {
+                    let default = question_priority::default_for(graph, to).await?;
+                    (default, default == MessagePriority::Next)
+                }
+            };
+            let mut mc = MessageContext {
+                asks_project: to.is_none(),
+                to: to.map(|id| id.to_base64()),
+                written_in: app.scope,
+                ..Default::default()
+            };
             // Asked of no one in particular, it asks the scope `--scope` names, typed on the
             // command, whatever it is about; else `ops::post_message` finds the scope it asks.
             if mc.asks_project && app.scope_typed {
@@ -5830,13 +5943,16 @@ async fn run(app: &App, command: Command) -> Result<()> {
             let mid = match path {
                 Some(path) => {
                     let on = highlight_here(app, graph, &path, lines.as_deref(), &version).await?;
-                    ops::post_on_highlight(graph, app.me, &text, priority.of_message(), mc, on).await?.0
+                    ops::post_on_highlight(graph, app.me, &text, priority, mc, on).await?.0
                 }
-                None => ops::post_message(graph, app.me, &text, priority.of_message(), mc).await?,
+                None => ops::post_message(graph, app.me, &text, priority, mc).await?,
             };
             let m: (PlacementView, MessageParts) = graph.get(mid).await?;
             app.print_made(made_json(message_json(graph, &m).await?), to_text)?;
             say_waiting(app, &m).await;
+            if filed_as_soon {
+                app.note(filed_as_soon_notice(mid));
+            }
             Ok(())
         }
         Command::Reply { id, text } => {
@@ -5869,7 +5985,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             let mut mc = MessageContext {
                 reply_to: Some(original),
                 asks_project: to.is_none(),
-                to,
+                to: to.map(|id| id.to_base64()),
                 written_in: app.scope,
                 ..Default::default()
             };
@@ -5882,6 +5998,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             print_reply(app, "forward", posted).await
         }
         Command::Intention { command } => intentions::intention(app, command).await,
+        Command::Memory { command } => memories::memory(app, command).await,
         Command::Cite { entity, decision, note } => {
             let from = app.id(&entity, &[Kind::Task, Kind::Message, Kind::Decision]).await?;
             let decision = app.id(&decision, &[Kind::Decision]).await?;
@@ -6031,6 +6148,19 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 ops::edit_message(graph, app.me, message, &text).await?;
                 show_message(app, message).await
             }
+            MessageCommand::Priority { id, priority } => {
+                let (message, _) = message_behind(app, &id, false).await?;
+                question_priority::set(graph, app.me, message, priority).await?;
+                let question = message_anywhere(graph, message).await?;
+                match app.format {
+                    Format::Text => {
+                        let (placement, (_, _, routing)) = &question;
+                        println!("{} wants its answer {}", placement.id().to_base64(), routing.priority()?);
+                        Ok(())
+                    }
+                    _ => app.print(message_json(graph, &question).await?),
+                }
+            }
         },
         Command::Inbox { command, unread, for_handle } => {
             let who = principal_for(app, for_handle.as_deref()).await?;
@@ -6179,34 +6309,16 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 v["message_count"] = json!(message_counts.get(&t.id()).copied().unwrap_or(0));
                 nodes.push(v);
             }
-            let relations: Vec<RelationView> = graph.fetch("status = 'accepted' OR status = 'proposed'").await?;
-            let ids: std::collections::HashSet<String> =
-                nodes.iter().filter_map(|n| n["id"].as_str().map(str::to_string)).collect();
-            // The project's relations that touch a task listed, each end that is not one of them
-            // named as `other`, followed wherever in the node it is (`ops::reference_json`).
-            let mut edges: Vec<Value> = Vec::new();
-            for r in &relations {
-                let mut e = ops::json_of_relation(r)?;
-                let listed = |end: &str| ids.contains(e[end].as_str().unwrap_or(""));
-                let other = match (listed("from"), listed("to")) {
-                    (false, false) => continue,
-                    (true, true) => None,
-                    (true, false) => Some(r.to_id()?),
-                    (false, true) => Some(r.from_id()?),
-                };
-                if let Some(other) = other {
-                    e["other"] = ops::reference_json(graph, other).await?;
-                }
-                edges.push(e);
-            }
+            let (edges, passed_over) = relations::touching(graph, &listed).await?;
             let scopes = ops::scopes_oldest_first(graph.fetch("status = 'active'").await?);
-            app.print(json!({
+            let answer = json!({
                 "tasks": nodes,
                 "relations": edges,
                 "scopes": scopes.iter().map(ops::json_of_scope).collect::<Result<Vec<_>>>()?,
                 // Null for a command that acts as no one, which is not the person's.
                 "me": app.acting.map(|me| me.to_base64()),
-            }))
+            });
+            relations::print(app, answer, &passed_over)
         }
         Command::Context { max_chars, include, .. } => agent_context::for_app(app, max_chars, &include).await,
         Command::Session { command } => match command {
@@ -6305,6 +6417,7 @@ mod tests {
                 vec![A, "- done\n- tested", "--format", "json"],
                 vec![("id", id(A)), ("text", id("- done\n- tested")), ("format", "Some(Json)".into())],
             ),
+            ("message priority".into(), vec![A, "later"], vec![("id", id(A)), ("priority", "Later".into())]),
             // `read` and `dismiss` take a list, so their flags go first.
             (
                 "read".into(),
@@ -6334,7 +6447,7 @@ mod tests {
             (
                 "ask".into(),
                 vec!["-1 or 0?", "--priority", "next"],
-                vec![("text", id("-1 or 0?")), ("priority", "Word(Next)".into())],
+                vec![("text", id("-1 or 0?")), ("priority", "Some(Word(Next))".into())],
             ),
             // A question on lines, as the editor asks one: the flags after the text are flags.
             (
@@ -6457,6 +6570,23 @@ mod tests {
                 vec![A, "--to", B, "--to", A, "--note", "- as asked"],
                 vec![("id", id(A)), ("to", format!("{:?}", [B, A])), ("note", some("- as asked"))],
             ),
+            (
+                "memory create".into(),
+                vec!["- in short", "--why", "- seen twice", "--description", "- the rest"],
+                vec![("title", id("- in short")), ("why", id("- seen twice")), ("description", id("- the rest"))],
+            ),
+            ("memory show".into(), vec![A], vec![("id", id(A))]),
+            ("memory attach".into(), vec![A], vec![("id", id(A))]),
+            (
+                "memory touch".into(),
+                vec!["--for", "- the reconnect", A, B],
+                vec![("occasion", id("- the reconnect")), ("ids", format!("{:?}", [A, B]))],
+            ),
+            (
+                "memory detach".into(),
+                vec!["--reason", "- merged", "--from", B, "--from", A, A, B],
+                vec![("reason", id("- merged")), ("from", format!("{:?}", [B, A])), ("ids", format!("{:?}", [A, B]))],
+            ),
         ]);
         for verb in ["accept", "reject", "repeal"] {
             rows.push((
@@ -6513,7 +6643,8 @@ mod tests {
         Ok(match cli.command {
             Command::Task { command: TaskCommand::Create(a) } => a.priority,
             Command::Task { command: TaskCommand::Amend(a) } => a.priority,
-            Command::Ask { priority, .. } | Command::Comment { priority, .. } => Some(priority),
+            Command::Ask { priority, .. } => priority,
+            Command::Comment { priority, .. } => Some(priority),
             other => panic!("no --priority on {other:?}"),
         })
     }
@@ -6544,6 +6675,23 @@ mod tests {
         assert_eq!(priority_given(&["fwd", "task", "create", "Retry"]), Ok(None), "a task may have none");
         let amend = priority_given(&["fwd", "task", "amend", A, "--priority", "later"]);
         assert_eq!(amend, Ok(Some(PriorityArg::Word(MessagePriority::Later))));
+    }
+
+    /// `fwd message priority` takes the three words and never a task's number, which is refused
+    /// naming them.
+    #[test]
+    fn message_priority_takes_the_three_words_and_never_a_number() {
+        let given = |p: &str| match Cli::try_parse_from(["fwd", "message", "priority", A, p]).map(|cli| cli.command) {
+            Ok(Command::Message { command: MessageCommand::Priority { priority, .. } }) => Ok(priority),
+            Ok(other) => panic!("not message priority: {other:?}"),
+            Err(refusal) => Err(refusal.to_string()),
+        };
+        let words = [given("now"), given("next"), given("later")];
+        assert_eq!(words, [Ok(MessagePriority::Now), Ok(MessagePriority::Next), Ok(MessagePriority::Later)]);
+        for wrong in ["1", "3", "soon"] {
+            let refusal = given(wrong).unwrap_err();
+            assert!(refusal.contains("possible values: now, next, later"), "{refusal}");
+        }
     }
 
     /// `--not-before` takes a day and an RFC 3339 instant; anything else is refused with the one
@@ -6588,8 +6736,8 @@ mod tests {
 
     /// `fwd ask --priority` takes what `task create` takes: the words, which the question keeps,
     /// and in this build a task's number, which it reads as the word nearest it; anything else is
-    /// refused, naming what is taken. A question asks now unless told otherwise, and a comment,
-    /// whose `--priority` takes the same, wants a look next.
+    /// refused, naming what is taken. A question's is left for whom it asks to settle where none is
+    /// given, and a comment, whose `--priority` takes the same, wants a look next.
     #[test]
     fn ask_takes_the_priority_values_task_create_takes() {
         let ask = |p: &str| priority_given(&["fwd", "ask", "why?", "--priority", p]);
@@ -6610,7 +6758,7 @@ mod tests {
         for wrong in ["soon", "5", "1.5", "Now"] {
             assert_refused(ask(wrong), wrong);
         }
-        assert_eq!(priority_given(&["fwd", "ask", "why?"]), Ok(Some(PriorityArg::Word(MessagePriority::Now))));
+        assert_eq!(priority_given(&["fwd", "ask", "why?"]), Ok(None));
         assert_eq!(priority_given(&["fwd", "comment", A, "hm"]), Ok(Some(PriorityArg::Word(MessagePriority::Next))));
         assert_refused(priority_given(&["fwd", "comment", A, "hm", "--priority", "soon"]), "soon");
     }
@@ -6661,7 +6809,7 @@ mod tests {
         assert!(OLD_TO_SENTENCE.starts_with("fwd: took `--to supervisor` as a question asked of no one in particular"));
         assert!(OLD_TO_SENTENCE.ends_with("so leave --to off to ask no one in particular"));
         assert_eq!(
-            no_principal_named("impl-carol"),
+            no_principal_named("impl-carol").to_string(),
             "no principal of this project is named `impl-carol`: an agent names itself and selects its role with `fwd principal add impl-carol --role lead|triage|implementer|reviewer`, choosing a name no other principal of the project has, and a person joins with `fwd init`"
         );
     }

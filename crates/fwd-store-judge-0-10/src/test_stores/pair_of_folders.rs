@@ -19,6 +19,7 @@ use crate::store::{
     TextChange, Value, Writing,
 };
 use crate::test_stores::carried::{fixture_folder, Events, OLD, TABLE};
+use crate::test_stores::copy_folder::copy_folder;
 
 /// The store that the fixture's was carried over to.
 pub static NEW: LazyLock<Store> =
@@ -133,18 +134,6 @@ impl PairOfFolders {
     }
 }
 
-fn copy_folder(from: &Path, to: &Path) {
-    std::fs::create_dir(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
-        let to = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_folder(&entry.path(), &to);
-        } else {
-            std::fs::copy(entry.path(), to).unwrap();
-        }
-    }
-}
-
 /// The same edit with the second word of each pair where the first stood, the two of one length; none where the
 /// edit has no such word.
 pub fn replaced(edit: &TextChange, words: &[(String, String)]) -> Option<TextChange> {
@@ -243,7 +232,9 @@ fn rewrite<F: Writing>(path: &Path, before: &Store, after: &Store, renamed: &BTr
 
 fn holds_the_same(was: &Record, is: &Record) -> bool {
     match (&was.state, &is.state) {
-        (Some(was), Some(is)) => (&was.head, &was.values, &was.edit) == (&is.head, &is.values, &is.edit),
+        (Some(was), Some(is)) => {
+            (&was.head, &was.values, &was.edit, &was.text_bytes) == (&is.head, &is.values, &is.edit, &is.text_bytes)
+        }
         (was, is) => was.is_none() && is.is_none(),
     }
 }

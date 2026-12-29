@@ -15,7 +15,10 @@ In fwd's source, `cargo build --release -p fwd-store-convert-0-10 -p fwd-store-j
 judge that it runs.
 
 Stop the daemon that serves the folder first, and keep it stopped: what is looked at when the tool
-starts is no lock.
+starts is no lock. Where the tool is run by itself, and not by `scripts/cutover.py`, run no `fwd` command on the folder
+either, from the start of the conversion to its end: a command starts a daemon where it finds none, and can register a
+project in `projects.toml` without any. The new folder can lack what such a command wrote, with
+nothing said of it (step 6).
 
 ```
 fwd-store-convert-0-10 --from <data folder> --to <a data folder that is not there>
@@ -32,19 +35,29 @@ makes the new data folder. Nothing gets the name `--to` before all of this is do
    the folder, with a daemon of its own and an environment that names nothing outside the copy. The copy
    is without `daemon.toml`, by which its daemon would listen where the folder's own did, to whoever still waits
    for that one. It holds all that the store does, so it is removed before the run goes on, and a run that leaves
-   something of it fails. A call that takes longer than `--old-fwd-timeout` seconds, 300 where that is not given, gave no
-   answer, and none is run twice: a run that begins anew makes another copy.
+   something of it fails. A call that still runs when `--old-fwd-timeout` seconds have passed, 300 where that is not
+   given, gave no answer, and none is run twice: a run that begins anew makes another copy.
 3. The new store is written and read back, and the other files are laid beside it.
 4. The judge passes the new folder, having read these two stores, and its maps are the ones made here. It is a
-   program of its own that shares nothing with this one.
+   program of its own that shares nothing with this one. It has no time limit: one that hangs is waited for until a
+   signal ends the run, which then leaves nothing but its report, as below.
 5. A copy of the new store is left in the report, for what looks into the store as it was made: a daemon writes
    into the one that it serves.
-6. The former folder is as it was: every file has the SHA-256 it had, and nothing has a database of it open.
+6. The former folder is as it was: every file has the SHA-256 it had, and nothing has a database of it open. The
+   folder is looked through for that before its files are read again, and once more after, then by their names
+   alone. What is written into a file after it was read, with no new name beside it, is not seen, and what is
+   written once that last look has begun need not be.
 
-A run that fails, or that SIGINT, SIGTERM or SIGHUP asks to end, leaves nothing but its report: it ends every
-program that it started and removes what it made. One that is killed can leave the copy at
-`<to>.check-<its process's id>`, with a daemon on it, the new folder as far as it came at
-`<to>.partial-<its process's id>`, and a copy of the store in the report.
+A run that fails, or that SIGINT, SIGTERM or SIGHUP asks to end, leaves nothing but its report: it kills every
+program that it started, waits without a limit until each is gone, and removes what it made. Where something of that
+cannot be removed, the run says so and names the place. It looks for such a signal for the last time right before the
+new folder gets its name: one that comes after that look no longer ends the run. A run that is killed can leave the
+copy at `<to>.check-<its process's id>`, with a daemon on it, the new folder as far as it came at
+`<to>.partial-<its process's id>`, and in the report a copy of the store, or a file whose name ends in `.draft`.
+
+While a conversion runs, nothing else may write to `--to`, to those two names beside it or to the report's folder, nor
+put something else in the place of one of them, and no other run may be given one of these paths: the tool goes by their
+names, and can write into, rename or remove what has the name by then.
 
 ```
 fwd-store-convert-0-10 survey --from <data folder> --report <a folder that is not there>
@@ -62,19 +75,29 @@ does the first of these steps alone.
 | `projects/<project>/anchors.sqlite` | not there, nor what SQLite keeps beside it: it is a cache, which fwd makes again |
 | every other file | the same |
 
+`<project>` is the UUID by which fwd calls a project's folder. In a folder of any other name below `projects/`,
+files of those two names are nothing of fwd's and stay the same.
+
 Each file and folder has the permissions of the former one.
 
 ## The report
 
 Its folder can be read by its owner alone. It names records by their ids and says how many there are of
-what, and holds nothing of what a record says, but for the copy of the store, and for `old-build.txt` where the
-old build had something left to carry over.
+what. Beside the UUIDs of the projects and the names of components and properties, it holds of what a record says
+three things: each word under a property that fwd reads one of a fixed set
+from, now or in an earlier event, whatever string stands there; what the old build answered, in `old-build.txt`,
+where it had something left to carry over; and the copy of the store.
+
+While it runs, the tool writes into no file that stands in that folder already, since one could be a link to the
+former store. Each of its own texts is written into a file made new, `<name>.draft`, which then takes the name from
+whatever has it. Where something stands under the name of a draft, of `judge.txt`, of the copy of the store or of its
+checksum, the run fails and leaves that as it is.
 
 | File | Holds |
 | --- | --- |
 | `report.txt` | what the store holds, what is carried and what is not, the records of each kind in each project as they are and as they will be, the holds, the messages, and whatever was met that is carried and should be known of |
 | `record-map.tsv`, `event-map.tsv` | the new id of every record and every event that is carried |
-| `not-carried.tsv` | every other record, with the reason, and the id that the new store has in its place, if it has one |
+| `not-carried.tsv` | every other record, with the reason, and the id that the Commons gives for it now, if it gives one. The new store has a definition of that id only where fwd writes its component or a carried record is in it, and no kind of edge |
 | `counts.tsv` | the counts that a judgment of the conversion makes too |
 | `refusals.txt` | where the run failed, each thing it failed for. Where the folder itself is refused the tables are not there |
 | `old-build.txt` | what the old build answered for each project, and how its daemon started and ended |
@@ -96,9 +119,10 @@ A folder:
 - without a database at `store.sqlite`: with nothing there, or a file that is no database, such as
   the text file a converted folder has there;
 - with something at `store-0.10.sqlite` too;
-- with a write-ahead log, a shared-memory file or a journal in it: a daemon serves it, or the last
-  process to open that database did not close it, and the newest writes would be missed. Those beside
-  the cache of a project's anchors are passed over, since that is not carried;
+- with a file named as SQLite names a write-ahead log, a shared-memory file or a journal (`-wal`, `-shm`,
+  `-journal`): a daemon serves it, or the last process to open that database did not close it, and the newest
+  writes would be missed. Those beside the cache of a project's anchors are passed over, since that is not
+  carried;
 - with a project's own store, `projects/<project>/project.sqlite`, or any other Ankurah store;
 - with anything that is neither a file nor a folder, a link among them;
 - with an index of projects that does not read, or a file of checkouts that is no JSON, or that names a record that
@@ -113,37 +137,47 @@ A store:
   another id than the hash of what was decoded. This is what shows, on every run, that the shapes
   written by hand are the store's;
 - whose parts disagree: an event without its record or its parent, a head that is not the record's
-  last events, a membership that no event adds, a definition that lacks a value, a present value that
-  is not what the last write of it gave or that names another event as that write. The refusal says
-  each sort of fault once, with the first one met and how many more there are.
+  last events, a membership that no event adds, a component whose table lacks the row of a record that is in
+  it or has another, a definition that lacks a value, a present value that is not what the last write of it
+  gave or that names another event as that write. The refusal says each sort of fault once, with the first
+  one met and how many more there are.
 
 A store of fwd's:
 
 - with a record in a component that no build on the former pin had; with a present value that is not one of
   the words fwd reads there, while a word that earlier events alone hold is listed and refuses nothing;
-- that lacks one of the definitions that the Commons minted, or has a record that is not carried and holds
-  more than its creation event, which would be lost;
+- that lacks one of the definitions that the Commons minted;
+- with a record that is not carried and holds more than it is left behind for, which would be lost: a definition
+  or a kind of edge that the Commons minted, with a second event; the definition or the declaration of a property
+  that moved, with a second event or with anything else in its first; the declaration by which a component has, under
+  the name of a property of its own that moved, one that was not made for it; or an undone conversation that is in
+  another component too or has an event that writes what was not made for a conversation;
 - with a record of no kind that fwd writes, or of two; one that names no project that is carried, or two;
-- with a task on hold whose reason is blank, or that names neither an assignee nor who made it, or a message
-  that says already that it is such a reason;
+- with a task on hold whose reason is blank, or whose assignee, or who made it where it has none, is no principal,
+  or a message that says already that it is such a reason;
 - that lacks one of fwd's own properties under which the conversion writes what it adds, or has it as another
   kind of value: a store that never had a former id is one. Or whose component labelled `migrated` is not fwd's;
 - with a record that no list of fwd's would find once it is carried, or that fwd could not read: a task
-  without a title or with labels that are no array of strings, a message without an author, a time or a text;
+  without a title or with labels that are no array of strings, a message without an author, a time or a text, an
+  intention, a quotation or a repository whose project another component names and its placement does not;
 - with more than 30,000 records of a kind in a project, or, of the kinds that the daemon reads over all
   projects at once, in all of them together, what the conversion makes among them: no read selects more than
   32,766;
-- of more than 32,766 records in which no message holds a value for one of the properties by which fwd
-  selects messages: Ankurah puts such a selection aside and loads the whole store.
+- of more than 32,766 records in which no message holds a value now for one of the properties by which fwd
+  selects messages: where none ever held one, Ankurah puts such a selection aside and loads the whole store.
 
 What a translation refuses, since no rule says what it becomes:
 
 - an event that is attested or has an author, one that adds a record to no component or to one twice, one
   of which nothing is left, and one with a change of another backend than Ankurah's two;
 - a value under what is no property, or of another kind than its property's; JSON that `serde_json` would
-  write in other bytes, or that has a record's id for a key;
+  write in other bytes or does not read, but for JSON kept as text in which no record's id is seen, which is carried
+  as it is; JSON that has a record's id for a key. An id that is spelt with an escape is not seen in a text that
+  `serde_json` does not read, nor in what a member that is given twice holds before the last time;
 - a component, a property, a reference or an id in a value, a plain string among them, that names a record that
-  is not carried; a reference to a record that is not there, unless the plan names it;
+  is not carried, as a declaration does by which a component has another's property that moved, under any other
+  name than that of a moved property of its own; a reference to a record that is not there, unless the plan names
+  it;
 - a value that stands because its event has the greatest id of several at one generation, where by the new ids
   the value of another of them would stand. The refusal names both events. The ids are a function of the store,
   so a second run refuses it too, and one more write of that property settles it. Where the new ids leave the
@@ -163,8 +197,9 @@ All of it is looked for before the store is refused, and the refusal says each s
 the new id of each record and event. It writes no store. An event keeps its nonce, its time, its place
 among the others and the order of what it does. What the format forces is changed: a creation event names
 no system root, an unknown author has another number, and so every id is another, wherever an event names
-a component, a property, a record or a parent. An id inside a JSON value is changed where a string is that
-id and nothing else; one in running text stays as it was typed.
+a component, a property, a record or a parent. A record's id inside a JSON value is changed where a string is
+that id and nothing else, and an event's stays there and is counted. An id in running text stays as it was
+typed.
 
 The plan (`carry::translation::plan`) says what must be known of one application's store: which records are not carried,
 which definitions another takes the place of, which properties' values move, a last-writer-wins string to a
@@ -217,11 +252,17 @@ them. The engine names a component's table and its columns once, at their first 
 where it finds no definition. Then each record's rows are written anew, in the order of rows, from the state that
 the store holds, which stays as it is to the byte: Ankurah's own tool takes a store only where each state is the
 one that a replay of the record's events gives. That tool replays events by their ids where they did not know of
-each other, and the import gives them in the order the old store wrote them, so a text that two of them changed
-can come out in other bytes. The state of a record whose events the two orders put differently is therefore the
-one that a new node, in memory, gives when it has them in the tool's order (`carry::new_store::replay`), and its
-events stay in the order they were imported in. What is added comes last, the comments in the order of their
-holds' times: a list that goes by a table has them after what was there.
+each other, and the import gives them by generation and, within one, in the order the old store wrote them, so a
+text that two of them changed can come out in other bytes. The state of a record whose events the two orders put
+differently is therefore the one that a new node, in memory, gives when it has them in the tool's order
+(`carry::new_store::replay`), and its events stay in the order they were imported in. What is added comes last, the
+comments in the order of their holds' times: a list that goes by a table has them after what was there.
+
+In the catalog a component of fwd's own has the name that the old store gives it, or, for the `migrated` that the
+conversion makes where the old store has none, the name `Migrated`; one of the Commons' has the name that the Commons
+gives it. The first start of a build sets the names that its own models have, as it would after any renaming of a
+model. The component labelled `message` is the one case: the conversion leaves it the name `Message`, and the first
+start makes that `MessageRouting`.
 
 The store is then read back through the engine. It must hold the events that were written and no others, each
 record with the head and the components that its events give, and as many records and events as were counted

@@ -2,8 +2,8 @@
 //! its verdict, and writes four of its files too, in the same form, so that what the two say can be held to each
 //! other.
 
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
@@ -21,6 +21,8 @@ const VERDICT: &str = "verdict.json";
 pub enum ReportError {
     #[error("the report cannot stand in {0}, which is judged and only read")]
     InAJudgedFolder(PathBuf),
+    #[error("{0} is there already, and the report is written into a folder that is made for it")]
+    AlreadyThere(PathBuf),
     #[error("{path}: {source}")]
     File { path: PathBuf, source: io::Error },
 }
@@ -29,24 +31,30 @@ fn of(path: &Path) -> impl FnOnce(io::Error) -> ReportError + '_ {
     move |source| ReportError::File { path: path.to_owned(), source }
 }
 
-/// The folder that a report is written into.
+/// The folder that a report is written into, by the real path that it was made at: the path as it was given may go over
+/// a link, which can lead elsewhere by the time the report is written.
 pub struct ReportFolder(PathBuf);
 
 impl ReportFolder {
-    /// Makes the folder. The verdict of an earlier report in it is taken away, so that none stands there if this
-    /// judgement does not come to an end.
+    /// Makes the folder, for which the one above it must be there. A folder that is there already is refused and not
+    /// touched: it may hold the files of an earlier run, whose verdict could be taken for this run's.
     pub fn make(path: &Path, judged: [&Path; 2]) -> Result<Self, ReportError> {
+        let real = |path: &Path| path.canonicalize().map_err(of(path));
+        let absolute = std::path::absolute(path).map_err(of(path))?;
+        let parent = real(absolute.parent().unwrap_or(&absolute))?;
+        // A path that ends in no name is the root or ends in `..`, which are folders that are there.
+        let name = absolute.file_name().ok_or_else(|| ReportError::AlreadyThere(path.to_owned()))?;
+        let place = parent.join(name);
         for folder in judged {
-            if is_within(path, folder)? {
+            if place.starts_with(real(folder)?) {
                 return Err(ReportError::InAJudgedFolder(folder.to_owned()));
             }
         }
-        fs::create_dir_all(path).map_err(of(path))?;
-        let verdict = path.join(VERDICT);
-        match fs::remove_file(&verdict) {
-            Err(source) if source.kind() != io::ErrorKind::NotFound => Err(ReportError::File { path: verdict, source }),
-            _ => Ok(Self(path.to_owned())),
-        }
+        fs::create_dir(&place).map_err(|source| match source.kind() {
+            io::ErrorKind::AlreadyExists => ReportError::AlreadyThere(path.to_owned()),
+            _ => ReportError::File { path: path.to_owned(), source },
+        })?;
+        Ok(Self(place))
     }
 
     pub fn path(&self) -> &Path {
@@ -72,18 +80,12 @@ impl ReportFolder {
         self.file(VERDICT, &format!("{verdict}\n"))
     }
 
+    /// Makes the file anew. One that is there by now is an error and is left as it is, since it could be a judged store
+    /// by another name.
     fn file(&self, name: &str, text: &str) -> Result<(), ReportError> {
         let path = self.0.join(name);
-        fs::write(&path, text).map_err(of(&path))
+        File::create_new(&path).and_then(|mut file| file.write_all(text.as_bytes())).map_err(of(&path))
     }
-}
-
-/// Whether `path`, which need not be there yet, is `folder` or stands somewhere in it.
-fn is_within(path: &Path, folder: &Path) -> Result<bool, ReportError> {
-    let absolute = std::path::absolute(path).map_err(of(path))?;
-    let there = absolute.ancestors().find(|ancestor| ancestor.exists()).unwrap_or(&absolute);
-    let real = |path: &Path| path.canonicalize().map_err(of(path));
-    Ok(real(there)?.starts_with(real(folder)?))
 }
 
 /// Lines of columns under a heading, in the order of their bytes.
@@ -123,7 +125,8 @@ fn not_carried(judgement: &Judgement, table: &DefinitionTable) -> String {
     )
 }
 
-/// The counts that both programs make. One that is 0 has its line too.
+/// The counts that both programs make, of which one that is 0 has its line too. And where there are any, the old
+/// records and events that should have a partner and have none, which the judge alone counts.
 fn counts(judgement: &Judgement) -> String {
     let row = |count: &str, kind: &str, project: &str, number: u64| format!("{count}\t{kind}\t{project}\t{number}");
     let census = judgement.census.iter();

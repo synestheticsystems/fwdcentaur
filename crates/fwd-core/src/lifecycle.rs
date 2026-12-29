@@ -1,8 +1,8 @@
-//! The course of a record that fwd's `Placement` puts in its project, an intention, a quotation or a
-//! message, as the Commons say it: who made it and when (`Created`), who last edited its words
-//! (`Edited`), and who ended it, when and how (`Closed`). A record carries the last two only from the
-//! first edit and the first ending on, and each later one sets them. No component can be taken off a
-//! record, so one that is open again keeps its `Closed`, with every field none.
+//! The course of a record that fwd's `Placement` puts in its project, an intention, a memory, a
+//! quotation or a message, as the Commons say it: who made it and when (`Created`), who last edited its
+//! words (`Edited`), and who ended it, when and how (`Closed`). A record carries the last two only from
+//! the first edit and the first ending on, and each later one sets them. No component can be taken off
+//! a record, so one that is open again keeps its `Closed`, with every field none.
 
 use crate::model::PlacementView;
 use crate::project_graph::{ProjectGraph, ProjectGraphError, ProjectTransaction};

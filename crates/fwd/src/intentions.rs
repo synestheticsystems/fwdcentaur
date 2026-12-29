@@ -1,7 +1,9 @@
 //! `fwd intention`: intentions, through `fwd_core::intentions` (docs/design/cli.md, "Intentions").
 //! Each answer is built from the intention's views, as JSON or as text for people.
 
-use crate::{given_text, made_json, message_json, principal_for, to_text, App, Format};
+use crate::{
+    given_text, given_texts, made_json, message_json, principal_anywhere, principal_for, to_text, App, Format,
+};
 use ankurah::EntityId;
 use ankurah_commons::records::{ClosedView, EditedView};
 use anyhow::{bail, Result};
@@ -287,32 +289,6 @@ async fn heading(
 async fn speaker_named(app: &App, said_by: Option<String>) -> Result<Option<EntityId>> {
     let Some(named) = said_by else { return Ok(None) };
     Ok(Some(principal_anywhere(app, &named).await?))
-}
-
-/// The principal `named` names, as `--said-by` and `unassign --to` take one: by name, one of this
-/// project's principals; by id, whole or its start, one of any project's, since an intention is
-/// in the words of, and assigned to, principals of any project.
-async fn principal_anywhere(app: &App, named: &str) -> Result<EntityId> {
-    let named = named.trim_start_matches('@');
-    match principal_for(app, Some(named)).await {
-        Ok(here) => Ok(here),
-        Err(_) if ops::may_start_an_id(named) => app.id(named, &[Kind::Principal]).await,
-        Err(none) => Err(none),
-    }
-}
-
-/// Reads standard input whole into the one of the texts a command was given as `-` ([`given_text`]),
-/// leaving each other as typed. Standard input is read once, so two given as `-` are refused rather
-/// than the second read as nothing.
-fn given_texts<const N: usize>(app: &App, texts: [Option<&mut String>; N]) -> Result<()> {
-    let mut texts: Vec<&mut String> = texts.into_iter().flatten().collect();
-    if texts.iter().filter(|t| t.as_str() == "-").count() > 1 {
-        bail!("standard input is read once, so give `-` to one of the texts alone");
-    }
-    for text in &mut texts {
-        **text = given_text(app, std::mem::take(*text))?;
-    }
-    Ok(())
 }
 
 /// What a change to the intention `record` answers: the intention as it stands, as JSON or as text

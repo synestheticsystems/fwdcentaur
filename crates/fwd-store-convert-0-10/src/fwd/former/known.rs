@@ -27,7 +27,7 @@ const FORMER_SHAPES: [&str; 6] = [
 const PRIORITIES: &[&str] = &["now", "next", "later"];
 
 /// The properties of fwd's own components that hold one of a fixed set of words, with the words that a build on
-/// Ankurah 0.10.2 has. No build that wrote the former format stored `on_hold`.
+/// Ankurah 0.10.2 has. No build that wrote the former format stored `on_hold`, `attached_to` or `touched_by`.
 const WORDS: [(&str, &str, &[&str]); 13] = [
     ("principal", "kind", &["human", "agent"]),
     ("principal", "agent_role", &["lead", "triage", "implementer", "reviewer"]),
@@ -45,6 +45,8 @@ const WORDS: [(&str, &str, &[&str]); 13] = [
             "duplicates",
             "anchored_at",
             "assigned_to",
+            "attached_to",
+            "touched_by",
             "concerns",
             "cites",
             "worked_in",
@@ -88,6 +90,13 @@ const WORDS: [(&str, &str, &[&str]); 13] = [
 /// How an intention can have ended, under the Commons' `outcome` of `records.closed`.
 const OUTCOMES: &[&str] = &["fulfilled", "withdrawn"];
 
+/// What a store may hold: the components of `minted` by their old ids, fwd's own by their labels, and the built-in
+/// ones; the words that fwd reads, where a property holds one of a fixed set; and the kinds of record that a
+/// placement places.
+///
+/// # Panics
+/// Where `minted` has no line for one of the components `cognition.intention`, `text.quotation`, `git.repository`
+/// and `records.closed`.
 pub fn known(minted: &Minted) -> Known {
     use SystemModel::*;
     let own = |label: &str| ComponentName::NodeMade(label.to_owned());

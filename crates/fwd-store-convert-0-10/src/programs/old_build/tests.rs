@@ -15,8 +15,9 @@ const ORCHARD: &str = "b24e7d08-95a1-4f36-9c60-7e18d3a2f54b";
 
 /// Longer than a call of the stand-in takes on a busy machine, for what is to be answered.
 const PATIENT: Duration = Duration::from_secs(120);
-/// For what is not.
-const SHORT: Duration = Duration::from_secs(2);
+/// For a daemon or a call that is not to answer or not to end. It is waited out, and is long enough on a busy machine
+/// for the daemon to be started and to print something.
+const UNANSWERED: Duration = Duration::from_secs(30);
 
 /// Prints the answer that nothing was changed.
 const NOTHING: &str = r#"echo '{"assigned": [], "renamed": [], "triage": null, "readdressed": [], "visitors": [],
@@ -68,6 +69,24 @@ fn asked(script: &str) -> Checked {
     checked(StandIn::for_the_old_build().on("migrate", script), PATIENT, Stop::NEVER)
 }
 
+/// A copy of the folder `migrated` and the daemon of `stand_in` that answers on it, for a test that gives one call
+/// less time than a daemon can need to start on a busy machine. The daemon is to be dropped before the copy, and that
+/// before the folder it is in.
+fn served(stand_in: &StandIn) -> (TempDir, ServedCopy, Running) {
+    let (scratch, folder) = folder();
+    let copy = ServedCopy::of(&folder, &scratch.path().join("new")).unwrap();
+    let old_build = OldBuild { program: stand_in.program(), limit: PATIENT };
+    let daemon = old_build.serve(&copy, &mut String::new(), Stop::NEVER).unwrap();
+    (scratch, copy, daemon)
+}
+
+/// Whether the process whose id is written at `id` was waited for. Until then it takes a signal, though it has ended.
+fn was_waited_for(id: &Path) -> bool {
+    let id = fs::read_to_string(id).ok().and_then(|id| id.trim().parse().ok());
+    // SAFETY: signal 0 is not sent: `kill` says whether it could be.
+    id.is_some_and(|id| unsafe { libc::kill(id, 0) } != 0)
+}
+
 #[test]
 fn a_build_that_changes_nothing_in_any_project_passes_the_folder_and_what_it_answered_is_told() {
     let Checked { done, told, stand_in } = asked("");
@@ -114,17 +133,26 @@ fn a_call_that_fails_refuses_the_folder_also_where_it_printed_an_answer() {
     }
 }
 
+/// This is the call alone. The whole check is `a_call_that_hangs_refuses_the_folder_and_nothing_further_is_asked`.
 #[test]
 fn a_call_that_hangs_gives_no_answer_whether_or_not_it_printed_one() {
     for script in ["sleep 600".to_owned(), format!("{NOTHING}; sleep 600")] {
         let stand_in = StandIn::for_the_old_build().on("migrate", &script);
-        // The limit is that of the daemon's start too.
-        let Checked { done, stand_in, .. } = checked(stand_in, Duration::from_secs(10), Stop::NEVER);
-        let error = done.unwrap_err();
+        let (_scratch, copy, _daemon) = served(&stand_in);
+        let old_build = OldBuild { program: stand_in.program(), limit: Duration::from_secs(10) };
+        let error = old_build.ask(HARBOR, &copy, &mut String::new(), Stop::NEVER).unwrap_err();
         assert!(matches!(&error, OldBuildError::NoAnswer { project, .. } if project == HARBOR), "{error:?}");
         assert!(error.to_string().ends_with(&format!("gave no answer for project {HARBOR} in 10 seconds")), "{error}");
         assert_eq!(stand_in.calls().len(), 2, "it is not asked again");
     }
+}
+
+#[test]
+fn a_call_that_hangs_refuses_the_folder_and_nothing_further_is_asked() {
+    let stand_in = StandIn::for_the_old_build().on("migrate", "sleep 600");
+    let Checked { done, stand_in, .. } = checked(stand_in, UNANSWERED, Stop::NEVER);
+    assert!(matches!(&done, Err(OldBuildError::NoAnswer { project, .. }) if project == HARBOR), "{done:?}");
+    assert_eq!(stand_in.calls().len(), 2);
 }
 
 #[test]
@@ -136,8 +164,8 @@ fn no_project_is_asked_for_before_the_daemon_answers_and_none_where_it_does_not(
 
     let silent = "echo opening; sleep 600";
     let Checked { done, told, stand_in } =
-        checked(StandIn::for_the_old_build().on("serve", silent), SHORT, Stop::NEVER);
-    assert!(matches!(done, Err(OldBuildError::DaemonSilent(SHORT))), "{done:?}");
+        checked(StandIn::for_the_old_build().on("serve", silent), UNANSWERED, Stop::NEVER);
+    assert!(matches!(done, Err(OldBuildError::DaemonSilent(UNANSWERED))), "{done:?}");
     assert!(told.contains("the daemon printed:\nopening"), "{told}");
     assert_eq!(stand_in.calls().len(), 1);
 
@@ -156,28 +184,86 @@ fn whether_the_daemon_ended_is_told_by_its_process_and_not_by_what_the_stop_answ
     done.unwrap();
     assert!(told.contains("`fwd daemon stop` ended with status 1\nit said:\nit has not exited within 10s"), "{told}");
 
+    // This is the stop alone. The whole check is `a_daemon_that_outlives_the_stop_refuses_the_folder`.
     let stand_in = StandIn::for_the_old_build().on("stop", "echo stopped; exit 0");
-    let Checked { done, told, .. } = checked(stand_in, Duration::from_secs(10), Stop::NEVER);
-    let error = done.unwrap_err();
+    let (_scratch, copy, daemon) = served(&stand_in);
+    let old_build = OldBuild { program: stand_in.program(), limit: Duration::from_secs(10) };
+    let mut told = String::new();
+    let error = old_build.stop(daemon, &copy, &mut told, Stop::NEVER).unwrap_err();
     assert!(matches!(error, OldBuildError::DaemonStays(_)), "{error:?}");
     assert!(error.to_string().ends_with("did not end in 10 seconds after it was asked to"), "{error}");
     assert!(told.contains("`fwd daemon stop` printed:\nstopped"), "{told}");
+    assert!(!stand_in.daemon_runs());
 }
 
 #[test]
-fn a_run_that_is_to_end_and_a_panic_leave_neither_the_copy_nor_its_daemon() {
-    let stand_in = StandIn::for_the_old_build().on("migrate", "touch \"$here/asked\"; sleep 600");
-    let is_asked = stand_in.path().with_file_name("asked");
-    let Checked { done, .. } = checked(stand_in, PATIENT, Stop::when(&|| is_asked.exists()));
-    assert!(matches!(done, Err(OldBuildError::Waiting(Waiting::Stopped(_)))), "{done:?}");
+fn a_daemon_that_outlives_the_stop_refuses_the_folder() {
+    let stand_in = StandIn::for_the_old_build().on("stop", "echo stopped; exit 0");
+    let Checked { done, .. } = checked(stand_in, UNANSWERED, Stop::NEVER);
+    assert!(matches!(done, Err(OldBuildError::DaemonStays(UNANSWERED))), "{done:?}");
+}
 
+#[test]
+fn a_run_that_is_to_end_does_not_wait_for_a_call_that_hangs() {
+    let hangs = "touch \"$here/asked\"; sleep 600";
+    for call in ["serve", "migrate", "stop"] {
+        let stand_in = StandIn::for_the_old_build().on(call, hangs);
+        let is_asked = stand_in.path().with_file_name("asked");
+        let Checked { done, .. } = checked(stand_in, PATIENT, Stop::when(&|| is_asked.exists()));
+        assert!(matches!(done, Err(OldBuildError::Waiting(Waiting::Stopped(_)))), "{call}: {done:?}");
+    }
+
+    // The daemon has ended, and what asked it to does not.
+    let stand_in = StandIn::for_the_old_build().on("stop", ": > \"$FWD_RUNTIME_DIR/stop\"; sleep 600");
+    let daemon = stand_in.path().with_file_name("daemon.pid");
+    let Checked { done, .. } = checked(stand_in, PATIENT, Stop::when(&|| was_waited_for(&daemon)));
+    assert!(matches!(done, Err(OldBuildError::Waiting(Waiting::Stopped(_)))), "{done:?}");
+}
+
+#[test]
+fn a_panic_leaves_neither_the_copy_nor_its_daemon() {
     let stand_in = StandIn::for_the_old_build().on("migrate", "touch \"$here/asked\"; sleep 600");
     let is_asked = stand_in.path().with_file_name("asked");
     let panics = || match is_asked.exists() {
         true => panic!("the run fails"),
         false => false,
     };
-    assert!(catch_unwind(AssertUnwindSafe(|| checked(stand_in, PATIENT, Stop::when(&panics)))).is_err());
+    // That something is left is a panic too, with other words.
+    let panic = catch_unwind(AssertUnwindSafe(|| checked(stand_in, PATIENT, Stop::when(&panics)))).err().unwrap();
+    assert_eq!(panic.downcast_ref::<&str>(), Some(&"the run fails"));
+}
+
+/// A daemon that is ended at once may not have said yet that it was started. So the program is gone by then, and to
+/// start it would fail.
+#[test]
+fn a_run_that_is_to_end_by_the_time_the_folder_is_copied_starts_no_daemon() {
+    let (scratch, folder) = folder();
+    let before = everything_in(scratch.path());
+    let stand_in = StandIn::for_the_old_build();
+    let old_build = OldBuild { program: stand_in.program(), limit: PATIENT };
+    fs::remove_file(stand_in.path()).unwrap();
+    let projects = folder.projects().unwrap();
+    let copy = scratch.path().join(format!("new.check-{}", std::process::id()));
+    let is_copied = || copy.exists();
+    let (destination, mut told) = (scratch.path().join("new"), String::new());
+    let done =
+        old_build.require_nothing_to_migrate(&folder, &projects, &destination, &mut told, Stop::when(&is_copied));
+    assert!(matches!(done, Err(OldBuildError::Waiting(Waiting::Stopped(_)))), "{done:?}");
+    assert!(everything_in(scratch.path()) == before, "something changed, or is left");
+}
+
+/// The call that is waited for last has removed the program, so to start the next one would fail: that of the second
+/// project, and after that the one that asks the daemon to end.
+#[test]
+fn a_run_that_is_to_end_by_the_time_a_call_was_waited_for_starts_no_other() {
+    for (nth, project) in [HARBOR, ORCHARD].into_iter().enumerate() {
+        let last = format!("case \"$*\" in *{project}*) rm \"$here/program\"; echo $$ > \"$here/last\";; esac");
+        let stand_in = StandIn::for_the_old_build().on("migrate", &last);
+        let last = stand_in.path().with_file_name("last");
+        let Checked { done, stand_in, .. } = checked(stand_in, PATIENT, Stop::when(&|| was_waited_for(&last)));
+        assert!(matches!(done, Err(OldBuildError::Waiting(Waiting::Stopped(_)))), "{project}: {done:?}");
+        assert_eq!(stand_in.calls().len(), nth + 2);
+    }
 }
 
 /// The copy has the permissions of the folder, and holds all that its store does.

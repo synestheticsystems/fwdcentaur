@@ -13,6 +13,7 @@
 //! for the caller or written in the project it started in.
 
 use crate::intentions::IntentionCommand;
+use crate::memories::MemoryCommand;
 use crate::{
     AnchorCommand, Command, DecisionCommand, MessageCommand, RelationCommand, ScopeCommand, StepCommand, TaskCommand,
 };
@@ -114,7 +115,9 @@ fn placed_by(command: &Command) -> Option<PlacedBy<'_>> {
             MessageCommand::Show { id } | MessageCommand::Resolve { id } | MessageCommand::Unresolve { id } => {
                 record(id, MESSAGE)
             }
-            MessageCommand::Edit { id, .. } => record(id, MESSAGE_OR_NOTIFICATION),
+            MessageCommand::Edit { id, .. } | MessageCommand::Priority { id, .. } => {
+                record(id, MESSAGE_OR_NOTIFICATION)
+            }
             MessageCommand::List { on: None, .. } => None,
         },
         Command::Decision { command } => match command {
@@ -140,6 +143,16 @@ fn placed_by(command: &Command) -> Option<PlacedBy<'_>> {
             | IntentionCommand::Respond { .. }
             | IntentionCommand::Assign { .. }
             | IntentionCommand::Unassign { .. } => None,
+        },
+        Command::Memory { command } => match command {
+            MemoryCommand::Show { id } => record(id, &[Kind::Memory]),
+            // Written down, listed, attached, touched and detached by the agent of the project the
+            // command runs in, a memory of any project.
+            MemoryCommand::Create { .. }
+            | MemoryCommand::List { .. }
+            | MemoryCommand::Attach { .. }
+            | MemoryCommand::Touch { .. }
+            | MemoryCommand::Detach { .. } => None,
         },
         Command::Read { ids } | Command::Dismiss { ids } => {
             ids.first().map(|id| PlacedBy::Record { typed: id, kinds: &[Kind::Notification] })

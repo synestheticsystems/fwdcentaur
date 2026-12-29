@@ -46,7 +46,7 @@ use crate::ops;
 use crate::project_graph::{Followed, ProjectGraph};
 use crate::query::with_id;
 use ankurah::EntityId;
-use anyhow::Result;
+use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -740,9 +740,7 @@ pub async fn plan_for_message(graph: &ProjectGraph, msg: &(PlacementView, Messag
         Planned::new(recipient, t, priority, tgt, &originator, why)
     };
     let principals = ops::principals(graph).await?;
-    // Whether it asks someone: one principal, or no one in particular. A forward is a reply that
-    // does.
-    let addressed = mc.to.is_some() || mc.asks_project;
+    let addressed = mc.asks_someone();
 
     // Addressed to someone ([`asked_of`]): one principal, by id, or by handle on a message that
     // holds one, when no other principal of the project has that handle; or no one in particular,
@@ -1037,6 +1035,40 @@ async fn asked_already(graph: &ProjectGraph, recipient: EntityId, message: Entit
     }))
 }
 
+/// Brings every notification that told someone of the question `message`, that it asks them, whoever
+/// it would reach now, or that it mentions them, to the priority the question has, of which each
+/// holds a copy that inboxes order by (`Notification::priority`). It is no news: whether one was
+/// read, and when it last changed what it says (`updated`), stay, so it lists as new to no one. The
+/// priority is read, each copy that differs is written, and it is read again, until every copy
+/// agrees with it, so that of two who set it at once, or of one who sets it while the notification
+/// is being made ([`apply`]), whichever ends last leaves the copies as the question is. A message
+/// that asks no one is no question, and its notifications are not looked for: [`apply`] comes here
+/// with each mention it tells of, and most stand in a comment.
+pub(crate) async fn bring_priority_to_notifications(graph: &ProjectGraph, message: EntityId) -> Result<()> {
+    loop {
+        let Followed::Held { found, .. } = graph.follow::<(PlacementView, MessageParts)>(message).await? else {
+            bail!("the node holds no message {}", message.to_base64());
+        };
+        if !ops::MessageContext::from_view(&found)?.asks_someone() {
+            return Ok(());
+        }
+        let (_, (_, _, routing)) = &found;
+        let priority = routing.priority()?;
+        let mut agree = true;
+        for told in graph.notifications_of_question(message).await? {
+            if told.priority()? != priority {
+                let trx = graph.graph_of(&told)?.begin();
+                trx.edit(&told)?.priority()?.set(&priority)?;
+                trx.commit().await?;
+                agree = false;
+            }
+        }
+        if agree {
+            return Ok(());
+        }
+    }
+}
+
 /// Whether a message is the reason a decision was repealed or superseded: the comment the move
 /// writes, which names the move in `context.move`.
 fn gives_reason_for_fall(routing: &MessageRoutingView) -> bool {
@@ -1064,7 +1096,8 @@ async fn citing_authors(graph: &ProjectGraph, decision: EntityId) -> Result<Vec<
 /// (`ops::worked_in`), each scope's own, else the one that serves the whole project, each agent once
 /// (docs/DECISIONS.md, D136: "A proposal reaches the triage agent of each of its scopes"), and for a
 /// task worked in none to the one that serves the whole project; TaskCreated to the authors of the
-/// messages it was discovered from or motivated by.
+/// messages it was discovered from or motivated by. A relation from it of a kind this build does not
+/// know tells no one, and the log says so.
 pub async fn plan_for_task_created(graph: &ProjectGraph, task: &TaskView) -> Result<Vec<Planned>> {
     let creator = task.created_by()?.id()?;
     let priority = MessagePriority::Next;
@@ -1079,7 +1112,7 @@ pub async fn plan_for_task_created(graph: &ProjectGraph, task: &TaskView) -> Res
         }
     }
     for rel in ops::relations_from(graph, task.id(), None).await? {
-        if !matches!(rel.kind()?, RelationKind::DiscoveredFrom | RelationKind::MotivatedBy) {
+        if !matches!(routed_kind(&rel)?, Some(RelationKind::DiscoveredFrom | RelationKind::MotivatedBy)) {
             continue;
         }
         let source: EntityId = rel.to_id()?;
@@ -1096,6 +1129,20 @@ pub async fn plan_for_task_created(graph: &ProjectGraph, task: &TaskView) -> Res
         }
     }
     deliver(graph, planned, Some(creator)).await
+}
+
+/// The kind of `rel` that the rules go by; none for one this build does not know, which the rules pass
+/// over, saying so in the log: what such a relation means, and so whom it concerns, this build cannot
+/// tell.
+fn routed_kind(rel: &RelationView) -> Result<Option<RelationKind>> {
+    Ok(match rel.stored_kind()? {
+        StoredRelationKind::Known(kind) => Some(kind),
+        StoredRelationKind::Unknown(word) => {
+            let relation = rel.id();
+            tracing::warn!("routing passes over the relation {relation}, of a kind this build does not know, `{word}`");
+            None
+        }
+    })
 }
 
 /// A status change: ReviewRequested on submit to the triage agent of each scope the task is worked
@@ -1311,9 +1358,12 @@ async fn open_thread(
 /// asked before the step with it, and one asked after the step reaches only whom it asks (D111).
 /// The notification is as urgent as the most urgent of the step and the threads it lists, as a
 /// digest is as urgent as its items, and names as its message the one message it lists, when it
-/// lists one ([`Batch::message_behind`]). No one hears of a relation they made.
+/// lists one ([`Batch::message_behind`]). No one hears of a relation they made. One of a kind this
+/// build does not know tells no one, and the log says so.
 pub async fn plan_for_relation(graph: &ProjectGraph, rel: &RelationView) -> Result<Vec<Planned>> {
-    let (kind, status) = (rel.kind()?, rel.status()?);
+    // Read before the kind, so that a relation whose status cannot be read is an error whatever its kind.
+    let status = rel.status()?;
+    let Some(kind) = routed_kind(rel)? else { return Ok(vec![]) };
     if kind == RelationKind::Mention {
         return plan_for_edited_mention(graph, rel).await;
     }
@@ -1560,7 +1610,11 @@ const ITEM_KEYS: &[&str] =
 /// with the threads it came with, or a comment on a task or on a step's highlight) joins the batch
 /// its recipient already holds unread from the same author about the same task, and makes a
 /// notification only when there is none (rule 10); reading or dismissing that batch ends it, so the
-/// next item starts another. Answers the notifications made or joined.
+/// next item starts another. A notification that tells someone of a question is made with the
+/// priority the question had as it was planned, and whoever set another since found no notification
+/// to bring it to, so it is brought to the question's once it is made
+/// ([`bring_priority_to_notifications`]). One question that fails there keeps no other from it, and
+/// the first failure is the error returned. Answers the notifications made or joined.
 pub async fn apply(graph: &ProjectGraph, planned: &[Planned]) -> Result<Vec<EntityId>> {
     let mut ids = Vec::new();
     for p in planned {
@@ -1585,7 +1639,21 @@ pub async fn apply(graph: &ProjectGraph, planned: &[Planned]) -> Result<Vec<Enti
         };
         ids.push(id);
     }
-    Ok(ids)
+    let mut brought = HashSet::new();
+    let mut failed = None;
+    for p in planned.iter().filter(|p| ADDRESSED_GIVES.contains(&p.notification_type)) {
+        if let Some(message) = id_at(&p.originator, "message_id").filter(|message| brought.insert(*message)) {
+            if let Err(e) = bring_priority_to_notifications(graph, message).await {
+                failed.get_or_insert(e);
+            }
+        }
+    }
+    match failed {
+        Some(e) => {
+            Err(e.context("the notifications were made, but one may hold a priority that its question no longer has"))
+        }
+        None => Ok(ids),
+    }
 }
 
 /// Where the item a plan carries (its batch of one, `planned`, with the threads a step came with)

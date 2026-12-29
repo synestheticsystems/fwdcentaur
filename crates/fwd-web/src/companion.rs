@@ -3,19 +3,19 @@
 //! person stays aligned with what the session works toward and answers it from there (Daniel,
 //! 2026-11-15, D226: "Lets call this the session companion view. Presumably it should be built into
 //! the main fwd app, but minus all the general navigation, and highly focused for this one
-//! session."). It shows what `fwd session view` gives the pane beside the chat, made by the same
-//! reads (`fwd_core::session_view`) and kept current by the same live queries (`follow.rs`), under
-//! the same title, with none of the app's navigation: the session's Active Intentions first, then,
-//! after a bit of vertical whitespace, what each principal of the session holds (Daniel,
-//! 2026-11-13: "the header should say fwd Current Session or something like that / and the section
-//! heading for the first section should say Active Intentions, then the list of intentions. / then
-//! a bit of vertical whitespace, then the rest of the stuff actively associated with this session in
-//! whatever form"). A principal's name, role and project head its sections only when the session has
-//! more than one, and the groups of the session's subagents stand under those of its own thread,
-//! behind a rule, so that the page reads as the session's own agent and, beneath it, the agents it
-//! started with what each is working on (D284, "The session view is the agent's status panel:
-//! Active Tasks, On Hold, and under Waiting On You what its agents actually wait on the person
-//! for"). Each part of the page takes the id of what it draws and looks it up in the
+//! session."). It shows what `fwd session view` gives the pane beside the chat, all of it, where the
+//! pane's is cut to a size, made by the same reads (`fwd_core::session_view`) and kept current by the
+//! same live queries (`follow.rs`), under the same title, with none of the app's navigation: the
+//! session's Active Intentions first, then, after a bit of vertical whitespace, what the session's
+//! agents hold (Daniel, 2026-11-13: "the header should say fwd Current Session or something like
+//! that / and the section heading for the first section should say Active Intentions, then the list
+//! of intentions. / then a bit of vertical whitespace, then the rest of the stuff actively
+//! associated with this session in whatever form"), in sections that stand once each for the whole
+//! session (D309, "On the Current Session page Waiting On You and Working On are top-level sections:
+//! questions are listed by priority with a muted lozenge for who asks, and only Working On may be
+//! divided by agent"). At the right of its title the header says how many questions wait on the
+//! person, while any does, and leads there, since a long list of intentions can put the first
+//! question out of sight. Each part of the page takes the id of what it draws and looks it up in the
 //! document as the document changes, so that a record is drawn again only when it changes itself,
 //! and stays open or closed as the person left it. A reply the person sent that the daemon has not
 //! confirmed is the page's, not its row's (`replies.rs`), and so is an intention they removed from
@@ -24,6 +24,7 @@
 mod answer;
 mod follow;
 mod intention;
+mod mark;
 mod markdown;
 mod record;
 mod replies;
@@ -34,10 +35,10 @@ use crate::{empty, session};
 use ankurah::signals::Get as AnkurahGet;
 use ankurah::EntityId;
 use follow::{Follow, ReadCount};
-use fwd_core::session_view::{Document, Group, ListKind, OUT_OF_REACH, TITLE};
+use fwd_core::session_view::{Document, ListKind, OUT_OF_REACH, TITLE};
 use leptos::prelude::*;
 use replies::{Replies, RepliesApart};
-use section::{Lines, Section, SectionAt};
+use section::{show_waiting_on_you, Expanded, Lines, Section};
 use send_wrapper::SendWrapper;
 use std::time::Duration;
 
@@ -76,19 +77,16 @@ pub fn Companion(session: String) -> impl IntoView {
     on_cleanup(move || follow.stop());
     provide_context(RwSignal::new(Replies::default()));
     provide_context(RwSignal::new(intention::Removals::default()));
+    provide_context(RwSignal::new(Expanded::default()));
     keep_ages();
     let title = Memo::new(move |_| doc.with(|d| d.as_ref().map_or_else(|| TITLE.to_string(), |d| d.title.clone())));
     // The tab says what the page shows, and the app's name again once the page shows the app.
     Effect::new(move |_| set_tab_title(&title.get()));
     on_cleanup(|| set_tab_title("fwd"));
+    let waiting = Memo::new(move |_| doc.with(|d| d.as_ref().map_or(0, how_many_wait)));
+    let any_waits = Memo::new(move |_| waiting.get() > 0);
     let lines = Memo::new(move |_| doc.with(|d| d.as_ref().map(|d| d.lines.clone()).unwrap_or_default()));
     let sections = Memo::new(move |_| doc.with(|d| d.as_ref().map(sections_of).unwrap_or_default()));
-    let principals = move |own_thread: bool| {
-        Memo::new(move |_| doc.with(|d| d.as_ref().map(|d| principals_of(d, own_thread)).unwrap_or_default()))
-    };
-    let (own, subagents) = (principals(true), principals(false));
-    let any_subagent = Memo::new(move |_| !subagents.with(Vec::is_empty));
-    let several = Signal::derive(move || own.with(Vec::len) + subagents.with(Vec::len) > 1);
     // The question opened at the page's first draw, ready to answer: decided once, by the first
     // document read.
     let first = Memo::new(move |decided: Option<&Option<Option<EntityId>>>| match decided {
@@ -99,25 +97,22 @@ pub fn Companion(session: String) -> impl IntoView {
     view! {
         <div class="companion">
             <NewerBuild/>
-            <header class="companion-header">{move || view! { <Title title=title.get()/> }}</header>
+            <header class="companion-header">
+                {move || view! { <Title title=title.get()/> }}
+                {move || any_waits.get().then(|| view! {
+                    <button type="button" class="waiting-count" on:click=|_| show_waiting_on_you()>
+                        {move || waiting.get()} " waiting on you"
+                    </button>
+                })}
+            </header>
             {move || (!connected.get()).then(|| view! { <p class="connection-note" role="status">{OUT_OF_REACH}</p> })}
             <RepliesApart doc=doc/>
             <main class="companion-content">
                 {move || doc.with(Option::is_none).then(|| view! { <p class="muted">{empty::LOADING}</p> })}
                 <Lines class="document-lines" lines=lines.into()/>
-                <For each=move || sections.get() key=|kind| *kind children=move |kind| {
-                    view! { <Section doc=doc at=SectionAt::root(kind) first=first/> }
+                <For each=move || sections.get() key=|section| *section children=move |section| {
+                    view! { <Section doc=doc section=section first=first/> }
                 }/>
-                <For each=move || own.get() key=|id| *id children=move |id| {
-                    view! { <Principal doc=doc id=id several=several first=first/> }
-                }/>
-                {move || any_subagent.get().then(|| view! {
-                    <div class="subagents" role="group" aria-label="Subagents">
-                        <For each=move || subagents.get() key=|id| *id children=move |id| {
-                            view! { <Principal doc=doc id=id several=several first=first/> }
-                        }/>
-                    </div>
-                })}
             </main>
         </div>
     }
@@ -139,73 +134,20 @@ fn Title(title: String) -> impl IntoView {
     }
 }
 
-/// What the principal `id` of the session holds: its sections, headed by its name, role and
-/// project only when the session has `several` principals, and what is said of it; nothing at all
-/// for the session's one principal while it holds nothing.
-#[component]
-fn Principal(
-    doc: Signal<Option<Document>>,
-    id: EntityId,
-    several: Signal<bool>,
-    first: Signal<Option<EntityId>>,
-) -> impl IntoView {
-    let head = Memo::new(move |_| {
-        doc.with(|d| {
-            let g = group(d, id)?;
-            Some((g.title.clone(), g.tags.iter().map(|t| t.text.as_str()).collect::<Vec<_>>().join(" · ")))
-        })
-    });
-    let lines = Memo::new(move |_| doc.with(|d| group(d, id).map(|g| g.lines.clone()).unwrap_or_default()));
-    let kinds = Memo::new(move |_| {
-        doc.with(|d| group(d, id).map(|g| g.sections.iter().map(|s| s.section).collect::<Vec<_>>()).unwrap_or_default())
-    });
-    let shows = Memo::new(move |_| several.get() || !lines.with(Vec::is_empty) || !kinds.with(Vec::is_empty));
-    move || {
-        shows.get().then(|| {
-            view! {
-                <section class="principal">
-                    {move || {
-                        several.get().then(|| head.get()).flatten().map(|(name, tags)| {
-                            view! {
-                                <header class="principal-header">
-                                    <h2>{name}</h2>
-                                    <span class="principal-tags">{tags}</span>
-                                </header>
-                            }
-                        })
-                    }}
-                    <Lines class="principal-lines" lines=lines.into()/>
-                    <For each=move || kinds.get() key=|kind| *kind children=move |kind| {
-                        view! { <Section doc=doc at=SectionAt::of(id, kind) first=first/> }
-                    }/>
-                </section>
-            }
-        })
-    }
-}
-
-/// The kinds of the session's own sections, in the document's order.
+/// The kinds of `document`'s sections, in its order.
 fn sections_of(document: &Document) -> Vec<ListKind> {
     document.sections.iter().map(|s| s.section).collect()
 }
 
-/// The ids of the session's principals that are bound to its own thread, or with `own_thread`
-/// false of those bound to its subagents, in the document's order.
-fn principals_of(document: &Document, own_thread: bool) -> Vec<EntityId> {
-    document.principals.iter().filter(|g| g.own_thread == own_thread).map(|g| g.id).collect()
-}
-
-/// The principal `id`'s group in `document`, borrowed, so that each part of the page clones only
-/// what it shows of it.
-fn group(document: &Option<Document>, id: EntityId) -> Option<&Group> {
-    document.as_ref()?.principals.iter().find(|g| g.id == id)
-}
-
 /// The question that waits on the person first, which the page opens ready to answer at its first
-/// draw: the first record of the first section of what waits on them.
+/// draw: the first of what waits on them.
 fn first_waiting(document: &Document) -> Option<EntityId> {
-    let sections = document.principals.iter().flat_map(|g| &g.sections);
-    sections.filter(|s| s.section == ListKind::WaitsOnYou).find_map(|s| s.records.first()).map(|r| r.id)
+    document.section(ListKind::WaitsOnYou)?.records.first().map(|r| r.id)
+}
+
+/// How many questions of `document` wait on the person.
+fn how_many_wait(document: &Document) -> usize {
+    document.section(ListKind::WaitsOnYou).map_or(0, |waiting| waiting.of)
 }
 
 /// Keeps the ages the page shows current, reading the clock again once a minute, for as long as the
@@ -228,21 +170,25 @@ fn set_tab_title(title: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fwd_core::session_view::{Group, List, Prominence, Row, RowKind};
+    use fwd_core::session_view::{List, Prominence, Row, RowKind, WAITING_THRESHOLD};
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
     }
 
-    fn section(kind: ListKind, rows: &[u8]) -> List {
+    fn list(section: ListKind, rows: &[u8]) -> List {
         List {
-            section: kind,
+            section,
             prominence: Prominence::Secondary,
             title: String::new(),
             lines: Vec::new(),
             shown: rows.len(),
             of: rows.len(),
-            more: None,
+            over: false,
+            threshold: WAITING_THRESHOLD,
+            blockers: None,
+            more: (),
+            agents: Vec::new(),
             records: rows
                 .iter()
                 .map(|n| Row {
@@ -250,11 +196,14 @@ mod tests {
                     kind: RowKind::Ask,
                     title: String::new(),
                     title_is_cut: false,
+                    priority: None,
                     about: None,
+                    agent: None,
                     hold_reason: None,
                     tags: Vec::new(),
                     lines: Vec::new(),
                     attribution: None,
+                    holders: None,
                     path: None,
                     actions: Vec::new(),
                 })
@@ -262,39 +211,28 @@ mod tests {
         }
     }
 
-    fn principal(n: u8, sections: Vec<List>) -> Group {
-        Group { id: id(n), title: String::new(), own_thread: true, tags: Vec::new(), lines: Vec::new(), sections }
+    fn document(sections: Vec<List>) -> Document {
+        Document { title: TITLE.into(), page: None, companion: None, lines: Vec::new(), sections }
     }
 
-    fn document(principals: Vec<Group>) -> Document {
-        Document {
-            title: TITLE.into(),
-            page: None,
-            companion: None,
-            lines: Vec::new(),
-            sections: Vec::new(),
-            principals,
-        }
-    }
-
-    /// What waits on the person first is the first question of the first principal that has any,
-    /// whatever else stands before it; with none waiting, nothing opens.
+    /// The question opened is the first of what waits on the person, whatever stands before that
+    /// section or after it; with none waiting, nothing opens.
     #[test]
     fn the_question_opened_at_the_first_draw_is_the_first_that_waits_on_the_person() {
-        let quiet = principal(20, vec![section(ListKind::ActiveTasks, &[1])]);
-        let asking =
-            principal(21, vec![section(ListKind::WaitsOnYou, &[2, 3]), section(ListKind::WaitsOnOthers, &[4])]);
-        assert_eq!(first_waiting(&document(vec![quiet.clone(), asking])), Some(id(2)));
-        assert_eq!(first_waiting(&document(vec![quiet])), None);
+        let (intentions, others) = (list(ListKind::ActiveIntentions, &[1]), list(ListKind::WaitsOnOthers, &[4]));
+        let waiting = list(ListKind::WaitsOnYou, &[2, 3]);
+        assert_eq!(first_waiting(&document(vec![intentions.clone(), waiting, others.clone()])), Some(id(2)));
+        assert_eq!(first_waiting(&document(vec![intentions, others])), None);
     }
 
-    /// The groups the page draws first are those of the session's own thread, and those it draws
-    /// under them its subagents', each in the document's order.
+    /// The header counts what waits on the person and nothing else the session holds: several, one,
+    /// and none, where the document has no such section.
     #[test]
-    fn a_subagents_group_is_told_from_one_of_the_sessions_own_thread() {
-        let subagent = |n| Group { own_thread: false, ..principal(n, Vec::new()) };
-        let document = document(vec![principal(20, Vec::new()), subagent(22), subagent(21)]);
-        assert_eq!(principals_of(&document, true), [id(20)]);
-        assert_eq!(principals_of(&document, false), [id(22), id(21)]);
+    fn the_header_counts_the_questions_that_wait_on_the_person_alone() {
+        let (intentions, others) = (list(ListKind::ActiveIntentions, &[1]), list(ListKind::WaitsOnOthers, &[4, 5]));
+        let waiting = |rows| document(vec![intentions.clone(), list(ListKind::WaitsOnYou, rows), others.clone()]);
+        assert_eq!(how_many_wait(&waiting(&[2, 3, 6])), 3);
+        assert_eq!(how_many_wait(&waiting(&[2])), 1);
+        assert_eq!(how_many_wait(&document(vec![intentions.clone(), others.clone()])), 0);
     }
 }

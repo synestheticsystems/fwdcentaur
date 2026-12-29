@@ -1,10 +1,10 @@
 //! The rules: readiness, which list a task stands in and which tasks are put on hold, cycles,
 //! the scope a checkout finds, starting a task, steps and the threads of their highlights, who
 //! takes a step off a checklist and what retiring a highlight moves, acceptance, task transitions,
-//! decision moves and who edits a message. Pure functions over small snapshots, so the same code
-//! runs as a pre-check in the CLI (to explain a refusal before committing) and in the daemon's
-//! validation service (to catch races and misbehaving clients after the fact). See
-//! docs/design/data-model.md, "Rules".
+//! decision moves, who edits a message and who sets a question's priority. Pure functions over
+//! small snapshots, so the same code runs as a pre-check in the CLI (to explain a refusal before
+//! committing) and in the daemon's validation service (to catch races and misbehaving clients after
+//! the fact). See docs/design/data-model.md, "Rules".
 
 use crate::model::{
     DecisionStatus, MessageStatus, PrincipalKind, RelationKind, RelationStatus, ScopeStatus, TaskStatus,
@@ -150,17 +150,22 @@ impl Readiness {
     }
 }
 
-/// Whether nothing a task depends on, no hold and no date to come keeps it from being started: its
-/// readiness, leaving out every status but on hold, so that a move made on the task (a start, a mark
-/// done) does not make it one that waits. What cannot be known holds it up.
-pub fn nothing_holds_up(readiness: &Readiness) -> bool {
-    match readiness {
-        Readiness::Ready => true,
-        Readiness::NotReady(reasons) => {
-            reasons.iter().all(|r| matches!(r, NotReadyReason::Status(s) if *s != TaskStatus::OnHold))
-        }
-        Readiness::Unknown(_) => false,
-    }
+/// Whether a task of this readiness is known to be held up, by what it depends on, by a hold or by a
+/// date to come: its readiness, leaving out every status but on hold, so that a move made on the task (a
+/// start, a mark done) does not make it one that waits. A dependency that could not be read is not known
+/// to hold it up.
+pub fn known_to_be_held_up(readiness: &Readiness) -> bool {
+    let holds_up = |reason: &NotReadyReason| !matches!(reason, NotReadyReason::Status(s) if *s != TaskStatus::OnHold);
+    matches!(readiness, Readiness::NotReady(reasons) if reasons.iter().any(holds_up))
+}
+
+/// Whether nothing holds a task up, given what [`readiness`] weighs: it is not
+/// [known to be held up](known_to_be_held_up), and every task it depends on could be read. The
+/// dependencies are asked themselves, since the readiness of a task that someone started names its
+/// status and leaves out what is unknown.
+pub fn nothing_holds_up(task: &TaskSnapshot, deps: &[Dependency], now: i64) -> bool {
+    let unread = deps.iter().any(|dep| matches!(dep, Dependency::Here(_, None)));
+    !unread && !known_to_be_held_up(&readiness(task, deps, now))
 }
 
 /// Whether a task filed early is still not actionable at `now`, so that the views it would crowd
@@ -431,6 +436,19 @@ pub enum RuleError {
         /// edit the message; none when no agent succeeded the author.
         successor: Option<EntityId>,
     },
+    #[error("{}", priority_not_theirs_to_set(
+        &short_id(.asker),
+        .successor.as_ref().map(short_id).as_deref(),
+        .person.as_ref().map(short_id).as_deref()
+    ))]
+    PriorityNotTheirsToSet {
+        asker: EntityId,
+        /// The last of the asker's successors, the agent at work in the asker's place; none when no
+        /// agent succeeded the asker.
+        successor: Option<EntityId>,
+        /// The person the question asks; none for a question to an agent or to no one in particular.
+        person: Option<EntityId>,
+    },
     #[error(
         "only the task's creator ({}) and its assignee ({}) take a step off its checklist",
         short_id(.creator),
@@ -459,6 +477,40 @@ pub fn can_edit_message(author: EntityId, successors: &[EntityId], editor: Entit
     } else {
         Err(RuleError::NeitherAuthorNorSuccessor { author, successor: successors.last().copied() })
     }
+}
+
+/// How soon a question wants its answer is its asker's to say, who knows what waits on it, and the
+/// person's it asks, who knows when they will answer it: the asker sets it, or an agent that
+/// succeeded the asker, as one edits a message ([`can_edit_message`]), and so does the person.
+/// `persons_principals` are those that person acts as where the question is, the one it names first
+/// (`question_priority::set`); none for a question to an agent, which does not lower what it is
+/// asked, or to no one in particular.
+pub fn can_set_question_priority(
+    asker: EntityId,
+    successors: &[EntityId],
+    persons_principals: &[EntityId],
+    by: EntityId,
+) -> Result<(), RuleError> {
+    if persons_principals.contains(&by) || can_edit_message(asker, successors, by).is_ok() {
+        Ok(())
+    } else {
+        let (successor, person) = (successors.last().copied(), persons_principals.first().copied());
+        Err(RuleError::PriorityNotTheirsToSet { asker, successor, person })
+    }
+}
+
+/// The refusal of a priority set by anyone else, naming who may: the asker and, when an agent
+/// succeeded it, the last of its successors, and the person the question asks, each as the caller
+/// names a principal to its reader.
+pub(crate) fn priority_not_theirs_to_set(asker: &str, successor: Option<&str>, person: Option<&str>) -> String {
+    let asked_by = match successor {
+        Some(successor) => format!("{asker}, whom {successor} succeeded,"),
+        None => asker.to_string(),
+    };
+    let asks = person.unwrap_or("no person");
+    format!(
+        "only whoever asked a question, or an agent that succeeded its asker, and the person it asks set its priority: {asked_by} asked this one, and it asks {asks}"
+    )
 }
 
 /// Whose words a write records: its writer's own, or, named with `--said-by`, the person's whose
@@ -1446,6 +1498,8 @@ mod tests {
             RelationKind::Duplicates,
             RelationKind::AnchoredAt,
             RelationKind::AssignedTo,
+            RelationKind::AttachedTo,
+            RelationKind::TouchedBy,
             RelationKind::Concerns,
             RelationKind::Cites,
             RelationKind::WorkedIn,
@@ -1688,6 +1742,41 @@ mod tests {
     }
 
     #[test]
+    fn its_asker_its_askers_successors_and_the_person_it_asks_set_a_questions_priority() {
+        let (asker, second, third, person, person_here, stranger) = (id(), id(), id(), id(), id(), id());
+        let chain = [second, third];
+        // The person a question names, and the same person where the question has moved to.
+        let asked = [person, person_here];
+        for by in [asker, second, third, person, person_here] {
+            assert_eq!(can_set_question_priority(asker, &chain, &asked, by), Ok(()));
+        }
+        let refused = can_set_question_priority(asker, &chain, &asked, stranger).unwrap_err();
+        assert_eq!(
+            refused,
+            RuleError::PriorityNotTheirsToSet { asker, successor: Some(third), person: Some(person) },
+            "the refusal names the last successor, and the person as the question names them"
+        );
+        assert_eq!(
+            refused.to_string(),
+            format!(
+                "only whoever asked a question, or an agent that succeeded its asker, and the person it asks set its priority: {}, whom {} succeeded, asked this one, and it asks {}",
+                short_id(&asker),
+                short_id(&third),
+                short_id(&person)
+            )
+        );
+        let refused = can_set_question_priority(asker, &[], &[], stranger).unwrap_err();
+        assert_eq!(refused, RuleError::PriorityNotTheirsToSet { asker, successor: None, person: None });
+        assert_eq!(
+            refused.to_string(),
+            format!(
+                "only whoever asked a question, or an agent that succeeded its asker, and the person it asks set its priority: {} asked this one, and it asks no person",
+                short_id(&asker)
+            )
+        );
+    }
+
+    #[test]
     fn acceptance_needs_another_principal() {
         let (me, you) = (id(), id());
         assert_eq!(can_accept(me, me), Err(RuleError::SelfAcceptance));
@@ -1880,15 +1969,43 @@ mod tests {
 
     #[test]
     fn a_task_is_held_up_by_being_on_hold_and_by_what_it_waits_on_not_by_a_move_made_on_it() {
-        use super::NotReadyReason as R;
-        assert!(nothing_holds_up(&Readiness::Ready));
-        assert!(nothing_holds_up(&Readiness::NotReady(vec![R::Status(TaskStatus::InProgress)])), "started");
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![R::BlockedBy(id())])));
-        let on_hold = R::Status(TaskStatus::OnHold);
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![on_hold.clone()])), "on hold");
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![on_hold, R::BlockedBy(id())])), "and blocked too");
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![R::DependencyClosed(id(), TaskStatus::Cancelled)])));
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![R::NotYetDue(0)])));
-        assert!(!nothing_holds_up(&Readiness::Unknown(Vec::new())));
+        const DATE: i64 = NOW + 1;
+        let task = |status, not_before| TaskSnapshot { id: id(), status, not_before };
+        let on = |status| vec![Dependency::Here(id(), Some(status))];
+        let free = [
+            (task(TaskStatus::Open, None), vec![]),
+            (task(TaskStatus::Open, None), on(TaskStatus::Done)),
+            (task(TaskStatus::InProgress, None), vec![]),
+            (task(TaskStatus::InReview, None), on(TaskStatus::Done)),
+            (task(TaskStatus::InProgress, Some(DATE)), vec![]),
+        ];
+        let held_up = [
+            (task(TaskStatus::OnHold, None), vec![]),
+            (task(TaskStatus::OnHold, None), on(TaskStatus::Open)),
+            (task(TaskStatus::Open, Some(DATE)), vec![]),
+            (task(TaskStatus::Open, None), on(TaskStatus::InProgress)),
+            (task(TaskStatus::InProgress, None), on(TaskStatus::Open)),
+            (task(TaskStatus::Open, None), on(TaskStatus::Cancelled)),
+        ];
+        for (tasks, held) in [(&free[..], false), (&held_up[..], true)] {
+            for (task, deps) in tasks {
+                assert_eq!(known_to_be_held_up(&readiness(task, deps, NOW)), held, "{task:?} {deps:?}");
+                assert_eq!(nothing_holds_up(task, deps, NOW), !held, "{task:?} {deps:?}");
+            }
+        }
+    }
+
+    /// Neither is said of it, whether or not its status alone already says that it is not ready, and
+    /// wherever among its dependencies the one that could not be read stands.
+    #[test]
+    fn a_task_with_a_dependency_nobody_could_read_is_not_known_to_be_held_up_nor_said_to_be_free() {
+        for status in [TaskStatus::Open, TaskStatus::InProgress, TaskStatus::InReview] {
+            let task = TaskSnapshot { id: id(), status, not_before: None };
+            let [done, unread] = [Some(TaskStatus::Done), None].map(|status| Dependency::Here(id(), status));
+            for deps in [[done.clone(), unread.clone()], [unread, done]] {
+                assert!(!known_to_be_held_up(&readiness(&task, &deps, NOW)), "{status:?} {deps:?}");
+                assert!(!nothing_holds_up(&task, &deps, NOW), "{status:?} {deps:?}");
+            }
+        }
     }
 }

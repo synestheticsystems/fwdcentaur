@@ -19,7 +19,8 @@ pub struct RowOrder {
     pub contradicted: Vec<Contradicted>,
 }
 
-/// A record that no order puts where every table has it, and that is placed by its last event.
+/// A record that was placed by its last event while others still stood before it in some of its tables, since no
+/// record that was left was the first in each of its own.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Contradicted {
     pub record: Id32,

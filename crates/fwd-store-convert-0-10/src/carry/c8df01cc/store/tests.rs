@@ -28,6 +28,20 @@ fn a_store_with_a_file_beside_it_that_sqlite_keeps_while_it_is_open_is_refused()
     }
 }
 
+/// The name with `-journal` is longer than a file system takes, so nobody can say whether such a file is there.
+#[test]
+fn a_store_beside_which_a_name_cannot_be_looked_up_is_refused() {
+    let (_scratch, data) = fixture::copy("migrated");
+    let name = "s".repeat(250);
+    let path = data.join(&name);
+    fs::rename(data.join("store.sqlite"), &path).unwrap();
+    let refused = OldStore::open(&path).err();
+    assert!(
+        matches!(&refused, Some(StoreError::File(file)) if file.path == data.join(format!("{name}-journal"))),
+        "{refused:?}"
+    );
+}
+
 #[test]
 fn a_store_that_lacks_a_table_of_the_engines_is_refused() {
     let refused = opened_after(|db| run(db, r#"DROP TABLE "_ankurah_sqlite_column_map""#)).err();

@@ -526,7 +526,12 @@ impl Contents {
                 Some((project, title)) if *project == h.project.record => format!(", in the scope {title}"),
                 _ => String::new(),
             };
-            lines.push(format!("fwdcentaur context for {} ({}) in {}{scope}.", h.handle, role_word(h), h.project.name));
+            lines.push(format!(
+                "fwdcentaur context for {} ({}) in {}{scope}.",
+                h.handle,
+                h.role_word(),
+                h.project.name
+            ));
             for (section, &n) in h.sections.iter().zip(counts) {
                 if n > 0 {
                     lines.push(format!("{} ({}):", header(section.kind), section.total));
@@ -699,7 +704,7 @@ impl Contents {
                 json!({
                     "project": {"id": h.project.uuid.to_string(), "name": h.project.name},
                     "name": h.handle,
-                    "role": role_word(h),
+                    "role": h.role_word(),
                     "sections": sections,
                 })
             })
@@ -986,15 +991,6 @@ fn pretty(value: &Value) -> String {
     serde_json::to_string_pretty(value).expect("a JSON value always serializes: its keys are strings")
 }
 
-/// What a holding's principal is, as `fwd principal list --format text` says it.
-fn role_word(h: &Holding) -> String {
-    match (h.kind, h.role) {
-        (PrincipalKind::Human, _) => "person".to_string(),
-        (_, Some(role)) => role.to_string(),
-        (_, None) => "agent".to_string(),
-    }
-}
-
 fn header(kind: SectionKind) -> &'static str {
     match kind {
         SectionKind::AskedOfYou => "Questions asked of you",
@@ -1150,6 +1146,7 @@ mod tests {
                         created: None,
                         changed: None,
                         about: None,
+                        priority: None,
                         project: project(project_n),
                         route: Some(Route::task(EntityId::from_bytes([i as u8; 32]))),
                     })

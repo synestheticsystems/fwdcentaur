@@ -1,0 +1,82 @@
+//! The records a session's principals hold, with the person they are read for: all that decides in
+//! which section of the view a record stands (`HeldRecords::listed`, in `sections`). The view is
+//! drawn from it, and the counts held against the threshold are taken from it (`super::waiting`), so
+//! that both are of one read and one selection.
+
+use super::person::{Person, Reader};
+use crate::former_ids::FormerIds;
+use crate::messages::MessageParts;
+use crate::model::PlacementView;
+use crate::project_graph::ProjectGraph;
+use crate::working_set::{self, Extent, Holding, Known, SectionKind, SessionHoldings};
+use ankurah::EntityId;
+use anyhow::Result;
+use std::collections::BTreeSet;
+
+/// What the principals bound to a session hold, and the person it is read for.
+#[derive(Debug, Clone)]
+pub struct HeldRecords {
+    /// What each active principal of the session holds, those of its own thread first, then its
+    /// subagents' ([`working_set::read_session`]).
+    pub holdings: Vec<Holding>,
+    /// What each retired principal of the session left on hold, in the same order
+    /// ([`SessionHoldings::left_on_hold`]).
+    pub(super) left_on_hold: Vec<Holding>,
+    /// Every retired principal of the session ([`SessionHoldings::retired`]): the view listens to
+    /// their tasks and to what is attached to them, and a session that has one has had agents,
+    /// whatever it has now.
+    pub(super) retired: BTreeSet<EntityId>,
+    /// The person, with which of the questions that ask them they have answered.
+    pub person: Person,
+}
+
+/// What a working set is read for the view: the questions and the tasks assigned, those on hold with
+/// their reasons, with neither the ready tasks nor the unread notifications, which are the agent's to
+/// read and not the person's.
+fn extent() -> Extent {
+    Extent {
+        sections: vec![SectionKind::AskedOfYou, SectionKind::YouAsked, SectionKind::Assigned],
+        ready_in: None,
+        ready: 0,
+        unread: 0,
+        hold_reasons: true,
+    }
+}
+
+impl HeldRecords {
+    /// Reads what the principals bound to the session whose key is `session` hold in the projects
+    /// `known` holds, for the person `reader` names, and which of the questions that ask that
+    /// person they have answered.
+    pub(super) async fn read(
+        graph: &ProjectGraph,
+        known: &Known,
+        session: &str,
+        reader: Reader<'_>,
+    ) -> Result<HeldRecords> {
+        // Every project's, as `known` holds every project's principals.
+        let former = match reader.former_id_start(known) {
+            Some(start) => FormerIds::from_views(&graph.former_ids_starting(start).await?),
+            None => FormerIds::default(),
+        };
+        let mut person = Person::resolve(known, reader, &former);
+        let SessionHoldings { active: holdings, left_on_hold, retired } =
+            working_set::read_session(graph, known, session, &extent()).await?;
+        let asked: Vec<EntityId> = holdings
+            .iter()
+            .flat_map(Holding::asked_by)
+            .filter(|(r, to)| person.asked(r, to))
+            .map(|(r, _)| r.id)
+            .collect();
+        for question in asked {
+            let answers = graph.answers_to(question).await?;
+            // An answer whose author cannot be read is not known to be the person's.
+            let by_the_person = |(_, (_, written, _)): &(PlacementView, MessageParts)| {
+                written.by().ok().and_then(|r| r.id().ok()).is_some_and(|author| person.is(author))
+            };
+            if answers.iter().any(by_the_person) {
+                person.answered.insert(question);
+            }
+        }
+        Ok(HeldRecords { holdings, left_on_hold, retired, person })
+    }
+}

@@ -60,17 +60,20 @@ struct Verdict {
 
 /// Has `judge` judge `pair`, and requires that it passes it, that it read those two stores, and that it gives of
 /// every record and event the account that `report` gives. The table that it is given, what it writes and what it
-/// prints are left in the report.
+/// prints are left in the report. It is not started where the run is asked to end by then.
 pub fn require_passed(judge: &Program, pair: &Pair, report: &Report, stop: Stop) -> Result<(), JudgeError> {
     report.for_the_judge()?;
     let folder = report.path(REPORT);
     let printed = report.path(PRINTED);
     let io = |error| JudgeError::Io { path: printed.clone(), error };
-    let output = File::create(&printed).map_err(io)?;
+    // One that is there already could be one of the stores by another name.
+    let output = File::create_new(&printed).map_err(io)?;
     let mut command = judge.command();
     command.arg("--old").arg(pair.old).arg("--new").arg(pair.new);
     command.arg("--definitions").arg(report.path(DEFINITIONS)).arg("--report").arg(&folder);
     command.stdout(output.try_clone().map_err(io)?).stderr(output);
+    // Since the last look the new store was closed, its checksum taken, and the other files laid beside it.
+    stop.look().map_err(Waiting::from)?;
     let mut running = Running::start(command).map_err(|error| JudgeError::Io { path: judge.path.clone(), error })?;
     let status = running.wait(stop)?;
     if !status.success() {

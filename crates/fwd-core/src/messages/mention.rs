@@ -1,4 +1,6 @@
-//! The `mention` relations of a message: one to each thing its text names, written with the text.
+//! The `mention` relations of a message: one to each thing its text names, written with the text. The
+//! words a memory is touched for name what it bore on as a message's text does, so a touch has them too
+//! (`crate::memories::touch`).
 
 use crate::model::*;
 use crate::project_graph::ProjectTransaction;
@@ -16,38 +18,52 @@ pub const EDITED_KEY: &str = "edited";
 /// made the edit: the author, or an agent that succeeded the author.
 const NO_LONGER_NAMED: &str = "the message's text no longer names it: an edit of the text removed the reference";
 
-/// What wrote a message's text, which [`write_mentions`] marks on each `mention` relation it adds,
+/// What wrote the text, which [`write_mentions`] marks on each `mention` relation it adds,
 /// since routing tells whom a post names with the post, and whom an edit names anew from the
 /// relation the edit wrote ([`EDITED_KEY`]).
 pub(super) enum WrittenBy {
-    /// The text a message is created with: the message has no relations yet.
-    Post,
+    /// The making of what holds the text, which has no relations yet ([`write_mentions_of_new`]).
+    New,
     /// An edit of the message's text; `before` is the message's `mention` relations as the edit
     /// found them, retracted ones among them.
     Edit { before: Vec<RelationView> },
 }
 
+/// Writes, in the transaction `trx` that makes it, the `mention` relations from the record `new` to each
+/// of `named`, what its text names, in the order the text places them, as `by` at `t`: the relations of a
+/// message as it is posted, and those of a touch of a memory, a `touched_by` relation, from the words it
+/// was made for, so that what they name leads to it as to a message. Routing tells no one of these: it
+/// hears of whom a post names with the post, and a touch tells no one.
+pub(crate) async fn write_mentions_of_new(
+    trx: &ProjectTransaction,
+    by: EntityId,
+    new: EntityId,
+    named: &[EntityId],
+    t: i64,
+) -> Result<()> {
+    write_mentions(trx, by, new, named, WrittenBy::New, t).await
+}
+
 /// So that routing, which reads a message's `mention` relations and never its text
 /// (docs/design/agents-and-inbox.md, rule 13), tells each person or agent the text names, and the
 /// page lists the message as "mentioned in" on each thing it names: brings the relations from
-/// `message` to what its text names, in the transaction `trx` that writes the text. Every
+/// `naming` to what its text names, in the transaction `trx` that writes the text. Every
 /// `mention` relation is written here. `named` is what the text's references name, in the order the
 /// text places them; `by` writes the relations at `t`. A reference keeps a standing relation to what
 /// it names, which moves to the reference's place among the references (the first is 1) and keeps the
 /// rest of its `via`; a reference that keeps none gets a new relation, whose `via` records that it
 /// was written inline, its place and, for an edit, that the edit wrote it; and a relation that no
-/// reference keeps is retracted with the reason, which tells no one. A message being created has no
-/// relations to keep.
+/// reference keeps is retracted with the reason, which tells no one.
 pub(super) async fn write_mentions(
     trx: &ProjectTransaction,
     by: EntityId,
-    message: EntityId,
+    naming: EntityId,
     named: &[EntityId],
     written_by: WrittenBy,
     t: i64,
 ) -> Result<()> {
     let (before, edited) = match written_by {
-        WrittenBy::Post => (Vec::new(), false),
+        WrittenBy::New => (Vec::new(), false),
         WrittenBy::Edit { before } => (before, true),
     };
     // Each reference keeps the first standing relation to what it names, in the order the text
@@ -81,7 +97,7 @@ pub(super) async fn write_mentions(
                 trx.create(&Relation {
                     project: trx.project(),
                     kind: RelationKind::Mention,
-                    from_id: message,
+                    from_id: naming,
                     to_id: *to,
                     status: RelationStatus::Accepted,
                     created_by: Ref::new(by),
@@ -92,6 +108,7 @@ pub(super) async fn write_mentions(
                     closed_by: None,
                     closed: None,
                     closed_reason: None,
+                    last_used: None,
                 })
                 .await?;
             }

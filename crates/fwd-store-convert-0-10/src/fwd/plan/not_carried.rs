@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use super::moves::moved_declarations;
-use crate::carry::c8df01cc::shapes::{EventBody, Id32, ModelId, PropertyId, SystemModel, SystemProperty};
-use crate::carry::c8df01cc::survey::{Record, Survey};
+use crate::carry::c8df01cc::shapes::{EventBody, Id32, ModelId, Operation, PropertyId, SystemModel, SystemProperty};
+use crate::carry::c8df01cc::survey::{Catalog, Record, Survey};
+use crate::carry::change::text_keys;
 use crate::fwd::commons::table::Sort;
 use crate::fwd::commons::Minted;
 use crate::fwd::former::kinds::Kind;
@@ -64,31 +65,49 @@ impl NotCarried {
                 Sort::EdgeKind => WhyLeft::MintedKindOfEdge,
             };
             match survey.record(&line.old) {
-                Some(record) => refused.extend(not_carried.leave(record, reason)),
+                // Its id is the hash of its creation event, so that says what the Commons minted and no more.
+                Some(record) => refused.extend(not_carried.leave(record, reason, record.events.len() == 1)),
                 None => refused.push(Refusal::MintedNotInStore { id: line.old }),
             }
         }
         for declaration in moved_declarations(own) {
-            for id in [declaration.property, declaration.id] {
-                let record = survey.record(&id).expect("a definition of the catalog is a record");
-                refused.extend(not_carried.leave(record, WhyLeft::MovedDefinition));
-            }
+            let record = |id| survey.record(id).expect("a definition of the catalog is a record");
+            let (property, declares) = (record(&declaration.property), record(&declaration.id));
+            refused.extend(not_carried.leave(property, WhyLeft::MovedDefinition, is_a_plain_definition(property)));
+            // One that takes another component's property for its own says more than that a property moved.
+            let is_of_its_own = survey.catalog.properties[&property.id].minted_for == Some(declaration.model);
+            let is_all = is_of_its_own && is_a_plain_definition(declares);
+            refused.extend(not_carried.leave(declares, WhyLeft::MovedDefinition, is_all));
         }
-        if let Some(undone) = own.property(Kind::SessionConversation.component(), "undone") {
-            let is_undone = |record: &&Record| record.value(&PropertyId::EntityId(undone)).is_some();
-            let undone = survey.records.iter().filter(is_undone);
-            not_carried.0.extend(undone.map(|record| (record.id, WhyLeft::UndoneSessionRecord)));
-        }
+        refused.extend(not_carried.leave_the_undone(survey, own));
         refused.extend(not_carried.leave_the_root(survey));
         (not_carried, refused)
     }
 
-    /// Leaves `record`, unless it holds more than its creation event, which would be lost, and nobody told.
-    /// That event says no more than was looked for: a minted record's id is the hash of it, and one that adds
-    /// a definition to a second component makes no definition that the catalog reads.
-    fn leave(&mut self, record: &Record, reason: WhyLeft) -> Option<Refusal> {
+    /// Leaves `record`, and refuses it unless what it is left for `is_all` that it holds: the rest would be lost,
+    /// and nobody told.
+    fn leave(&mut self, record: &Record, reason: WhyLeft, is_all: bool) -> Option<Refusal> {
         self.0.insert(record.id, reason);
-        (record.events.len() > 1).then_some(Refusal::MoreThanLeft { record: record.id, reason })
+        (!is_all).then_some(Refusal::MoreThanLeft { record: record.id, reason })
+    }
+
+    /// Leaves the conversations that were undone. A record that is in no conversation's component is none,
+    /// whatever it holds under the property.
+    fn leave_the_undone(&mut self, survey: &Survey, own: &Own) -> Vec<Refusal> {
+        let label = Kind::SessionConversation.component();
+        let (Some(component), Some(undone)) = (own.component(label), own.property(label, "undone")) else {
+            return Vec::new();
+        };
+        let is_undone = |record: &&Record| {
+            record.memberships.contains(&ModelId::EntityId(component))
+                && record.value(&PropertyId::EntityId(undone)).is_some()
+        };
+        let undone = survey.records.iter().filter(is_undone);
+        let left = undone.filter_map(|record| {
+            let is_all = is_wholly_of(record, component, &survey.catalog);
+            self.leave(record, WhyLeft::UndoneSessionRecord, is_all)
+        });
+        left.collect()
     }
 
     /// Leaves the system root, which every record that a node made names. Whatever names none, and is not in
@@ -148,6 +167,49 @@ fn is_a_plain_root(record: &Record) -> bool {
         && is_all
         && record.memberships == [ModelId::System(SystemModel::System)]
         && write.property == PropertyId::System(SystemProperty::Item)
+}
+
+/// One event, which adds the component of its kind of definition and writes, in one change, values that such a
+/// definition has, and nothing else.
+fn is_a_plain_definition(record: &Record) -> bool {
+    use SystemProperty::*;
+    let says: &[SystemProperty] = match record.memberships[..] {
+        [ModelId::System(SystemModel::Property)] => &[Name, MintedFor, Backend, ValueType, TargetModel],
+        [ModelId::System(SystemModel::ModelProperty)] => &[Model, Property, Optional],
+        _ => return false,
+    };
+    // One is the membership. The other has the values, without which the catalog has no such definition.
+    let operations = record.genesis().body.operations();
+    let is_one_change =
+        |operation: &Operation| matches!(operation, Operation::Backend { operations, .. } if operations.len() == 1);
+    record.events.len() == 1
+        && operations.len() == 2
+        && operations.iter().any(is_one_change)
+        && record.writes.iter().all(|write| matches!(write.property, PropertyId::System(of) if says.contains(&of)))
+}
+
+/// Whether `record` is in `component` alone, and no event of it writes anything but values and texts of
+/// properties that were made for it.
+fn is_wholly_of(record: &Record, component: Id32, catalog: &Catalog) -> bool {
+    let is_of_it = |property: &PropertyId| match property {
+        PropertyId::EntityId(id) => catalog.properties.get(id).is_some_and(|of| of.minted_for == Some(component)),
+        PropertyId::Id | PropertyId::System(_) => false,
+    };
+    // A change that names no text is in one that a change before it named.
+    let is_text_of_it = |change: &[u8]| {
+        text_keys(change).is_ok_and(|keys| keys.iter().all(|key| PropertyId::parse(key).is_ok_and(|of| is_of_it(&of))))
+    };
+    let mut operations = record.events.iter().flat_map(|event| event.body.operations());
+    record.memberships == [ModelId::EntityId(component)]
+        && record.writes.iter().all(|write| is_of_it(&write.property))
+        && operations.all(|operation| match operation {
+            Operation::Backend { backend, operations } => match backend.as_str() {
+                "lww" => true,
+                "yrs" => operations.iter().all(|change| is_text_of_it(&change.diff)),
+                _ => false,
+            },
+            Operation::Membership(_) => true,
+        })
 }
 
 #[cfg(test)]

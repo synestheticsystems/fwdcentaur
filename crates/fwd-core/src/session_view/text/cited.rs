@@ -3,16 +3,17 @@
 //! ids. Each cited record is followed wherever it is, and shown by what names it, as the inbox's
 //! sentences name it (`reason`): a task by its title, a decision by its number and title, a scope by
 //! its title, a highlight by its file, a message by its first words, a person or an agent by `@` and
-//! its name, an intention by its title; in a Markdown block, as a link to its page where the page has
-//! one. The task a question is about is followed with them, and named as its lozenge names it.
+//! its name, an intention and a memory by its title; in a Markdown block, as a link to its page where
+//! the page has one. The task a question is about is followed with them, and named as its lozenge names
+//! it.
 
-use super::text::{plain, TITLE_LIMIT};
-use super::{markdown, About, Tone};
+use super::{markdown, plain, TITLE_LIMIT};
 use crate::anchor_name::AnchorName;
-use crate::model::TaskStatus;
+use crate::model::{StoredRelationKind, TaskStatus};
 use crate::project_graph::{Followed, ProjectGraph, Referent, Whose};
 use crate::references::{self, Named};
 use crate::route::{page_path, Route};
+use crate::session_view::{About, Tone};
 use ankurah::EntityId;
 use anyhow::Result;
 use std::collections::HashMap;
@@ -22,11 +23,14 @@ use uuid::Uuid;
 const NOT_FOUND: &str = "something fwd cannot find";
 
 /// What a reference to an intention whose title cannot be read is shown as.
-const TITLE_NOT_READ: &str = "an intention whose title fwd cannot read";
+const INTENTION_NOT_READ: &str = "an intention whose title fwd cannot read";
+
+/// What a reference to a memory whose title cannot be read is shown as.
+const MEMORY_NOT_READ: &str = "a memory whose title fwd cannot read";
 
 /// The records the texts of one read cite, followed.
 #[derive(Debug, Clone, Default)]
-pub(super) struct Cited {
+pub(in crate::session_view) struct Cited {
     found: HashMap<EntityId, Option<Found>>,
 }
 
@@ -41,7 +45,7 @@ struct Found {
 impl Cited {
     /// Follows every record `texts` cite and each of the tasks `about`, which the rows are about,
     /// through `graph`, whose project's UUID is `here`.
-    pub(super) async fn read<'t>(
+    pub(in crate::session_view) async fn read<'t>(
         graph: &ProjectGraph,
         here: Uuid,
         texts: impl IntoIterator<Item = &'t str>,
@@ -72,7 +76,7 @@ impl Cited {
     /// The task `id` that a row is about, as its lozenge names it: by its title, as ended once it
     /// is done, cancelled or rejected, with its page. One fwd cannot find, or that is no task, is
     /// named as a reference that names nothing is, with no page.
-    pub(super) fn about(&self, id: EntityId) -> About {
+    pub(in crate::session_view) fn about(&self, id: EntityId) -> About {
         match self.found.get(&id).and_then(Option::as_ref) {
             Some(Found { referent: Referent::Task { title, status }, .. }) => {
                 let finished = matches!(status, TaskStatus::Done | TaskStatus::Cancelled | TaskStatus::Rejected);
@@ -84,7 +88,7 @@ impl Cited {
 
     /// The record of the task `id` that a row is about, by the id it has now, where fwd holds it:
     /// what the view listens to for what [`Cited::about`] names of it.
-    pub(super) fn about_record(&self, id: EntityId) -> Option<EntityId> {
+    pub(in crate::session_view) fn about_record(&self, id: EntityId) -> Option<EntityId> {
         match self.found.get(&id)?.as_ref()? {
             Found { record, referent: Referent::Task { .. }, .. } => Some(*record),
             _ => None,
@@ -92,13 +96,13 @@ impl Cited {
     }
 
     /// `text` with each reference shown by what names it.
-    pub(super) fn plain(&self, text: &str) -> String {
+    pub(in crate::session_view) fn plain(&self, text: &str) -> String {
         references::render_named(text, |named| Some(self.label(named)))
     }
 
     /// `text` with each reference shown by what names it, as a Markdown link to its page, after
     /// `page`, where the page has one.
-    pub(super) fn markdown(&self, text: &str, page: &str) -> String {
+    pub(in crate::session_view) fn markdown(&self, text: &str, page: &str) -> String {
         references::render_named(text, |named| {
             let label = markdown::escaped(&self.label(named));
             Some(match self.place(named.id) {
@@ -106,6 +110,12 @@ impl Cited {
                 None => label,
             })
         })
+    }
+
+    /// Whether `text` cites a record that has a page, which [`Cited::markdown`] makes a link and
+    /// [`Cited::plain`] only names.
+    pub(in crate::session_view) fn links(&self, text: &str) -> bool {
+        references::stored(text).into_iter().any(|(_, id)| self.place(id).is_some())
     }
 
     fn label(&self, named: &Named) -> String {
@@ -122,10 +132,15 @@ impl Cited {
                 (None, None) => path.clone(),
             },
             Referent::Principal { handle } => format!("@{handle}"),
-            Referent::Relation { kind } => format!("a {} relation", kind.to_string().replace('_', " ")),
+            Referent::Relation { kind: StoredRelationKind::Known(kind) } => {
+                format!("a {} relation", kind.to_string().replace('_', " "))
+            }
+            Referent::Relation { kind } => kind.relation_named(),
+            Referent::Touch { .. } => "a touch of a memory".into(),
             // Read where the view names it. A label cannot fail the document, so a title that
             // cannot be read is named as such.
-            Referent::Intention(title) => title.title().unwrap_or_else(|_| TITLE_NOT_READ.into()),
+            Referent::Intention(title) => title.title().unwrap_or_else(|_| INTENTION_NOT_READ.into()),
+            Referent::Memory(title) => title.title().unwrap_or_else(|_| MEMORY_NOT_READ.into()),
         }
     }
 
@@ -140,7 +155,9 @@ impl Cited {
             Referent::Message { .. }
             | Referent::Principal { .. }
             | Referent::Relation { .. }
-            | Referent::Intention(_) => return None,
+            | Referent::Touch { .. }
+            | Referent::Intention(_)
+            | Referent::Memory(_) => return None,
         };
         Some(page_path(found.project, &route))
     }

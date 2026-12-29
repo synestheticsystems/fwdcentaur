@@ -83,7 +83,8 @@ fn a_folder_with_a_file_that_sqlite_keeps_beside_an_open_database_is_refused() {
     let beside = ["store.sqlite-wal", "store.sqlite-shm", "store.sqlite-journal", "store-0.10.sqlite-wal"];
     // The last ones have the name of what is beside a project's cache, where no project has its cache.
     let elsewhere = ["project.sqlite-wal", "checkouts.sqlite-shm", "kept/anchors.sqlite-wal"].map(of_harbor);
-    let elsewhere = elsewhere.iter().map(String::as_str).chain(["projects/anchors.sqlite-wal", "anchors.sqlite-wal"]);
+    let in_no_projects = ["projects/archive/anchors.sqlite-wal", "projects/anchors.sqlite-wal", "anchors.sqlite-wal"];
+    let elsewhere = elsewhere.iter().map(String::as_str).chain(in_no_projects);
     for beside in beside.into_iter().chain(elsewhere) {
         let write = |data: &Path| {
             fs::create_dir_all(data.join(beside).parent().unwrap()).unwrap();
@@ -123,14 +124,23 @@ fn everything_of_a_cache_in(folder: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn a_folder_that_holds_a_projects_own_store_is_refused() {
-    let own = "projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/project.sqlite";
-    assert_refused!(|data: &Path| copy_store(data, &data.join(own)), ProjectStore at own);
+    for project in ["6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13", "0A4E7C52-91BD-4F36-A8C0-5D2E6B1F9A73"] {
+        let own = &format!("projects/{project}/project.sqlite");
+        let kept = |data: &Path| {
+            fs::create_dir_all(data.join(own).parent().unwrap()).unwrap();
+            copy_store(data, &data.join(own));
+        };
+        assert_refused!(kept, ProjectStore at own);
+    }
 }
 
 #[test]
 fn a_folder_that_holds_an_ankurah_store_anywhere_else_is_refused() {
-    for stray in ["store.sqlite.before", "projects/kept.sqlite"] {
-        let kept = |data: &Path| copy_store(data, &data.join(stray));
+    for stray in ["store.sqlite.before", "projects/kept.sqlite", "projects/archive/project.sqlite"] {
+        let kept = |data: &Path| {
+            fs::create_dir_all(data.join(stray).parent().unwrap()).unwrap();
+            copy_store(data, &data.join(stray));
+        };
         assert_refused!(kept, StrayStore at stray);
     }
 }
@@ -237,6 +247,46 @@ fn a_folder_is_not_as_it_was_once_a_file_changes_or_comes_or_goes_or_a_database_
     assert!(matches!(&opened, Err(FolderError::Busy(met)) if *met == data.join("store.sqlite-wal")), "{opened:?}");
 }
 
+#[test]
+fn a_folder_that_a_daemon_serves_is_refused_before_its_files_are_read_again() {
+    let (_scratch, _, folder) = data_folder();
+    let before = folder.checksums().unwrap();
+    let log = folder.path().join("store.sqlite-wal");
+    fs::write(&log, "").unwrap();
+    let opened = folder.require_same(&before, || panic!("they are read"));
+    assert!(matches!(&opened, Err(FolderError::Busy(met)) if *met == log), "{opened:?}");
+}
+
+/// It takes a while to read every file, and a daemon can be started meanwhile.
+#[test]
+fn a_folder_is_looked_through_again_once_its_files_were_read_again() {
+    let (_scratch, _, folder) = data_folder();
+    let data = folder.path();
+    let before = folder.checksums().unwrap();
+    let after_reading = |happens: &dyn Fn()| {
+        folder.require_same(&before, || {
+            let read = folder.checksums();
+            happens();
+            read
+        })
+    };
+    after_reading(&|| {}).unwrap();
+
+    let log = data.join("store.sqlite-wal");
+    let opened = after_reading(&|| fs::write(&log, "").unwrap());
+    assert!(matches!(&opened, Err(FolderError::Busy(met)) if *met == log), "{opened:?}");
+    fs::remove_file(&log).unwrap();
+
+    let come = data.join("projects/new");
+    let changed = after_reading(&|| fs::write(&come, "").unwrap());
+    assert!(matches!(&changed, Err(FolderError::Changed(met)) if *met == come), "{changed:?}");
+    fs::remove_file(&come).unwrap();
+
+    let gone = data.join("identity.toml");
+    let changed = after_reading(&|| fs::remove_file(&gone).unwrap());
+    assert!(matches!(&changed, Err(FolderError::Changed(met)) if *met == gone), "{changed:?}");
+}
+
 // ---- What becomes of its files ----
 
 fn mode(path: &Path) -> u32 {
@@ -275,6 +325,33 @@ fn a_new_folder_has_every_file_but_the_caches_and_the_store_with_its_permissions
     // The scratch folder cannot be removed with what nobody may write into.
     for folder in [data, &new] {
         fs::set_permissions(folder.join("projects"), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
+/// A person can have put a database there by a name that means something in a project's folder alone.
+#[test]
+fn a_file_with_the_name_of_a_projects_is_carried_as_it_is_from_a_folder_that_is_no_projects() {
+    let no_projects = [
+        "archive",
+        "6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13.before",
+        "6f1c2a903b5d4c7e8a210d9e4b7c5f13",
+        "6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5g13",
+    ];
+    for name in no_projects {
+        let (_scratch, beside, folder) = data_folder();
+        let of_it = Path::new("projects").join(name);
+        let kept = folder.path().join(&of_it);
+        fs::create_dir(&kept).unwrap();
+        for file in ["anchors.sqlite", "checkouts.json"] {
+            fs::write(kept.join(file), "kept").unwrap();
+        }
+        assert!(!folder.checkouts().unwrap().contains_key(&of_it.join("checkouts.json")), "{name}");
+        let new = beside.join("new");
+        fs::create_dir(&new).unwrap();
+        folder.carry_beside_the_store(&new, &BTreeMap::new()).unwrap();
+        for file in ["anchors.sqlite", "checkouts.json"] {
+            assert_eq!(fs::read(new.join(&of_it).join(file)).ok().as_deref(), Some(&b"kept"[..]), "{name}/{file}");
+        }
     }
 }
 

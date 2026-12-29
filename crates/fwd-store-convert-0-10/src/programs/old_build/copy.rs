@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use super::OldBuildError;
 use crate::files::folder::{DataFolder, FolderError, TemporaryFolder};
 use crate::files::FileError;
-use crate::programs::{Program, ProgramError, Running};
+use crate::programs::{Program, ProgramError, Running, Waiting};
+use crate::stop::Stop;
 
 type Places = [(&'static str, &'static str); 5];
 /// The variables by which fwd finds every folder that it works in, each with the name of that folder in the copy.
@@ -44,12 +45,13 @@ impl ServedCopy {
     }
 
     /// Starts `program` with `arguments` and with no variable of this process's. What it prints goes into the
-    /// files `<name>.out` and `<name>.err` of the copy.
+    /// files `<name>.out` and `<name>.err` of the copy. It is not started where the run is asked to end by then.
     pub fn start(
         &self,
         program: &Program,
         arguments: impl IntoIterator<Item: AsRef<OsStr>>,
         name: &str,
+        stop: Stop,
     ) -> Result<Running, OldBuildError> {
         let file = |kind| {
             let path = self.printed_at(name, kind);
@@ -58,15 +60,17 @@ impl ServedCopy {
         let mut command = program.command();
         command.args(arguments).env_clear().env("PATH", "/usr/bin:/bin").envs(self.environment.iter().cloned());
         command.current_dir(self.folder.path()).stdout(file("out")?).stderr(file("err")?);
+        // There is no look while the folder is copied, which can take a while, nor where a call has ended.
+        stop.look().map_err(Waiting::from)?;
         Ok(Running::start(command).map_err(FileError::at(&program.path)).map_err(ProgramError::from)?)
     }
 
-    pub fn serve(&self, program: &Program) -> Result<Running, OldBuildError> {
+    pub fn serve(&self, program: &Program, stop: Stop) -> Result<Running, OldBuildError> {
         let [run, data] = [RUN, DATA].map(|name| self.folder.path().join(name));
         // The command by which fwd starts a daemon itself: `ps` shows by it on which folder one works.
         let [serve, runtime_dir, data_dir] = ["serve", "--runtime-dir", "--data-dir"].map(OsStr::new);
         let arguments = [OsStr::new("daemon"), serve, runtime_dir, run.as_os_str(), data_dir, data.as_os_str()];
-        self.start(program, arguments, "daemon")
+        self.start(program, arguments, "daemon", stop)
     }
 
     /// Whether the daemon `daemon` answers here. It writes the file that says so once it listens; this folder is

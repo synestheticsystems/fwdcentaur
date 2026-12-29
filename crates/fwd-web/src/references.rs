@@ -3,11 +3,13 @@
 //! lozenge render component for the (first) member model of that entity"). The posting path
 //! stores every reference as the entity's whole id in double brackets (`[[<id>]]`), whatever the
 //! writer typed (`@handle`, an id's first characters, `D12`), and writes a `mention` edge beside
-//! it, which lets the thing named list the message under "mentioned in" (`lozenges.rs`). So the
-//! page looks each id up in its standing queries and draws the lozenge of the first model it
-//! finds; an id it does not hold draws as a lozenge with its short id. Text written before that
-//! kept `@handle` as typed: a bare `@handle` draws as the person's lozenge when a principal has
-//! that handle, and stays text otherwise; so does anything in double brackets that is not an id.
+//! it, which lets the thing named list the message under "mentioned in" (`lozenges.rs`). The text
+//! keeps an id its entity had before it was renumbered, so the page asks which record each id names
+//! now (`store::current`), looks that record up among those it holds, the project's own first, and
+//! draws the lozenge of the first model it finds; one it does not hold draws as a lozenge with its
+//! short id. Text written before references were stored as ids kept `@handle` as typed: a bare
+//! `@handle` draws as the person's lozenge when a principal has that handle, and stays text
+//! otherwise; so does anything in double brackets that is not an id.
 //!
 //! A file a message names at a version (`fwd_core::file_mention`) is stored as its whole-file
 //! highlight's id with the version after an at-sign (`[[<id>@<version>]]`), and draws as a lozenge
@@ -113,22 +115,38 @@ pub fn content(text: &str) -> AnyView {
         .into_any()
 }
 
-/// A message's stored text as its writer would type it again, for the box that edits it: a person
-/// by `@handle` while no other principal of the project has the handle, a decision by `[[D12]]`,
-/// anything else, a person whose handle is shared included, by the start of its id in double
-/// brackets (`fwd_core::references::editable`), each looked up in the page's standing queries, so
-/// the box shows names a person can read and the edit resolves them to what they named: a handle
-/// two principals share would be refused when the edit is saved.
-pub fn editable(text: &str) -> String {
-    fwd_core::references::editable(text, |id| match store::kind_of(id)? {
+/// A message's stored text as its writer would type it again, for the box that edits it: each
+/// reference as `as_typed` gives the record it names ([`as_typed`]), and by the start of its id in
+/// double brackets where that gives nothing (`fwd_core::references::editable`). `current` says
+/// which record an id names now (`store::current`), since the text may name it by an id it had
+/// before it was renumbered; the start written is of the id the text holds, which the edit resolves
+/// whether it is the record's present one or a former one. The text is worked out once, in the click
+/// that opens the box, and not read again: what is looked up for it is named by a reader of its own,
+/// gone when it is done, so that nothing of it stays named by whatever reader the caller runs in.
+pub fn editable(
+    text: &str,
+    current: impl Fn(EntityId) -> EntityId,
+    as_typed: impl Fn(EntityId) -> Option<Written>,
+) -> String {
+    let reader = Owner::new();
+    let typed = reader.with(|| untrack(|| fwd_core::references::editable(text, |id| as_typed(current(id)))));
+    reader.cleanup();
+    typed
+}
+
+/// The record `id` as a person would type it, as the page's standing queries name it: a person by
+/// `@handle` while no other principal of the project has the handle, since one that two share would
+/// be refused when the edit is saved, and a decision of the project by `[[D12]]`, since its number
+/// names the project's own. None for anything else, which goes by its id.
+pub fn as_typed(id: EntityId) -> Option<Written> {
+    match store::kind_of(id)? {
         Model::Principal => store::unique_handle(id).map(Written::Handle),
-        // A decision's number names the project's own decision: one of another project goes by its id.
         Model::Decision => store::decision(id)
             .filter(|(d, _)| store::whose(d) == Some(Whose::This))
             .and_then(|(d, _)| d.number().ok())
             .map(|n| Written::Bracketed(format!("D{n}"))),
         _ => None,
-    })
+    }
 }
 
 /// `text` with each reference named in words, where a lozenge cannot go (a lozenge's own name, a
@@ -239,5 +257,26 @@ mod tests {
     fn code_stays_text_as_the_posting_path_reads_it() {
         let text = format!("run `@alice [[{}]]` then\n```\n@alice\n```\n", id(1).to_base64());
         assert_eq!(draw(&text), vec![Drawn::Text(text.clone())]);
+    }
+
+    #[test]
+    fn an_edit_box_names_a_record_the_text_names_by_an_id_it_had_before() {
+        // Person 1 had the id 11 before, decision 2 the id 12 and task 3 the id 13.
+        let current = |named: EntityId| match named.to_bytes()[0] {
+            n @ 11..=13 => id(n - 10),
+            _ => named,
+        };
+        let as_typed = |record: EntityId| match record.to_bytes()[0] {
+            1 => Some(Written::Handle("lead-sam".into())),
+            2 => Some(Written::Bracketed("D12".into())),
+            _ => None,
+        };
+        let stored = |person: u8, decision: u8, task: u8| {
+            let [person, decision, task] = [person, decision, task].map(|n| id(n).to_base64());
+            format!("should [[{person}]] read [[{decision}]] before [[{task}]]?")
+        };
+        let boxed = |task: u8| format!("should @lead-sam read [[D12]] before [[{}]]?", &id(task).to_base64()[..8]);
+        assert_eq!(editable(&stored(1, 2, 3), current, as_typed), boxed(3), "by their present ids");
+        assert_eq!(editable(&stored(11, 12, 13), current, as_typed), boxed(13), "by those they had before");
     }
 }
