@@ -410,7 +410,7 @@ async fn bring(
     let trx = there.begin();
     let mut brought = Brought::default();
     for m in held.messages.iter().filter(|m| !there.owns(*m)) {
-        trx.take_in(m)?;
+        trx.take_in(m).await?;
         brought.messages += 1;
     }
     for r in &held.relations {
@@ -419,7 +419,7 @@ async fn bring(
         if !arriving && !retracting {
             continue;
         }
-        let taken = trx.take_in(r)?;
+        let taken = trx.take_in(r).await?;
         if arriving {
             brought.relations += 1;
         }
@@ -431,7 +431,7 @@ async fn bring(
         }
     }
     for f in held.former_ids.iter().filter(|f| !there.owns(*f)) {
-        trx.take_in(f)?;
+        trx.take_in(f).await?;
         brought.former_ids += 1;
     }
     if let Some(scope) = joining {
@@ -478,7 +478,7 @@ async fn arrive(
         None => (format!("{opening}."), &[][..]),
     };
     let trx = there.begin();
-    trx.take_in(view)?;
+    trx.take_in(view).await?;
     let comment = NewMessage { task: Some(view.id()), ..NewMessage::comment(by, content, named) };
     let comment = messages::create(&trx, comment, crate::now_ms()).await?;
     trx.commit().await?;
