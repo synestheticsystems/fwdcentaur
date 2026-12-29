@@ -29,11 +29,12 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-/// The project `simulator` in a scratch daemon of its own, which the person Ines acts in, and a client
-/// of that daemon.
+/// The project `simulator` in a scratch daemon of its own, which the person Ines acts in, its checkout,
+/// and a client of that daemon.
 struct Simulator {
     client: Client,
     ines: EntityId,
+    checkout: PathBuf,
     paths: Paths,
     _root: Scratch,
 }
@@ -49,14 +50,15 @@ impl Simulator {
         let spawn = Autostart::Spawn { daemon_bin: PathBuf::from(env!("CARGO_BIN_EXE_fwd")) };
         let client = daemon::ensure_daemon(&paths, &project, spawn).await?;
         let ines = ops::ensure_principal(&client.graph, "ines", "Ines", PrincipalKind::Human, None).await?;
-        Ok(Simulator { client, ines, paths, _root: root })
+        Ok(Simulator { client, ines, checkout, paths, _root: root })
     }
 
-    /// What `fwd --format <format> <args>` prints for Ines.
+    /// What `fwd --format <format> <args>`, run in the project's checkout, prints for Ines.
     fn printed(&self, format: &str, args: &[&str]) -> Result<String> {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_fwd"))
             .args(["--project", "simulator", "--as", "ines", "--format", format])
             .args(args)
+            .current_dir(&self.checkout)
             .env("FWD_RUNTIME_DIR", &self.paths.runtime_dir)
             .env("FWD_DATA_DIR", &self.paths.data_dir)
             .env_remove("FWD_SCOPE")

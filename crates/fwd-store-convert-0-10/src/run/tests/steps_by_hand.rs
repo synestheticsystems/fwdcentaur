@@ -17,11 +17,12 @@ fn what_a_run_says_is_quoted_in_the_table_of_what_is_to_be_done() {
     let value_turns = CannotCarry::ValueTurns { property: PropertyId::Id, stands, over };
     let both = FolderError::BothStores { old: "fwd/store.sqlite".into(), new: "fwd/store-0.10.sqlite".into() };
     let of_the_new_one = FolderError::Busy("fwd/store-0.10.sqlite-wal".into());
-    let said: [(String, &[&str]); 11] = [
+    let said: [(String, &[&str]); 12] = [
         (FolderError::Busy("fwd/store.sqlite-wal".into()).to_string(), &["store.sqlite-wal is beside a database"]),
         (both.to_string(), &["store-0.10.sqlite are both there"]),
         (of_the_new_one.to_string(), &["store-0.10.sqlite-wal is beside a database"]),
         (FolderError::Changed("fwd/projects.toml".into()).to_string(), &["is not as it was when the run began"]),
+        (Stopped.to_string(), &["the run was asked to end before it was done"]),
         (OldBuildError::NoAnswer { project: project(), limit }.to_string(), &["gave no answer"]),
         (OldBuildError::DaemonSilent(limit).to_string(), &["the old build's daemon did not answer"]),
         (OldBuildError::DaemonStays(limit).to_string(), &["did not end"]),

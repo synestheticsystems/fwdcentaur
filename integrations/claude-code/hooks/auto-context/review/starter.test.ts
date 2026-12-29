@@ -150,7 +150,7 @@ test("a review's start is kept in the session's state with who started it, the p
   await beginReview()
   expect(stored()).toEqual({ phase: 'reviewing', askedAt: 512_000, attempt: 1, askedAfter: 'the-newest-row', review: 'mod' })
   await end('Where the work stands: fourteen of twenty.')
-  expect(stored()).toEqual({ phase: 'reviewing', askedAt: 512_000, attempt: 2, askedAfter: 'the-newest-row' })
+  expect(stored()).toEqual({ phase: 'reviewing', askedAt: 512_000, attempt: 2, request: expect.any(String), askedAfter: 'the-newest-row' })
 })
 
 test('after a reload in the middle of a review the person typed, the review is not ended where a turn would be, and the compaction is left to the person', OPTIONS, async ($, on) => {
@@ -223,13 +223,27 @@ test('once a review of the person’s runs, the expansion of the review the mod 
   expect(seen.compactions).toEqual([])
 })
 
-test('once the person has raised a /fwd:auto-context, the expansion of the review the mod asked for does not make the review the mod’s', OPTIONS, async ($, on) => {
-  const { seen, end, beginReview, reviewCommand, stored } = await session($, on, { tokens: 512_000 })
+for (const by of ['the person', 'a handoff of the agent’s'] as const) {
+  test(`a review of the agent’s that ${by} takes over leaves no row behind it`, OPTIONS, async ($, on) => {
+    const { agentBeginsReview, reviewCommand, agentHandsOff, stored } = await session($, on, { tokens: 490_000 })
+    await agentBeginsReview(495_000)
+    if (by === 'the person') {
+      await reviewCommand({ kind: 'sdk' })
+    } else {
+      await agentHandsOff(496_000)
+    }
+    expect(stored()).toEqual({ phase: 'watching', review: by === 'the person' ? 'raised' : 'agent-handoff' })
+  })
+}
+
+test('a review the person raises while a batch in the agent’s own takes in a smaller size than the cut-off’s leaves no row of the agent’s behind it', OPTIONS, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 560_000 }
+  const { end, batch, beginReview, agentBeginsReview, reviewCommand, stored } = await session($, on, engine)
   await end('ok')
-  await reviewCommand({ kind: 'sdk' })
-  expect(stored()).toEqual(expect.objectContaining({ review: 'raised' }))
   await beginReview()
-  expect(stored()).toEqual(expect.objectContaining({ review: 'person' }))
-  await end(HAND_OVER)
-  expect(seen.compactions).toEqual([])
+  await end('', 'aborted')
+  await agentBeginsReview(565_000)
+  engine.beforeNextReadIsAnswered = () => reviewCommand({ kind: 'sdk' })
+  await batch(555_000)
+  expect(stored()).toEqual({ phase: 'reviewing', askedAt: 560_000, attempt: 1, askedAfter: 'the-newest-row', cutOffAt: 555_000, review: 'raised' })
 })

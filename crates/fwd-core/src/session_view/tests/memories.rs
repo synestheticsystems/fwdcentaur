@@ -13,7 +13,7 @@ const WRITTEN: i64 = 1_794_000_000_000;
 
 /// The memory `id(n)` of alpha, written down by `lead-sam` ([`held`]), attached to `to`, last touched
 /// `n` seconds after a fixed moment.
-fn memory(n: u8, to: &[SessionPrincipal]) -> AttachedMemory {
+pub(super) fn memory(n: u8, to: &[SessionPrincipal]) -> AttachedMemory {
     AttachedMemory {
         id: id(n),
         title: format!("Memory {n}"),
@@ -28,7 +28,7 @@ fn memory(n: u8, to: &[SessionPrincipal]) -> AttachedMemory {
 }
 
 /// The session's own thread, `lead-sam` ([`held`]), in the project `in_project`.
-fn own_thread(in_project: u8) -> SessionPrincipal {
+pub(super) fn own_thread(in_project: u8) -> SessionPrincipal {
     SessionPrincipal { id: id(20), project: project(in_project), own_thread: true }
 }
 

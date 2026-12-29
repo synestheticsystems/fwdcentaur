@@ -7,8 +7,8 @@ import signal
 
 from cutover_run.hops import HOPS
 from cutover_testing.case import CutoverTest, IN_THE_UNDO, at, undone
-from cutover_testing.machine import Ended, is_running, wait_until
-from cutover_testing.states import CONVERTED, DIRECTIONS, NEW_PAIR
+from cutover_testing.machine import PROJECT, Ended, is_running, wait_until
+from cutover_testing.states import CONVERTED, DIRECTIONS, NEW_PAIR, OLD_PAIR
 from cutover_testing.steps_by_hand import StepsByHand
 
 
@@ -36,9 +36,10 @@ class CallsWithoutAnAnswer(CutoverTest):
     def test_a_call_that_never_ends_ends_the_run_by_the_way_out_of_its_step(self):
         for direction, (before, changes, _, incoming) in DIRECTIONS.items():
             outgoing = "old" if incoming == "new" else "new"
+            of_a_forward = (("old", "graph", 3), ("old", "decisions", 3), ("new", "version-of-the-staged", 3), ("old", "backup", 1))
             for build, call, tries in [
-                *((outgoing, call, 3) for call in ("status", "graph", "decisions")),
-                *([("new", "version-of-the-staged", 3), ("old", "backup", 1)] if direction == "forward" else []),
+                (outgoing, "status", 3),
+                *(of_a_forward if direction == "forward" else ()),
                 *((incoming, call, 3) for call in ("version", "status", "graph", "decisions")),
             ]:
                 with self.subTest(direction=direction, build=build, call=call):
@@ -60,6 +61,18 @@ class CallsWithoutAnAnswer(CutoverTest):
                         self.assert_rests(machine, changes[-1][2], serving=incoming)
                     else:
                         self.assert_undone(machine, ended, before if call == "backup" else undone(direction))
+
+    def test_a_back_goes_past_a_count_that_never_ends(self):
+        for call in ("graph", "decisions"):
+            with self.subTest(call=call):
+                machine = self.switchable("ankurah-0.10", "back")
+                machine.limits = {"READ_LIMIT": 2}
+                machine.faults = [f"{machine.new}:hangs-at-{call}"]
+                ended = machine.cutover("back")
+                self.assertEqual(ended.status, 0, ended.said)
+                self.assertRegex(ended.said, rf"\] to read: {PROJECT} is not counted, .* had not ended after 2 s, and was killed\n")
+                self.assert_said_as_the_steps_by_hand_have_it("had not ended after", ended.said, "Check what the daemon hosts")
+                self.assert_rests(machine, OLD_PAIR, serving="old")
 
     def test_a_status_that_hangs_leaves_the_new_daemon_time_to_be_asked_again(self):
         machine = self.switchable("ankurah-0.10", "forward")
@@ -148,10 +161,11 @@ class DaemonsThatAreSlowToEnd(CutoverTest):
                     self.end_it_by_hand_and_go_forward(machine, daemon["pid"])
 
     def undone_with_a_daemon_that(self, fault, direction, stop_wait):
-        """A run that starts a daemon which never answers and, once the undo asks it to end, has `fault`."""
+        """A run that starts a daemon which listens, though no answer of it comes, and which has `fault` once the undo
+        asks it to end."""
         machine = self.switchable("ankurah-0.10", direction)
         incoming = machine.new if direction == "forward" else machine.old
-        machine.faults = [f"{incoming}:silent", f"{incoming}:{fault}"]
+        machine.faults = [f"{incoming}:unseen", f"{incoming}:{fault}"]
         ended = machine.cutover(direction, stop_wait=stop_wait, start_wait=1)
         self.assert_undone(machine, ended, undone(direction))
         self.assert_has_a_row_by_hand(direction, "the daemon it started did not answer within", ended.said)
@@ -162,13 +176,16 @@ class DaemonsThatAreSlowToEnd(CutoverTest):
     def test_an_undo_kills_a_daemon_it_started_once_that_has_had_its_time_to_end(self):
         for direction in DIRECTIONS:
             with self.subTest(direction=direction):
-                _, ended = self.undone_with_a_daemon_that("never-ends", direction, stop_wait=2)
+                machine, ended = self.undone_with_a_daemon_that("never-ends", direction, stop_wait=2)
                 self.assertRegex(ended.said, r"killed the daemon it started \(pid \d+\), which had not ended after 2 s")
+                log = machine.path("data.new") / "store-0.10.sqlite-wal" if direction == "forward" else machine.path("data.old") / "store.sqlite-wal"
+                self.assertIn(f"{log} belongs with its database", ended.said)
 
     def test_an_undo_waits_for_a_daemon_that_is_late_to_end_and_leaves_no_log_beside_the_original(self):
         machine, ended = self.undone_with_a_daemon_that("late-to-end", "back", stop_wait=60)
         self.assertNotIn("killed", ended.said.replace("is killed after that", ""))
         self.assertEqual(list(machine.path("data.old").glob("store.sqlite-*")), [])
+        self.assertNotIn("belongs with its database", ended.said)
 
     def end_it_by_hand_and_go_forward(self, machine, pid):
         log = machine.data / "store.sqlite-wal"
@@ -179,4 +196,4 @@ class DaemonsThatAreSlowToEnd(CutoverTest):
         steps = StepsByHand(self, machine)
         self.assertEqual(steps.run("Fold in a write-ahead log").splitlines()[-1], "store.sqlite")
         self.assertFalse(log.exists())
-        steps.finish("forward")
+        steps.run_again("forward")

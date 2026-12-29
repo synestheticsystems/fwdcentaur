@@ -9,6 +9,14 @@ from cutover_run.words import Failure, say
 LOCK_WAIT = 60  # seconds to wait for a launcher to let go of the bootstrap lock
 
 
+def let_go(fd):
+    """Frees the lock that this descriptor has. To close it does that too, where the unlocking fails."""
+    try:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
 class Lock:
     """An flock lock on one of the files fwd's daemon and launchers lock (crates/fwd-core,
     `Paths::bootstrap_lock` and `Paths::lifetime_lock`). The descriptor is not inherited, so no
@@ -37,8 +45,13 @@ class Lock:
                 time.sleep(0.1)
 
     def release(self):
-        if self.fd is not None:
-            fcntl.flock(self.fd, fcntl.LOCK_UN)
-            os.close(self.fd)
-            self.fd = None
+        """Where this fails it is said and not raised: no step of a run fails by it, and one that is done or
+        undone is not to end as another. A closed descriptor that stayed noted would pass for a lock that is held."""
+        if self.fd is None:
+            return
+        fd, self.fd = self.fd, None
+        try:
+            let_go(fd)
             say(f"released the {self.name} lock")
+        except OSError as error:
+            say(f"the {self.name} lock was not released as it should be: {error}; it is free once this script has ended, if not before")

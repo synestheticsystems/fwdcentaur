@@ -2,6 +2,7 @@ import type { EngineInterface, PromptOrigin } from 'claude-code'
 
 import type { AutoContextState } from '../../../types'
 import { changeStored, PLUGIN, standing, stored } from '../state'
+import type { Phase } from '../state'
 import { sizeAskedAt, thousands } from '../words'
 import { rowBeforeReview } from './hand-over'
 
@@ -39,7 +40,7 @@ export function isTheModsOwn(origin: PromptOrigin): boolean {
 export async function reviewRaisedByHand($: EngineInterface): Promise<void> {
   await changeStored($, held => {
     const current = standing(held)
-    return current.review === 'person' || current.review === 'raised' ? current : { ...current, review: 'raised' }
+    return current.review === 'person' || current.review === 'raised' ? current : takenOverBy('raised', current)
   })
 }
 
@@ -55,30 +56,37 @@ export async function reviewRaisedByHand($: EngineInterface): Promise<void> {
  *
  * Answers whether the text goes on to the model. It does not where the mod asked for the review and
  * no longer waits for it: a command cannot be taken back out of the queue, and the review would run
- * whole, at the fullest context, for a reset that does not follow it.
+ * whole, at the fullest context, for a reset that does not follow it. The mod waits for one only while
+ * a request of its own stands, and none that comes once the person has raised a review of theirs, or
+ * runs one, or the work is being passed on: what follows is then theirs, and so is their mark. The
+ * words do not say which of two requests at one size a command is of, and need not: the first to have
+ * its turn runs the review, and takes the request with it, so that the second is answered so.
  */
 export async function skillExpanded($: EngineInterface, skill: string, text: string): Promise<boolean> {
   const askedAt = sizeAskedAt(text)
-  const isAwaited = (current: AutoContextState | null) => current?.phase === 'reviewing' && thousands(current.askedAt) === askedAt
-  // The person's comes first: once their command is raised, or a review runs whose outcome is left
-  // to them, no expansion makes the review the mod's.
-  const starter = (current: AutoContextState | null) => {
-    if (current?.review === 'raised') {
-      return isReviewSkill(skill) ? 'person' : undefined
-    }
-    return current !== null && !isLeftToThePerson(current) && isAwaited(current) ? 'mod' : undefined
-  }
   const current = await stored($)
-  if (askedAt !== undefined && !isAwaited(current)) {
-    return false
+  if (askedAt === undefined) {
+    if (current?.review === 'raised' && isReviewSkill(skill)) {
+      await changeStored($, held => (held?.review === 'raised' ? takenOverBy('person', held) : held))
+    }
+    return true
   }
-  if (starter(current) !== undefined) {
+  const isAwaited = (held: AutoContextState | null): held is Phase<'reviewing'> =>
+    held?.phase === 'reviewing' && held.request !== undefined && thousands(held.askedAt) === askedAt && !isLeftToThePerson(held)
+  let taken = isAwaited(current)
+  if (taken) {
+    // Decided on the state as it stands when the write lands: the person can raise a review meanwhile.
     await changeStored($, held => {
-      const review = starter(held)
-      return held === null || review === undefined ? held : { ...held, review }
+      if (!isAwaited(held)) {
+        taken = false
+        return held
+      }
+      taken = true
+      const { request, ...awaited } = held
+      return takenOverBy('mod', awaited)
     })
   }
-  return true
+  return taken
 }
 
 /** A review that the session's own agent has started: one for a reset, with the row it writes its hand-over after where that could be read, or a handoff. */
@@ -105,9 +113,14 @@ export async function reviewStartedIn($: EngineInterface, calls: readonly ToolCa
  */
 export function withAgentsReview(current: AutoContextState, started: AgentsReview | undefined): AutoContextState {
   if (started?.review === 'agent-handoff') {
-    return isLeftToThePerson(current) ? current : { ...current, ...started }
+    return isLeftToThePerson(current) ? current : takenOverBy(started.review, current)
   }
   return started !== undefined && current.review === undefined ? { ...current, ...started } : current
+}
+
+/** The state with its review now this one's, whoever's it was: the row that one of the agent's began after goes with the agent's mark. */
+function takenOverBy(review: Exclude<AutoContextState['review'], 'agent' | undefined>, { reviewAfter, ...held }: AutoContextState): AutoContextState {
+  return { ...held, review }
 }
 
 /** The name of the skill that a call of the Skill tool loads, as the agent wrote it. */
@@ -125,8 +138,8 @@ export function reviewRuns(current: AutoContextState): boolean {
   return current.review !== undefined && current.review !== 'raised'
 }
 
-/** Where the mod stands next, with the mark of the review that is raised or runs meanwhile, which only its turn's end takes away. */
-export function keepingReview(next: AutoContextState, { review, reviewAfter }: AutoContextState): AutoContextState {
+/** Where the mod stands next, with the mark of the review that is raised or runs meanwhile in place of any it had, which only its turn's end takes away. */
+export function keepingReview({ review: _mark, reviewAfter: _row, ...next }: AutoContextState, { review, reviewAfter }: AutoContextState): AutoContextState {
   return review === undefined ? next : { ...next, review, ...(reviewAfter === undefined ? {} : { reviewAfter }) }
 }
 

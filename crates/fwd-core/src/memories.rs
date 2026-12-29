@@ -13,8 +13,9 @@
 //! a session has attached is what any of its principals has (`actor`). A memory that is attached to
 //! someone else, or was, says so to whoever finds it (`standing`), so that no one takes it to hold
 //! more broadly than where it was learned. What is done to several memories at once is done to all of
-//! a project's or to none (`several`). An attachment or a touch that does not read keeps the memory from
-//! being read, and stops no act on it by anyone it is not to (`unread`).
+//! a project's or to none (`several`). An attachment that does not read has the lists that read it count
+//! the memory as one that could not be read; that, or a touch that does not read, keeps the memory from
+//! being shown; and neither stops an act on it by anyone it is not to (`unread`).
 //!
 //! That a memory bore on an agent's work is said by a touch, a `touched_by` relation of its own, which
 //! says when, in which scope and on what (`touches`).

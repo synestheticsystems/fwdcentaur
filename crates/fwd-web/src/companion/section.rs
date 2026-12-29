@@ -3,16 +3,20 @@
 //! divides the section by agent. The session's Active Intentions are one plain list, and its other
 //! sections lists whose records stand apart, as the document's prominence says. A section the
 //! document marks collapsed, the backlog and the tasks on hold, is its heading with the count of
-//! what it holds until the person expands it ([`Toggle`]), and stays as they left it for as long as
-//! the page shows it; the page remembers nothing of it beyond that.
+//! what it holds until the person expands it ([`CollapsibleHeading`]), and stays as they left it for
+//! as long as the page shows it; the page remembers nothing of it beyond that. Where the two together
+//! hold more than a session should, a heading shows it ([`OverMark`]).
 
 use super::intention::Removals;
+use super::mark::decorative_blocker_mark;
 use super::markdown;
 use super::record::Record;
 use crate::{accordion, keys};
 use ankurah::EntityId;
+use fwd_core::ops::and_list;
 use fwd_core::session_view::{AgentWork, Document, List, ListKind, Prominence};
 use leptos::prelude::*;
+use std::collections::BTreeSet;
 
 /// What stands in a section's list, one under the other. The agents' names stand in one list with
 /// the records rather than each over a list of its own, so that a record stays drawn, open or
@@ -48,6 +52,25 @@ pub fn show_waiting_on_you() {
     }
 }
 
+/// The collapsible sections the person has expanded, for every section to know which of them says
+/// what they say together ([`lines_above_rows`]).
+#[derive(Clone, Debug, Default)]
+pub struct Expanded(BTreeSet<ListKind>);
+
+impl Expanded {
+    fn has(&self, section: ListKind) -> bool {
+        self.0.contains(&section)
+    }
+
+    fn set(&mut self, section: ListKind, expanded: bool) {
+        if expanded {
+            self.0.insert(section);
+        } else {
+            self.0.remove(&section);
+        }
+    }
+}
+
 /// The section `section` of the document `doc` shows, with `first`, the question opened ready to
 /// answer at the page's first draw.
 #[component]
@@ -66,11 +89,14 @@ pub fn Section(doc: Signal<Option<Document>>, section: ListKind, first: Signal<O
     // sets the room above its heading by the first and never by the second, so that a click on
     // the heading leaves the heading under the pointer.
     let collapsible = Memo::new(move |_| prominence.get() == Some(Prominence::Collapsed));
-    let expanded = RwSignal::new(false);
-    let shown = Memo::new(move |_| !collapsible.get() || expanded.get());
-    // What is said of it: the records that could not be read, or that it holds none.
+    let expanded = expect_context::<RwSignal<Expanded>>();
+    on_cleanup(move || expanded.update(|e| e.set(section, false)));
+    let shown = Memo::new(move |_| !collapsible.get() || expanded.with(|e| e.has(section)));
+    let over_mark = Memo::new(move |_| doc.with(|d| d.as_ref().and_then(|d| over_mark_of(d, section))));
+    // What is said of it: how its rows stand, the records that could not be read, that it holds
+    // none, or what the session's agents must do of more than it should hold.
     let lines = Memo::new(move |_| {
-        doc.with(|d| d.as_ref().and_then(|d| d.section(section)).map(|s| s.lines.clone()).unwrap_or_default())
+        doc.with(|d| d.as_ref().map(|d| expanded.with(|e| lines_above_rows(d, section, e))).unwrap_or_default())
     });
     let removals = expect_context::<RwSignal<Removals>>();
     let items = Memo::new(move |_| {
@@ -86,11 +112,15 @@ pub fn Section(doc: Signal<Option<Document>>, section: ListKind, first: Signal<O
             <h2>
                 {move || {
                     if collapsible.get() {
-                        view! { <Toggle title=title holds=holds expanded=expanded/> }.into_any()
+                        view! {
+                            <CollapsibleHeading section=section title=title holds=holds over_mark=over_mark
+                                expanded=expanded/>
+                        }
+                        .into_any()
                     } else {
                         view! {
                             {move || title.get()}
-                            {move || blockers.get().map(|said| view! { " " <span class="badge">{said}</span> })}
+                            {move || blockers.get().map(|said| view! { " " <span class="badge blocker-count">{decorative_blocker_mark()}{said}</span> })}
                         }
                         .into_any()
                     }
@@ -111,13 +141,59 @@ pub fn Section(doc: Signal<Option<Document>>, section: ListKind, first: Signal<O
     }
 }
 
-/// What the heading of `list` says of the blockers among the questions it holds, in the lozenge a
-/// blocker's own row has; nothing where it holds none.
+/// What the heading of `list` says of the blockers among the questions it holds; nothing where it
+/// holds none.
 fn blockers_said(list: &List) -> Option<String> {
     match list.blockers? {
         0 => None,
         1 => Some("1 blocker".into()),
         several => Some(format!("{several} blockers")),
+    }
+}
+
+/// What the section `section` of `document` says above its rows, while `expanded` are expanded: its
+/// lines, but for those that a section counted with it, expanded above it, says already. What the
+/// agents must do of the backlog and the tasks on hold is so said once while both are expanded.
+fn lines_above_rows(document: &Document, section: ListKind, expanded: &Expanded) -> Vec<String> {
+    let Some(list) = document.section(section) else { return Vec::new() };
+    let above = document.counted_with(section).take_while(|above| above.section != section);
+    let said: Vec<&String> = above.filter(|above| expanded.has(above.section)).flat_map(|above| &above.lines).collect();
+    list.lines.iter().filter(|line| !said.contains(line)).cloned().collect()
+}
+
+/// How the heading of a collapsed section shows that it is over the threshold, since the line that
+/// says so is out of sight until the person expands it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum OverMark {
+    /// Two sections are over together, and the first of them gives how many tasks they hold between
+    /// them, which neither count beside their titles does: that many, across those of these titles.
+    AcrossBoth { tasks: usize, titles: Vec<String> },
+    /// The section is over by itself, and its own count, past `threshold`, stands out.
+    OwnCount { threshold: usize },
+}
+
+impl OverMark {
+    /// What it tells someone who cannot see it, as the description of the heading's toggle.
+    fn description(&self) -> String {
+        match self {
+            OverMark::AcrossBoth { tasks, titles } => format!("{tasks} tasks across {}", and_list(titles)),
+            OverMark::OwnCount { threshold } => format!("More than the {threshold} tasks a session should hold"),
+        }
+    }
+}
+
+/// The mark of the collapsed section `section` of `document`; none where it is not over, nor on a
+/// section after the first of those counted with it.
+fn over_mark_of(document: &Document, section: ListKind) -> Option<OverMark> {
+    let threshold = document.section(section).filter(|list| list.over)?.threshold;
+    let counted: Vec<&List> = document.counted_with(section).collect();
+    match counted[..] {
+        [_] => Some(OverMark::OwnCount { threshold }),
+        [first, ..] if first.section == section => Some(OverMark::AcrossBoth {
+            tasks: counted.iter().map(|list| list.of).sum(),
+            titles: counted.iter().map(|list| list.title.clone()).collect(),
+        }),
+        _ => None,
     }
 }
 
@@ -144,27 +220,50 @@ fn AgentHeading(doc: Signal<Option<Document>>, section: ListKind, id: EntityId) 
     }
 }
 
+/// The id on the page of what describes a heading's [`OverMark`]. The collapsed sections are counted
+/// together, so one of their headings at the most has one.
+const OVER_DESCRIPTION: &str = "over-threshold";
+
 /// The heading of a section that is collapsed until the person expands it: its title and how many
 /// records it holds, which a click expands or collapses, and so do the keys the Inbox's headings
-/// take (`accordion::on_heading`).
+/// take (`accordion::on_heading`); and its `over_mark`, the figure of two sections at its right,
+/// apart from what is clicked, or its own count standing out. Whoever cannot see the mark is told it
+/// once, with the control they expand the section by.
 #[component]
-fn Toggle(title: Memo<String>, holds: Memo<usize>, expanded: RwSignal<bool>) -> impl IntoView {
+fn CollapsibleHeading(
+    section: ListKind,
+    title: Memo<String>,
+    holds: Memo<usize>,
+    over_mark: Memo<Option<OverMark>>,
+    expanded: RwSignal<Expanded>,
+) -> impl IntoView {
+    let is_expanded = move || expanded.with(|e| e.has(section));
     let on_key = move |ev: web_sys::KeyboardEvent| {
         if ev.default_prevented() || !keys::is_plain(&ev) {
             return;
         }
-        if let Some(now) = accordion::on_heading(&ev.key(), expanded.get_untracked()) {
+        if let Some(now) = accordion::on_heading(&ev.key(), untrack(is_expanded)) {
             ev.prevent_default();
-            expanded.set(now);
+            expanded.update(|e| e.set(section, now));
         }
     };
+    let across_both = move || match over_mark.get() {
+        Some(OverMark::AcrossBoth { tasks, .. }) => Some(tasks),
+        Some(OverMark::OwnCount { .. }) | None => None,
+    };
+    let own_count = move || matches!(over_mark.get(), Some(OverMark::OwnCount { .. }));
     view! {
-        <span class="section-toggle" role="button" tabindex="0" aria-expanded=move || expanded.get().to_string()
-            on:click=move |_| expanded.update(|expanded| *expanded = !*expanded) on:keydown=on_key>
+        <span class="section-toggle" role="button" tabindex="0" aria-expanded=move || is_expanded().to_string()
+            aria-describedby=move || over_mark.with(Option::is_some).then_some(OVER_DESCRIPTION)
+            on:click=move |_| expanded.update(|e| e.set(section, !e.has(section))) on:keydown=on_key>
             <span class="chevron" aria-hidden="true"></span>
             <span>{move || title.get()}</span>
-            <span class="pill">{move || holds.get()}</span>
+            <span class="pill" class:over=own_count>{move || holds.get()}</span>
         </span>
+        {move || over_mark.get().map(|mark| view! { <span id=OVER_DESCRIPTION hidden>{mark.description()}</span> })}
+        {move || across_both().map(|tasks| {
+            view! { <span class="across-both" aria-hidden="true">{format!("{tasks} across both")}</span> }
+        })}
     }
 }
 
@@ -183,7 +282,7 @@ pub fn Lines(class: &'static str, lines: Signal<Vec<String>>) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fwd_core::session_view::{Row, RowKind};
+    use fwd_core::session_view::{Row, RowKind, WAITING_THRESHOLD};
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
@@ -227,8 +326,10 @@ mod tests {
             lines: Vec::new(),
             shown: of,
             of,
+            over: false,
+            threshold: WAITING_THRESHOLD,
             blockers: None,
-            more: None,
+            more: (),
             records,
             agents,
         }
@@ -271,5 +372,109 @@ mod tests {
         let waiting = |blockers| List { blockers, ..list(ListKind::WaitsOnYou, &[1, 2, 3], &[]) };
         let said = [None, Some(0), Some(1), Some(2)].map(|blockers| blockers_said(&waiting(blockers)));
         assert_eq!(said, [None, None, Some("1 blocker".into()), Some("2 blockers".into())]);
+    }
+
+    fn document(sections: Vec<List>) -> Document {
+        Document { title: String::new(), page: None, companion: None, lines: Vec::new(), sections }
+    }
+
+    /// The section `section`, titled `title`, holding `of` records and over the threshold.
+    fn over(section: ListKind, title: &str, of: usize) -> List {
+        List { title: title.into(), of, shown: of, over: true, ..list(section, &[], &[]) }
+    }
+
+    /// Four tasks in the backlog and eight on hold, over the threshold together.
+    fn both_over() -> Document {
+        document(vec![over(ListKind::Backlog, "Backlog", 4), over(ListKind::OnHold, "On Hold", 8)])
+    }
+
+    /// Where the backlog and the tasks on hold are over, the first of their two headings gives what
+    /// they hold between them and the other nothing.
+    #[test]
+    fn the_first_heading_of_the_backlog_and_on_hold_gives_what_both_hold_where_they_are_over() {
+        let titles = vec!["Backlog".to_string(), "On Hold".to_string()];
+        let across_both = OverMark::AcrossBoth { tasks: 12, titles };
+        assert_eq!(over_mark_of(&both_over(), ListKind::Backlog), Some(across_both));
+        assert_eq!(over_mark_of(&both_over(), ListKind::OnHold), None);
+    }
+
+    /// Where only one of the two stands and is over, whichever it is, its own count stands out and no
+    /// second one is given, whatever other sections stand beside it.
+    #[test]
+    fn the_backlog_or_on_hold_standing_alone_has_its_own_count_stand_out_where_it_is_over() {
+        for section in [ListKind::Backlog, ListKind::OnHold] {
+            let one = document(vec![over(ListKind::WaitsOnYou, "Waiting On You", 9), over(section, "", 8)]);
+            assert_eq!(
+                over_mark_of(&one, section),
+                Some(OverMark::OwnCount { threshold: WAITING_THRESHOLD }),
+                "{section:?}"
+            );
+        }
+    }
+
+    /// The headings of sections that are not over show no more than the count of each.
+    #[test]
+    fn a_heading_adds_nothing_where_its_section_is_not_over() {
+        let fits = document(vec![list(ListKind::Backlog, &[1, 2], &[]), list(ListKind::OnHold, &[3], &[])]);
+        for section in [ListKind::Backlog, ListKind::OnHold] {
+            assert_eq!(over_mark_of(&fits, section), None, "{section:?}");
+        }
+    }
+
+    /// The heading of the section `section` of `document`, collapsed, as it is drawn.
+    fn heading(document: &Document, section: ListKind) -> String {
+        let owner = Owner::new();
+        owner.with(|| {
+            let list = document.section(section).expect("the section").clone();
+            let mark = over_mark_of(document, section);
+            let (title, holds) = (Memo::new(move |_| list.title.clone()), Memo::new(move |_| list.of));
+            let (over_mark, expanded) = (Memo::new(move |_| mark.clone()), RwSignal::new(Expanded::default()));
+            view! { <CollapsibleHeading section title holds over_mark expanded/> }.to_html()
+        })
+    }
+
+    /// Whoever cannot see a heading's mark is told it with the control that expands the section, and
+    /// once: the figure beside the first of two is not read out besides what describes it, and a
+    /// count that stands out by its look alone says why. A heading with no mark describes nothing.
+    #[test]
+    fn a_heading_that_shows_its_section_is_over_says_so_once_to_whoever_cannot_see_it() {
+        let described = format!(r#"aria-describedby="{OVER_DESCRIPTION}""#);
+        let says = |words: &str| format!(r#"<span id="{OVER_DESCRIPTION}" hidden>{words}</span>"#);
+
+        let first = heading(&both_over(), ListKind::Backlog);
+        assert!(first.contains(&described) && first.contains(&says("12 tasks across Backlog and On Hold")), "{first}");
+        assert!(first.contains(r#"<span aria-hidden="true" class="across-both">12 across both</span>"#), "{first}");
+
+        let alone = heading(&document(vec![over(ListKind::OnHold, "On Hold", 9)]), ListKind::OnHold);
+        let more = format!("More than the {WAITING_THRESHOLD} tasks a session should hold");
+        assert!(alone.contains(&described) && alone.contains(&says(&more)), "{alone}");
+        assert!(alone.contains(r#"class="pill over""#) && !alone.contains("across both"), "{alone}");
+
+        let second = heading(&both_over(), ListKind::OnHold);
+        assert!(!second.contains("aria-describedby") && !second.contains(OVER_DESCRIPTION), "{second}");
+        assert!(!second.contains("across both") && !second.contains("over"), "{second}");
+    }
+
+    /// While the backlog and the tasks on hold are both expanded, what they both say stands above
+    /// the rows of the first alone; with one of them collapsed the other says it. What only one of
+    /// them says it says in either case.
+    #[test]
+    fn what_the_backlog_and_on_hold_both_say_stands_once_while_both_are_expanded() {
+        let says = |section, lines: &[&str]| List {
+            lines: lines.iter().map(|line| line.to_string()).collect(),
+            ..over(section, "", 4)
+        };
+        let both = document(vec![
+            says(ListKind::Backlog, &["Review both."]),
+            says(ListKind::OnHold, &["Of these alone.", "Review both."]),
+        ]);
+        let shown = |section, expanded: &[ListKind]| {
+            lines_above_rows(&both, section, &Expanded(expanded.iter().copied().collect()))
+        };
+        let (backlog, on_hold) = (ListKind::Backlog, ListKind::OnHold);
+        assert_eq!(shown(backlog, &[backlog, on_hold]), ["Review both."]);
+        assert_eq!(shown(on_hold, &[backlog, on_hold]), ["Of these alone."]);
+        assert_eq!(shown(backlog, &[backlog]), ["Review both."]);
+        assert_eq!(shown(on_hold, &[on_hold]), ["Of these alone.", "Review both."]);
     }
 }

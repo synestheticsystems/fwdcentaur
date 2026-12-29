@@ -3,9 +3,10 @@
 //! `attaching`: who attaches and detaches one, off whom, and what stays of it. `reading`: what is
 //! attached to an agent and to its session, in what order, a project's memories with where each
 //! stands, and a memory named in a message. `touching`: what a touch keeps, when one is written, whose
-//! attachment it dates, and, in a module of its own, the work its words name. `whole`: a memory found whole by each read of a record of
-//! several components. `unreadable`: what is said of memories that cannot be read. `store_too_large`:
-//! every read on a store that holds more records than SQLite takes values in one statement.
+//! attachment it dates, and, in a module of its own, the work its words name. `whole`: a memory found
+//! whole by each read of a record of several components. `unreadable`: what is said of memories that
+//! cannot be read. `store_too_large`: every read on a store that holds more records than SQLite takes
+//! values in one statement.
 
 mod attaching;
 mod making;
@@ -15,6 +16,8 @@ mod touching;
 mod unreadable;
 mod whole;
 
+use ankurah::changes::{ChangeSet, ItemChange};
+use ankurah::component::Views;
 use ankurah::property::{Json, Ref};
 use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};
 use ankurah_commons::property::Timestamp;
@@ -133,7 +136,7 @@ async fn attached(w: &World, actor: &Actor) -> Result<Vec<EntityId>> {
 }
 
 /// Whom `memory` is attached to by the attachments that stand, the first made first.
-async fn held_by(w: &World, memory: &PlacedMemory) -> Result<Vec<EntityId>> {
+async fn attached_to(w: &World, memory: &PlacedMemory) -> Result<Vec<EntityId>> {
     let standing = memories::standing(&w.widgets, memory).await?;
     standing.attached.iter().map(|r| Ok(r.to_id()?)).collect()
 }
@@ -179,6 +182,13 @@ async fn end(graph: &ProjectGraph, memory: &PlacedMemory, outcome: &str) -> Resu
         Closed { closed: Some(Timestamp::from_unix_millis(1)), by: None, outcome: Some(outcome.into()), reason: None };
     trx.edit(&memory.0)?.add_components(closed).await?;
     Ok(trx.commit().await?)
+}
+
+/// Whether a commit brought `changes`. A live query says that it is initialized before it gives its
+/// listeners its first rows, so one that subscribes after `wait_initialized` can still be given those:
+/// a change set of initial rows alone, or of none where the query found nothing.
+fn from_a_commit<R: Views>(changes: &ChangeSet<R>) -> bool {
+    changes.changes.iter().any(|change| !matches!(change, ItemChange::Initial { .. }))
 }
 
 /// The error `result` failed with, as text.
