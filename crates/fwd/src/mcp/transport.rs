@@ -130,7 +130,7 @@ fn result_of(outcome: Outcome) -> CallToolResult {
 mod tests {
     use super::super::catalog::catalog;
     use super::super::catalog::tests::{served_bytes, CATALOG_BUDGET};
-    use super::super::{tools, NoWake};
+    use super::super::{tools, Endpoint, NoWake};
     use super::*;
     use fwd_core::project::{NamedProject, Paths};
     use fwd_core::project_graph::ProjectGraph;
@@ -142,10 +142,10 @@ mod tests {
     /// the person's other plugins.
     #[test]
     fn what_codex_charges_the_plugins_tools_leaves_room_in_its_shared_budget() {
-        let server = Server::new(Arc::new(Operations::new(Arc::new(NoWake))), Arc::new(NoHosting));
+        let server = Server::new(Arc::new(Operations::new(Endpoint::Daemon, Arc::new(NoWake))), Arc::new(NoHosting));
         let instructions = server.get_info().instructions.unwrap_or_default();
         assert!(instructions.is_empty(), "Codex charges the instructions once per tool: {instructions}");
-        let tools = catalog(&tools::specs());
+        let tools = catalog(&tools::specs(), Endpoint::Daemon);
         let charged: usize = served_bytes(&tools) + tools.len() * instructions.len();
         assert!(charged <= CATALOG_BUDGET && CATALOG_BUDGET < 60_000, "{charged}");
     }

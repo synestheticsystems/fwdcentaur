@@ -190,11 +190,15 @@ pub(crate) async fn for_agent(
 }
 
 /// `fwd context` run as the principal `app` acts as: the person, the principal `--as` names, or the
-/// thread an MCP call comes from, which is an agent and is read as one.
+/// thread an MCP call comes from, which is an agent and is read as one. For a caller that acts as no
+/// one ([`App::about`]) it says that nothing is held, and where the page is.
 pub(crate) async fn for_app(app: &App, max_chars: Option<usize>, include: &[Section]) -> Result<()> {
+    let Some(caller) = app.about(None).await? else {
+        return app.print(json!({"state": "empty", "page": app.page}));
+    };
     let graph = app.graph();
     let holdings = working_set::read(graph, app.holder(), &extent(include, Some(graph.record()))).await?;
-    let notices = Notices::to(graph, app.me, app.scope).await?;
+    let notices = Notices::to(graph, caller, app.scope).await?;
     // An MCP call runs in the daemon, whose directory is no caller's.
     let directory = match app.out {
         Output::Captured(_) => None,

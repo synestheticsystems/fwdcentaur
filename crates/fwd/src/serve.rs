@@ -70,7 +70,10 @@ use uuid::Uuid;
 
 use crate::daemon_page;
 use crate::dev_runner;
-use crate::mcp::{self, caller::Caller};
+use crate::mcp::{
+    self,
+    caller::{Caller, Thread},
+};
 use crate::services;
 use crate::BUILD;
 
@@ -418,7 +421,7 @@ fn router(state: AppState) -> Router {
 /// caller layers over it so that only a process on this machine that is not a web page reaches it),
 /// so rmcp's are not repeated.
 fn mcp_routes(state: &AppState) -> Router<AppState> {
-    let ops = Arc::new(mcp::Operations::new(Arc::new(mcp::NoWake)));
+    let ops = Arc::new(mcp::Operations::new(mcp::Endpoint::Daemon, Arc::new(mcp::NoWake)));
     let admission = Arc::new(state.clone());
     let config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
@@ -443,8 +446,8 @@ impl mcp::Admission for AppState {
         _context: &RequestContext<RoleServer>,
         meta: &serde_json::Map<String, serde_json::Value>,
     ) -> std::result::Result<(Caller, AppState), String> {
-        let caller = Caller::from_codex_meta(meta).map_err(|e| format!("{e:#}"))?;
-        Ok((caller, self.clone()))
+        let thread = Thread::from_codex_meta(meta).map_err(|e| format!("{e:#}"))?;
+        Ok((Caller::Thread(thread), self.clone()))
     }
 }
 

@@ -1709,7 +1709,9 @@ struct App {
     /// The principal the command's writes are attributed to and its reads are about: the one it acts
     /// as ([`App::acting`]) where it acts as one; otherwise the person, whom nothing reads then, since
     /// a command that acts as no one is refused whatever would ([`refuse_by_identity`]), and a
-    /// principal command attributes nothing to whoever runs it.
+    /// principal command attributes nothing to whoever runs it. An MCP endpoint puts an id no
+    /// principal has there instead, and lets a signed-in person who has no principal yet read about
+    /// themselves, so such a read asks [`App::about`].
     me: EntityId,
     me_handle: String,
     /// Whom the caller acts as, which for the principal commands is not `me`: the principal bound to
@@ -1794,6 +1796,17 @@ impl App {
         match &self.subject {
             Some(agent) => Holder::Agent(agent),
             None => Holder::Principal(self.me),
+        }
+    }
+
+    /// Whom a read that may name a principal (`--for`) is about: the one `named` names, as for any
+    /// caller ([`principal_for`]); for `me` or no name the caller, by the principal the command acts
+    /// as. None where it acts as no one, as a signed-in person does until their first write in the
+    /// project: whoever acts as no one holds nothing and is told nothing.
+    async fn about(&self, named: Option<&str>) -> Result<Option<EntityId>> {
+        match named.filter(|name| *name != "me") {
+            Some(name) => principal_for(self, Some(name)).await.map(Some),
+            None => Ok(self.acting),
         }
     }
 
@@ -6180,7 +6193,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             }
         },
         Command::Inbox { command, unread, for_handle } => {
-            let who = principal_for(app, for_handle.as_deref()).await?;
+            let Some(who) = app.about(for_handle.as_deref()).await? else { return app.print(json!([])) };
             let guidance = lead_guidance(graph, who, app.scope).await?;
             match command {
                 None => {
