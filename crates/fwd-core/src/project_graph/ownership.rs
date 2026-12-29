@@ -10,6 +10,7 @@
 
 use super::{ProjectGraph, ProjectGraphError};
 use crate::model::{Project, ProjectView};
+use crate::signed_in;
 use ankurah::component::Components;
 use ankurah::error::RetrievalError;
 use ankurah::property::PropertyError;
@@ -24,17 +25,25 @@ mod tests;
 
 impl ProjectGraph {
     /// The graph of a new project, `uuid`, named `name`, that belongs to `owner`, a person's record (the
-    /// Commons' `identity::Principal`). The caller mints `uuid`: no project of the store is looked for
-    /// by it.
+    /// Commons' `identity::Principal`), and has that person's principal in it (`signed_in`), made with
+    /// `handle` and `display_name`. The caller mints `uuid`: no project of the store is looked for by it.
+    ///
+    /// The project and the principal are written in one transaction, so that no client finds the project
+    /// without the principal and makes one too: a person with two is refused in the project
+    /// ([`signed_in::ensure_principal`]), also where only a request that was cut off lay between the writes.
     pub async fn create_owned(
         ctx: Context,
         uuid: Uuid,
         name: &str,
         owner: EntityId,
+        handle: &str,
+        display_name: &str,
     ) -> Result<ProjectGraph, ProjectGraphError> {
         let trx = ctx.begin();
         let project = Project { uuid: uuid.to_string(), name: name.to_string() };
         let project = create_owned_by(&trx, owner, project).await?.id();
+        let principal = signed_in::new_principal(Ref::new(project), &owner.to_base64(), handle, display_name);
+        create_owned_by(&trx, owner, principal).await?;
         trx.commit().await?;
         Ok(Self::bound(ctx, project, Owner::person(owner)))
     }
