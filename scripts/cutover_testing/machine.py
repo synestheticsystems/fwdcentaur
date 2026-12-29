@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE.parent / "cutover.py"
-PROJECT = "1b4e28ba-2fa1-41d2-883f-0016d3cca427"
+PROJECT, ANOTHER_PROJECT = "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "6fa459ea-ee8a-4ca4-894e-db77e160355e"
 DATABASE = b"SQLite format 3\0"
 PER_PROJECT = f"projects/{PROJECT}/project.sqlite"
 # Where each layout, by the name its folder rests under, keeps the store.
@@ -142,17 +142,24 @@ class ScratchMachine:
             "STAND_IN_ANOTHER_RUNTIME": str(self.another_runtime), **more,
         }
 
+    def broken_worktree(self):
+        """A folder in which every call of fwd fails, to start in what is to leave it before it calls one."""
+        folder = self.home / "worktree"
+        folder.mkdir(exist_ok=True)
+        (folder / "broken-worktree").touch()
+        return folder
+
     def run_fwd(self, *args):
         """The installed fwd as a client runs it; its output."""
         done = subprocess.run([self.fwd, *args], env=self.env(), capture_output=True, text=True, timeout=60)
         assert done.returncode == 0, f"fwd {' '.join(args)}: {done.stderr}"
         return done.stdout
 
-    def start_daemon(self, **more):
-        """Starts a daemon of the installed build, with the faults that the machine has by then, and with
-        the variables `more` instead of the machine's own."""
+    def start_daemon(self, program=None, **more):
+        """Starts a daemon of the build that `program` is, or else of the installed one, with the faults that the
+        machine has by then, and with the variables `more` instead of the machine's own."""
         env = self.env(STAND_IN_FAULTS=",".join(self.faults), **more)
-        subprocess.run([self.fwd, "daemon", "start"], env=env, check=True, timeout=60)
+        subprocess.run([program or self.fwd, "daemon", "start"], env=env, check=True, timeout=60)
 
     def daemon(self, runtime=None):
         """The pid and build of the daemon that answers through the runtime folder, or None."""
@@ -183,6 +190,19 @@ class ScratchMachine:
     def cutover(self, direction, *stops, **options):
         """Runs cutover.py to its end; `stops` are what stopped_at.py takes."""
         script = self.start_cutover(direction, *stops, **options)
+        output, _ = script.communicate(timeout=300)
+        return Ended(script.returncode, output)
+
+    def cutover_while(self, direction, change, meanwhile, call=1, *stops):
+        """Runs cutover.py to its end, and has `meanwhile` done while it stands still before `change`, or before
+        the one that is its `call`th of that sort. `stops` are what else stopped_at.py takes."""
+        script = self.start_cutover(direction, {"change": change, "side": "before", "call": call, "by": "SIGSTOP"}, *stops)
+        _, status = os.waitpid(script.pid, os.WUNTRACED)
+        assert os.WIFSTOPPED(status), f"cutover.py did not come to the {change}: {script.communicate()[0]}"
+        try:
+            meanwhile()
+        finally:
+            script.send_signal(signal.SIGCONT)
         output, _ = script.communicate(timeout=300)
         return Ended(script.returncode, output)
 

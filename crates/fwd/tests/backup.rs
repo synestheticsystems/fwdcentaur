@@ -159,10 +159,12 @@ async fn a_backup_taken_while_the_daemon_writes_restores_every_project_as_it_was
     Ok(())
 }
 
-/// What `fwd <kind> show` prints of the record `id` of `project`, as its person reads it.
-fn shown(paths: &Paths, project: &NamedProject, kind: &str, id: EntityId) -> Result<Value> {
+/// What `fwd <kind> show`, run in `checkout`, the project's own, prints of the record `id` of
+/// `project`, as its person reads it.
+fn shown(paths: &Paths, checkout: &Path, project: &NamedProject, kind: &str, id: EntityId) -> Result<Value> {
     let (project, id) = (project.id.to_string(), id.to_base64());
-    printed(&fwd(paths, &["--project", &project, "--as", "ines", kind, "show", &id]).output()?)
+    let mut show = fwd(paths, &["--project", &project, "--as", "ines", kind, "show", &id]);
+    printed(&show.current_dir(checkout).output()?)
 }
 
 /// The upstreams of the project's repositories, with the name of each.
@@ -346,7 +348,7 @@ async fn a_restored_folder_holds_every_kind_of_record_with_all_it_says() -> Resu
         ("memory", memory),
     ];
     let each_shown = |paths: &Paths| -> Result<Vec<Value>> {
-        records.iter().map(|(kind, id)| shown(paths, widgets, kind, *id)).collect()
+        records.iter().map(|(kind, id)| shown(paths, &checkout, widgets, kind, *id)).collect()
     };
     let (before, upstreams) = (each_shown(&paths)?, repositories(&client).await?);
     let (messages_said, in_lists) = (whole_messages(&client).await?, listed(&client).await?);

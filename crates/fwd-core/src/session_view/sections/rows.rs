@@ -245,9 +245,9 @@ impl Held {
             Asked::To(Addressee::Name(name)) => Tag::dated(&format!("to {}", naming::bare(name)), at),
             Asked::To(Addressee::NoOne) => Tag::dated("to no one in particular", at),
         };
-        let (actions, why_not) = match (asked, self.person.principal_in(r.project.record)) {
+        let (actions, why_not) = match (asked, self.records.person.principal_in(r.project.record)) {
             (Asked::You, Some(me)) => (vec![answer(r, me)], None),
-            (Asked::You, None) => (Vec::new(), self.person.cannot_answer(r)),
+            (Asked::You, None) => (Vec::new(), self.records.person.cannot_answer(r)),
             _ => (Vec::new(), None),
         };
         let mut row = self.row(home, r, RowKind::Ask, &title, body, vec![tag], page);

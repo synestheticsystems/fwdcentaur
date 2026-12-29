@@ -161,7 +161,7 @@ fn ReplyApart(question: EntityId) -> impl IntoView {
 mod tests {
     use super::*;
     use anyhow::anyhow;
-    use fwd_core::session_view::{Action, Input, ListKind, Prominence, Row, RowKind, TITLE};
+    use fwd_core::session_view::{Action, Input, ListKind, Prominence, Row, RowKind, TITLE, WAITING_THRESHOLD};
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
@@ -199,8 +199,10 @@ mod tests {
             lines: Vec::new(),
             shown: asking.len(),
             of: asking.len(),
+            over: false,
+            threshold: WAITING_THRESHOLD,
             blockers: None,
-            more: None,
+            more: (),
             agents: Vec::new(),
             records: asking.iter().map(row).collect(),
         };

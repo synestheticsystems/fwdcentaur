@@ -12,7 +12,9 @@
 //! conversation no command has recorded, followed on a store too large to read whole, and of a
 //! recorded one, followed through a record that gives the conversation to another session, and the
 //! memories attached to the session, followed as one is attached, touched or detached, on such a
-//! store too. How a read becomes a document is tested beside it (src/session_view/tests.rs).
+//! store too, and the counts held against the threshold, read without the view
+//! (`session_view::waiting`). How a read becomes a document is tested beside it
+//! (src/session_view/tests.rs).
 
 mod active_intentions;
 mod conversations;
@@ -21,8 +23,9 @@ mod memories;
 mod principals;
 mod questions;
 mod tasks;
+mod waiting;
 
-use ankurah::property::{Json, Ref};
+use ankurah::property::{Json, PropertyAccessError, Ref};
 use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
@@ -31,7 +34,7 @@ use fwd_core::intentions;
 use fwd_core::live_read::{Listening, LiveRead};
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateTask, MessageContext};
-use fwd_core::project_graph::ProjectGraph;
+use fwd_core::project_graph::{ProjectGraph, ProjectGraphError};
 use fwd_core::rules::Verb;
 use fwd_core::session_view::{self, Document, Reader};
 use serde_json::{json, Value};
@@ -113,6 +116,14 @@ impl Two {
 async fn view(graph: &ProjectGraph, reader: Reader<'_>) -> Result<Value> {
     let document: Document = session_view::read(graph, "s1", reader).await?.document(PAGE);
     Ok(serde_json::to_value(document)?)
+}
+
+/// Whether `error`, or what caused it, is that a field of a record could not be read, by its type.
+fn is_of_a_field(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause.is::<PropertyAccessError>()
+            || matches!(cause.downcast_ref::<ProjectGraphError>(), Some(ProjectGraphError::Property(_)))
+    })
 }
 
 fn asking(to: EntityId) -> MessageContext {

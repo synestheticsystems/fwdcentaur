@@ -175,7 +175,7 @@ fn QuestionsFor(
     let headings = move || groups.with(|groups| groups.iter().map(|(heading, _)| *heading).collect::<Vec<_>>());
     view! {
         <section class="page questions">
-            <ask::AskBox me=me scope=scope.listed/>
+            <ask::AskBox me=me scope=scope/>
             <header class="page-head">
                 <h2>"Questions"</h2>
                 <WhosePicker me=me shown=Some(whose) hint=HINT choose=choose/>
