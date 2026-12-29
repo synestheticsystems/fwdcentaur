@@ -214,17 +214,18 @@ async function turnEndedReviewing(
   }
   // With no size to read, the last that is known is that of the cut-off, or the one the review was asked for at.
   const tokens = size ?? asked.cutOffAt ?? asked.askedAt
-  const { told, review, reviewAfter, ...lasting } = asked
+  const { told, review, reviewAfter, handedOver, ...lasting } = asked
   const written = isReviewedHandOver(turn.answer) ? 'found' : await handOverSince($, asked.askedAfter)
-  // What the session holds decides. A hand-over seen at the cut-off speaks only where that cannot be read.
-  const search = asked.handedOver && written !== 'none' ? 'found' : written
+  // What the session holds decides. A hand-over seen at the cut-off speaks only where that cannot be
+  // read, and is forgotten where it was read and holds none.
+  const search = handedOver && written !== 'none' ? 'found' : written
   if (search === 'found') {
     await compactAfterThisHook($, { reviewed: true, attempt: 1 }, tokens, threshold)
   } else if (review !== 'mod' && (asked.cutOffAt !== undefined || asked.request === undefined)) {
     if (turn.reason === 'answer') {
       const isFirst = asked.attempt === 0
       await askForReview($, tokens, threshold, isFirst ? 1 : asked.attempt, isFirst && search === 'none' ? undefined : search)
-    } else if (unstored || told || review !== undefined) {
+    } else if (unstored || told || review !== undefined || handedOver) {
       await moveTo($, lasting)
     }
   } else if (review === 'mod' || tokens >= asked.askedAt + ASK_AGAIN_AFTER) {

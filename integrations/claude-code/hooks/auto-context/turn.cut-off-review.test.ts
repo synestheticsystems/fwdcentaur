@@ -91,6 +91,19 @@ test('where the last answer of a turn cut off was the hand-over, the context has
   expect(seen).toEqual({ reviews: [expect.any(String), expect.any(String)], compactions: [], prompts: [] })
 })
 
+test('a hand-over that was the last answer of a turn cut off, and that a later turn that failed found gone from what the session holds, is not believed again where the next turn’s end cannot read it: the review is asked for again', OPTIONS, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 560_000, since: [] }
+  const { seen, end, beginReview } = await session($, on, engine)
+  await end('ok')
+  await beginReview()
+  await end(HAND_OVER, 'aborted')
+  engine.tokens = 565_000
+  await end('', 'error')
+  engine.rowsSince = 'refused'
+  await end('An answer to the person.')
+  expect(seen).toEqual({ reviews: [expect.any(String), expect.any(String)], compactions: [], prompts: [] })
+})
+
 test('a turn after a review that was cut off that ends with an answer and no hand-over is followed by the review again at once, with no notice of a dropped reset', OPTIONS, async ($, on) => {
   const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, toasts, end, beginReview } = await reviewCutOff($, on, engine)
