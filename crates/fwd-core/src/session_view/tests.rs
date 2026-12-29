@@ -13,7 +13,7 @@ mod sections;
 use super::text::{HOLD_REASON_LIMIT, TAG_LIMIT, TITLE_LIMIT};
 use super::*;
 use crate::model::{AgentRole, MessagePriority, PrincipalKind, TaskStatus};
-use crate::working_set::{Addressee, Asking, Party, Record, RecordKind, Section};
+use crate::working_set::{Addressee, Asking, Party, Record, RecordKind, Section, SectionKind};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -125,10 +125,7 @@ fn held(holdings: Vec<Holding>, person: Person) -> Held {
     Held {
         conversation_records: Some(LiveRead::AnySessionConversation),
         session: "s1".into(),
-        holdings,
-        left_on_hold: Vec::new(),
-        retired: BTreeSet::new(),
-        person,
+        records: HeldRecords { holdings, left_on_hold: Vec::new(), retired: BTreeSet::new(), person },
         projects: vec![project(0), project(1), project(2)],
         names,
         cited: Cited::default(),

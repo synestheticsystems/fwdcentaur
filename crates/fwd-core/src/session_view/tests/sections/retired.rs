@@ -9,18 +9,18 @@ use super::*;
 #[test]
 fn a_session_whose_principals_have_all_retired_says_so_and_is_not_told_how_an_agent_names_itself() {
     let mut view = held(Vec::new(), person(&[]));
-    view.retired = BTreeSet::from([id(20), id(22)]);
+    view.records.retired = BTreeSet::from([id(20), id(22)]);
     let left = vec![section(SectionKind::Assigned, vec![on_hold(50, "waits for the merge of pull request 12", "")])];
-    view.left_on_hold = vec![Holding { sections: left, ..holding(22, "impl-done", "a2", Vec::new()) }];
+    view.records.left_on_hold = vec![Holding { sections: left, ..holding(22, "impl-done", "a2", Vec::new()) }];
     let all_retired = view.document(PAGE);
     assert_eq!(all_retired.lines, ["Every fwd principal bound to this session has retired."]);
     assert_eq!(kinds(&printed(&all_retired)), ["on_hold"]);
-    view.left_on_hold.clear();
+    view.records.left_on_hold.clear();
     let nothing_left = view.document(PAGE);
     assert_eq!(nothing_left.lines, all_retired.lines);
     assert_eq!(kinds(&printed(&nothing_left)), Vec::<&str>::new());
 
-    view.retired.clear();
+    view.records.retired.clear();
     let never_bound = view.document(PAGE);
     let told = "Its agent names itself with `fwd principal add <name> --role <role>`.";
     assert!(matches!(&never_bound.lines[..], [line] if line.ends_with(told)), "{:?}", never_bound.lines);
@@ -33,7 +33,7 @@ fn what_a_retired_principal_left_on_hold_stands_after_the_active_principals_task
     let parks = |n: u8, reason| vec![section(SectionKind::Assigned, vec![on_hold(n, reason, "")])];
     let mut view = held(vec![holding(20, "lead-sam", "main", parks(49, "waits for a review"))], person(&[]));
     let waits = "waits for the merge of pull request 12";
-    view.left_on_hold = vec![holding(22, "impl-done", "a2", parks(50, waits))];
+    view.records.left_on_hold = vec![holding(22, "impl-done", "a2", parks(50, waits))];
     let json = printed(&view.document(PAGE));
     assert_eq!(kinds(&json), ["on_hold"]);
     let rows = &list(&json, "on_hold")["records"];

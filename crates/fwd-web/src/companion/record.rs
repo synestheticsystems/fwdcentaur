@@ -408,7 +408,7 @@ fn shown_tags(section: ListKind, row: &Row, instant: impl Fn(&str) -> Option<i64
 mod tests {
     use super::*;
     use fwd_core::model::MessagePriority;
-    use fwd_core::session_view::{Action, AgentWork, List, Prominence};
+    use fwd_core::session_view::{Action, AgentWork, List, Prominence, WAITING_THRESHOLD};
 
     fn tag(text: &str, tone: Option<Tone>, at: Option<&str>) -> Tag {
         Tag { text: text.into(), tone, at: at.map(str::to_string) }
@@ -524,8 +524,10 @@ mod tests {
                 lines: Vec::new(),
                 shown: 4,
                 of: 4,
+                over: false,
+                threshold: WAITING_THRESHOLD,
                 blockers: None,
-                more: None,
+                more: (),
                 records,
                 agents,
             }],

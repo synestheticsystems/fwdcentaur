@@ -45,7 +45,7 @@ fn the_documents_other_states_say_what_they_are_and_keep_the_last_sections() {
         json!([{
             "section": "active_intentions", "prominence": "primary", "title": "Active Intentions",
             "lines": ["fwd cannot read the intentions assigned to this session right now."], "shown": 0, "of": 0,
-            "more": null, "records": [], "agents": [],
+            "over": false, "threshold": WAITING_THRESHOLD, "more": null, "records": [], "agents": [],
         }])
     );
 
@@ -135,7 +135,8 @@ fn the_document_has_the_contracts_keys_and_no_control_characters() {
         names
     };
     assert_eq!(keys(&json), expect(&["title", "page", "companion", "lines", "sections"]));
-    let list_keys = ["section", "prominence", "title", "lines", "shown", "of", "more", "records", "agents"];
+    let list_keys =
+        ["section", "prominence", "title", "lines", "shown", "of", "over", "threshold", "more", "records", "agents"];
     let row_keys = [
         "id",
         "kind",

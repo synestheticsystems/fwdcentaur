@@ -9,7 +9,7 @@ use fwd_core::session_view::Held;
 /// Records the conversation `conversation` for the session the desktop app's id `app` names, as the
 /// first command that carries the two does where the app's record of the session lists the
 /// conversation alone.
-async fn record(graph: &ProjectGraph, conversation: &str, app: &str) -> Result<()> {
+pub(super) async fn record(graph: &ProjectGraph, conversation: &str, app: &str) -> Result<()> {
     let listed = |_: &str| AppRecord::Lists(vec![conversation.to_string()]);
     let found = session_key::find(graph, conversation, Some(app), listed).await?;
     found.recording.expect("the conversation to record").write(graph).await?;
@@ -59,7 +59,7 @@ async fn the_view_of_an_unrecorded_conversation_follows_it_on_a_store_too_large_
 /// conversation to another session, as two first commands at once can leave one. It changes no
 /// principal and nothing else the view listens to, so it wakes the view through the conversation's
 /// records alone: read again, the view is refused as a fresh read of it is, fwd not guessing which
-/// session the conversation belongs to. The view asked for by the session's key shows the session
+/// session the conversation belongs to, and so are its counts (`session_view::waiting`). The view asked for by the session's key shows the session
 /// still, and listens to no conversation's records.
 #[tokio::test]
 async fn the_view_asked_for_by_a_recorded_conversation_hears_a_record_give_it_to_another_session() -> Result<()> {
@@ -71,7 +71,7 @@ async fn the_view_asked_for_by_a_recorded_conversation_hears_a_record_give_it_to
     let read = async |named: &str| session_view::read(&t.alpha, named, Reader::Identity("tester")).await;
     // The session a view reads, and the names of the principals it is read from.
     let shown = |held: &Held| {
-        let names: Vec<String> = held.holdings.iter().map(|holding| holding.handle.clone()).collect();
+        let names: Vec<String> = held.records.holdings.iter().map(|holding| holding.handle.clone()).collect();
         (held.session.clone(), names)
     };
     let the_session_with_its_lead = (app.to_string(), vec!["lead-kim".to_string()]);
@@ -103,6 +103,9 @@ async fn the_view_asked_for_by_a_recorded_conversation_hears_a_record_give_it_to
     assert_eq!(woke, records);
     let refused = read(conversation).await.expect_err("two sessions claim the conversation");
     assert!(refused.is::<SessionsDisagree>(), "{refused:#}");
+    let counts = session_view::waiting(&t.alpha, conversation, Reader::Identity("tester")).await;
+    let refused = counts.expect_err("two sessions claim the conversation");
+    assert!(refused.is::<SessionsDisagree>(), "{refused:#}");
 
     let by_key = read(app).await?;
     assert_eq!(shown(&by_key), the_session_with_its_lead);
@@ -132,7 +135,7 @@ mod sparse {
 /// A read of the view that fails on a field a record lacks, as the field's getter gives the
 /// failure, is said to have failed on a field that could not be read, and not on what the daemon
 /// gave: here the conversation's one record names no session. The document keeps what it last
-/// showed, and its line holds no id.
+/// showed, and its line holds no id. The counts of what it holds fail as the view does.
 #[tokio::test]
 async fn a_view_that_reads_a_record_without_a_field_it_needs_says_that_a_field_could_not_be_read() -> Result<()> {
     let t = two().await?;
@@ -150,6 +153,8 @@ async fn a_view_that_reads_a_record_without_a_field_it_needs_says_that_a_field_c
         ["fwd could not read what this session holds: a field of a record it reads could not be read. This is what it last read; it tries again."],
         "{failed:#}"
     );
+    let counts = session_view::waiting(&t.alpha, conversation, Reader::Identity("tester")).await;
+    assert_eq!(format!("{:#}", counts.expect_err("no session")), format!("{failed:#}"));
     assert_eq!(said.sections, shown.sections);
     Ok(())
 }
