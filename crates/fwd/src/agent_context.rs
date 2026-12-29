@@ -4,8 +4,9 @@
 //! principals (`fwd_core::intentions::assigned_to`); then the working set, read by
 //! `fwd_core::working_set`, of its tasks the active ones listed and those in its backlog and on
 //! hold counted. Both are printed as the text an agent reads or as the JSON a panel draws, within a
-//! budget of characters that leaves out records, the active tasks last and never an intention, and
-//! says what it left out ([`cut`]). The command still answers to the name it had before ([`old_name`]).
+//! budget of characters that guards against a text too long to be taken whole: past it records are
+//! left out, the active tasks last and never an intention, and the last line says so ([`cut`]). The
+//! command still answers to the name it had before ([`old_name`]).
 
 mod cut;
 pub(crate) mod old_name;
@@ -18,7 +19,7 @@ use ankurah::EntityId;
 use ankurah_commons::records::{ClosedView, TitleView};
 use anyhow::{Context as _, Result};
 use clap::Parser;
-use cut::{whole_command, Shown};
+use cut::{whole_command, Budget, Shown};
 use fwd_core::daemon;
 use fwd_core::intentions::{self, Assigned, IntentionParts};
 use fwd_core::model::*;
@@ -39,7 +40,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 /// How many ready tasks `fwd context` lists, so that what it puts into an agent's context stays
-/// short; a list it cut says so ([`cut::cut_line`]).
+/// short; a list held to it says so in the last line ([`Contents::last_line`]).
 const LISTED_READY: usize = 10;
 /// How many unread notifications `fwd context` lists, for the same reason.
 const LISTED_UNREAD: usize = 20;
@@ -368,7 +369,8 @@ impl Contents {
     /// records then fill what room those words leave. Where leaving out every record still leaves
     /// it longer than the budget, its last line says so, with both numbers.
     fn answer(&self, max_chars: Option<usize>, notices: &[String]) -> Answer {
-        let budget = max_chars.or((self.format == Format::Hook).then_some(HOOK_CHARS));
+        let budget = max_chars.map(Budget::MaxChars).or((self.format == Format::Hook).then_some(Budget::Start));
+        let chars = budget.map(Budget::chars);
         // Counted as printed, its last newline with it.
         let size = |out: &str| out.chars().count() + 1;
         let none: Shown = self.holdings.iter().map(|h| vec![0; h.sections.len()]).collect();
@@ -377,33 +379,30 @@ impl Contents {
             Format::Json => {
                 // The JSON holds the words of an intention since ended too.
                 let most = self.intentions.len();
-                let words = self.fit_words(budget, most, |words| size(&pretty(&self.json(&none, words))));
-                let shown = self.fit(budget, |shown| size(&pretty(&self.json(shown, words))));
+                let words = self.fit_words(chars, most, |words| size(&pretty(&self.json(&none, words))));
+                let shown = self.fit(chars, |shown| size(&pretty(&self.json(shown, words))));
                 let json = self.json(&shown, words);
-                let over = budget.map(|b| (size(&pretty(&json)), b)).filter(|(length, b)| length > b);
-                Answer::Json(json, self.last_line(&shown, words, over))
+                let length = size(&pretty(&json));
+                let too_long = chars.filter(|chars| length > *chars).map(|_| length);
+                Answer::Json(json, self.last_line(&shown, words, budget, too_long))
             }
             Format::Text | Format::Hook => {
                 let notices = if self.format == Format::Hook { notices } else { &[] };
                 let most = self.active();
-                let words = self.fit_words(budget, most, |words| size(&self.text(&none, words, notices, None)));
-                let shown = self.fit(budget, |shown| size(&self.text(shown, words, notices, None)));
-                let text = match budget.filter(|b| size(&self.text(&shown, words, notices, None)) > *b) {
+                let text = |shown: &Shown, words, too_long| self.text(shown, words, notices, budget, too_long);
+                let words = self.fit_words(chars, most, |words| size(&text(&none, words, None)));
+                let shown = self.fit(chars, |shown| size(&text(shown, words, None)));
+                let mut fitted = text(&shown, words, None);
+                if chars.is_some_and(|chars| size(&fitted) > chars) {
                     // The line states the length of the text that holds it, so its count is found
                     // by writing it until it states its own length.
-                    Some(b) => {
-                        let mut stated = 0;
-                        loop {
-                            let text = self.text(&shown, words, notices, Some((stated, b)));
-                            if size(&text) == stated {
-                                break text;
-                            }
-                            stated = size(&text);
-                        }
+                    let mut stated = 0;
+                    while size(&fitted) != stated {
+                        stated = size(&fitted);
+                        fitted = text(&shown, words, Some(stated));
                     }
-                    None => self.text(&shown, words, notices, None),
-                };
-                Answer::Text(text)
+                }
+                Answer::Text(fitted)
             }
         }
     }
@@ -438,11 +437,18 @@ impl Contents {
     /// that project, after its active tasks how many tasks it has in its backlog and how many on
     /// hold, when it has any, and what of each section could not be read; then what the agent is
     /// told of keeping these lists true ([`Contents::upkeep`]), `notices`, how to go on, and the
-    /// last line: what was left out, and, given `over` (the text's length and the budget), that it
-    /// is longer than the budget.
-    fn text(&self, shown: &Shown, words: usize, notices: &[String], over: Option<(usize, usize)>) -> String {
+    /// last line ([`Contents::last_line`]): that `budget` left something out, or that a list was held
+    /// to its limit, and, given `too_long` (the text's length), that it is longer than the budget.
+    fn text(
+        &self,
+        shown: &Shown,
+        words: usize,
+        notices: &[String],
+        budget: Option<Budget>,
+        too_long: Option<usize>,
+    ) -> String {
         if self.holdings.is_empty() {
-            return [Some(self.unbound_line()), self.last_line(shown, words, over)]
+            return [Some(self.unbound_line()), self.last_line(shown, words, budget, too_long)]
                 .into_iter()
                 .flatten()
                 .collect::<Vec<_>>()
@@ -483,7 +489,7 @@ impl Contents {
         lines.push(self.upkeep());
         lines.extend(notices.iter().cloned());
         lines.extend(self.next());
-        lines.extend(self.last_line(shown, words, over));
+        lines.extend(self.last_line(shown, words, budget, too_long));
         lines.join("\n")
     }
 
@@ -1124,7 +1130,7 @@ mod tests {
         let p = contents(vec![mixed, parked, holding(0, &[(Assigned, 1, 1)])]);
         let id = |n: u8| short_id(&EntityId::from_bytes([n; 32]));
         let shown = p.fit(None, |_| 0);
-        let text = p.text(&shown, 0, &[], None);
+        let text = p.text(&shown, 0, &[], None, None);
         assert_eq!(
             text.lines().take(12).collect::<Vec<_>>(),
             [
@@ -1145,9 +1151,14 @@ mod tests {
         );
         assert_eq!((text.matches("Backlog:").count(), text.matches("On hold:").count()), (1, 2), "{text}");
 
-        let cut = p.text(&vec![vec![0], vec![1], vec![1]], 0, &[], None);
+        let cut = p.text(&vec![vec![0], vec![1], vec![1]], 0, &[], Some(Budget::Start), None);
         assert_eq!(cut.lines().skip(1).take(2).collect::<Vec<_>>(), ["Backlog: 2", "On hold: 2"], "{cut}");
-        assert!(cut.lines().last().is_some_and(|line| line.starts_with("fwd: 0 of 2 active tasks in alpha shown")));
+        assert!(
+            cut.lines()
+                .last()
+                .is_some_and(|line| line.ends_with(": `fwd context --format text` prints every active task")),
+            "{cut}"
+        );
 
         let json = p.json(&shown, 0);
         let section = |principal: usize| &json["principals"][principal]["sections"][0];
@@ -1179,7 +1190,7 @@ mod tests {
             )
         };
         let whole = contents(vec![holding(0, &[(YouAsked, 1, 1), (Assigned, 1, 1), (Ready, 1, 1)])]);
-        let text = whole.text(&whole.fit(None, |_| 0), 0, &["a notice".into()], None);
+        let text = whole.text(&whole.fit(None, |_| 0), 0, &["a notice".into()], None, None);
         assert_eq!(
             text.lines().skip(7).collect::<Vec<_>>(),
             [told(&[tasks, questions, intentions]).as_str(), "a notice", "Use `fwd task next --claim` to take work."],
@@ -1193,7 +1204,7 @@ mod tests {
         assert_eq!(contents(vec![holding(0, &[(Unread, 0, 0)])]).upkeep(), told(&[intentions]));
 
         let unbound = contents(Vec::new());
-        let text = unbound.text(&unbound.fit(None, |_| 0), 0, &[], None);
+        let text = unbound.text(&unbound.fit(None, |_| 0), 0, &[], None, None);
         assert!(!text.contains("Keep these lists true"), "{text}");
     }
 
@@ -1207,7 +1218,7 @@ mod tests {
         moved.records[0].project = project(1);
         moved.unreadable = vec![EntityId::from_bytes([9; 32]), EntityId::from_bytes([8; 32])];
         let shown = p.fit(None, |_| 0);
-        let text = p.text(&shown, 0, &[], None);
+        let text = p.text(&shown, 0, &[], None, None);
         let id = EntityId::from_bytes([0; 32]);
         assert!(text.contains(&format!("{} assigned 0 [in_progress] in beta\n", short_id(&id))), "{text}");
         assert!(

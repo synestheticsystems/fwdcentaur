@@ -464,8 +464,8 @@ enum Command {
     ///
     /// Without an agent (no stamp, no hook's JSON, no --session), it reads for the principal the
     /// command acts as, in its project. The text, and the JSON a panel draws, list each record on
-    /// one line by its id, the most important first, and end, when something was left out, with a
-    /// line naming what and the command that prints it.
+    /// one line by its id, and end, when they do not give a list whole, with a line that says so and
+    /// names the command that does.
     // The name it had before is read as it, and listed nowhere (`agent_context::old_name`).
     #[command(alias = agent_context::old_name::NAME)]
     Context {
@@ -474,10 +474,11 @@ enum Command {
         /// this command takes it, and it only reads.
         #[arg(long)]
         session: Option<String>,
-        /// A budget of characters for the whole output: past it the least important records are
-        /// left out, ready tasks first, and when leaving out every record is not enough, the last
-        /// line says by how much. 10000 with --format hook, the most Claude Code keeps of a
-        /// SessionStart hook's output; none otherwise.
+        /// A budget of characters for the whole output, a guard for when the agent holds more than
+        /// can be taken in: past it records are left out, ready tasks first and active tasks last,
+        /// and the last line says so, and by how much it is too long when leaving out every record
+        /// is not enough. 10000 with --format hook, the most Claude Code keeps of a SessionStart
+        /// hook's output; none otherwise.
         #[arg(long)]
         max_chars: Option<usize>,
         /// The sections to print, commas between several: `questions` (those asked of the agent and
