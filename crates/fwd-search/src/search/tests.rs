@@ -3,11 +3,11 @@
 mod leaning;
 mod likeness_off;
 mod said_of_a_search;
+mod the_ask;
 mod words;
 
 use super::*;
-use crate::made_up_modules::{counted, ComparesAll, CountsWords, LANTERNS_AND};
-use crate::search::candidates::likeness::LikenessModules;
+use crate::made_up_modules::{counted, likeness_by, ComparesAll, CountsWords, LANTERNS_AND};
 use crate::search::made_up::{by_number, holds, records, thing, unbound, with_active};
 use crate::search_index::made_up::{self, About, Scratch, Tested};
 
@@ -42,8 +42,7 @@ impl Indexes {
         searcher: &Searcher<'_>,
         options: &SearchOptions<'_>,
     ) -> Result<Answer, SearchError> {
-        let modules = LikenessModules { embedder: &mut self.embedder, vector_index: &self.vectors };
-        self.index.search(query, searcher, options, Ok(modules), Some(0))
+        self.index.search(query, searcher, options, likeness_by(&mut self.embedder, &self.vectors, Some(0)))
     }
 }
 
@@ -67,11 +66,9 @@ fn the_search_of_a_query_is_its_lookup_and_its_four_steps_in_a_row() -> Tested {
     let bounds = CandidateBounds::of(searcher.reach(false));
     let FoundByWords { looked_up, candidates, .. } = index.candidates_by_words(query, bounds)?;
     assert_eq!(looked_up, by_number(&["decision-7"]));
-    let mut modules = LikenessModules { embedder: &mut indexes.embedder, vector_index: &indexes.vectors };
-    let vector = modules.vector_of_query(query).map_err(|off| format!("{off:?}"))?;
     let held = index.held_and_on_it(&searcher)?;
-    let likeness =
-        index.candidates_from_two_points(&indexes.vectors, &vector, &searcher, &held, &options, &looked_up)?;
+    let likeness = likeness_by(&mut indexes.embedder, &indexes.vectors, Some(0));
+    let likeness = index.candidates_by_likeness(query, &searcher, &options, &looked_up, &held, likeness)?;
     let likeness = likeness.map_err(|off| format!("{off:?}"))?;
     assert!(!likeness.leaning.is_empty());
     let joined = joining::join(&candidates, &likeness.plain, &likeness.leaning);
@@ -91,8 +88,7 @@ fn a_search_brings_forward_only_records_of_the_kinds_that_are_asked_for() -> Tes
     let decisions = SearchOptions { kinds: &[SearchedKind::Decision], ..no_dial() };
     let both = indexes.search("lantern", &unbound(&[]), &decisions)?;
     assert_eq!(records(&both.lines), ["decision-7"]);
-    let by_words = Err(LikenessOff::NoEmbedder);
-    let by_words = indexes.index.search("lantern", &unbound(&[]), &decisions, by_words, Some(0))?;
+    let by_words = indexes.index.search("lantern", &unbound(&[]), &decisions, |_| Err(LikenessOff::NoEmbedder))?;
     assert_eq!(records(&by_words.lines), ["decision-7"]);
     Ok(())
 }

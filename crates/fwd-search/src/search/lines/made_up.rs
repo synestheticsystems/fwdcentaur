@@ -1,9 +1,8 @@
 //! A made-up quay whose records are searched and printed: the two indexes, and a reader of the records.
 
 use super::{PrintedRecord, PrintedScope, ReadError, RecordReader, Said};
-use crate::made_up_modules::{counted, ComparesAll, CountsWords};
+use crate::made_up_modules::{counted, likeness_by, ComparesAll, CountsWords};
 use crate::search::answer::Answer;
-use crate::search::candidates::likeness::LikenessModules;
 use crate::search::searcher::Searcher;
 use crate::search::SearchOptions;
 use crate::search_index::handed_in::record::{RecordFields, VersionedRecord};
@@ -16,7 +15,7 @@ type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
 pub(super) struct Quay {
     pub(super) index: Scratch,
-    vectors: ComparesAll,
+    pub(super) vectors: ComparesAll,
     embedder: CountsWords,
     records: BTreeMap<String, PrintedRecord>,
     /// The record a message is on, by the message's id.
@@ -138,8 +137,7 @@ impl Quay {
         let mut embedder = CountsWords::new("counts");
         // Whatever the query, a vector is made of it.
         embedder.gives_next = Some(Ok(vec![counted("lantern")]));
-        let modules = LikenessModules { embedder: &mut embedder, vector_index: &vectors };
-        Ok(self.index.search(query, searcher, options, Ok(modules), Some(0))?)
+        Ok(self.index.search(query, searcher, options, likeness_by(&mut embedder, &vectors, Some(0)))?)
     }
 
     pub(super) fn answer_by_likeness(
@@ -148,8 +146,8 @@ impl Quay {
         searcher: &Searcher<'_>,
         options: &SearchOptions<'_>,
     ) -> Outcome<Answer> {
-        let modules = LikenessModules { embedder: &mut self.embedder, vector_index: &self.vectors };
-        Ok(self.index.search(query, searcher, options, Ok(modules), Some(0))?)
+        let likeness = likeness_by(&mut self.embedder, &self.vectors, Some(0));
+        Ok(self.index.search(query, searcher, options, likeness)?)
     }
 
     /// `answer` as it is printed, line by line.

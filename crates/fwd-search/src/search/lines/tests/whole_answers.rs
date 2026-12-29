@@ -3,7 +3,6 @@
 use super::*;
 use crate::search::searcher::Searcher;
 use crate::search_index::made_up::PROJECT;
-use fwd_core::search_contract::embedder::EmbedError;
 
 #[test]
 fn an_answer_is_a_first_line_its_results_and_a_last_line() -> Tested {
@@ -48,27 +47,31 @@ fn the_first_line_names_the_searcher_and_says_what_is_degraded() -> Tested {
     );
     answer.filled_whole = true;
 
-    let model = |model: &str| Box::new(Fingerprint::of_model(model, "1", 8));
-    let by_recipe = |recipe| Box::new(Fingerprint { recipe, ..*model("old") });
-    let failed = fwd_core::search_contract::vector_index::VectorIndexError::failed(
-        "the vector index could\nnot be read",
-        "gone",
-    );
     for (off, why) in [
-        (LikenessOff::NoEmbedder, "there is no embedding model"),
-        (LikenessOff::NoVectorIndex, "there is no vector index"),
-        (LikenessOff::NotReady("has not been trained yet".into()), "the vector index has not been trained yet"),
+        (LikenessOff::NoEmbedder, "fwd was built without an embedding model"),
+        (LikenessOff::NoVectorIndex, "fwd was built without a vector index"),
+        (LikenessOff::NoModelFiles, "the embedding model's files are not in fwd's data folder"),
+        (LikenessOff::EmbedderNotReady, "the embedding model is still being loaded"),
+        (LikenessOff::VectorIndexNotReady, "the vector index is being brought level with the table"),
         (
-            LikenessOff::AnotherModels { held: model("old"), query: model("new") },
-            "the vector index holds the vectors of old and the query's is of new",
-        ),
-        (
-            LikenessOff::AnotherModels { held: by_recipe(3), query: by_recipe(4) },
-            "the vector index holds the vectors of old at 1, 8 numbers, recipe 3 and the query's is of old at 1, 8 numbers, recipe 4",
+            LikenessOff::AnotherModelsVectors,
+            "the vector index still holds the vectors of another embedding model",
         ),
         (LikenessOff::NoVectorForTheQuery, "the embedding model made nothing of the query"),
-        (LikenessOff::EmbedderFailed(EmbedError::new("the model\nstopped").into()), "the model stopped"),
-        (LikenessOff::VectorIndexFailed(failed), "the vector index could not be read"),
+        (LikenessOff::EmbedderBusy, "the embedding model was busy with other work"),
+        (LikenessOff::EmbedderFailed, "the embedding model failed; the daemon's log says how"),
+        (LikenessOff::VectorIndexFailed, "the vector index failed; the daemon's log says how"),
+        (LikenessOff::DaemonGone, "the daemon stopped, or was started again, while this search ran"),
+        (
+            LikenessOff::NoSuchRoute,
+            "the running daemon is of an older build; stop it with `fwd daemon stop`, and the next command starts this one",
+        ),
+        (LikenessOff::NoAnswerInTime, "the daemon did not answer in time"),
+        (LikenessOff::Refused, "the daemon refused this process; its log says why"),
+        (
+            LikenessOff::NotUnderstood,
+            "the daemon's answer could not be read; it may be of another build, so stop it with `fwd daemon stop`",
+        ),
     ] {
         answer.likeness_off = Some(off);
         assert_eq!(first(&quay, &answer)?, format!("{start}; words only: likeness is off, since {why}"));
@@ -78,6 +81,39 @@ fn the_first_line_names_the_searcher_and_says_what_is_degraded() -> Tested {
     assert!(first(&quay, &two)?.contains(", for quay-lead in scopes Lanterns and Sails, with"));
     let every = quay.answer("nets", &searcher, &SearchOptions { every_project: true, ..options() })?;
     assert!(first(&quay, &every)?.starts_with("0 of 0 in every project, asked from Harbour, for quay-lead"));
+    Ok(())
+}
+
+#[test]
+fn the_first_line_says_by_how_many_places_the_lists_of_likeness_came_back_short() -> Tested {
+    let mut quay = Quay::new()?;
+    quay.decision("decision-12", 12, "Lantern")?;
+    quay.put_vector("decision-12", SearchedKind::Decision, "lantern")?;
+    for (id, text) in [
+        ("lant0000", "lantern"),
+        ("lantrope", "lantern rope rope"),
+        ("lantsail", "lantern sail sail"),
+        ("workMine-task", "rope rope rope lantern"),
+    ] {
+        quay.task(id, text)?;
+        quay.put_vector(id, SearchedKind::Task, text)?;
+    }
+    let mut said = |query: &str, lean, candidates, comes_back_short| -> Result<_, Box<dyn std::error::Error>> {
+        quay.vectors.comes_back_short.set(comes_back_short);
+        let options = SearchOptions { lean, candidates, ..options() };
+        let answer = quay.answer_by_likeness(query, &lead(&[], &WORK[..1]), &options)?;
+        let first = quay.lines(&answer)?.remove(0);
+        Ok(first.split_once("; likeness brought fewer records than were in reach, by ").map(|(_, by)| by.to_owned()))
+    };
+    let by = |places: &str| Some(format!("{places} in its lists"));
+    // The number leaves the decision out of both lists, and the lean leaves out what the session holds.
+    for (query, lean, short_by) in
+        [("D12 lantern", 0.0, "1 place"), ("lantern", 0.9, "1 place"), ("D12 lantern", 0.9, "2 places")]
+    {
+        assert_eq!(said(query, lean, 2, true)?, by(short_by), "{query} by {lean}");
+        assert_eq!(said(query, lean, 2, false)?, None, "{query} by {lean}, whose lists are whole");
+        assert_eq!(said(query, lean, 50, true)?, None, "{query} by {lean}, whose lists hold all there is");
+    }
     Ok(())
 }
 

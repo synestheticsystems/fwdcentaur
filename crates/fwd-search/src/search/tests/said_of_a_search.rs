@@ -23,8 +23,8 @@ fn an_unbound_searcher_stands_on_its_project_and_scope_and_the_answer_says_so() 
 fn an_answer_says_how_many_records_still_wait_for_a_vector_and_whether_that_is_known() -> Tested {
     let mut indexes = Indexes::with(&LANTERNS_AND)?;
     for waiting in [Some(212), None] {
-        let modules = LikenessModules { embedder: &mut indexes.embedder, vector_index: &indexes.vectors };
-        let answer = indexes.index.search("sail", &unbound(&[]), &no_dial(), Ok(modules), waiting)?;
+        let likeness = likeness_by(&mut indexes.embedder, &indexes.vectors, waiting);
+        let answer = indexes.index.search("sail", &unbound(&[]), &no_dial(), likeness)?;
         assert_eq!(answer.waiting, waiting);
     }
     Ok(())

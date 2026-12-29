@@ -3,11 +3,11 @@
 
 use crate::scope_vote::ScopeVote;
 use crate::search::answer::{Answer, WhoseScope};
-use crate::search::candidates::likeness::LikenessOff;
 use crate::search::candidates::NamedBy;
 use crate::search::searcher::HeldBy;
 use crate::search_index::ties::TieKind;
 use crate::SearchedKind;
+use fwd_core::search_contract::likeness::LikenessOff;
 
 /// `text` with each run of spaces and line breaks turned to one space.
 pub(super) fn on_one_line(text: &str) -> String {
@@ -62,8 +62,8 @@ pub(super) fn with_what(active: &[(SearchedKind, usize)], waits: &[(SearchedKind
 /// What makes the answer less than it could be, and nothing when nothing does.
 pub(super) fn degraded(answer: &Answer) -> String {
     let mut degraded = String::new();
-    if let Some(off) = &answer.likeness_off {
-        degraded += &format!("; words only: likeness is off, since {}", on_one_line(&why_likeness_is_off(off)));
+    if let Some(off) = answer.likeness_off {
+        degraded += &format!("; words only: likeness is off, since {}", why_likeness_is_off(off));
     } else {
         match answer.waiting {
             Some(0) => {}
@@ -71,28 +71,39 @@ pub(super) fn degraded(answer: &Answer) -> String {
             None => degraded += "; how many records likeness cannot find yet is not known",
         }
     }
+    // Of both lists together: a record that is missing from the one may be missing from the other too.
+    let short_by = answer.plain_short_by as usize + answer.leaning_short_by as usize;
+    if short_by > 0 {
+        let places = counted(short_by, "place");
+        degraded += &format!("; likeness brought fewer records than were in reach, by {places} in its lists");
+    }
     if !answer.filled_whole {
         degraded += "; the search index is still being filled for the first time, so records may be missing";
     }
     degraded
 }
 
-fn why_likeness_is_off(off: &LikenessOff) -> String {
+fn why_likeness_is_off(off: LikenessOff) -> &'static str {
     match off {
-        LikenessOff::NoEmbedder => "there is no embedding model".to_owned(),
-        LikenessOff::NoVectorIndex => "there is no vector index".to_owned(),
-        LikenessOff::NotReady(why) => format!("the vector index {why}"),
-        LikenessOff::AnotherModels { held, query } => {
-            // Two of one model may differ in its revision, its numbers or the recipe of a record's text.
-            let (held, query) = match held.model == query.model {
-                true => (held.to_string(), query.to_string()),
-                false => (held.model.clone(), query.model.clone()),
-            };
-            format!("the vector index holds the vectors of {held} and the query's is of {query}")
+        LikenessOff::NoEmbedder => "fwd was built without an embedding model",
+        LikenessOff::NoVectorIndex => "fwd was built without a vector index",
+        LikenessOff::NoModelFiles => "the embedding model's files are not in fwd's data folder",
+        LikenessOff::EmbedderNotReady => "the embedding model is still being loaded",
+        LikenessOff::VectorIndexNotReady => "the vector index is being brought level with the table",
+        LikenessOff::AnotherModelsVectors => "the vector index still holds the vectors of another embedding model",
+        LikenessOff::NoVectorForTheQuery => "the embedding model made nothing of the query",
+        LikenessOff::EmbedderBusy => "the embedding model was busy with other work",
+        LikenessOff::EmbedderFailed => "the embedding model failed; the daemon's log says how",
+        LikenessOff::VectorIndexFailed => "the vector index failed; the daemon's log says how",
+        LikenessOff::DaemonGone => "the daemon stopped, or was started again, while this search ran",
+        LikenessOff::NoSuchRoute => {
+            "the running daemon is of an older build; stop it with `fwd daemon stop`, and the next command starts this one"
         }
-        LikenessOff::NoVectorForTheQuery => "the embedding model made nothing of the query".to_owned(),
-        LikenessOff::EmbedderFailed(error) => error.to_string(),
-        LikenessOff::VectorIndexFailed(error) => error.to_string(),
+        LikenessOff::NoAnswerInTime => "the daemon did not answer in time",
+        LikenessOff::Refused => "the daemon refused this process; its log says why",
+        LikenessOff::NotUnderstood => {
+            "the daemon's answer could not be read; it may be of another build, so stop it with `fwd daemon stop`"
+        }
     }
 }
 

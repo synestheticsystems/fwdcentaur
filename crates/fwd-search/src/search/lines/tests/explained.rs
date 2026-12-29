@@ -22,7 +22,7 @@ fn no_score_weight_rank_or_position_is_printed_without_explain_and_each_is_with_
     let share = &by.shares[0];
     assert_eq!((share.carried_by, share.in_reach), (3, 28));
     let expected = [
-        "  leaned by 0.33 toward: workMine 0.50".to_owned(),
+        "  leaned by 0.33 toward: workMine".to_owned(),
         "  placed by no ranking: looked up".to_owned(),
         format!("  ranks: words 1, likeness 1, leaning 1; score {:.5}; by text 1", 2.0 / 61.0),
         format!("  shares decision (one link out, cites of workMine): weight {:.3}, carried by 3 of 28", share.weight),

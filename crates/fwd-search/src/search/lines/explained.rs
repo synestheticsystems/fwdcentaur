@@ -10,10 +10,9 @@ fn rank(rank: Option<u32>) -> String {
     rank.map_or("-".to_owned(), |rank| rank.to_string())
 }
 
-/// What the query leaned toward and how far, under the first line, and none when it did not lean.
+/// How far the query leaned and toward what, the most like it first, under the first line, and none when it did not lean.
 pub(super) fn leaning(asked: &Asked) -> Option<String> {
-    let toward: Vec<String> =
-        asked.leaned_toward.iter().map(|(record, likeness)| format!("{} {likeness:.2}", short(record))).collect();
+    let toward: Vec<&str> = asked.leaned_toward.iter().map(|record| short(record)).collect();
     (!toward.is_empty()).then(|| format!("  leaned by {:.2} toward: {}", asked.lean, toward.join(", ")))
 }
 

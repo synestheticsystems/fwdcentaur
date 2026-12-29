@@ -3,9 +3,9 @@
 use super::order::lift::Share;
 use super::order::placing::replaced::Replaced;
 use super::searcher::{reach_from, HeldBy};
-use crate::search::candidates::likeness::LikenessOff;
 use crate::search::candidates::NamedBy;
 use crate::{SearchReach, SearchedKind};
+use fwd_core::search_contract::likeness::LikenessOff;
 
 /// The answer to one search.
 #[derive(Debug)]
@@ -15,11 +15,16 @@ pub struct Answer {
     /// How many lines there are beyond the cut.
     pub beyond: usize,
     pub asked: Asked,
-    /// Why likeness brought nothing forward, and none when it was asked.
+    /// Why likeness brought nothing forward, and none when it was asked and answered.
     pub likeness_off: Option<LikenessOff>,
-    /// How many records wait for a vector, of every project, so that likeness cannot find them yet. None
-    /// when that is not known.
+    /// How many records likeness cannot find yet, of every project. None when that is not known, and when
+    /// likeness is off.
     pub waiting: Option<usize>,
+    /// How many places stayed empty that a record in reach could have filled, in the list of the records
+    /// nearest to the query itself.
+    pub plain_short_by: u32,
+    /// The same, in the list of those nearest to the query as it leans.
+    pub leaning_short_by: u32,
     /// Whether the search index was ever filled whole. While it was not, records may be missing that
     /// the store has.
     pub filled_whole: bool,
@@ -48,8 +53,8 @@ pub struct Asked {
     pub active: Vec<(SearchedKind, usize)>,
     /// How many of each kind it waits on the person for.
     pub waits_on_the_person_for: Vec<(SearchedKind, usize)>,
-    /// What the query leaned toward, by its id, with how alike the two are.
-    pub leaned_toward: Vec<(String, f32)>,
+    /// What the query leaned toward, by its id, the most like it first.
+    pub leaned_toward: Vec<String>,
     pub lean: f32,
     pub dial: f64,
 }

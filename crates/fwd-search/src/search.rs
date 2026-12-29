@@ -2,13 +2,16 @@
 //!
 //! What is active in the searcher's session acts twice. It leans the query, so that records near the
 //! session's work are brought forward which the query alone would not have brought
-//! (`candidates/likeness/leaning.rs`). And it lifts the records that are tied to it (`order/lift.rs`). Two
+//! (`nearest_records/leaning.rs`). And it lifts the records that are tied to it (`order/lift.rs`). Two
 //! agents who ask the same from different work get different answers, and each line can say why it is there.
 //!
 //! The steps are: a query's lookups and its candidates by words, its candidates by likeness, plain and
 //! leaning, joining the lists (`candidates/joining.rs`), and ordering what they come to for the searcher
 //! (`order`). [`SearchIndex::search`] takes them in a row, and each can be taken by itself. Its answer is
 //! printed as lines (`lines`).
+//!
+//! Everything that is read of the search index is read here. What compares texts is somewhere else, and is
+//! asked once (`candidates/likeness.rs`).
 //!
 //! No state of a record moves it. A rejected task and a decision that was repealed stand where their
 //! text puts them, and what replaced a decision is a relation and no state.
@@ -23,14 +26,11 @@ pub mod searcher;
 
 use crate::{SearchIndex, SearchIndexError, SearchedKind};
 use answer::{Answer, AnswerLine, Asked};
-use candidates::likeness::leaning::{self, Leaner};
-use candidates::likeness::two_points::ByLikeness;
-use candidates::likeness::{Likeness, LikenessOff};
+use candidates::likeness::ByLikeness;
 use candidates::{holds_a_word, joining, FoundByWords};
 use fwd_core::search_contract::bounds::{CandidateBounds, MOST_CANDIDATES};
 use fwd_core::search_contract::embedded_text::MOST_CHARACTERS;
-use fwd_core::search_contract::embedder::Fingerprint;
-use fwd_core::search_contract::vector_index::NearestVectors;
+use fwd_core::search_contract::likeness::{LikenessAsk, LikenessOff, NearestRecords};
 use order::placing::{BroughtForward, Ordered};
 use searcher::{ComesBy, Searcher};
 use std::collections::HashSet;
@@ -116,21 +116,22 @@ impl SearchOptions<'_> {
 }
 
 impl SearchIndex {
-    /// Answers `query` for `searcher`. `likeness` is what finds records by likeness, or why nothing
-    /// does. `waiting` is how many records wait for a vector, which neither index knows, and none when its
-    /// caller does not know it either ([`Filling::waiting`](crate::filling::Filling::waiting)).
+    /// Answers `query` for `searcher`. `likeness` is asked for the records that are like the query, once, and
+    /// gives them or the word that says why it cannot. Whoever holds an embedding model and a vector index
+    /// answers it by [`nearest_records`](crate::nearest_records).
     ///
-    /// When likeness is off, or a module of it fails on the way, words answer alone and the answer says
-    /// why. `options` out of their range are refused before anything is read or asked, whether likeness is on or
-    /// off. So is a query that is too long, and one without a word: a model gives numbers for any text, and the
-    /// records nearest to those would say nothing.
+    /// When likeness is off, words answer alone and the answer says why. `options` out of their range are
+    /// refused before anything is read or asked, whether likeness is on or off. So is a query that is too long,
+    /// and one without a word: a model gives numbers for any text, and the records nearest to those would say
+    /// nothing.
+    ///
+    /// All that is read of the search index is of one state, so that read stays open while `likeness` answers.
     pub fn search(
         &self,
         query: &str,
         searcher: &Searcher<'_>,
         options: &SearchOptions<'_>,
-        likeness: Likeness<'_>,
-        waiting: Option<usize>,
+        likeness: impl FnOnce(&LikenessAsk) -> Result<NearestRecords, LikenessOff>,
     ) -> Result<Answer, SearchError> {
         options.check()?;
         let characters = query.chars().count();
@@ -140,39 +141,37 @@ impl SearchIndex {
         if !holds_a_word(query) {
             return Err(SearchError::NoWord { query: query.to_owned() });
         }
-        let near = likeness.and_then(|mut modules| Ok((modules.vector_of_query(query)?, modules.vector_index)));
         self.reading_one_state(|| {
             let held_and_on_it = self.held_and_on_it(searcher)?;
             let FoundByWords { looked_up, candidates, words_asked } =
                 self.candidates_by_words(query, options.bounds(searcher))?;
-            let by_likeness = match &near {
-                Ok((vector, index)) => {
-                    self.candidates_from_two_points(*index, vector, searcher, &held_and_on_it, options, &looked_up)?
-                }
-                Err(_) => Ok(ByLikeness::default()),
+            let by_likeness =
+                self.candidates_by_likeness(query, searcher, options, &looked_up, &held_and_on_it, likeness)?;
+            let (by_likeness, likeness_off) = match by_likeness {
+                Ok(found) => (found, None),
+                Err(off) => (ByLikeness::default(), Some(off)),
             };
-            let order = |by_likeness: &ByLikeness| {
-                let joined = joining::join(&candidates, &by_likeness.plain, &by_likeness.leaning);
-                self.order(&BroughtForward { looked_up: looked_up.clone(), joined }, searcher, &held_and_on_it, options)
-            };
-            let ordered = match (near, by_likeness) {
-                (Ok((vector, index)), Ok(found)) => {
-                    let mut ordered = order(&found)?;
-                    say_what_is_near(index, &vector.made_by, &found, &mut ordered.lines)
-                        .map(|()| (ordered, found.leaners))
-                }
-                (Err(off), _) | (_, Err(off)) => Err(off),
-            };
-            let ((Ordered { mut lines, beyond, scopes_of_its_tasks }, leaners), likeness_off) = match ordered {
-                Ok(ordered) => (ordered, None),
-                Err(off) => ((order(&ByLikeness::default())?, Vec::new()), Some(off)),
-            };
+            let joined = joining::join(&candidates, &by_likeness.plain, &by_likeness.leaning);
+            let Ordered { mut lines, beyond, scopes_of_its_tasks } =
+                self.order(&BroughtForward { looked_up, joined }, searcher, &held_and_on_it, options)?;
+            for line in &mut lines {
+                let placed_by = line.placing.as_ref().map(|by| &by.record);
+                line.near = placed_by.and_then(|record| by_likeness.near.get(record)).cloned();
+            }
             if let Some(words_asked) = &words_asked {
                 self.say_which_hold_a_word(words_asked, &mut lines)?;
             }
-            let asked = asked(query, words_asked, searcher, options, scopes_of_its_tasks, &leaners);
-            let filled_whole = self.was_filled_whole()?;
-            Ok(Answer { lines, beyond, asked, likeness_off, waiting, filled_whole })
+            let ByLikeness { leaned_toward, waiting, plain_short_by, leaning_short_by, .. } = by_likeness;
+            Ok(Answer {
+                lines,
+                beyond,
+                asked: asked(query, words_asked, searcher, options, scopes_of_its_tasks, leaned_toward),
+                likeness_off,
+                waiting,
+                plain_short_by,
+                leaning_short_by,
+                filled_whole: self.was_filled_whole()?,
+            })
         })
     }
 
@@ -189,32 +188,13 @@ impl SearchIndex {
     }
 }
 
-/// Says of each line whether the lean brought the record that placed it nearer, and which of the things that
-/// leaned the query that record is nearest to. `made_by` made the vectors of these.
-fn say_what_is_near(
-    vector_index: &dyn NearestVectors,
-    made_by: &Fingerprint,
-    found: &ByLikeness,
-    lines: &mut [AnswerLine],
-) -> Result<(), LikenessOff> {
-    for line in lines {
-        let Some(placing) = &line.placing else { continue };
-        if found.brought_nearer.contains(&placing.record) {
-            if let Some(vector) = vector_index.vector_of(&placing.record, made_by)? {
-                line.near = leaning::nearest_leaner(&found.leaners, &vector).map(str::to_owned);
-            }
-        }
-    }
-    Ok(())
-}
-
 fn asked(
     query: &str,
     words_asked: Option<String>,
     searcher: &Searcher<'_>,
     options: &SearchOptions<'_>,
     scopes_of_its_tasks: Vec<String>,
-    leaners: &[Leaner],
+    leaned_toward: Vec<String>,
 ) -> Asked {
     let counted = |waits: bool| {
         let of_kind = |kind: SearchedKind| {
@@ -236,7 +216,7 @@ fn asked(
         held: searcher.held().filter_map(|held| Some((held.to_owned(), searcher.held_by(held)?))).collect(),
         active: counted(false),
         waits_on_the_person_for: counted(true),
-        leaned_toward: leaners.iter().map(|leaner| (leaner.record.clone(), leaner.likeness)).collect(),
+        leaned_toward,
         lean: options.lean,
         dial: options.dial,
     }

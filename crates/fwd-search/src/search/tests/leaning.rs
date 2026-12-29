@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::search::searcher::ActiveThing;
-use fwd_core::search_contract::bounds::Candidate;
 
 #[test]
 fn a_record_near_the_sessions_work_and_the_query_is_brought_forward_though_the_query_alone_did_not_bring_it() -> Tested
@@ -53,7 +52,7 @@ fn what_the_session_waits_on_the_person_for_leans_the_query_and_is_not_held() ->
     let active = [holds("mine"), waited_for];
     let answer =
         indexes.search("lantern", &with_active(&active), &SearchOptions { limit: 100, ..Default::default() })?;
-    assert_eq!(answer.asked.leaned_toward.iter().map(|(record, _)| record.as_str()).collect::<Vec<_>>(), ["work-rope"]);
+    assert_eq!(answer.asked.leaned_toward, ["work-rope"]);
     let line = answer.lines.iter().find(|line| line.record == "work-rope").ok_or("a line")?;
     assert_eq!(line.held_by, None);
     let placing = line.placing.as_ref().ok_or("placed")?;
@@ -69,7 +68,7 @@ fn a_searcher_whose_only_vector_is_on_its_scope_leans_toward_the_scope() -> Test
     let mut indexes = Indexes::with(&LANTERNS_AND)?;
     indexes.vectors.hold("scope-ropes", SearchedKind::Scope, counted("rope rope rope lantern"))?;
     let answer = indexes.search("lantern", &unbound(&["scope-ropes"]), &no_dial())?;
-    assert_eq!(answer.asked.leaned_toward[0].0, "scope-ropes");
+    assert_eq!(answer.asked.leaned_toward, ["scope-ropes"]);
     let near: Vec<&str> =
         answer.lines.iter().filter(|line| line.near.is_some()).map(|line| line.record.as_str()).collect();
     assert_eq!(near, ["work-rope"], "it stood behind lantern-sail and stands before it");
@@ -96,7 +95,7 @@ fn with_the_lean_at_nothing_the_vector_index_is_asked_once_and_for_no_vector() -
     indexes.vectors.breaks_after.set(None);
     assert!(answer.likeness_off.is_none(), "{:?}", answer.likeness_off);
     assert_eq!(indexes.vectors.asked.borrow().len(), 1);
-    assert_eq!(answer.asked.leaned_toward, []);
+    assert_eq!(answer.asked.leaned_toward, [""; 0]);
 
     indexes.vectors.asked.borrow_mut().clear();
     indexes.search("lantern", &unbound(&["a scope with no vector"]), &SearchOptions::default())?;
@@ -143,40 +142,11 @@ fn a_line_that_a_comment_on_its_record_placed_says_what_the_comment_is_near() ->
 }
 
 #[test]
-fn every_active_thing_leans_the_query_by_its_likeness_to_it_and_one_unlike_it_not_at_all() -> Tested {
+fn every_active_thing_that_is_like_the_query_leans_it_once_and_the_most_like_it_stands_first() -> Tested {
     let mut indexes = Indexes::with(&LANTERNS_AND)?;
     let active = [holds("work-rope"), holds("oil"), holds("lantern-sail"), holds("work-sail"), holds("lantern-sail")];
     let answer = indexes.search("lantern", &with_active(&active), &SearchOptions::default())?;
-    let likeness = |others: f32| 1.0 / (1.0 + others * others).sqrt();
-    let expected = [("work-rope", likeness(3.0)), ("lantern-sail", likeness(2.0)), ("work-sail", likeness(3.0))];
-    assert_eq!(answer.asked.leaned_toward.len(), 3, "each once, and not the oil");
-    for ((record, weight), (expected, likeness)) in answer.asked.leaned_toward.iter().zip(expected) {
-        assert_eq!(record, expected);
-        assert!((weight - likeness).abs() < 1e-6, "{record}: {weight}");
-    }
-    Ok(())
-}
-
-#[test]
-fn what_the_session_holds_and_what_is_on_it_is_not_brought_forward_by_the_leaning_query() -> Tested {
-    let mut indexes = Indexes::with(&LANTERNS_AND)?;
-    indexes.index.hand_in(&made_up::comment_on_task("on-work", "rope lantern", "work-rope"))?;
-    indexes.vectors.hold("on-work", SearchedKind::Comment, counted("rope lantern lantern"))?;
-    indexes.index.hand_in(&made_up::comment("on-intention", "rope lantern"))?;
-    indexes.relate("concerns", "on-intention", "intention-a")?;
-    indexes.vectors.hold("on-intention", SearchedKind::Comment, counted("rope lantern lantern"))?;
-    let intention = ActiveThing { kind: SearchedKind::Intention, ..holds("intention-a") };
-    let active = [holds("work-rope"), intention];
-    let searcher = with_active(&active);
-    let held = indexes.index.held_and_on_it(&searcher)?;
-    let options = SearchOptions { candidates: 3, lean: 0.9, ..SearchOptions::default() };
-    let mut modules = LikenessModules { embedder: &mut indexes.embedder, vector_index: &indexes.vectors };
-    let vector = modules.vector_of_query("lantern").map_err(|off| format!("{off:?}"))?;
-    let found = indexes.index.candidates_from_two_points(&indexes.vectors, &vector, &searcher, &held, &options, &[])?;
-    let found = found.map_err(|off| format!("{off:?}"))?;
-    let of = |list: &[Candidate]| list.iter().map(|candidate| candidate.record.clone()).collect::<Vec<_>>();
-    assert_eq!(of(&found.leaning), ["lantern-rope", "lantern", "lantern-sail"], "and the list is whole");
-    assert_eq!(of(&found.plain), ["lantern", "on-intention", "on-work"], "the plain query brings them");
+    assert_eq!(answer.asked.leaned_toward, ["lantern-sail", "work-rope", "work-sail"], "and not the oil");
     Ok(())
 }
 
@@ -236,10 +206,9 @@ fn a_search_reads_once_what_is_on_each_thing_the_session_holds_wherever_likeness
     for breaks_after in [None].into_iter().chain((0..12).map(Some)) {
         indexes.vectors.is_broken.set(false);
         indexes.vectors.breaks_after.set(breaks_after);
-        let modules = LikenessModules { embedder: &mut indexes.embedder, vector_index: &indexes.vectors };
-        let search = |index: &SearchIndex| {
-            index.search("lantern", &with_active(&active), &SearchOptions::default(), Ok(modules), Some(0))
-        };
+        let likeness = likeness_by(&mut indexes.embedder, &indexes.vectors, Some(0));
+        let search =
+            |index: &SearchIndex| index.search("lantern", &with_active(&active), &SearchOptions::default(), likeness);
         let (answer, run) = made_up::statements_of(&mut indexes.index, search);
         let answer = answer?;
         failed += usize::from(answer.likeness_off.is_some());

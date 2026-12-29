@@ -8,7 +8,8 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-# `native` brings the contracts that a model and a vector index keep (`fwd_core::search_contract`).
+# `native` brings the contracts that a model and a vector index keep, and the ask of a search for what is
+# like its query (`fwd_core::search_contract`).
 fwd-core = { path = "../fwd-core", features = ["native"] }
 rusqlite = { workspace = true }
 sha2 = { workspace = true }

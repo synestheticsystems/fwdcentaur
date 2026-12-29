@@ -8,14 +8,13 @@ mod whole_answers;
 
 use super::made_up::Quay;
 use super::*;
-use crate::search::candidates::likeness::LikenessOff;
 use crate::search::made_up::{lead, thing, unbound};
 use crate::search::searcher::{ActiveThing, ComesBy};
 use crate::search::SearchOptions;
 use crate::search_index::handed_in::record::VersionedRecord;
 use crate::search_index::made_up::{self, About, Tested};
 use fwd_core::rules;
-use fwd_core::search_contract::embedder::Fingerprint;
+use fwd_core::search_contract::likeness::LikenessOff;
 
 fn options() -> SearchOptions<'static> {
     SearchOptions::default()

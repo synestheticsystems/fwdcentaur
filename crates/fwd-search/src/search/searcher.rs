@@ -116,11 +116,20 @@ impl<'a> Searcher<'a> {
         self.active().iter().filter(|thing| thing.comes_by != ComesBy::WaitsOnThePerson)
     }
 
-    /// What its query leans toward: every active thing, however the session comes to it, and its scopes.
-    /// Each stands once.
+    /// What its query leans toward: its scopes, and every active thing, however the session comes to it. Each
+    /// stands once, by the first of those ways. The nearest to the searcher stand first, so that whoever takes
+    /// only so many of them loses the least: its scopes, what it holds itself, what other agents of the session
+    /// hold, and what the session waits on the person for.
     pub fn leans_toward(&self) -> Vec<&'a str> {
+        let mut active: Vec<&ActiveThing<'_>> = self.active().iter().collect();
+        // The sort keeps those of one way in the order they were given in.
+        active.sort_by_key(|thing| match thing.comes_by {
+            ComesBy::Searcher => 0,
+            ComesBy::Agent(_) => 1,
+            ComesBy::WaitsOnThePerson => 2,
+        });
         let mut records: Vec<&str> = Vec::new();
-        for record in self.active().iter().map(|thing| thing.record).chain(self.scopes.iter().copied()) {
+        for record in self.scopes.iter().copied().chain(active.into_iter().map(|thing| thing.record)) {
             if !records.contains(&record) {
                 records.push(record);
             }
@@ -160,5 +169,24 @@ mod tests {
         let waits = |active: &[ActiveThing<'_>]| lead(&[], active).waits_on_the_person_for("task-a");
         assert_eq!([waits(&[waited_for]), waits(&[waited_for, anothers]), waits(&[])], [true, false, false]);
         assert_eq!(lead(&["scope-quay"], &[]).held_by("scope-quay"), Some(HeldBy::Session));
+    }
+
+    #[test]
+    fn a_query_leans_toward_each_thing_once_and_what_is_nearest_to_the_searcher_stands_first() {
+        let comes_by = |record, comes_by| ActiveThing { comes_by, ..holds(record) };
+        let agent = ComesBy::Agent("quay-builder");
+        let active = [
+            comes_by("waited-for", ComesBy::WaitsOnThePerson),
+            comes_by("both", ComesBy::WaitsOnThePerson),
+            comes_by("hers", agent),
+            comes_by("both", agent),
+            holds("mine-b"),
+            holds("scope-attached"),
+            holds("mine-a"),
+            holds("both"),
+        ];
+        let searcher = lead(&["scope-quay", "scope-attached"], &active);
+        let expected = ["scope-quay", "scope-attached", "mine-b", "mine-a", "both", "hers", "waited-for"];
+        assert_eq!(searcher.leans_toward(), expected);
     }
 }

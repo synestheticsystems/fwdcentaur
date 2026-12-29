@@ -15,8 +15,9 @@
 //! Likeness brings records forward too. An embedding model turns the opening of a record's text into
 //! a vector, and a vector index says which vectors are nearest to a query's. Each is a module of
 //! another crate, which this one knows by the contract it keeps (`fwd_core::search_contract`), and each is
-//! held by one process. So whatever needs a vector is done there (`nearest_records`), for a search that may
-//! run in any. One piece of logic keeps the two indexes level with the store (`filling`).
+//! held by one process. So whatever needs a vector is done there (`nearest_records`), and a search, which may
+//! run in any, asks for it once and gets ids. One piece of logic keeps the two indexes level with the store
+//! (`filling`).
 //!
 //! A search starts from its searcher's session, in what it brings forward and in what order (`search`),
 //! and its answer is lines an agent reads, each of which says why it is there (`search::lines`). The tasks
@@ -29,8 +30,8 @@
 //! the start of an id. Where a rule there takes a typed value that is only a text here, the crate has the
 //! rule for the text, and a test holds the two level. It names no model, no vector database and no harness.
 //! It is plain synchronous code, which whoever keeps the indexes current runs on a thread of its own, while a
-//! command that searches opens them to read only. An id is fwd's base64 text, which the crate compares and
-//! never decodes.
+//! command that searches opens the search index to read only, and the vector index not at all. An id is fwd's
+//! base64 text, which the crate compares and never decodes.
 
 pub mod embedding;
 pub mod filling;
