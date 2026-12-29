@@ -3,8 +3,8 @@
 //! `query_open_questions_to`, `query_answers_to`, `query_messages_about`), over two projects of one
 //! node: each holds what its read reads, by the principal's id, several principals', the question's or
 //! the task's, wherever the records are, and lets a record go once it no longer matches, so that a view
-//! following a session hears of what was added, changed or closed in any project; and the live form of following an id
-//! one of those records holds (`query_followed`), which holds the record that id names.
+//! following a session hears of what was added, changed or closed in any project; and the live form of
+//! following an id one of those records holds (`query_followed`), which holds the record that id names.
 
 use ankurah::changes::{ChangeSet, ItemChange};
 use ankurah::property::{Json, Ref};

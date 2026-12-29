@@ -141,14 +141,28 @@ pub struct Minted {
 }
 
 impl Minted {
-    /// The one table there is, held to the linked Commons.
+    /// The table of the stores that this crate converts itself, held to the linked Commons.
     pub fn of_the_table() -> Result<Self, OfTwoCommits> {
-        Self::held_to_the_commons(table::lines(table::TABLE))
+        Self::of_lines(table::lines(table::TABLE))
     }
 
     /// `lines`, unless they and the linked Commons are of two commits, which would put values where nothing
     /// reads them. An id of the Commons that no line has says nothing of that: the old store had none of it.
-    fn held_to_the_commons(lines: Vec<Line>) -> Result<Self, OfTwoCommits> {
+    ///
+    /// It holds new ids alone: those of the components that fwd writes and of the others that both
+    /// [`TABLE`](table::TABLE) and the linked Commons have, of their properties that kept label and name, and of the
+    /// properties that moved. Of the last it knows the `title` and the `description` of `cognition.intention`, and
+    /// refuses any other. It passes over a declaration, a kind of edge, a property that the table says was dropped
+    /// or came under another label, and a line that is missing. It also passes over any other component, even one
+    /// that the linked Commons has, with those of its properties that did not move.
+    ///
+    /// It looks at no old id. That each belongs to its line and stands once is for the caller to establish: the
+    /// [`plan`](super::plan::plan) sends what is under an old id where its line says, and keeps one of two lines
+    /// that have the same.
+    ///
+    /// It is also called from outside this crate, by a conversion of a store that another build wrote, which is
+    /// kept outside this repository and has a table of its own.
+    pub fn of_lines(lines: Vec<Line>) -> Result<Self, OfTwoCommits> {
         let mut differing = Vec::new();
         for line in &lines {
             let linked = match (line.of, line.road, linked_as(&line.label)) {

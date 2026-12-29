@@ -5,14 +5,15 @@
 //! particular, of the scope the header's scope filter chooses (`scope_filter.rs`), which the
 //! scope's triage agent answers, else the one that serves the whole project (`asks: project`, with
 //! the scope as `asks_scope`; docs/DECISIONS.md, D122); with the header on "all scopes" or
-//! "no scope", or with "the project" chosen, it asks of no scope, which the agent that serves the
-//! whole project answers. While no triage agent answers for what it asks, the question waits on
-//! every Questions page, as a line beneath the box then says. Else it asks the principal of the
-//! project chosen, by its id in `to` (docs/design/web-ui.md, "The Ask box"; until 2026-09-29 it
-//! asked the supervisor role, and until 2026-09-30 the project's one triage agent).
+//! "no scope", while the page has only a scope to list by for now ([`offered_scope`]), or with "the
+//! project" chosen, it asks of no scope, which the agent that serves the whole project answers.
+//! While no triage agent answers for what it asks, the question waits on every Questions page, as a
+//! line beneath the box then says. Else it asks the principal of the project chosen, by its id in
+//! `to` (docs/design/web-ui.md, "The Ask box"; until 2026-09-29 it asked the supervisor role, and
+//! until 2026-09-30 the project's one triage agent).
 
 use crate::mentions::{MentionList, Mentions};
-use crate::scope_filter::ScopeChoice;
+use crate::scope_filter::{PageScope, ScopeChoice};
 use crate::session::{self, graph};
 use crate::{fmt, keys, store};
 use ankurah::EntityId;
@@ -43,10 +44,10 @@ fn waits(title: Option<&str>) -> String {
     }
 }
 
-/// Whom the box asks: no one in particular, of the header's scope or of none, or a principal.
+/// Whom the box asks: no one in particular, of the scope it offers or of none, or a principal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Whom {
-    /// No one in particular, of the scope the header chooses (of no scope while it chooses none).
+    /// No one in particular, of the scope offered ([`offered_scope`]), or of no scope while none is.
     TheScope,
     /// No one in particular, of no scope.
     TheProject,
@@ -54,21 +55,31 @@ enum Whom {
     Principal(EntityId),
 }
 
+/// The scope the box offers, and asks of by default: the one the page lists by, where that is its own
+/// choice, which its links carry too. One it lists by only for now, as where the daemon could not be asked
+/// which scope its address names, is not the scope the person named, and a question asked of it would wait
+/// on the wrong agent. The box offers none then, as while the page waits for the answer.
+fn offered_scope(scope: PageScope) -> Option<EntityId> {
+    let own = scope.linked.get();
+    scope.listed.get().filter(|listed| own == Some(*listed)).and_then(ScopeChoice::scope)
+}
+
 /// The value the select holds for the scope, and for the project: words no principal's id can be.
 const SCOPE: &str = "scope";
 const PROJECT: &str = "project";
 
 #[component]
-pub fn AskBox(me: EntityId, scope: Memo<Option<ScopeChoice>>) -> impl IntoView {
+pub fn AskBox(me: EntityId, scope: PageScope) -> impl IntoView {
+    let offered = Memo::new(move |_| offered_scope(scope));
     let text = RwSignal::new(String::new());
     let whom = RwSignal::new(Whom::TheScope);
     let priority = RwSignal::new(MessagePriority::Later);
     let error = RwSignal::new(None::<String>);
     let field = NodeRef::<leptos::html::Textarea>::new();
     let mentions = Mentions::new(field);
-    // The scope a question asked of no one asks: the header's, while the box asks it.
+    // The scope a question asked of no one asks: the one offered, while the box asks it.
     let asked_scope = move || match whom.get() {
-        Whom::TheScope => scope.get().and_then(ScopeChoice::scope),
+        Whom::TheScope => offered.get(),
         Whom::TheProject | Whom::Principal(_) => None,
     };
     let send = move || {
@@ -119,16 +130,16 @@ pub fn AskBox(me: EntityId, scope: Memo<Option<ScopeChoice>>) -> impl IntoView {
             _ => None,
         })
     });
-    // The header's scope first, since the box asks it by default, while the header chooses one;
-    // then the project; then the project's principals.
+    // The scope first, since the box asks it by default, while there is one to offer; then the
+    // project; then the project's principals.
     let recipients = move || {
         let chosen = whom.get();
         let mut options = Vec::new();
-        if let Some(scope) = scope.get().and_then(ScopeChoice::scope) {
+        if let Some(scope) = offered.get() {
             let label = the_scope(&store::scope_label(scope));
             options.push(view! { <option value=SCOPE selected=chosen == Whom::TheScope>{label}</option> }.into_any());
         }
-        let project = matches!(chosen, Whom::TheProject) || scope.get().and_then(ScopeChoice::scope).is_none();
+        let project = matches!(chosen, Whom::TheProject) || offered.get().is_none();
         let project = project && !matches!(chosen, Whom::Principal(_));
         options.push(view! { <option value=PROJECT selected=project>{THE_PROJECT}</option> }.into_any());
         let principal = match chosen {
@@ -194,5 +205,34 @@ pub fn AskBox(me: EntityId, scope: Memo<Option<ScopeChoice>>) -> impl IntoView {
             </div>
             {waiting}
         </section>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The box offers the page's own scope. While the page waits for the scope its address names, or
+    /// lists by another only for now, since that one could not be read or a list it would pick from did
+    /// not load, the box offers none, so that a question nobody turned to that other scope is not asked
+    /// of it. Under "all scopes" and "no scope" there is none to offer.
+    #[test]
+    fn the_box_offers_the_scope_the_page_lists_by_only_where_it_is_the_pages_own_choice() {
+        let owner = Owner::new();
+        owner.set();
+        let id = |n| EntityId::from_bytes([n; 32]);
+        let scope = |n| Some(ScopeChoice::Scope(id(n)));
+        for (listed, linked, offered) in [
+            (scope(3), scope(3), Some(id(3))),
+            (scope(3), scope(40), None),
+            (scope(3), None, None),
+            (None, scope(40), None),
+            (None, None, None),
+            (Some(ScopeChoice::All), Some(ScopeChoice::All), None),
+            (Some(ScopeChoice::NoScope), Some(ScopeChoice::NoScope), None),
+        ] {
+            let page = PageScope { listed: Memo::new(move |_| listed), linked: Memo::new(move |_| linked) };
+            assert_eq!(offered_scope(page), offered, "listed by {listed:?}, links carry {linked:?}");
+        }
     }
 }
