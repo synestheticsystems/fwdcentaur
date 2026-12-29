@@ -8,6 +8,7 @@ use crate::search::searcher::HeldBy;
 use crate::search_index::ties::TieKind;
 use crate::SearchedKind;
 use fwd_core::search_contract::likeness::LikenessOff;
+use fwd_core::search_contract::words_state::{WordsLevel, WordsState};
 
 /// `text` with each run of spaces and line breaks turned to one space.
 pub(super) fn on_one_line(text: &str) -> String {
@@ -77,10 +78,43 @@ pub(super) fn degraded(answer: &Answer) -> String {
         let places = counted(short_by, "place");
         degraded += &format!("; likeness brought fewer records than were in reach, by {places} in its lists");
     }
-    if !answer.filled_whole {
-        degraded += "; the search index is still being filled for the first time, so records may be missing";
+    degraded + &how_the_words_stand(&answer.words_state, answer.filled_whole)
+}
+
+/// What there is to say of the words of the search index, and nothing when they are level with the store. Of
+/// words that were never filled whole it is not said as well that they are being compared with the store: the
+/// first filling is that comparison, and says more.
+fn how_the_words_stand(state: &WordsState, filled_whole: bool) -> String {
+    let mut said = String::new();
+    if !filled_whole {
+        said += "; the search index is still being filled for the first time, so records may be missing";
     }
-    degraded
+    match state.level {
+        WordsLevel::Current => {}
+        WordsLevel::NotOpenYet | WordsLevel::CatchingUp if !filled_whole => {}
+        WordsLevel::NotOpenYet | WordsLevel::CatchingUp => {
+            said += "; the search index is being compared with the store since the daemon started, so the newest changes may be missing";
+        }
+        WordsLevel::Behind => {
+            said += &format!("; the search index is behind the store, and {}", last_level_with("it", state));
+        }
+        WordsLevel::Failed => {
+            said += &format!("; the search index is no longer kept, and {}", last_level_with("the store", state));
+        }
+    }
+    if state.unreadable > 0 {
+        let records = counted(state.unreadable, "record");
+        said += &format!("; {records} of the store could not be read for search");
+    }
+    said
+}
+
+/// When the words were last level with the store, which the phrase calls `store`.
+fn last_level_with(store: &str, state: &WordsState) -> String {
+    match state.last_level_utc() {
+        Some(when) => format!("was last level with {store} at {when}"),
+        None => format!("has not been level with {store} since the daemon started"),
+    }
 }
 
 fn why_likeness_is_off(off: LikenessOff) -> &'static str {

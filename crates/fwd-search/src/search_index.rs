@@ -4,7 +4,8 @@
 //! use; a search opens it to read only. One process fills it at a time (`file/only_filler.rs`), and any
 //! number search it meanwhile: the file is in WAL mode, where a search reads the last state that was
 //! written whole and does not wait for the one being written. At the locks that are left, as when
-//! the file is made, each waits its turn. A row of the file names the daemon that keeps it (`keeper.rs`).
+//! the file is made, each waits its turn. A row of the file names the daemon that keeps it,
+//! by which a search sees whose file it has (`keeper.rs`).
 
 mod error;
 mod file;

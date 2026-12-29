@@ -1,5 +1,6 @@
 //! Why the search index could not be opened, read or written.
 
+use super::Keeper;
 use std::path::PathBuf;
 
 /// What went wrong with the search index at a path, as a sentence its reader can act on. The file
@@ -33,6 +34,13 @@ pub enum SearchIndexError {
         path.display()
     )]
     BeingFilled { path: PathBuf },
+
+    #[error(
+        "the search index {} is kept by the daemon {}, which is another than the one that this search goes by",
+        path.display(),
+        keeper.instance_id
+    )]
+    KeptByAnother { path: PathBuf, keeper: Keeper },
 
     #[error("the lock {}, which says who fills the search index, could not be taken: {source}", path.display())]
     Lock { path: PathBuf, source: std::io::Error },

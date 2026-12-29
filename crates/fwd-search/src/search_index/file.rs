@@ -75,10 +75,17 @@ impl SearchIndex {
             .map_err(|source| SearchIndexError::Open { path: path.to_path_buf(), source })?;
         let index = SearchIndex { conn, path: path.to_path_buf(), _only_filler: None };
         index.wait_at_locks()?;
-        let found = index.reading(layout::found)?;
-        let (path, built) = (index.path.clone(), layout::LAYOUT);
+        index.refuse_to_search()?;
+        Ok(index)
+    }
+
+    /// An error for a file whose content says that this build does not search it. It is looked at as a search
+    /// opens the file, and again in the read that answers it: another build may have laid it out meanwhile.
+    pub(super) fn refuse_to_search(&self) -> Result<(), SearchIndexError> {
+        let found = self.reading(layout::found)?;
+        let (path, built) = (self.path.clone(), layout::LAYOUT);
         match found {
-            Found::ThisBuilds => Ok(index),
+            Found::ThisBuilds => Ok(()),
             // Whoever makes the file makes it empty and then lays it out.
             Found::Nothing => Err(SearchIndexError::BeingMade { path }),
             Found::OlderBuilds(found) => Err(SearchIndexError::OlderLayout { path, found, built }),

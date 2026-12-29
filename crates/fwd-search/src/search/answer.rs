@@ -6,6 +6,7 @@ use super::searcher::{reach_from, HeldBy};
 use crate::search::candidates::NamedBy;
 use crate::{SearchReach, SearchedKind};
 use fwd_core::search_contract::likeness::LikenessOff;
+use fwd_core::search_contract::words_state::WordsState;
 
 /// The answer to one search.
 #[derive(Debug)]
@@ -28,6 +29,8 @@ pub struct Answer {
     /// Whether the search index was ever filled whole. While it was not, records may be missing that
     /// the store has.
     pub filled_whole: bool,
+    /// How the words of the search index stood, as the search was told.
+    pub words_state: WordsState,
 }
 
 /// What was asked, by whom, and what of the session the search went by.

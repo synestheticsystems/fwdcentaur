@@ -1,5 +1,6 @@
 //! A whole search: what is brought forward for a searcher, by words and by likeness.
 
+mod kept_by;
 mod leaning;
 mod likeness_off;
 mod said_of_a_search;
@@ -122,7 +123,7 @@ fn a_search_is_answered_from_one_state_of_the_file_whatever_is_written_meanwhile
 
 #[test]
 fn a_search_ends_in_the_error_of_the_search_index_wherever_that_fails() -> Tested {
-    for table in ["words", "tie", "first_filling"] {
+    for table in ["words", "tie", "first_filling", "keeper"] {
         let mut indexes = Indexes::with(&LANTERNS_AND)?;
         made_up::another_connection(&indexes.index)?.execute_batch(&format!("DROP TABLE {table}"))?;
         let failed = indexes.search("lantern", &unbound(&[]), &no_dial());

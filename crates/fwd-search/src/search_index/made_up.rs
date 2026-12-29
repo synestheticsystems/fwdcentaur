@@ -9,7 +9,7 @@ pub(crate) use statements::statements_of;
 use super::handed_in::record::{RecordFields, VersionedRecord};
 use super::handed_in::relation::VersionedRelation;
 use super::ties::{Tie, TieKind};
-use super::SearchIndex;
+use super::{Keeper, SearchIndex};
 use std::ops::{Deref, DerefMut};
 
 pub(crate) type Tested = Result<(), Box<dyn std::error::Error>>;
@@ -45,9 +45,16 @@ impl Scratch {
     }
 }
 
+/// The daemon that keeps every search index a test makes up.
+pub(crate) fn keeper() -> Keeper {
+    Keeper { instance_id: "daemon-a".to_owned() }
+}
+
+/// An empty search index that [`keeper`] keeps.
 pub(crate) fn search_index() -> Result<Scratch, Box<dyn std::error::Error>> {
     let folder = tempfile::tempdir()?;
-    let index = SearchIndex::open(&folder.path().join("search.sqlite"))?;
+    let mut index = SearchIndex::open(&folder.path().join("search.sqlite"))?;
+    index.name_keeper(&keeper())?;
     Ok(Scratch { index, _folder: folder })
 }
 

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::search::candidates::NamedBy;
+use crate::search::made_up::LEVEL;
 use crate::search::searcher::ActiveThing;
 
 /// The ask that a search makes. No one answers it.
@@ -65,9 +66,9 @@ fn a_search_asks_by_its_query_its_bounds_and_the_work_of_its_searchers_session()
 fn a_search_by_a_former_id_asks_by_the_query_as_it_was_typed_and_leaves_out_the_record_that_it_names() -> Tested {
     let mut indexes = Indexes::with(&LANTERNS_AND)?;
     let (query, formerly) = ("what became of aZ-9_bQ7?", [("aZ-9_bQ7", "work-rope")]);
-    let options = no_dial();
+    let (kept, options) = (KeptWords { keeper: &made_up::keeper(), state: &LEVEL }, no_dial());
     let mut asked = None;
-    let answer = indexes.index.search(query, &formerly, &unbound(&[]), &options, |ask| {
+    let answer = indexes.index.search(query, &formerly, &kept, &unbound(&[]), &options, |ask| {
         asked = Some((ask.query.clone(), ask.left_out.clone()));
         Err(LikenessOff::NoEmbedder)
     })?;
@@ -79,7 +80,7 @@ fn a_search_by_a_former_id_asks_by_the_query_as_it_was_typed_and_leaves_out_the_
     // Likeness brings others, behind it.
     indexes.embedder.gives_next = Some(Ok(vec![counted("lantern")]));
     let likeness = likeness_by(&mut indexes.embedder, &indexes.vectors, Some(0));
-    let answer = indexes.index.search(query, &formerly, &unbound(&[]), &options, likeness)?;
+    let answer = indexes.index.search(query, &formerly, &kept, &unbound(&[]), &options, likeness)?;
     assert_eq!(records(&answer.lines)[..2], ["work-rope", "lantern"]);
     Ok(())
 }

@@ -4,14 +4,20 @@ use super::answer::{Answer, AnswerLine};
 use super::candidates::joining::join;
 use super::order::placing::BroughtForward;
 use super::searcher::{ActiveThing, ComesBy, Searcher, Session};
-use super::{SearchError, SearchOptions};
+use super::{KeptWords, SearchError, SearchOptions};
 use crate::search::candidates::{LookedUp, NamedBy};
-use crate::search_index::made_up::PROJECT;
+use crate::search_index::made_up::{self, PROJECT};
 use crate::{SearchIndex, SearchedKind};
 use fwd_core::search_contract::bounds::Candidate;
 use fwd_core::search_contract::likeness::{LikenessAsk, LikenessOff, NearestRecords};
+use fwd_core::search_contract::words_state::{WordsLevel, WordsState};
 
-/// Searches `index` as one does whose query names no former id.
+/// Words that are level with the store, all of whose records could be read.
+pub(crate) const LEVEL: WordsState =
+    WordsState { level: WordsLevel::Current, reason: None, last_level_ms: Some(0), unreadable: 0 };
+
+/// Searches `index` as one does whose query names no former id, by the daemon that keeps it and has its words
+/// level with the store.
 pub(crate) fn search_by(
     index: &SearchIndex,
     query: &str,
@@ -19,7 +25,8 @@ pub(crate) fn search_by(
     options: &SearchOptions<'_>,
     likeness: impl FnOnce(&LikenessAsk) -> Result<NearestRecords, LikenessOff>,
 ) -> Result<Answer, SearchError> {
-    index.search(query, &[], searcher, options, likeness)
+    let kept = KeptWords { keeper: &made_up::keeper(), state: &LEVEL };
+    index.search(query, &[], &kept, searcher, options, likeness)
 }
 
 /// The searcher of the tests' project that no session is known for, in `scopes`.

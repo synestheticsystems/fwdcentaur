@@ -28,6 +28,24 @@ impl SearchIndex {
             self.reading(|conn| conn.query_row("SELECT instance_id FROM keeper", [], |row| row.get(0)))?;
         Ok(instance_id.map(|instance_id| Keeper { instance_id }))
     }
+
+    /// Refuses a search that goes by `keeper` where the file is another's, and where this build does not read
+    /// its layout, which is looked at first: one of another layout may have no such row. A file that no daemon
+    /// has named itself in is still being made.
+    ///
+    /// Whoever fills the file may have been replaced since a search opened it, so each search asks this at the
+    /// beginning of the one read that it answers from.
+    pub(crate) fn refuse_unless_kept_by(&self, keeper: &Keeper) -> Result<(), SearchIndexError> {
+        self.reading_one_state(|| {
+            self.refuse_to_search()?;
+            let path = self.path.clone();
+            match self.keeper()? {
+                Some(found) if found == *keeper => Ok(()),
+                Some(found) => Err(SearchIndexError::KeptByAnother { path, keeper: found }),
+                None => Err(SearchIndexError::BeingMade { path }),
+            }
+        })
+    }
 }
 
 #[cfg(test)]

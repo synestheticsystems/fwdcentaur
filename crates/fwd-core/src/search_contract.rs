@@ -10,9 +10,11 @@
 //! (`vector.rs`) and what a search may bring forward (`bounds.rs`).
 //!
 //! A search does not hold the two modules. It asks whoever does, once, for the records that are like its
-//! query, and the ask and the reply are types of their own (`likeness.rs`).
+//! query, and the ask and the reply are types of their own (`likeness.rs`). The words that it searches by itself
+//! are kept by the daemon, which says how they stand (`words_state.rs`).
 //!
-//! Nothing here uses another part of `fwd-core`, and nothing outside this folder adds to what is here.
+//! Nothing here uses another part of `fwd-core` but the calendar, by which an instant is written, and nothing
+//! outside this folder adds to what is here.
 //!
 //! It stands in `fwd-core`, and not in the crate that searches (`crates/fwd-search`), so that a module
 //! depends on what it is held to and on nothing of the search that asks it. It is behind the `native`
@@ -24,3 +26,4 @@ pub mod embedder;
 pub mod likeness;
 pub mod vector;
 pub mod vector_index;
+pub mod words_state;

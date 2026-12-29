@@ -24,13 +24,14 @@ pub(crate) mod made_up;
 pub mod order;
 pub mod searcher;
 
-use crate::{SearchIndex, SearchIndexError, SearchedKind};
+use crate::{Keeper, SearchIndex, SearchIndexError, SearchedKind};
 use answer::{Answer, AnswerLine, Asked};
 use candidates::likeness::ByLikeness;
 use candidates::{holds_a_word, joining, FoundByWords};
 use fwd_core::search_contract::bounds::{CandidateBounds, MOST_CANDIDATES};
 use fwd_core::search_contract::embedded_text::MOST_CHARACTERS;
 use fwd_core::search_contract::likeness::{LikenessAsk, LikenessOff, NearestRecords};
+use fwd_core::search_contract::words_state::WordsState;
 use order::placing::{BroughtForward, Ordered};
 use searcher::{ComesBy, Searcher};
 use std::collections::HashSet;
@@ -58,6 +59,15 @@ pub enum SearchError {
 
     #[error("the search was asked for no kind of record at all, so it can find none: name one kind or more")]
     NoKinds,
+}
+
+/// By which daemon a search goes, and what that daemon says of the words it keeps.
+#[derive(Debug, Clone, Copy)]
+pub struct KeptWords<'a> {
+    /// The daemon that must keep the search index.
+    pub keeper: &'a Keeper,
+    /// How the words stand. The answer says of it what its reader must know.
+    pub state: &'a WordsState,
 }
 
 /// What a caller may choose of a search.
@@ -120,6 +130,9 @@ impl SearchIndex {
     /// before ([`starts_of_ids`](candidates::starts_of_ids)) with the id that the record has now. The search
     /// index does not know the former ids, so its caller reads them in the store.
     ///
+    /// `kept` says which daemon the search goes by. A search index that another one keeps, that no one keeps yet
+    /// or that was laid out anew since it was opened is an error, and `likeness` is not asked then.
+    ///
     /// `likeness` is asked for the records that are like the query, once, and gives them or the word that says
     /// why it cannot. Whoever holds an embedding model and a vector index answers it by
     /// [`nearest_records`](crate::nearest_records).
@@ -134,6 +147,7 @@ impl SearchIndex {
         &self,
         query: &str,
         formerly: &[(&str, &str)],
+        kept: &KeptWords<'_>,
         searcher: &Searcher<'_>,
         options: &SearchOptions<'_>,
         likeness: impl FnOnce(&LikenessAsk) -> Result<NearestRecords, LikenessOff>,
@@ -147,6 +161,7 @@ impl SearchIndex {
             return Err(SearchError::NoWord { query: query.to_owned() });
         }
         self.reading_one_state(|| {
+            self.refuse_unless_kept_by(kept.keeper)?;
             let held_and_on_it = self.held_and_on_it(searcher)?;
             let FoundByWords { looked_up, candidates, words_asked } =
                 self.candidates_by_words(query, formerly, options.bounds(searcher))?;
@@ -176,6 +191,7 @@ impl SearchIndex {
                 plain_short_by,
                 leaning_short_by,
                 filled_whole: self.was_filled_whole()?,
+                words_state: *kept.state,
             })
         })
     }
