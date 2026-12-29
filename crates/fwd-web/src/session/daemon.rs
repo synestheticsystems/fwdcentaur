@@ -18,28 +18,29 @@
 //! again, and offers to load the new page when the daemon now runs another build
 //! (`follow_restarts`).
 
-use super::restarts::{named_build, BOOTED_ON};
+use super::restarts::{booted_against, get, named_build};
+#[cfg(feature = "wallboard")]
+use super::start_wallboard;
 use super::{
-    acting, choose, fresh_database, graph, join, project_list, query_param, HostedProject, CHOSEN, CLIENT, GRAPH,
-    LOCKED, NODE, PROJECT,
+    acting, choose, graph, open, own_address, project_list, query_param, remembered, HostedProject, Unopened,
+    Unstarted, LOCKED,
 };
-use ankurah::{EntityId, Node, PermissiveAgent};
-use ankurah_signals::{CurrentObserver, ReactiveGraphObserver};
-use ankurah_storage_indexeddb_wasm::IndexedDBStorageEngine;
-use ankurah_websocket_client_wasm::WebsocketClient;
+use ankurah::{policy::DEFAULT_CONTEXT, EntityId, PermissiveAgent};
 use fwd_core::daemon_socket;
 use fwd_core::model::PrincipalView;
 use fwd_core::naming;
 use fwd_core::ops;
 use leptos::prelude::*;
-use send_wrapper::SendWrapper;
-use std::sync::{Arc, OnceLock};
-use wasm_bindgen::JsCast;
+use std::sync::OnceLock;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::window;
 
 /// The daemon's address when `?daemon=` named it (checked at boot), for reading `/projects` again.
-pub(super) static DAEMON: OnceLock<Option<String>> = OnceLock::new();
+static DAEMON: OnceLock<Option<String>> = OnceLock::new();
+
+/// How long the node may take to join the daemon and be ready before the page gives up with a
+/// sentence instead of a blank screen.
+const JOIN_TIMEOUT_MS: i32 = 8_000;
 
 /// Reads the daemon's project list again, from the address the page booted with, and replaces
 /// the list only when it changed. A read that fails keeps the list as it was: the selector is a
@@ -61,16 +62,11 @@ pub fn page_address() -> String {
     if let Some(Some(daemon)) = DAEMON.get() {
         return format!("{daemon}/");
     }
-    let location = window().map(|w| w.location());
-    let origin = location.as_ref().and_then(|l| l.origin().ok()).unwrap_or_default();
-    let path = location.and_then(|l| l.pathname().ok()).unwrap_or_else(|| "/".into());
-    format!("{origin}{path}")
+    own_address()
 }
 
 pub async fn boot() -> Result<(), String> {
     let w = window().ok_or("This page has no window to run in.")?;
-    let session = w.session_storage().ok().flatten();
-    let remembered = session.as_ref().and_then(|s| s.get_item(CHOSEN).ok().flatten()).filter(|v| !v.is_empty());
     let locked = query_param("lock").is_some_and(|v| v == "1");
     let protocol = w.location().protocol().unwrap_or_default();
     let daemon = match query_param("daemon") {
@@ -80,7 +76,7 @@ pub async fn boot() -> Result<(), String> {
     let _ = DAEMON.set(daemon.clone());
     let daemon = daemon.as_deref();
 
-    let health = match fetch(daemon, "/health").await {
+    let health = match get(&at(daemon, "/health")).await {
         Some(response) if response.ok() => response,
         _ => return Err(not_answering(daemon)),
     };
@@ -91,11 +87,11 @@ pub async fn boot() -> Result<(), String> {
     project_list().set(projects.clone());
     LOCKED.set(locked).map_err(|_| booted_twice())?;
     match build {
-        Ok(build) => BOOTED_ON.set(build).map_err(|_| booted_twice())?,
+        Ok(build) => booted_against(at(daemon, "/health"), build)?,
         Err(why) => tracing::warn!("{why}; the page cannot tell when the daemon restarts on another build"),
     }
     let project =
-        choose(&projects, query_param(fwd_core::route::PROJECT_PARAM).as_deref(), remembered.as_deref(), locked)?;
+        choose(&projects, query_param(fwd_core::route::PROJECT_PARAM).as_deref(), remembered().as_deref(), locked)?;
     if let Some(error) = &project.error {
         return Err(format!(
             "The daemon could not open the project {}: {error}. `fwd daemon logs` shows why.",
@@ -103,47 +99,42 @@ pub async fn boot() -> Result<(), String> {
         ));
     }
 
-    let storage = IndexedDBStorageEngine::open(&fresh_database(&project.id).await)
-        .await
-        .map_err(|e| format!("This browser refused IndexedDB storage for the page: {e}"))?;
-    let node = Node::new(Arc::new(storage), PermissiveAgent::new());
-    let client = WebsocketClient::new(node.clone(), &ws_url(daemon, &project.id))
-        .map_err(|e| format!("The page could not open its connection to the daemon: {e}"))?;
-    let graph = join(&node, &project.id).await?;
-    if let Some(session) = &session {
-        let _ = session.set_item(CHOSEN, &project.id);
-    }
-    NODE.set(node).map_err(|_| booted_twice())?;
-    GRAPH.set(graph).map_err(|_| booted_twice())?;
-    CLIENT.set(SendWrapper::new(client)).map_err(|_| booted_twice())?;
-    PROJECT.set(project).map_err(|_| booted_twice())?;
-    // From here on, every Ankurah signal read inside a Leptos closure registers a dependency.
-    CurrentObserver::set(ReactiveGraphObserver::new());
+    let socket = ws_url(daemon, &project.id);
+    open(project, PermissiveAgent::new(), &socket, DEFAULT_CONTEXT, JOIN_TIMEOUT_MS).await.map_err(
+        |why| match why {
+            Unopened::Unstarted(Unstarted::NoStorage(e)) => {
+                format!("This browser refused IndexedDB storage for the page: {e}")
+            }
+            Unopened::Unstarted(Unstarted::NoSocket(e)) => {
+                format!("The page could not open its connection to the daemon: {e}")
+            }
+            Unopened::Unstarted(Unstarted::Twice) => booted_twice(),
+            Unopened::NotJoined(e) => {
+                format!("The page's node could not join the project on the daemon: {e}. `fwd daemon logs` shows why.")
+            }
+            Unopened::Late => format!(
+                "The daemon did not accept the connection within {} seconds; `fwd daemon logs` shows why.",
+                JOIN_TIMEOUT_MS / 1000
+            ),
+        },
+    )?;
     let principal = choose_principal().await?;
     acting().set(Some(principal));
     Ok(())
 }
 
-/// The wallboard's node: one ephemeral browser node for the page's whole life, on the project the
-/// wallboard's configuration names by its id. Its connector starts even while no daemon answers,
-/// since the connector retries. Unlike `boot`, it asks no `/health`, lists no projects, acts as no
-/// principal, sets no deadline for joining and never reloads for a new daemon build. Its IndexedDB
-/// database is a cache for this page load, not a durable node's store.
+/// The wallboard's node (`super::start_wallboard`), on the project the wallboard's configuration
+/// names by its id. Unlike `boot`, it asks no `/health`, lists no projects, acts as no principal and
+/// never reloads for a new daemon build.
 #[cfg(feature = "wallboard")]
 pub async fn wallboard_node(project_id: &str) -> Result<(), String> {
-    let storage = IndexedDBStorageEngine::open(&fresh_database(project_id).await)
-        .await
-        .map_err(|e| format!("The browser could not open its graph cache: {e}"))?;
-    let node = Node::new(Arc::new(storage), PermissiveAgent::new());
-    let client = WebsocketClient::new(node.clone(), &ws_url(None, project_id))
-        .map_err(|e| format!("The graph connection could not start: {e}"))?;
-    NODE.set(node).map_err(|_| "The wallboard node already started")?;
-    CLIENT.set(SendWrapper::new(client)).map_err(|_| "The wallboard connection already started")?;
-    // The wallboard lists no projects, so it knows the project by no name, and shows none.
-    let project = HostedProject { id: project_id.into(), name: String::new(), error: None };
-    PROJECT.set(project).map_err(|_| "The wallboard project already opened")?;
-    CurrentObserver::set(ReactiveGraphObserver::new());
-    Ok(())
+    start_wallboard(project_id, PermissiveAgent::new(), &ws_url(None, project_id), DEFAULT_CONTEXT).await.map_err(
+        |why| match why {
+            Unstarted::NoStorage(e) => format!("The browser could not open its graph cache: {e}"),
+            Unstarted::NoSocket(e) => format!("The graph connection could not start: {e}"),
+            Unstarted::Twice => "The wallboard node already started".into(),
+        },
+    )
 }
 
 /// The daemon's address from `?daemon=`, on a page whose own origin (`protocol`) is neither
@@ -192,17 +183,14 @@ fn not_answering(daemon: Option<&str>) -> String {
     }
 }
 
-/// `GET path` from the daemon: at `daemon` when `?daemon=` named it, else on the page's own
-/// origin. `None` when the request did not complete: nothing answered, or, from another origin,
-/// the daemon's answer did not let this page read it.
-pub(super) async fn fetch(daemon: Option<&str>, path: &str) -> Option<web_sys::Response> {
-    let url = format!("{}{path}", daemon.unwrap_or_default());
-    let response = JsFuture::from(window()?.fetch_with_str(&url)).await.ok()?;
-    response.dyn_into().ok()
+/// The address of the daemon's `path`: at `daemon` when `?daemon=` named it, else on the page's own
+/// origin.
+fn at(daemon: Option<&str>, path: &str) -> String {
+    format!("{}{path}", daemon.unwrap_or_default())
 }
 
 async fn hosted_projects(daemon: Option<&str>) -> Result<Vec<HostedProject>, String> {
-    let response = fetch(daemon, "/projects").await.ok_or_else(|| not_answering(daemon))?;
+    let response = get(&at(daemon, "/projects")).await.ok_or_else(|| not_answering(daemon))?;
     if response.status() != 200 {
         return Err(format!("The daemon refused the page's request for its projects (HTTP {}).", response.status()));
     }
