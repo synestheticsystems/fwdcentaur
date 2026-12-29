@@ -6,7 +6,7 @@ mod message;
 
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::property::{Json, Ref};
-use ankurah::EntityId;
+use ankurah::{EntityId, Value};
 use ankurah_commons::messaging::MessageView;
 use ankurah_commons::property::Timestamp;
 use ankurah_commons::records::{
@@ -19,7 +19,7 @@ use fwd_core::former_ids::FormerIds;
 use fwd_core::intentions;
 use fwd_core::messages::{self, MessageParts};
 use fwd_core::model::*;
-use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, EditScope, MessageContext};
+use fwd_core::ops::{self, AssigneeChange, CreateDecision, CreateScope, CreateTask, EditScope, MessageContext};
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::routing;
 use fwd_core::rules::{DecisionMove, NotReadyReason, Readiness, Verb};
@@ -208,6 +208,30 @@ async fn the_reasons_a_task_is_not_ready_come_in_the_order_it_came_to_depend_on_
     made.sort();
     let reasons = made.into_iter().map(|(_, _, first)| NotReadyReason::BlockedBy(first)).collect();
     assert_eq!(ops::readiness(&graph, &graph.get(waiting).await?).await?, Readiness::NotReady(reasons));
+    Ok(())
+}
+
+/// The time a dependency was made is of another type than it has, as no writer of fwd's leaves one: the
+/// task's readiness is not told while the dependency holds, and is once it was taken back.
+#[tokio::test]
+async fn a_dependency_whose_time_cannot_be_read_is_an_error_while_it_holds() -> Result<()> {
+    let graph = project().await?;
+    let c = cast(&graph).await?;
+    let first = ops::create_task(&graph, c.daniel, task("Comes first")).await?;
+    let waiting = ops::create_task(&graph, c.daniel, CreateTask { after: vec![first], ..task("Waits") }).await?;
+    let relations = graph.relations_from(waiting, Some(RelationKind::DependsOn)).await?;
+    let [relation] = &relations[..] else { panic!("one dependency: {relations:?}") };
+    let trx = graph.begin();
+    let created = trx.edit(relation)?.created()?;
+    created.backend.set(created.property, Some(Value::Bool(true)));
+    trx.commit().await?;
+
+    let waiting: TaskView = graph.get(waiting).await?;
+    assert!(ops::readiness(&graph, &waiting).await.is_err());
+    let trx = graph.begin();
+    trx.edit(relation)?.status()?.set(&RelationStatus::Retracted)?;
+    trx.commit().await?;
+    assert!(ops::readiness(&graph, &waiting).await?.is_ready());
     Ok(())
 }
 
@@ -3105,6 +3129,54 @@ async fn a_step_lists_nothing_to_the_successor_of_a_threads_writer() -> Result<(
     assert_eq!(told.len(), 1, "{told:?}");
     assert_eq!(told[0].items, vec![("thread", comment), ("step", lines)]);
     assert!(told[0].said.starts_with("dnorman added a step with a comment to your task"), "{}", told[0].said);
+    Ok(())
+}
+
+/// Whoever assigns a task as one that nobody is assigned may not have read yet that someone was assigned
+/// it a moment before: that assignment stays, and the later one is refused, naming who has the task. It is
+/// made where nobody is assigned, and over an assignee the caller says it may take the place of.
+/// Unassigning takes off whoever has the task.
+#[tokio::test]
+async fn a_change_of_assignee_is_not_set_over_an_assignee_its_maker_did_not_know_of() -> Result<()> {
+    let graph = project().await?;
+    let c = cast(&graph).await?;
+    let unassigned = ops::create_task(&graph, c.daniel, task("A")).await?;
+    let assigned = ops::create_task(&graph, c.daniel, task("B")).await?;
+    ops::assign(&graph, c.daniel, assigned, Some(c.implementer)).await?;
+    let has = |task: EntityId| {
+        let graph = graph.clone();
+        async move {
+            let view = graph.get::<TaskView>(task).await?;
+            let by = serde_json::Value::from(view.context()?)[ops::ASSIGNED_BY_KEY].clone();
+            Ok::<_, anyhow::Error>((ops::assignee_of(&view)?, by))
+        }
+    };
+    let assign = |assignee: EntityId, or_assigned_to: &[EntityId]| AssigneeChange::AssignIfUnassigned {
+        assignee,
+        or_assigned_to: or_assigned_to.to_vec(),
+    };
+    let by = |principal: EntityId| serde_json::json!(principal.to_base64());
+
+    ops::change_assignee(&graph, c.daniel, unassigned, assign(c.triage, &[])).await?;
+    assert_eq!(has(unassigned).await?, (Some(c.triage), by(c.daniel)), "nobody was assigned");
+
+    for known in [&[][..], &[c.daniel]] {
+        let refused = ops::change_assignee(&graph, c.triage, assigned, assign(c.triage, known)).await;
+        assert_eq!(has(assigned).await?, (Some(c.implementer), by(c.daniel)), "the first assignment stays");
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "task is assigned to @impl-alice already; unassign it first to assign someone else"
+        );
+    }
+    // Assigning whom the task has already changes nothing, whoever is known.
+    ops::change_assignee(&graph, c.triage, assigned, assign(c.implementer, &[])).await?;
+    assert_eq!(has(assigned).await?, (Some(c.implementer), by(c.daniel)));
+
+    ops::change_assignee(&graph, c.triage, assigned, assign(c.triage, &[c.daniel, c.implementer])).await?;
+    assert_eq!(has(assigned).await?, (Some(c.triage), by(c.triage)), "she was one it may take the place of");
+
+    ops::change_assignee(&graph, c.daniel, assigned, AssigneeChange::Unassign).await?;
+    assert_eq!(has(assigned).await?, (None, by(c.daniel)), "whoever had it is taken off");
     Ok(())
 }
 

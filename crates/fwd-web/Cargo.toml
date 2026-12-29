@@ -69,6 +69,9 @@ tracing-wasm = "0.2"
 # A test reads what a component draws as HTML, which Leptos gives with `ssr` alone. The page itself is
 # never built with it.
 leptos = { version = "0.8", features = ["ssr"] }
+# What Leptos runs an effect on, which a native test has to give it: a browser's own is given as the page
+# mounts.
+any_spawner = { version = "0.3", features = ["futures-executor"] }
 
 [profile.release]
 opt-level = "s"

@@ -24,6 +24,8 @@ export type EngineBehavior = {
   sizeFails?: boolean
   /** The next write of the session's state lands at once and is answered only once the clock has moved this far: what it settled can be overtaken before the mod hears of it. */
   nextWriteAnsweredAfter?: number
+  /** What happens in the session once the state has been read for the mod, before its next read is answered. */
+  beforeNextReadIsAnswered?: () => Promise<unknown>
   window?: number
   /** The review's command is unknown here. */
   refuseReview?: boolean
@@ -158,6 +160,9 @@ function keepState(on: On, behavior: EngineBehavior, clock: MockClock): () => Au
   // says was stored before it began.
   on('state.get', async (_, e, next) => {
     const read = await next(e)
+    const meanwhile = behavior.beforeNextReadIsAnswered
+    behavior.beforeNextReadIsAnswered = undefined
+    await meanwhile?.()
     return behavior.stored !== undefined && read.value?.version === 0 ? { value: { value: behavior.stored, version: 0 } } : read
   })
   on('state.set', async (_, e, next) => {

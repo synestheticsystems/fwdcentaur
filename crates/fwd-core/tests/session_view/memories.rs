@@ -1,8 +1,8 @@
 //! The memories attached to the session: those of a subagent whose job has ended among them, the
-//! order they stand in and what dates them, what a row opens into, how the view hears of one attached, touched or
-//! detached, how each names its project whichever project the view is read through, and the view
-//! read and followed on a store too large to read whole, before the first memory is written and
-//! after.
+//! order they stand in and what dates them, what a row opens into, how the view hears of one
+//! attached, touched or detached, how each names its project whichever project the view is read
+//! through, and the view read and followed on a store too large to read whole, before the first
+//! memory is written and after.
 
 use super::*;
 use fwd_core::memories::{self, Actor, NewMemory, Occasion, PlacedMemory};
