@@ -19,8 +19,8 @@
 //! naming the principal of the project the task left, which a reader shows with that project's
 //! name. A relation of a kind this build does not know can be neither taken along, which would change
 //! it, nor left behind, so tasks that hold one that is not in the destination are not moved. One that
-//! is written while its task moves is found only once the task has moved: it stays where it is, and the
-//! move fails, naming it.
+//! is written while its task moves is found only once the task has moved: it stays where it is, everything
+//! else goes with the task, and the move fails, naming it.
 //!
 //! The scope: the task's `worked_in` relations to scopes of the project it leaves are retracted,
 //! with the move as the reason, and one to the destination's scope the move names, if it names one,
@@ -35,7 +35,11 @@
 //! comment that gives the reason of a hold, or a scope it was put in there, which it is taken off as
 //! off the others. A second run finds made what the first made and makes the rest, so a move that
 //! stopped partway finishes when it is run again, and a task wholly in the destination already is
-//! reported as there, with nothing written.
+//! reported as there, with nothing written. Two things a second run does not make good. While a relation
+//! stays behind that is of a kind this build does not know, this build refuses the run whole, as it
+//! would a first one. And a task that is there already is taken off no scope, so where the first run was
+//! interrupted before its last writes, a scope of the project it left that the task was put in
+//! meanwhile stays one it is worked in.
 
 use crate::messages::{self, NewMessage};
 use crate::model::*;
@@ -267,7 +271,9 @@ impl Move {
     /// already is reported so, with whatever of it was left behind taken in. What belongs to every
     /// task is read first, and where a relation among it that is not there yet is of a kind this build
     /// does not know, no task is moved ([`Refused::UnknownKinds`]), nor where its kind cannot be read
-    /// ([`ChangeRefused::KindNotRead`]).
+    /// ([`ChangeRefused::KindNotRead`]). Such a relation that is written while its task moves stays where
+    /// it is and fails the move, with that [`ChangeRefused`], once the task has moved with everything else
+    /// that belongs to it; no task after that one is moved.
     pub async fn make(&self, graph: &ProjectGraph, by: EntityId, note: Option<&str>) -> Result<Vec<Moved>> {
         if graph.record() != self.runs_in.record {
             return Err(Refused::RunsElsewhere { project: self.runs_in.name.clone() }.into());
@@ -400,18 +406,21 @@ async fn move_one(
         // project it left, and a scope of that project it was put in meanwhile is one it leaves. A round
         // may find what was written during the one before it, so the last is one that finds nothing.
         loop {
-            let held = Belongings::of(graph, task).await?;
+            let mut held = Belongings::of(graph, task).await?;
             // The look at the kinds of the relations before the move ([`refuse_unknown_kinds`]) saw none
             // of these.
-            for r in held.relations.iter().filter(|r| !there.owns(*r)) {
-                r.kind_for_a_change().with_context(|| {
-                    let (task, to) = (short(task), &to.project.name);
-                    format!("the task `{task}` moved to {to}, but not with all that was written about it meanwhile")
-                })?;
-            }
+            let refused = held.leave_out_unchangeable(there);
             let leaving = in_scopes_of(graph, &from, &held).await?;
             let late = bring(there, by, &held, (&leaving, &why), None).await?;
             if late == Brought::default() && leaving.is_empty() {
+                // Only now that all else is taken in, since this build refuses every later run while the
+                // relation stays behind.
+                if let Some(refused) = refused {
+                    let (task, to) = (short(task), &to.project.name);
+                    return Err(anyhow::Error::new(refused).context(format!(
+                        "the task `{task}` moved to {to}, but not with all that was written about it meanwhile, and no task given after it was moved"
+                    )));
+                }
                 break;
             }
             brought += late;
@@ -579,5 +588,24 @@ impl Belongings {
             std::iter::once(task).chain(messages.iter().map(View::id)).chain(relations.iter().map(View::id)).collect();
         let former_ids = graph.former_ids_of(&ids).await?;
         Ok(Belongings { task, messages, relations, former_ids })
+    }
+
+    /// Leaves out each relation that is not in the destination's graph `there` and that this build does
+    /// not change ([`RelationView::kind_for_a_change`]), with its former ids. Answers why, for the first
+    /// of them.
+    fn leave_out_unchangeable(&mut self, there: &ProjectGraph) -> Option<ChangeRefused> {
+        let mut first = None;
+        let mut left_out = BTreeSet::new();
+        self.relations.retain(|r| {
+            if there.owns(r) {
+                return true;
+            }
+            let Err(refused) = r.kind_for_a_change() else { return true };
+            left_out.insert(r.id());
+            first.get_or_insert(refused);
+            false
+        });
+        self.former_ids.retain(|f| !f.record().is_ok_and(|record| left_out.contains(&record)));
+        first
     }
 }

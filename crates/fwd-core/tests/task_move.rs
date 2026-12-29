@@ -2,8 +2,10 @@
 //! and nothing else, every relation staying with its `from` end's project, every connection it has
 //! is found from both ends afterwards, the principals it names stay the ones they were, the ids it
 //! and its messages had still find them, a move stopped partway finishes when run again, a task
-//! there already keeps its scopes, each refusal writes nothing, and each project's lists and live
-//! queries see the task leave and arrive.
+//! there already keeps its scopes, a move refused before it begins writes nothing, and each project's
+//! lists and live queries see the task leave and arrive. What is written about a task while it moves
+//! goes with it, but for a relation of a kind this build does not know, which stays where it is and
+//! fails the move.
 
 #[path = "common/message.rs"]
 mod message;
@@ -345,10 +347,19 @@ impl Hosted {
         Ok(Hosted { daemon, project, alpha, beta, ines, task })
     }
 
-    /// Moves the task to beta from a client's node, and does each of `meanwhile` on the daemon's as the
-    /// daemon is about to take one of the client's commits: the first at the one that moves the task itself,
-    /// so after what belongs to the task was gathered, and each other at the next one.
+    /// Moves the task alone, as [`Hosted::moved_in_turn_with`] does.
     async fn moved_with<const N: usize>(&self, meanwhile: [Meanwhile; N]) -> Result<Moved> {
+        Ok(self.moved_in_turn_with(&[self.task], meanwhile).await?.remove(0))
+    }
+
+    /// Moves `tasks` to beta from a client's node, and does each of `meanwhile` on the daemon's as the
+    /// daemon is about to take one of the client's commits: the first at the one that moves [`Hosted::task`]
+    /// itself, so after what belongs to it was gathered, and each other at the next one.
+    async fn moved_in_turn_with<const N: usize>(
+        &self,
+        tasks: &[EntityId],
+        meanwhile: [Meanwhile; N],
+    ) -> Result<Vec<Moved>> {
         let (told, mut done) = mpsc::unbounded_channel();
         let (task, mut meanwhile, mut moving) = (self.task.to_base64(), VecDeque::from(meanwhile), false);
         let client = peers::client_of(&self.daemon, move |message| {
@@ -375,8 +386,7 @@ impl Hosted {
         paths.ensure()?;
         let lock = MoveLock::take(&paths, || panic!("no other move holds the lock")).await?;
         let to = Destination::named(&alpha, "beta", None).await?;
-        let moved =
-            task_move::place(&alpha, &[self.task], to, lock).await?.make(&alpha, self.ines, None).await?.remove(0);
+        let moved = task_move::place(&alpha, tasks, to, lock).await?.make(&alpha, self.ines, None).await?;
         for _ in 0..N {
             done.try_recv().context("the move made too few commits for what is written meanwhile")??;
         }
@@ -461,26 +471,51 @@ async fn a_task_put_in_a_scope_of_the_project_it_leaves_while_it_moves_is_taken_
 }
 
 /// A relation of a kind this build does not know that is written while its task moves is changed no more
-/// than one that was there before: the move fails, saying that the task has moved and naming the relation,
-/// which stays in the project the task left.
+/// than one that was there before: it stays in the project the task left, with its former id, and the move
+/// fails, naming it. By then the task has moved with everything else that was written about it meanwhile, is
+/// off the scope it was put in, and is the last to move of those given.
 #[tokio::test]
 async fn a_relation_of_an_unknown_kind_written_while_its_task_moves_stays_and_fails_the_move() -> Result<()> {
     let h = Hosted::new().await?;
-    let stays = task(&h.alpha, h.ines, "Pick the store").await?;
+    let next = task(&h.alpha, h.ines, "Pick the store").await?;
+    let inbox =
+        ops::create_scope(&h.alpha, h.ines, CreateScope { title: "Inbox".into(), ..Default::default() }).await?;
     let (alpha, ines, moving) = (h.alpha.clone(), h.ines, h.task);
-    let seconded = async move {
-        make_relation(&alpha, ines, Some("seconded_by"), (moving, stays), RelationStatus::Accepted).await.map(drop)
+    let seconded_and_held = async move {
+        let seconded =
+            make_relation(&alpha, ines, Some("seconded_by"), (moving, next), RelationStatus::Accepted).await?;
+        renumbered(&alpha, seconded).await?;
+        ops::hold(&alpha, ines, moving, "waits for the ontology").await?;
+        ops::link(&alpha, ines, RelationKind::WorkedIn, moving, inbox, None, false, json!({})).await.map(drop)
     };
-    let refused = h.moved_with([Box::pin(seconded)]).await.unwrap_err();
+    let alpha = h.alpha.clone();
+    let commented = async move {
+        let on_it = MessageContext { task_id: Some(moving), ..Default::default() };
+        ops::post_message(&alpha, ines, "a later one", MessagePriority::Next, on_it).await.map(drop)
+    };
+    let meanwhile: [Meanwhile; 2] = [Box::pin(seconded_and_held), Box::pin(commented)];
+    let refused = h.moved_in_turn_with(&[h.task, next], meanwhile).await.unwrap_err();
 
     let Some(ChangeRefused::UnknownKind { relation, word }) = refused.downcast_ref() else { panic!("{refused:?}") };
     assert_eq!(word, "seconded_by");
-    let said = format!("the task `{}` moved to beta, but not with all", &h.task.to_base64()[..8]);
-    assert!(refused.to_string().starts_with(&said), "{refused}");
-    h.beta.get::<TaskView>(h.task).await.context("the task is beta's")?;
-    let relations = ops::relations_from(&h.beta, h.task, None).await?;
-    let [written] = &relations[..] else { panic!("the one relation, not {}", relations.len()) };
-    assert_eq!((written.id(), h.alpha.owns(written)), (*relation, true), "the relation, and that it is alpha's");
+    let all = ["Moved from alpha to beta.", "a later one", "waits for the ontology"].map(|c| (c.to_string(), true));
+    assert_eq!(h.comments().await?, all, "each comment, and whether it is beta's");
+    let mut relations = Vec::new();
+    for r in ops::relations_from(&h.beta, h.task, None).await? {
+        relations.push((r.to_id()?, r.status()?, h.beta.owns(&r)));
+    }
+    relations.sort_by_key(|(_, _, betas)| *betas);
+    let expected = [(next, RelationStatus::Accepted, false), (inbox, RelationStatus::Retracted, true)];
+    assert_eq!(relations, expected, "what each relation is to, its status, and whether it is beta's");
+    let former = h.alpha.former_ids_of(&[*relation]).await?;
+    assert_eq!(former.iter().map(|f| h.alpha.owns(f)).collect::<Vec<_>>(), [true], "its former id is alpha's");
+    assert!(h.beta.get::<TaskView>(h.task).await.is_ok(), "the task is beta's");
+    assert!(h.alpha.get::<TaskView>(next).await.is_ok(), "the task given after it is alpha's");
+    let said = format!(
+        "the task `{}` moved to beta, but not with all that was written about it meanwhile, and no task given after it was moved",
+        &h.task.to_base64()[..8]
+    );
+    assert_eq!(refused.to_string(), said);
     Ok(())
 }
 
