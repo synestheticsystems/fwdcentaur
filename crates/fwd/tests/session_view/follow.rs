@@ -94,14 +94,21 @@ impl Stream {
     }
 
     /// The stream's exit, once its standard output closes within `limit`, the lines it printed
-    /// before, and what it said on standard error.
+    /// before, and what it said on standard error; one that has not ended by then is killed, and the
+    /// failure gives what it had said there.
     fn exit(mut self, limit: Duration) -> Result<(ExitStatus, Vec<String>, String)> {
-        let rest = self.rest(limit)?;
-        let status = self.child.wait()?;
-        let mut said = String::new();
-        if let Some(mut err) = self.child.stderr.take() {
-            err.read_to_string(&mut said)?;
+        let rest = self.rest(limit);
+        if rest.is_err() {
+            self.child.kill()?;
         }
+        let status = self.child.wait()?;
+        // Read as bytes: a stream killed with its pipe full can end in the middle of a character.
+        let mut said = Vec::new();
+        if let Some(mut err) = self.child.stderr.take() {
+            err.read_to_end(&mut said)?;
+        }
+        let said = String::from_utf8_lossy(&said).into_owned();
+        let rest = rest.map_err(|why| anyhow!("{why}; on standard error: {said:?}"))?;
         Ok((status, rest, said))
     }
 }
@@ -184,7 +191,8 @@ fn the_view_is_printed_again_when_what_it_shows_changes_and_only_then() -> Resul
 
 /// A session that holds more than the pane takes is printed cut to the pane's size, 60,000 bytes,
 /// by the stream as by the view printed once: the backlog, which concerns the person least, loses
-/// rows from its end and says how many it holds, and the question that waits on them stays.
+/// rows from its end and says how many it holds, then, over the threshold too, what the session's
+/// agents must do; the question that waits on them stays.
 #[tokio::test]
 async fn a_session_that_holds_more_than_the_pane_takes_is_printed_cut_to_the_panes_size() -> Result<()> {
     const PANE_TAKES: usize = 60_000;
@@ -208,8 +216,11 @@ async fn a_session_that_holds_more_than_the_pane_takes_is_printed_cut_to_the_pan
     let shown = titles(&once, "backlog");
     assert!(!shown.is_empty() && shown.len() < TASKS, "{} of the backlog", shown.len());
     assert_eq!(shown, (0..shown.len()).map(|n| format!("Task {n}")).collect::<Vec<_>>(), "its first rows");
-    let said = format!("{} of {TASKS} shown; the rest are left out to keep this view short.", shown.len());
-    assert_eq!((&backlog["of"], &backlog["lines"]), (&json!(TASKS), &json!([said])));
+    let said = [
+        format!("{} of {TASKS} shown.", shown.len()),
+        "Agents must review this list and close the tasks nobody will do.".into(),
+    ];
+    assert_eq!((&backlog["of"], &backlog["lines"], &backlog["over"]), (&json!(TASKS), &json!(said), &json!(true)));
     Ok(())
 }
 

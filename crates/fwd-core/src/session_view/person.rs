@@ -173,7 +173,8 @@ impl Person {
     }
 
     /// What the document says of them: that the reader names no person, or where their name is
-    /// shared.
+    /// shared. Each line is a case where a question may ask them and is not counted as waiting on
+    /// them, so the counts are whole only where there is none (`Waiting::whole`).
     pub fn lines(&self) -> Vec<String> {
         let mut lines: Vec<String> = self.said.iter().cloned().collect();
         if let Some(handle) = &self.handle {

@@ -34,14 +34,15 @@ mod in_words {
     }
 }
 
-/// The ids of the tasks in what `fwd <args>` prints for `ines` in the project `simulator`, in the order
-/// it prints them: those of the list itself, or of `tasks` where it prints more than tasks.
-fn listed(paths: &Paths, args: &[&str]) -> Result<Vec<EntityId>> {
+/// The ids of the tasks in what `fwd <args>`, run in the checkout of `simulator`, prints for `ines`, in
+/// the order it prints them: those of the list itself, or of `tasks` where it prints more than tasks.
+fn listed(simulator: &Simulator, args: &[&str]) -> Result<Vec<EntityId>> {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_fwd"))
         .args(["--project", "simulator", "--as", "ines", "--format", "json"])
         .args(args)
-        .env("FWD_RUNTIME_DIR", &paths.runtime_dir)
-        .env("FWD_DATA_DIR", &paths.data_dir)
+        .current_dir(&simulator.checkout)
+        .env("FWD_RUNTIME_DIR", &simulator.paths.runtime_dir)
+        .env("FWD_DATA_DIR", &simulator.paths.data_dir)
         .env_remove("FWD_SCOPE")
         .env_remove("FWD_DAEMON_BIN")
         .output()?;
@@ -69,10 +70,11 @@ async fn filed(
     Ok(task)
 }
 
-/// The project `simulator` in a daemon of its own, and a client of it. Whoever takes it ends the daemon
-/// with [`stopped`].
+/// The project `simulator` in a daemon of its own, its checkout, and a client of that daemon. Whoever
+/// takes it ends the daemon with [`stopped`].
 struct Simulator {
     _root: Scratch,
+    checkout: PathBuf,
     paths: Paths,
     client: Client,
     ines: EntityId,
@@ -88,7 +90,7 @@ async fn simulator() -> Result<Simulator> {
     let spawn = Autostart::Spawn { daemon_bin: PathBuf::from(env!("CARGO_BIN_EXE_fwd")) };
     let client = daemon::ensure_daemon(&paths, &project, spawn).await?;
     let ines = ops::ensure_principal(&client.graph, "ines", "Ines", PrincipalKind::Human, None).await?;
-    Ok(Simulator { _root: root, paths, client, ines })
+    Ok(Simulator { _root: root, checkout, paths, client, ines })
 }
 
 async fn stopped(simulator: Simulator) -> Result<()> {
@@ -137,11 +139,11 @@ async fn tasks_alike_in_all_a_list_sorts_by_are_listed_by_their_ids() -> Result<
     trx.commit().await?;
 
     let by_priority = [&alike[..], &[later, unranked]].concat();
-    assert_eq!(listed(&s.paths, &["task", "list"])?, by_priority);
-    assert_eq!(listed(&s.paths, &["task", "list", "--status", "open"])?, by_priority);
-    assert_eq!(listed(&s.paths, &["task", "list", "--limit", "3"])?, alike[..3], "the first by their ids");
-    assert_eq!(listed(&s.paths, &["graph"])?, [&[unranked][..], &alike, &[later]].concat(), "oldest first");
-    assert_eq!(listed(&s.paths, &["scope", "show", &scope.to_base64()])?, in_scope);
+    assert_eq!(listed(&s, &["task", "list"])?, by_priority);
+    assert_eq!(listed(&s, &["task", "list", "--status", "open"])?, by_priority);
+    assert_eq!(listed(&s, &["task", "list", "--limit", "3"])?, alike[..3], "the first by their ids");
+    assert_eq!(listed(&s, &["graph"])?, [&[unranked][..], &alike, &[later]].concat(), "oldest first");
+    assert_eq!(listed(&s, &["scope", "show", &scope.to_base64()])?, in_scope);
 
     stopped(s).await
 }
@@ -153,7 +155,7 @@ async fn a_list_that_a_priority_does_not_read_in_fails_and_cuts_no_task_unsaid()
     let s = simulator().await?;
     let spec = |title: &str| CreateTask { title: title.into(), priority: Some(1), ..Default::default() };
     let first = ops::create_task(&s.client.graph, s.ines, spec("Cap the backoff")).await?;
-    assert_eq!(listed(&s.paths, &["task", "list", "--limit", "1"])?, [first]);
+    assert_eq!(listed(&s, &["task", "list", "--limit", "1"])?, [first]);
     let unread = (
         s.client.graph.get::<TaskView>(first).await?.to_model()?,
         Title { title: "Retry on disconnect".into() },
@@ -166,7 +168,7 @@ async fn a_list_that_a_priority_does_not_read_in_fails_and_cuts_no_task_unsaid()
     let trx = s.client.node.context_async(DEFAULT_CONTEXT).await?.begin();
     trx.create(&unread).await?;
     trx.commit().await?;
-    let refused = listed(&s.paths, &["task", "list", "--limit", "1"]).unwrap_err().to_string();
+    let refused = listed(&s, &["task", "list", "--limit", "1"]).unwrap_err().to_string();
     assert!(refused.contains("now"), "{refused}");
     stopped(s).await
 }

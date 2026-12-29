@@ -129,7 +129,7 @@ fn Shell() -> impl IntoView {
                     "scopes" => view! { <scopes::Scopes panel=scope_panel/> }.into_any(),
                     "questions" => view! { <questions::Questions routed=question whose=whose scope=scope/> }.into_any(),
                     "anchors" => view! { <anchors::AnchorPage id=anchor/> }.into_any(),
-                    _ => view! { <inbox::Inbox whose=whose scope=scope.listed/> }.into_any(),
+                    _ => view! { <inbox::Inbox whose=whose scope=scope/> }.into_any(),
                 }}
             </main>
             <lozenges::LozengePreview/>

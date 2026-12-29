@@ -6,9 +6,9 @@ import unittest
 from pathlib import Path
 
 from cutover_run.hops import HOPS
+from cutover_testing.by_hand_file import BY_HAND, below, rows_of_the_runs_undone
 from cutover_testing.machine import ScratchMachine
 from cutover_testing.states import BEFORE_FORWARD, CONVERTED, DIRECTIONS, NEW_PAIR
-from cutover_testing.steps_by_hand import BY_HAND, below, rows_of_the_runs_undone
 
 IN_THE_UNDO = 2  # an undo comes a second time to each change that the run has made
 

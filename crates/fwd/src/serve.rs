@@ -45,7 +45,7 @@ use fwd_core::daemon::{
 };
 use fwd_core::daemon_socket;
 use fwd_core::durable;
-use fwd_core::project::{self, Index, NamedProject, Paths};
+use fwd_core::project::{self, Checkout, Index, NamedProject, Paths};
 use fwd_core::project_graph::{NodeGraph, ProjectGraph};
 use fwd_core::store_signpost::{FolderState, StoreSignpost, MOVE_THEM};
 use include_dir::{include_dir, Dir};
@@ -62,6 +62,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
+use tokio::task::JoinError;
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -845,15 +846,8 @@ fn upsert(checkouts: &mut Vec<CheckoutRecord>, record: CheckoutRecord, binding: 
 /// Every worktree git lists beside `root`, read with git off the async runtime, then merged
 /// (their existing bindings kept).
 async fn scan_siblings(hosted: Arc<Hosted>, root: PathBuf) {
-    let siblings = tokio::task::spawn_blocking(move || {
-        project::worktrees_of(&root)
-            .into_iter()
-            .filter_map(|wt| project::checkout_at(&wt).ok().flatten())
-            .map(|c| CheckoutRecord::from(&c))
-            .collect::<Vec<_>>()
-    })
-    .await
-    .unwrap_or_default();
+    let worktrees = tokio::task::spawn_blocking(move || project::worktrees_of(&root)).await.unwrap_or_default();
+    let siblings = read_checkouts(worktrees, project::checkout_at).await.unwrap_or_default();
     if siblings.is_empty() {
         return;
     }
@@ -864,6 +858,24 @@ async fn scan_siblings(hosted: Arc<Hosted>, root: PathBuf) {
     if let Err(e) = persist(&hosted.registry_path, &registry.checkouts) {
         warn!("could not write the checkout registry: {e}");
     }
+}
+
+/// What `read` says of each worktree, less those it cannot read, or an error when a read panicked or
+/// the daemon exits meanwhile. The runtime, as the daemon's exit drops it, waits for every blocking
+/// call that has begun, however long it takes. Each worktree is therefore read in a call of its own,
+/// one after the other, so that the exit waits for one worktree's git at most and not for that of
+/// every worktree of the repository.
+async fn read_checkouts(
+    worktrees: Vec<PathBuf>,
+    read: impl Fn(&Path) -> Result<Option<Checkout>> + Clone + Send + 'static,
+) -> Result<Vec<CheckoutRecord>, JoinError> {
+    let mut checkouts = Vec::new();
+    for worktree in worktrees {
+        let read = read.clone();
+        let checkout = tokio::task::spawn_blocking(move || read(&worktree)).await?;
+        checkouts.extend(checkout.ok().flatten().map(|c| CheckoutRecord::from(&c)));
+    }
+    Ok(checkouts)
 }
 
 /// Reads the registry at start. A file that does not parse is kept beside the new one as
@@ -953,6 +965,7 @@ mod tests {
     use axum::body::Body;
     use axum::extract::connect_info::MockConnectInfo;
     use axum::http::request::Builder;
+    use fwd_core::anchoring::git;
     use tower::ServiceExt;
 
     /// The port the daemon under test believes it listens on; nothing listens anywhere.
@@ -1229,6 +1242,64 @@ mod tests {
         })
         .expect("the index");
         assert_eq!(list(app).await[0].name, "after");
+    }
+
+    /// Two worktrees beside the reported checkout: one that a session bound to a scope and that has
+    /// changed branch since the registry last heard of it, and one whose folder is gone though git
+    /// still lists it. Git lists them by their paths, so the scan comes first to the one that is
+    /// gone, and has to go on past it to read the other.
+    #[tokio::test]
+    async fn a_scan_brings_the_registry_every_worktree_it_can_read_and_keeps_their_scopes() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let state = state(dir.path(), Bind::Loopback).await;
+        let project = NamedProject { id: Uuid::new_v4(), name: "simulator".into() };
+        let hosted = Arc::new(host_project(&state.paths, &state.node, &project).await.expect("the project opens"));
+        // As git names them, which resolves the links on the way to a temp dir.
+        let folder = dir.path().canonicalize().expect("the temp dir's real path");
+        let [main, bound, gone] = ["app", "app-retries", "app-gone"].map(|name| folder.join(name));
+        std::fs::create_dir(&main).expect("the checkout's folder");
+        let in_main = |args: &[&str]| git(&main, args).expect("git runs");
+        in_main(&["init", "-q", "-b", "main"]);
+        // Signed by no one, whatever the git config of whoever runs the tests says.
+        let committer = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+        in_main(&[&committer[..], &["commit", "-q", "--allow-empty", "-m", "one"]].concat());
+        in_main(&["worktree", "add", "-q", "-b", "backoff", bound.to_str().expect("utf-8")]);
+        in_main(&["worktree", "add", "-q", "-b", "gone", gone.to_str().expect("utf-8")]);
+        std::fs::remove_dir_all(&gone).expect("the worktree's folder goes");
+        let earlier = Checkout { root: bound.clone(), upstream: None, branch: Some("before".into()), head: None };
+        let earlier = CheckoutRecord { scope: Some("retries".into()), ..CheckoutRecord::from(&earlier) };
+        hosted.registry.lock().expect("registry lock").checkouts.push(earlier);
+
+        scan_siblings(hosted.clone(), main.clone()).await;
+
+        let known = hosted.registry.lock().expect("registry lock").checkouts.clone();
+        let told: BTreeMap<_, _> =
+            known.iter().map(|c| (c.root.clone(), (c.branch.as_deref(), c.scope.as_deref()))).collect();
+        let wanted = [(main, (Some("main"), None)), (bound, (Some("backoff"), Some("retries")))];
+        assert_eq!(told, BTreeMap::from(wanted));
+        assert_eq!(load_registry(&hosted.registry_path).expect("the registry's file"), known);
+    }
+
+    #[test]
+    fn a_scan_under_way_as_the_daemon_exits_reads_no_further_worktree() {
+        let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+        let (begin, begun) = std::sync::mpsc::channel();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = Arc::new(Mutex::new(held));
+        // Says which worktree it reads, and ends once the test has dropped `release`.
+        let read = move |worktree: &Path| {
+            begin.send(worktree.to_path_buf())?;
+            let _ = held.lock().expect("the hold").recv();
+            Ok(None)
+        };
+        runtime.spawn(read_checkouts(["one", "two", "three"].map(PathBuf::from).to_vec(), read));
+        assert_eq!(begun.recv().expect("the scan reads"), Path::new("one"));
+        // The shutdown that the daemon's exit begins as it drops its runtime, but without the wait for
+        // the read under way, which this test has yet to release.
+        runtime.shutdown_background();
+        drop(release);
+        // Ends once nothing is left that could read another.
+        assert_eq!(begun.iter().collect::<Vec<_>>(), Vec::<PathBuf>::new());
     }
 
     #[tokio::test]

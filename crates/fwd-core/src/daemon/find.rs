@@ -195,9 +195,27 @@ mod tests {
     use super::*;
     use crate::daemon::holder::tests::{ended_pid, paths};
     use crate::daemon::{Bind, PortFile};
+    use std::time::{Duration, Instant};
 
     fn port_file(pid: u32, port: u16) -> PortFile {
         PortFile { port, pid, instance_id: "a-daemon".into(), started: 0, bind: Bind::Loopback }
+    }
+
+    /// What [`find`] finds where nobody holds the bootstrap lock, for a test that asks more than once. Each
+    /// ask takes that lock and lets it go, and a child another test is spawning, which starts with a copy of
+    /// this process's open files, can hold it for a moment longer: the next ask then says that another
+    /// command is busy, and is made again.
+    async fn found_with_no_start_in_hand(paths: &Paths) -> Found {
+        let asked = Instant::now();
+        loop {
+            match find(paths).await.expect("found") {
+                Found::Busy if asked.elapsed() < Duration::from_secs(10) => {
+                    tokio::time::sleep(Duration::from_millis(5)).await
+                }
+                Found::Busy => panic!("the bootstrap lock stayed held for ten seconds, by no part of this test"),
+                found => return found,
+            }
+        }
     }
 
     /// One reason for each state of the record and of what the probe found, each saying what was
@@ -245,21 +263,27 @@ mod tests {
     async fn a_lock_held_by_a_process_that_names_no_daemon_is_not_taken_for_no_daemon() {
         let dir = tempfile::tempdir().expect("a temp dir");
         let never_made = Paths { runtime_dir: dir.path().join("never made"), data_dir: dir.path().join("data") };
-        assert!(matches!(find(&never_made).await.expect("found"), Found::Absent), "no runtime folder, so no lock");
+        assert!(
+            matches!(found_with_no_start_in_hand(&never_made).await, Found::Absent),
+            "no runtime folder, so no lock"
+        );
         // Made, never locked: a lock this process has let go of can stay held for a moment by a
         // child another test is spawning, which starts with a copy of this process's open files.
         let free = paths(&dir.path().join("free"));
         File::create(free.lifetime_lock()).expect("the lock file");
-        assert!(matches!(find(&free).await.expect("found"), Found::Absent), "a lock no one holds");
+        assert!(matches!(found_with_no_start_in_hand(&free).await, Found::Absent), "a lock no one holds");
 
         let paths = paths(&dir.path().join("held"));
         let lock = try_lock(&paths.lifetime_lock()).expect("the lock").expect("free");
-        assert!(matches!(find(&paths).await.expect("found"), Found::Unnamed), "a held lock with no record");
+        assert!(matches!(found_with_no_start_in_hand(&paths).await, Found::Unnamed), "a held lock with no record");
         let this = LockHolder::this_process().expect("this process").expect("named");
         LockHolder { pid: ended_pid(), ..this }.write(&lock).expect("written");
-        assert!(matches!(find(&paths).await.expect("found"), Found::Unnamed), "a held lock naming an ended process");
+        assert!(
+            matches!(found_with_no_start_in_hand(&paths).await, Found::Unnamed),
+            "a held lock naming an ended process"
+        );
         this.write(&lock).expect("written");
-        match find(&paths).await.expect("found") {
+        match found_with_no_start_in_hand(&paths).await {
             Found::Unreached(daemon) => assert_eq!((daemon.holder, daemon.why), (this, Unreached::NotListening)),
             other => panic!("found {other:?} where the lock names this process"),
         }

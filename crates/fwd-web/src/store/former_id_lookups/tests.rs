@@ -543,3 +543,26 @@ fn a_name_typed_more_than_once_starts_one_read() {
     // As one id typed into two pickers of a form, and its start into a third.
     assert_eq!(read_for(&[&whole, &whole[..6], &whole]), [&whole[..6], &whole]);
 }
+
+/// Two names are typed that may each start several former ids: every row either read finds is there to
+/// tell by. Where the daemon refuses one of the reads, what the other found is not all there is, and a
+/// name told by it alone could be taken for a record it does not name, so the whole is refused.
+#[test]
+fn every_row_of_every_read_is_given_and_one_refused_read_among_them_refuses_the_whole() {
+    let [first, second] = [id(1), id(2)].map(|id| id.to_base64()[..6].to_string());
+    let typed = [first.as_str(), second.as_str()];
+    let read = |refused: Option<&str>| {
+        block_on(read_each(&typed, |start| async move {
+            if Some(start) == refused {
+                return Err(RetrievalError::Other(format!("no read by {start}")));
+            }
+            Ok(vec![(start, "one row"), (start, "another")])
+        }))
+    };
+    let rows = typed.map(|start| [(start, "one row"), (start, "another")]).concat();
+    assert_eq!(read(None).ok(), Some(rows));
+    for refused in typed {
+        let why = read(Some(refused)).expect_err("one of the two was refused").to_string();
+        assert!(why.contains(&format!("no read by {refused}")), "{why}");
+    }
+}

@@ -6,7 +6,7 @@ use crate::carry::c8df01cc::shapes::Id32;
 fn differing(alter: impl FnOnce(&mut Vec<Line>)) -> Vec<(String, String)> {
     let mut lines = lines(TABLE);
     alter(&mut lines);
-    match Minted::held_to_the_commons(lines) {
+    match Minted::of_lines(lines) {
         Ok(_) => Vec::new(),
         Err(OfTwoCommits(differing)) => differing.into_iter().map(|line| (line.label, line.name)).collect(),
     }
