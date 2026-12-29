@@ -94,14 +94,21 @@ impl Stream {
     }
 
     /// The stream's exit, once its standard output closes within `limit`, the lines it printed
-    /// before, and what it said on standard error.
+    /// before, and what it said on standard error; one that has not ended by then is killed, and the
+    /// failure gives what it had said there.
     fn exit(mut self, limit: Duration) -> Result<(ExitStatus, Vec<String>, String)> {
-        let rest = self.rest(limit)?;
-        let status = self.child.wait()?;
-        let mut said = String::new();
-        if let Some(mut err) = self.child.stderr.take() {
-            err.read_to_string(&mut said)?;
+        let rest = self.rest(limit);
+        if rest.is_err() {
+            self.child.kill()?;
         }
+        let status = self.child.wait()?;
+        // Read as bytes: a stream killed with its pipe full can end in the middle of a character.
+        let mut said = Vec::new();
+        if let Some(mut err) = self.child.stderr.take() {
+            err.read_to_end(&mut said)?;
+        }
+        let said = String::from_utf8_lossy(&said).into_owned();
+        let rest = rest.map_err(|why| anyhow!("{why}; on standard error: {said:?}"))?;
         Ok((status, rest, said))
     }
 }
