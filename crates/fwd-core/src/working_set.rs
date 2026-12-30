@@ -18,7 +18,7 @@ use crate::ops::{self, MessageContext, ASKS_KEY, ASKS_PROJECT};
 use crate::project_graph::{InProjectView, ProjectGraph, ProjectGraphError, ProjectRecord};
 use crate::query::with_strings;
 use crate::route::Route;
-use crate::subject::{self, Agent};
+use crate::subject::{self, Agent, Session};
 use crate::{hold, reason, routing};
 use ankurah::ankql::ast::{Parsed, Selection};
 use ankurah::EntityId;
@@ -102,6 +102,13 @@ impl Holding {
     /// Whether the principal is bound to its session's own thread, not to a subagent.
     pub fn is_own_thread(&self) -> bool {
         self.subject.as_deref().and_then(Agent::read).is_some_and(|agent| agent.is_own_thread())
+    }
+
+    /// Whether the principal is bound to the agent that `other` is bound to, by whichever spelling of
+    /// it: one agent may have a principal in each project.
+    pub fn is_same_agent(&self, other: &Holding) -> bool {
+        let agent = |holding: &Holding| holding.subject.as_deref().and_then(Agent::read);
+        agent(self).zip(agent(other)).is_some_and(|(agent, other)| agent.is_same(&other))
     }
 
     /// What the principal is, as a sentence or a tag beside its name says it: its role, `agent` for
@@ -359,10 +366,10 @@ impl Known {
     }
 }
 
-/// What the principals bound to the agents of a Claude Code session hold, as the person's view of
-/// the session shows it (`session_view`): each list those of the session's own thread first, then
-/// its subagents', each in the order of the projects read, then by name, then by id.
-#[derive(Debug, Clone)]
+/// What the principals bound to the agents of a session hold, as the person's view of the session
+/// shows it (`session_view`): each list those of the session's own thread first, then its
+/// subagents', each in the order of the projects read, then by name, then by id.
+#[derive(Debug, Clone, Default)]
 pub struct SessionHoldings {
     /// The working set of each active principal.
     pub active: Vec<Holding>,
@@ -378,20 +385,20 @@ pub struct SessionHoldings {
     pub retired: BTreeSet<EntityId>,
 }
 
-/// What the principals bound to an agent of the Claude Code session `session` hold, in the projects
-/// `known` holds ([`SessionHoldings`]). The tasks of its retired principals are read at once, since
-/// a session gains one with every agent whose job ends.
+/// What the principals bound to an agent of `session` hold, in the projects `known` holds
+/// ([`SessionHoldings`]). The tasks of its retired principals are read at once, since a session
+/// gains one with every agent whose job ends.
 pub async fn read_session(
     graph: &ProjectGraph,
     known: &Known,
-    session: &str,
+    session: &Session,
     extent: &Extent,
 ) -> Result<SessionHoldings> {
     let projects: Vec<ProjectRecord> = known.projects.iter().map(|(project, _)| project.clone()).collect();
     let mut read = Read { projects: &projects, extent, handles: HashMap::new() };
     let mut retired = BTreeSet::new();
     for (_, principals) in &known.projects {
-        for p in subject::of_session(principals, session) {
+        for p in session.principals(principals) {
             if !p.active()? {
                 retired.insert(p.id());
             }
@@ -401,7 +408,7 @@ pub async fn read_session(
     let (mut active, mut left_on_hold) = (Vec::new(), Vec::new());
     for (project, principals) in &known.projects {
         let there = graph.graph_of_project(project);
-        for p in subject::by_name(subject::of_session(principals, session)) {
+        for p in subject::by_name(session.principals(principals)) {
             if !retired.contains(&p.id()) {
                 active.push(read.holding(&there, project, p, principals).await?);
             } else if let Some(mut tasks) = left.remove(&p.id()) {

@@ -1647,9 +1647,9 @@ enum SessionCommand {
     /// which fwd reads as the agent that runs it. For any other command it prints nothing, and the
     /// command runs as it would without the plugin. It needs no project and starts no daemon.
     Stamp,
-    /// The person's view of a Claude Code session, for a pane beside the chat: what the session's
-    /// agents, its own thread and its subagents, hold in every project, as one JSON document on one
-    /// line, each record with its text and what the person can do from it.
+    /// The person's view of a session, for a pane beside the chat: what the session's agents, its own
+    /// thread and its subagents, hold in every project, as one JSON document on one line, each
+    /// record with its text and what the person can do from it.
     ///
     /// Each section stands once, for the whole session, in this order: Active Intentions, those of
     /// the session's own thread; Waiting On You, the questions its agents asked the person that the
@@ -1668,7 +1668,10 @@ enum SessionCommand {
     /// record of the project's work. No visible text holds an id, and an action acts as the
     /// person's principal it names by its id.
     View {
-        /// The Claude Code session's id.
+        /// The session: its key, which is the id its harness shows for it, or its full id,
+        /// `<issuer>:<key>`, as `fwd principal list` shows it before the slash of an agent's subject;
+        /// the id of any of its recorded conversations stands in for the key. A key that several
+        /// sessions have names none of them, and the view then says each one's full id.
         session: String,
         /// Print the document again whenever it differs from the last one printed, as the daemon's
         /// live queries tell of a change, never on a timer, until the process is stopped; an empty

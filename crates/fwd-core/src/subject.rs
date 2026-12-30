@@ -33,8 +33,6 @@ pub use acting::{caller, caller_bound, principal_among, principal_of, unnamed, u
 pub use session_name::{NamedSession, SessionFound, SessionName, SessionSubjects};
 
 use crate::model::PrincipalView;
-use crate::query::with_strings;
-use ankurah::ankql::ast::{Parsed, Selection};
 use ankurah::property::PropertyAccessError;
 use anyhow::{bail, Result};
 use std::borrow::Cow;
@@ -198,6 +196,13 @@ impl Agent {
         self.id == MAIN || self.id == self.session.key
     }
 
+    /// Whether `other` is this agent: of the same session, with the same id or each its own thread,
+    /// so that the two spellings of an own thread are one agent's. The view of a session groups by
+    /// it; whom a command acts as is found by the exact subject instead ([`bound_to`]).
+    pub fn is_same(&self, other: &Agent) -> bool {
+        self.session == other.session && (self.id == other.id || self.is_own_thread() && other.is_own_thread())
+    }
+
     /// Whether `other` has this agent's id in another session of the same issuer. Where a harness
     /// gives each agent an id that no other session's agent has, the two are one agent, seen under
     /// two sessions. For the id [`MAIN`] it tells nothing of the agent, since that is the same id in
@@ -260,25 +265,6 @@ pub fn is_codex_thread(subject: &str) -> bool {
 /// every real one is valid.
 pub fn codex(session: &str, thread: &str) -> Result<String> {
     Ok(CODEX.agent(session, thread)?.to_string())
-}
-
-/// The principals of `principals` bound to an agent of the Claude Code session whose key is
-/// `session`, its own thread's or a subagent's.
-pub fn of_session<'a>(principals: &'a [PrincipalView], session: &str) -> Vec<&'a PrincipalView> {
-    CLAUDE_CODE.session(session).principals(principals)
-}
-
-/// A selection of the principals bound to an agent of the Claude Code session whose key is
-/// `session`, as [`of_session`] finds them among a list: every subject that starts with the
-/// session's, as one range of the text the store compares by its bytes, the subjects
-/// `claude-code:<session>/` up to, not including, `claude-code:<session>0`, `0` being the character
-/// after `/`. What a view of the session listens to for an agent of it naming itself, retiring or
-/// being renamed (`live_read`), rather than to every principal, which every write changes as it
-/// stamps its author.
-pub fn of_session_selection(session: &str) -> Result<Selection<Parsed>> {
-    let from = format!("{}/", CLAUDE_CODE.session(session));
-    let before = format!("{}0", CLAUDE_CODE.session(session));
-    with_strings("subject >= ? AND subject < ?", &[&from, &before])
 }
 
 /// What a command carries of the Claude Code agent that runs it, from which its subject is found
@@ -387,6 +373,23 @@ mod tests {
         for issuer in ["claude-code", "codex", "zed9"] {
             assert!(own(&format!("{issuer}:s1/main")) && own(&format!("{issuer}:s1/s1")), "{issuer}");
             assert!(!own(&format!("{issuer}:s1/a1")) && !own(&format!("{issuer}:s1/s2")), "{issuer}");
+        }
+    }
+
+    /// Two subjects are one agent's where they are the same text, or spell one session's own thread two
+    /// ways; not those of two agents of a session, or of the own threads of two sessions.
+    #[test]
+    fn an_agent_is_the_same_by_either_spelling_of_its_sessions_own_thread() {
+        let same = |a: &str, b: &str| {
+            let agent = |subject: &str| Agent::read(subject).expect("an agent's");
+            assert_eq!(agent(a).is_same(&agent(b)), agent(b).is_same(&agent(a)), "{a} and {b}");
+            agent(a).is_same(&agent(b))
+        };
+        for (a, b) in [("zed9:s1/main", "zed9:s1/s1"), ("zed9:s1/main", "zed9:s1/main"), ("zed9:s1/a1", "zed9:s1/a1")] {
+            assert!(same(a, b), "{a} and {b}");
+        }
+        for (a, b) in [("zed9:s1/main", "zed9:s1/a1"), ("zed9:s1/main", "zed9:s2/main"), ("zed9:s1/s1", "yak3:s1/s1")] {
+            assert!(!same(a, b), "{a} and {b}");
         }
     }
 

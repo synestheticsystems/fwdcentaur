@@ -145,6 +145,16 @@ pub enum SessionFound {
     Several(Vec<Session>),
 }
 
+impl SessionFound {
+    /// The session found, where it is one.
+    pub fn one(&self) -> Option<&Session> {
+        match self {
+            SessionFound::One(session) => Some(session),
+            SessionFound::NoOne | SessionFound::Several(_) => None,
+        }
+    }
+}
+
 /// The subjects of the agents of a session, as a reader that follows the session listens to them in
 /// a project, rather than to every principal, which every write changes as it stamps its author.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

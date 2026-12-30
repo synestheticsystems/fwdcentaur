@@ -7,7 +7,7 @@
 
 use crate::model::*;
 use crate::project_graph::{ProjectGraph, ProjectRecord};
-use crate::subject;
+use crate::subject::SessionSubjects;
 use crate::working_set::questions_by_name;
 use ankurah::component::Views;
 use ankurah::core::livequery::EntityLiveQuery;
@@ -33,9 +33,10 @@ pub enum LiveRead {
     /// holds none: any one made, by whichever command, says that the conversation a reader waits
     /// for may be recorded, and that [`LiveRead::SessionOfConversation`] can be listened to.
     AnySessionConversation,
-    /// The principals of a project bound to an agent of a Claude Code session: one that names
-    /// itself, retires, is renamed or selects another role ([`subject::of_session_selection`]).
-    SessionPrincipals { project: ProjectRecord, session: String },
+    /// The principals of a project bound to an agent of a session, by the subjects a reader of the
+    /// session listens to: one that names itself or is bound, retires, is renamed or selects another
+    /// role.
+    SessionPrincipals { project: ProjectRecord, subjects: SessionSubjects },
     /// The tasks assigned to a principal that are not finished, wherever they are.
     TasksAssignedTo(EntityId),
     /// The tasks assigned to any of several principals that are not finished, wherever they are:
@@ -121,9 +122,9 @@ impl LiveRead {
                 listening(graph.query_sessions_of_conversation(conversation)?, listener)
             }
             LiveRead::AnySessionConversation => listening(graph.query_every_session_conversation()?, listener),
-            LiveRead::SessionPrincipals { project, session } => {
-                let bound = subject::of_session_selection(session)?;
-                listening(graph.graph_of_project(project).query::<PrincipalView>(bound)?, listener)
+            LiveRead::SessionPrincipals { project, subjects } => {
+                let bound = graph.graph_of_project(project).query::<PrincipalView>(subjects.selection()?)?;
+                listening(bound, listener)
             }
             LiveRead::TasksAssignedTo(principal) => {
                 listening(graph.query_unfinished_tasks_assigned_to(*principal)?, listener)

@@ -372,8 +372,8 @@ fn a_reply_takes_its_text_from_standard_input_whole_and_pane_is_for_actions_alon
 }
 
 /// A session no principal is bound to says so in its one line, and the view is JSON alone: another
-/// `--format` is refused, as is an id that is no Claude Code session's, and an identity file that is
-/// not there or cannot be read.
+/// `--format` is refused, as is a name that is no session's, and an identity file that is not there or
+/// cannot be read.
 #[test]
 fn a_session_no_principal_is_bound_to_says_so() -> Result<()> {
     let s = Scratch::new()?;
@@ -382,12 +382,12 @@ fn a_session_no_principal_is_bound_to_says_so() -> Result<()> {
     assert!(only_intentions(&view), "{view}");
     assert_eq!(
         view["lines"],
-        json!(["No fwd principal is bound to this session yet. Its agent names itself with `fwd principal add <name> --role <role>`."])
+        json!(["No fwd principal is bound to this session yet. Its agent names itself with `fwd principal add <name> --role <role>`, or a principal that exists already is bound to it (`fwd principal bind`)."])
     );
     let text = s.command(s.dir.path(), None, &["--format", "text", "session", "view", SESSION]).output()?;
     assert!(!text.status.success() && String::from_utf8_lossy(&text.stderr).contains("prints JSON alone"));
     let wrong = s.command(s.dir.path(), None, &["session", "view", "not a session"]).output()?;
-    assert!(!wrong.status.success() && String::from_utf8_lossy(&wrong.stderr).contains("is not a session's key"));
+    assert!(!wrong.status.success() && String::from_utf8_lossy(&wrong.stderr).contains("names no session"));
 
     // Without --as, the person is the one the identity file names: a file that is not there, or
     // that cannot be read, is an error naming it, never the login name in its place.
