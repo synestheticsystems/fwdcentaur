@@ -649,8 +649,8 @@ pub fn newer_build() -> ArcRwSignal<Option<String>> {
 /// (`check_build`). It asks each time the page's connection comes back, which it does by itself
 /// when the daemon restarts on the same port (`DECISIONS.md`, D80, "A daemon restart is silent and
 /// never ends a watch; only a long outage surfaces"), and every few seconds while the connection is
-/// lost (`ask_while_lost`), since a daemon whose build speaks another protocol refuses the page's
-/// socket for good and still answers `/health`. The app calls it once.
+/// lost (`ask_while_lost`), since a daemon that serves another generation of the store refuses the
+/// page's socket for good and still answers `/health`. The app calls it once.
 pub fn follow_restarts() {
     let connected = Memo::new(|_| client().connection_state().get().to_string() == "Connected");
     Effect::new(move |was: Option<bool>| {
