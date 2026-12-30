@@ -23,16 +23,23 @@
 //! the index is kept, so each module says it of itself.
 //!
 //! No query is compared with every vector of a large index, since each search would then cost the more the
-//! more records there are. An index of fewer than 256 vectors is searched whole: comparing a query with so
-//! few is cheap, and none of the nearest is missed. A search kept to a project of fewer than 256 may compare
-//! its query with each of that project's, however many the index holds. Where there are more, an index that
-//! could only answer by comparing them all may not be asked yet, and says so.
+//! more records there are. A set in reach of fewer than [`COMPARED_WHOLE_BELOW`] vectors may be compared
+//! whole, whatever made it: a project, a kind of record, or a kind within a project. Comparing a query with so
+//! few is cheap, and none of the nearest is missed. The index counts that set itself, with the vectors that its
+//! database has not built in yet and without the records that are left out. It never goes by an estimate, nor
+//! by a share of what it holds, since a share grows with the store. A set of that many or more is not compared
+//! whole. An index that holds fewer in all can be asked once it is prepared. One that holds more, and could only
+//! answer by comparing them all, may not be asked yet, and says so.
 
 use super::bounds::{Candidate, CandidateBounds, SearchedKind};
 use super::embedded_text::TextHash;
 use super::embedder::Fingerprint;
 use super::vector::Vector;
 use std::error::Error;
+
+/// A query may be compared with each vector of a set in reach that holds fewer than this. It is a fixed count, so
+/// that no search's work grows with the store.
+pub const COMPARED_WHOLE_BELOW: usize = 256;
 
 /// Filling the vector index.
 ///

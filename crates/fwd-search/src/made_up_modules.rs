@@ -97,9 +97,10 @@ impl Embedder for CountsWords {
     }
 }
 
-/// A vector index in memory that compares a query with every vector, however many it holds, which a real
-/// one may do only while they are few. So its lists are whole, whatever is left out of them, unless a test
-/// has them come back short. It is filled through a reference, so that a test can ask it meanwhile.
+/// A vector index in memory that compares a query with every vector in reach, however many there are, which a
+/// real one may do only where they are few (`COMPARED_WHOLE_BELOW`). So its lists are whole, whatever is left
+/// out of them, unless a test has them come back short. It is filled through a reference, so that a test can ask
+/// it meanwhile.
 pub(crate) struct ComparesAll {
     pub(crate) fingerprint: Fingerprint,
     pub(crate) rows: RefCell<BTreeMap<String, RecordVector>>,
