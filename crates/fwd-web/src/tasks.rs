@@ -415,9 +415,9 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
         let start_view = (store::standing_loaded() && claim::shows(status, assignee, me))
             .then(|| claim::control(id, claim::offer(id), chosen_scope, error));
 
-        // A task of another project offers no move, since the page's writes go to its own project and
-        // the core refuses them there.
-        let actions = store::elsewhere(&t).is_none().then(|| {
+        // Only a task of the page's project offers its moves, since the page's writes go to that project
+        // and the core refuses them on another's.
+        let actions = store::is_this_projects(&t).then(|| {
             view! {
                 <div class="actions">
                     {start_view}

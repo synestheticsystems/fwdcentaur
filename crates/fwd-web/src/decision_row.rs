@@ -165,10 +165,11 @@ impl Offer {
 
 /// The moves the row of a decision in `status` offers, in the order its buttons show: Accept (the
 /// primary one) and Reject on a proposal, Supersede and Repeal on a ruling in force, and none on a
-/// decision that has closed or whose status cannot be read, or on another project's (`elsewhere`),
-/// since the page's writes go to its own project and the core refuses them there.
-pub fn offers(status: Option<DecisionStatus>, elsewhere: bool) -> Vec<Offer> {
-    if elsewhere {
+/// decision that has closed or whose status cannot be read, or that is not known to be the page's
+/// project's (`is_this_projects`), since the page's writes go to that project and the core refuses
+/// them on another's.
+pub fn offers(status: Option<DecisionStatus>, is_this_projects: bool) -> Vec<Offer> {
+    if !is_this_projects {
         return Vec::new();
     }
     [DecisionMove::Accept, DecisionMove::Reject, DecisionMove::Supersede, DecisionMove::Repeal]
@@ -260,8 +261,8 @@ pub fn DecisionRow(state: ThreadState, at: RowAt) -> impl IntoView {
         });
     };
     let moves = move || {
-        let elsewhere = decision.get().is_some_and(|(d, _)| store::elsewhere(&d).is_some());
-        let offered = offers(status(), elsewhere);
+        let is_this_projects = decision.get().is_some_and(|d| store::is_this_projects(&d));
+        let offered = offers(status(), is_this_projects);
         (!offered.is_empty()).then(|| {
             let buttons = offered
                 .into_iter()
@@ -398,15 +399,15 @@ mod tests {
     fn a_proposal_offers_accept_and_reject_as_buttons_and_a_ruling_in_force_supersede_and_repeal() {
         use DecisionMove::*;
         use DecisionStatus::*;
-        let buttons = |status| offers(Some(status), false).into_iter().map(|o| (o.mv, o.class())).collect::<Vec<_>>();
+        let buttons = |status| offers(Some(status), true).into_iter().map(|o| (o.mv, o.class())).collect::<Vec<_>>();
         assert_eq!(buttons(Proposed), vec![(Accept, "btn primary"), (Reject, "btn")]);
         assert_eq!(buttons(Accepted), vec![(Supersede, "btn"), (Repeal, "btn")]);
         for closed in [Rejected, Superseded, Repealed] {
             assert!(buttons(closed).is_empty(), "a {closed} decision offers no move");
         }
-        assert!(offers(None, false).is_empty(), "nor does one whose status cannot be read");
+        assert!(offers(None, true).is_empty(), "nor does one whose status cannot be read");
         for open in [Proposed, Accepted] {
-            assert!(offers(Some(open), true).is_empty(), "nor does another project's {open} decision");
+            assert!(offers(Some(open), false).is_empty(), "nor does an {open} decision not known to be the project's");
         }
     }
 

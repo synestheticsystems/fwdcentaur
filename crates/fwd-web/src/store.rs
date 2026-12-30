@@ -845,6 +845,12 @@ fn project_whose(
     }
 }
 
+/// Whether `record` is one of the project the page shows, which the page's own record always is and no
+/// other: one of another project is not while the page has not read that project yet either.
+pub fn is_this_projects<R: RecordViews>(record: &R) -> bool {
+    whose(record.own()) == Some(Whose::This)
+}
+
 /// The project `view`'s record is in, when that is another than the page's: where a link to it
 /// leads.
 pub fn elsewhere<V: InProjectView>(view: &V) -> Option<ProjectRecord> {
