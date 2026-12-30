@@ -28,7 +28,7 @@ pub(crate) mod app_record;
 
 use anyhow::{anyhow, Result};
 use fwd_core::session_key::AppRecord;
-use fwd_core::subject::{self, AgentIds, Issuer};
+use fwd_core::subject::{self, AgentIds, Issuer, SeveralNotRetired};
 use serde_json::{json, Value};
 
 /// The issuer of the subjects of Claude Code's agents (`fwd_core::subject`), whose conversations
@@ -132,6 +132,26 @@ fn agent_id(v: &Value) -> Option<&str> {
         None | Some(Value::Null) => Some(subject::MAIN),
         Some(id) => id.as_str(),
     }
+}
+
+/// How a Claude Code agent that two principals which are not retired are bound to retires the one it
+/// is not itself, though each command that carries its subject is refused: in a command the plugin
+/// does not stamp, with `--as` naming the one it is, since a typed `--as` writes in a session whose
+/// agents are bound (docs/DECISIONS.md, D120). The command it is given starts with `env`, which the
+/// hook leaves alone ([`stampable`]): the same command without it is stamped, carries the subject,
+/// and is refused in its turn.
+const RETIRES_ONE_BY_ITSELF: &str = ", or the agent itself does in a command the fwd plugin does not stamp, as one that starts with `env` is not, with `--as` naming the one it is (`env fwd --as <its id> principal retire <the other's id>`)";
+
+/// `error`, which ends a command, with what a Claude Code agent alone can do about it added: where
+/// it refuses an agent of Claude Code's that several principals are bound to, how the agent retires
+/// one itself.
+pub fn with_its_own_way_out(mut error: anyhow::Error) -> anyhow::Error {
+    if let Some(several) = error.downcast_mut::<SeveralNotRetired>() {
+        if ISSUER.issued(&several.subject) {
+            several.by_itself = Some(RETIRES_ONE_BY_ITSELF);
+        }
+    }
+    error
 }
 
 /// What the Claude desktop app's record of the session whose app id is `app_session` lists, as this

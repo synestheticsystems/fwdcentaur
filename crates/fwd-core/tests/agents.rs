@@ -304,8 +304,8 @@ async fn acts_as(graph: &ProjectGraph, subject: &str) -> Result<Option<EntityId>
 
 /// Two principals bound to one subject (two `add`s of one agent at once): the one that is not
 /// retired acts; two that are not are refused, listed by id, never guessed, with who retires one,
-/// since the refused agent's own stamped command cannot: the person or another agent, or a Claude
-/// Code agent itself in a command the plugin does not stamp, which a Codex thread has no way to.
+/// since the refused agent's own command cannot: the person or another agent. A way the agent has
+/// of its own is its harness's, whose recognizer says it.
 #[tokio::test]
 async fn a_subject_two_principals_carry_is_the_active_ones_or_refused() -> Result<()> {
     let graph = project().await?;
@@ -319,21 +319,10 @@ async fn a_subject_two_principals_carry_is_the_active_ones_or_refused() -> Resul
     let listed = listed.join(", ");
     assert_eq!(
         refusal(subject::caller(&graph, &a1, None).await),
-        format!("2 principals of this project that are not retired are bound to the agent claude-code:s1/a1, and a command acts as one, so each of its commands is refused, `fwd principal retire` too, until all but one of them are retired: the person or another agent retires the ones it is not (`fwd principal retire <id>`), or the agent itself does in a command the fwd plugin does not stamp, as one that starts with `env` is not, with `--as` naming the one it is (`env fwd --as <its id> principal retire <the other's id>`): {listed}")
+        format!("2 principals of this project that are not retired are bound to the agent claude-code:s1/a1, and a command acts as one, so each of its commands is refused, `fwd principal retire` too, until all but one of them are retired: the person or another agent retires the ones it is not (`fwd principal retire <id>`): {listed}")
     );
     ops::retire_principal(&graph, &second.to_base64()).await?;
     assert_eq!(subject::caller(&graph, &a1, None).await?, Some(first));
-
-    let thread = subject::codex("s1", "t1")?;
-    bound_beside(&graph, "codex-one", &thread, true, None).await?;
-    bound_beside(&graph, "codex-two", &thread, true, None).await?;
-    let both = refusal(subject::principal_of(&graph, &thread).await);
-    assert!(
-        both.starts_with("2 principals of this project that are not retired are bound to the agent codex:s1/t1")
-            && both.contains("the person or another agent retires the ones it is not (`fwd principal retire <id>`): ")
-            && !both.contains("stamp"),
-        "{both}"
-    );
     Ok(())
 }
 

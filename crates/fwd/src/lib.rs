@@ -2390,9 +2390,9 @@ pub async fn main() -> Result<()> {
         fail_in_one_line(anyhow!(PANE_ONLY))
     }
     if let Some(deadline) = agent_context::deadline() {
-        agent_context::within(deadline, run_cli()).await
+        agent_context::within(deadline, run_and_explain()).await
     }
-    match run_cli().await {
+    match run_and_explain().await {
         Err(error) if pane => fail_in_one_line(error),
         Err(error) if error.is::<session_view::Ended>() => ended(error),
         // A command whose daemon went away while it ran ends at once, with the exit of a command
@@ -2466,8 +2466,23 @@ fn format_of(cli: &Cli) -> Format {
     cli.format.unwrap_or(if std::io::stdout().is_terminal() { Format::Text } else { Format::Json })
 }
 
-/// Parses the command line and runs the command it names.
-async fn run_cli() -> Result<()> {
+/// Runs the command line ([`run_cli`]) and adds to an error that ends it what is the same whichever
+/// read of the command raised it: first what the agent's harness alone can say of it
+/// (`claude_code::with_its_own_way_out`), which finds the error by its type; then, where the command
+/// was placed, where it ran, and that what it suggests runs there (`runs_in::RanIn::failure`), which
+/// can make a new error of its text.
+async fn run_and_explain() -> Result<()> {
+    let mut ran_in = None;
+    let ran = run_cli(&mut ran_in).await;
+    ran.map_err(claude_code::with_its_own_way_out).map_err(|error| match ran_in {
+        Some(ran_in) => ran_in.failure(error),
+        None => error,
+    })
+}
+
+/// Parses the command line and runs the command it names, saying in `ran_in` where, once it is
+/// placed.
+async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     let matches = Cli::command().try_get_matches().unwrap_or_else(|e| agent_context::old_name::never_offered(e).exit());
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     // The plugin's hook runs before every Bash command of every Claude Code session on the machine,
@@ -2885,82 +2900,76 @@ async fn run_cli() -> Result<()> {
         eprintln!("{MOVE_WAITS}")
     });
     let mut placed = client.while_connected(placing).await?;
-    // A failure once the command is placed says where it ran, and what it suggests runs there
-    // (`runs_in::RanIn::failure`).
-    let ran_in = placed.ran_in();
-    let ran = async move {
-        let (resolved, client) = match &placed.project {
-            Whose::Other(there) => {
-                let project = NamedProject { id: there.uuid, name: there.name.clone() };
-                let client = daemon::ensure_daemon(&paths, &project, autostart(&cli)?).await?;
-                (Resolved { project, ..resolved }, client)
-            }
-            Whose::This => (resolved, client),
-        };
-        let calling = Calling { subject, session_key, typed_as, thread_hook, scope_typed };
-        let mut app = connect(&cli, paths, resolved, client, format, calling, placed.typed).await?;
-        app.moving = placed.moving.take();
-        if let Whose::Other(there) = &placed.project {
-            app.place_in(&placed.because, &there.name);
+    *ran_in = Some(placed.ran_in());
+    let (resolved, client) = match &placed.project {
+        Whose::Other(there) => {
+            let project = NamedProject { id: there.uuid, name: there.name.clone() };
+            let client = daemon::ensure_daemon(&paths, &project, autostart(&cli)?).await?;
+            (Resolved { project, ..resolved }, client)
         }
-        // A hook that acts for no one prints nothing, and so does the hook of a retired principal, which
-        // marks nothing read either, so that what a retired agent left unread still reaches whoever comes
-        // after it, as a question a retired triage agent never heard of reaches the next one (task
-        // Wbkkwpyq; docs/design/agents-and-inbox.md, rule 5 of the routing rules).
-        if hook {
-            let active = match app.acting {
-                Some(me) => app.graph().get::<PrincipalView>(me).await?.active()?,
-                None => false,
-            };
-            if !active {
-                return Ok(());
-            }
-        }
-        let words = command_words(&matches).0;
-        let writes = joining || WRITES_TOO.contains(&words.as_str());
-        let stamping = stamps(joining, &words);
-        refuse_by_identity(&app, &cli.command, writes).await?;
-        // The watch takes the connection for itself, to open it again when the daemon restarts; it
-        // writes nothing, so it makes no one belong.
-        if let Command::Watch { for_handle, timeout, count } = cli.command {
-            let who = principal_for(&app, for_handle.as_deref()).await?;
-            if let Some(guidance) = lead_guidance(app.graph(), who, app.scope).await? {
-                eprintln!("{guidance}");
-            }
-            say_unbound(&app).await?;
-            // The watch ends the process itself, after its last line or an error (`watch::run`).
-            match watch::run(app, who, timeout.map(Duration::from_secs), count).await {}
-        }
-        let command = cli.command;
-        if app.format == Format::Pane {
-            return pressed(&app, command, joining, stamping).await;
-        }
-        let body = run_as_caller(&app, command, joining, stamping);
-        // A command whose daemon goes away while it runs ends within a bound and says so, rather than
-        // with Ankurah's words for a read that found no daemon (`Client::while_connected`). One that
-        // writes also ends so whenever its socket closed while it ran, even when it succeeded, since
-        // a commit its node made meanwhile reached no daemon (`Client::while_writing`). `inbox pop`
-        // writes, marking what it prints as read, but runs as a read: a mark that reached no daemon
-        // only brings the same notifications back at the next pop, while Claude Code drops what a
-        // hook printed when the hook exits 7, and the notifications whose mark did reach the daemon
-        // would reach no one.
-        // A move run again finishes what it began, so its loss says to run it again.
-        let client = app.client.as_ref().expect("the CLI connected through its client");
-        let stamped = if words == "task move" {
-            client.while_finishing(body).await
-        } else if writes && words != "inbox pop" {
-            client.while_writing(body).await
-        } else {
-            client.while_connected(body).await
-        }?;
-        // A stamp the daemon never got ended the command above as a lost write does. One that failed
-        // with the socket open failed after the command's work was made, and a bare error would invite
-        // running the command again, which would make the work twice: the error says that the work
-        // is recorded.
-        stamped.context(STAMP_FAILED)
+        Whose::This => (resolved, client),
+    };
+    let calling = Calling { subject, session_key, typed_as, thread_hook, scope_typed };
+    let mut app = connect(&cli, paths, resolved, client, format, calling, placed.typed).await?;
+    app.moving = placed.moving.take();
+    if let Whose::Other(there) = &placed.project {
+        app.place_in(&placed.because, &there.name);
     }
-    .await;
-    ran.map_err(|error| ran_in.failure(error))
+    // A hook that acts for no one prints nothing, and so does the hook of a retired principal, which
+    // marks nothing read either, so that what a retired agent left unread still reaches whoever comes
+    // after it, as a question a retired triage agent never heard of reaches the next one (task
+    // Wbkkwpyq; docs/design/agents-and-inbox.md, rule 5 of the routing rules).
+    if hook {
+        let active = match app.acting {
+            Some(me) => app.graph().get::<PrincipalView>(me).await?.active()?,
+            None => false,
+        };
+        if !active {
+            return Ok(());
+        }
+    }
+    let words = command_words(&matches).0;
+    let writes = joining || WRITES_TOO.contains(&words.as_str());
+    let stamping = stamps(joining, &words);
+    refuse_by_identity(&app, &cli.command, writes).await?;
+    // The watch takes the connection for itself, to open it again when the daemon restarts; it
+    // writes nothing, so it makes no one belong.
+    if let Command::Watch { for_handle, timeout, count } = cli.command {
+        let who = principal_for(&app, for_handle.as_deref()).await?;
+        if let Some(guidance) = lead_guidance(app.graph(), who, app.scope).await? {
+            eprintln!("{guidance}");
+        }
+        say_unbound(&app).await?;
+        // The watch ends the process itself, after its last line or an error (`watch::run`).
+        match watch::run(app, who, timeout.map(Duration::from_secs), count).await {}
+    }
+    let command = cli.command;
+    if app.format == Format::Pane {
+        return pressed(&app, command, joining, stamping).await;
+    }
+    let body = run_as_caller(&app, command, joining, stamping);
+    // A command whose daemon goes away while it runs ends within a bound and says so, rather than
+    // with Ankurah's words for a read that found no daemon (`Client::while_connected`). One that
+    // writes also ends so whenever its socket closed while it ran, even when it succeeded, since
+    // a commit its node made meanwhile reached no daemon (`Client::while_writing`). `inbox pop`
+    // writes, marking what it prints as read, but runs as a read: a mark that reached no daemon
+    // only brings the same notifications back at the next pop, while Claude Code drops what a
+    // hook printed when the hook exits 7, and the notifications whose mark did reach the daemon
+    // would reach no one.
+    // A move run again finishes what it began, so its loss says to run it again.
+    let client = app.client.as_ref().expect("the CLI connected through its client");
+    let stamped = if words == "task move" {
+        client.while_finishing(body).await
+    } else if writes && words != "inbox pop" {
+        client.while_writing(body).await
+    } else {
+        client.while_connected(body).await
+    }?;
+    // A stamp the daemon never got ended the command above as a lost write does. One that failed
+    // with the socket open failed after the command's work was made, and a bare error would invite
+    // running the command again, which would make the work twice: the error says that the work
+    // is recorded.
+    stamped.context(STAMP_FAILED)
 }
 
 /// A command an action of the session view runs ([`pane_runs`]), pressed in a pane (`--format

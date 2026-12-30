@@ -495,16 +495,9 @@ async fn the_agents_next_command_moves_a_principal_bound_since_under_its_convers
     Ok(())
 }
 
-/// Two principals that are not retired bound to one agent, as two first commands at once that carry
-/// different conversations of a session can leave them: every stamped command of the agent is
-/// refused before it runs, `fwd principal retire` too, with a sentence that lists the two and says
-/// who retires one. The command the sentence gives the agent itself, taken from the sentence with
-/// the two ids put in, is one the plugin's hook leaves alone, where it stamps the same command
-/// without `env`; run as the agent types it, with `--as` naming the one it is, it retires the
-/// other, and the agent acts as the one it named.
-#[tokio::test(flavor = "multi_thread")]
-async fn an_agent_two_principals_that_are_not_retired_are_bound_to_is_told_who_retires_one() -> Result<()> {
-    let s = Scratch::new()?;
+/// Binds two principals of alpha that are not retired, `impl-one` and `impl-two`, to the subagent
+/// `a1` of the session, as two first commands at once can leave them, and gives its subject.
+async fn two_bound_to_one_agent(s: &Scratch) -> Result<String> {
     s.app_lists(C1, &[])?;
     s.json(&s.alpha, &stamped(C1, "a1"), &["principal", "add", "impl-one", "--role", "implementer"])?;
     let client = s.client().await?;
@@ -523,6 +516,20 @@ async fn an_agent_two_principals_that_are_not_retired_are_bound_to_is_told_who_r
             .await
         })
         .await?;
+    Ok(subject)
+}
+
+/// Two principals that are not retired bound to one agent, as two first commands at once that carry
+/// different conversations of a session can leave them: every stamped command of the agent is
+/// refused before it runs, `fwd principal retire` too, with a sentence that lists the two and says
+/// who retires one. The command the sentence gives the agent itself, taken from the sentence with
+/// the two ids put in, is one the plugin's hook leaves alone, where it stamps the same command
+/// without `env`; run as the agent types it, with `--as` naming the one it is, it retires the
+/// other, and the agent acts as the one it named.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_two_principals_that_are_not_retired_are_bound_to_is_told_who_retires_one() -> Result<()> {
+    let s = Scratch::new()?;
+    let subject = two_bound_to_one_agent(&s).await?;
     let id = |handle: &str| -> Result<String> {
         let id = s.principal(handle)?["id"].as_str().ok_or_else(|| anyhow!("no id for {handle}"))?.to_string();
         Ok(id[..8].to_string())
@@ -530,13 +537,10 @@ async fn an_agent_two_principals_that_are_not_retired_are_bound_to_is_told_who_r
     let (one, two) = (id("impl-one")?, id("impl-two")?);
 
     let refused = s.refusal(&s.alpha, &stamped(C1, "a1"), &["principal", "retire", &two])?;
-    assert!(
-        refused.contains(&format!("2 principals of this project that are not retired are bound to the agent {subject}"))
-            && refused.contains("or the agent itself does in a command the fwd plugin does not stamp, as one that starts with `env` is not, with `--as` naming the one it is")
-            && refused.contains(&format!("{one} (implementer)"))
-            && refused.contains(&format!("{two} (implementer)")),
-        "{refused}"
-    );
+    let mut listed = [&one, &two].map(|id| format!("{id} (implementer)"));
+    listed.sort();
+    let sentence = format!("2 principals of this project that are not retired are bound to the agent {subject}, and a command acts as one, so each of its commands is refused, `fwd principal retire` too, until all but one of them are retired: the person or another agent retires the ones it is not (`fwd principal retire <id>`), or the agent itself does in a command the fwd plugin does not stamp, as one that starts with `env` is not, with `--as` naming the one it is (`env fwd --as <its id> principal retire <the other's id>`): {}", listed.join(", "));
+    assert!(refused.contains(&sentence), "{refused}");
     assert_eq!(s.principal("impl-two")?["active"], true, "the refused command retired no one");
 
     let given = refused.split('`').find(|quoted| quoted.starts_with("env fwd "));
@@ -563,6 +567,28 @@ async fn an_agent_two_principals_that_are_not_retired_are_bound_to_is_told_who_r
     assert_eq!(s.principal("impl-two")?["active"], false, "`{typed}` retired the other");
     let now = s.json(&s.alpha, &stamped(C1, "a1"), &["whoami"])?;
     assert_eq!(now["principal"]["handle"], "impl-one", "{now}");
+    Ok(())
+}
+
+/// The way out an agent has of its own is in the refusal whichever read of a command it rises from:
+/// `fwd context` run outside any project, which reads every project's principals, by an error and
+/// by its one line under a deadline; and a command run from another project, which is placed where
+/// the record it names is, and says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_own_way_out_is_said_whichever_read_refuses_it_for_its_two_principals() -> Result<()> {
+    let s = Scratch::new()?;
+    two_bound_to_one_agent(&s).await?;
+    let task = s.json(&s.alpha, &[], &["task", "create", "Draw the panel"])?;
+    let task = task["record"]["id"].as_str().ok_or_else(|| anyhow!("no id in {task}"))?.to_string();
+    let outside = s.dir.path();
+    let context = s.refusal(outside, &stamped(C1, "a1"), &["context"])?;
+    let in_time = s.text(outside, &stamped(C1, "a1"), &["context", "--format", "text", "--timeout", "60"])?;
+    let placed = s.refusal(&outside.join("beta"), &stamped(C1, "a1"), &["task", "start", &task])?;
+    assert!(placed.contains("is from project `alpha`, so this command ran there"), "{placed}");
+    for refused in [&context, &in_time, &placed] {
+        assert!(refused.contains("2 principals of this project that are not retired"), "{refused}");
+        assert!(refused.contains("`env fwd --as <its id> principal retire <the other's id>`"), "{refused}");
+    }
     Ok(())
 }
 

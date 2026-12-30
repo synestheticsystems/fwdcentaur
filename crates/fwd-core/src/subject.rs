@@ -27,7 +27,7 @@
 mod acting;
 
 pub(crate) use acting::wrote_last_first;
-pub use acting::{caller, caller_bound, principal_among, principal_of, unnamed, unstamped};
+pub use acting::{caller, caller_bound, principal_among, principal_of, unnamed, unstamped, SeveralNotRetired};
 
 use crate::model::PrincipalView;
 use crate::query::with_strings;
