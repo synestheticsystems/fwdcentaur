@@ -15,7 +15,7 @@ use crate::session::{self, graph};
 use crate::store::{self, Arrivals};
 use crate::thread::{Hooks, ThreadState};
 use crate::waiting::Sorted;
-use crate::{keys, message_row, notification_card, speech, whose};
+use crate::{fmt, keys, message_row, notification_card, speech, whose};
 use ankurah::signals::{Get as AnkurahGet, Peek, SubscriptionGuard};
 use ankurah::{EntityId, LiveQuery};
 use futures::future::{select, Either};
@@ -392,10 +392,9 @@ impl Page {
             }
             Item::Section(_) | Item::Fold(_) => return None,
         };
-        let author = message_row::author(&message);
         let (_, (said, _, routing)) = &message;
-        let priority = routing.priority().map(|p| p.to_string()).unwrap_or_default();
-        Some(format!("{author}, priority {priority}. {}", ops::text(said.content()).unwrap_or_default()))
+        let text = ops::text(said.content()).unwrap_or_default();
+        Some(spoken_question(&message_row::author(&message), routing.priority().ok(), &text))
     }
 
     /// What a card's rows and the page tell each other. A reply sent from an inbox card, or a move
@@ -439,6 +438,15 @@ impl Page {
             strip_above: false,
             beneath: None,
         }
+    }
+}
+
+/// A question as it is read aloud: who asks, `author`, how soon it wants its answer, where its priority
+/// can be read, and what it says.
+fn spoken_question(author: &str, priority: Option<MessagePriority>, text: &str) -> String {
+    match priority {
+        Some(priority) => format!("{author}, priority {}. {text}", fmt::question_priority_label(priority)),
+        None => format!("{author}. {text}"),
     }
 }
 
@@ -688,6 +696,15 @@ mod tests {
     use super::*;
     use ankurah::ankql::ast::{Parsed, PathExpr};
     use ankurah::core::selection::filter::{evaluate_predicate, ValueLookup};
+
+    #[test]
+    fn a_question_is_read_aloud_with_how_soon_it_wants_its_answer() {
+        let spoken = |priority| spoken_question("lead-sam", priority, "Which database?");
+        assert_eq!(spoken(Some(MessagePriority::Now)), "lead-sam, priority Blocker. Which database?");
+        assert_eq!(spoken(Some(MessagePriority::Next)), "lead-sam, priority Soon. Which database?");
+        assert_eq!(spoken(Some(MessagePriority::Later)), "lead-sam, priority Someday. Which database?");
+        assert_eq!(spoken(None), "lead-sam. Which database?", "a priority that cannot be read");
+    }
 
     #[test]
     fn mark_all_read_says_how_many_it_marks_while_it_writes_and_a_failed_write_says_why() {

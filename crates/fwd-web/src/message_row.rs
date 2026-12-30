@@ -162,6 +162,14 @@ fn last_edit(message: &PlacementView) -> Result<Option<LastEdit>, PropertyAccess
     messages::last_edit_found(message.cast())
 }
 
+/// `ago`, when a message was written, and after it how soon it wants its answer, `wanted`, for a question.
+fn with_priority(ago: String, wanted: Option<MessagePriority>) -> String {
+    match wanted {
+        Some(priority) => format!("{ago} · {}", fmt::question_priority_label(priority)),
+        None => ago,
+    }
+}
+
 /// `said`, what a message's row says beside its author, `author`, and after it the message's last edit.
 /// Its text changed after it was sent, so a reader who saw it before knows to look again; and when an
 /// agent that succeeded its author changed it, the row names that agent (`name`), since the words are no
@@ -198,10 +206,8 @@ pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
         message.get().map(|(placement, (_, written, routing))| {
             let ago = fmt::ago(messages::written_at(&written).unwrap_or(0));
             // A question's priority says how soon it wants an answer; a reply only repeats it.
-            let said = match addressee(&routing) {
-                Some(_) => format!("{ago} · {}", routing.priority().map(|p| p.to_string()).unwrap_or_default()),
-                None => ago,
-            };
+            let wanted = addressee(&routing).and_then(|_| routing.priority().ok());
+            let said = with_priority(ago, wanted);
             let author = written.by().ok().and_then(|r| r.id().ok());
             with_edit(said, author, last_edit(&placement), store::handle_of, fmt::clock)
         })
@@ -358,6 +364,15 @@ mod tests {
         assert!(offers_edit(Some(you), &[them, me], me), "one whose author one succeeded through another");
         assert!(!offers_edit(Some(you), &[them], me), "one whose author another agent succeeded");
         assert!(!offers_edit(None, &[me], me), "a message whose author cannot be read");
+    }
+
+    #[test]
+    fn a_questions_row_says_how_soon_it_wants_its_answer_and_another_messages_only_its_age() {
+        let row = |wanted| with_priority("5m ago".into(), wanted);
+        assert_eq!(row(Some(MessagePriority::Now)), "5m ago · Blocker");
+        assert_eq!(row(Some(MessagePriority::Next)), "5m ago · Soon");
+        assert_eq!(row(Some(MessagePriority::Later)), "5m ago · Someday");
+        assert_eq!(row(None), "5m ago");
     }
 
     #[test]

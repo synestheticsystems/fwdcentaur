@@ -25,7 +25,7 @@
 use super::answer::Answer;
 use super::follow::ReadCount;
 use super::intention::{Intention, RemovalReceipt, Removals};
-use super::mark::{priority_said, row_mark};
+use super::mark::row_mark;
 use super::markdown;
 use super::Minute;
 use crate::fmt::{self, CopyId};
@@ -390,7 +390,9 @@ fn shown_tags(section: ListKind, row: &Row, instant: impl Fn(&str) -> Option<i64
         (ListKind::Backlog, RowKind::Task) => Some(status_words(TaskStatus::Open)),
         _ => None,
     };
-    let priority = row.priority.map(|priority| Shown::Priority(priority_said(priority)));
+    // The word beside the row's mark: who reads the page by touch, with nothing to hover, learns from it
+    // what the mark means.
+    let priority = row.priority.map(|priority| Shown::Priority(fmt::question_priority_label(priority)));
     let tags = row
         .tags
         .iter()

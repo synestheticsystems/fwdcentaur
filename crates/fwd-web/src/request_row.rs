@@ -389,6 +389,12 @@ fn title(kind: Kind, subject: EntityId) -> AnyView {
     }
 }
 
+/// How soon a question asked at `priority` wants its answer, on its row's second line, set off from the
+/// part after it.
+fn how_soon(priority: MessagePriority) -> String {
+    format!("{} · ", fmt::question_priority_label(priority))
+}
+
 /// The row's second line: who sent it and when, and what its kind of request needs at a glance.
 /// A question: what it is about, how soon it wants its answer. A ruling: who proposed it, its area,
 /// the scope it governs. A review: who submitted it and the first line of the evidence. A proposed
@@ -408,8 +414,7 @@ fn meta(kind: Kind, subject: EntityId, sender: Option<EntityId>, at: Memo<i64>, 
                 .or(anchor)
                 .or(scope)
                 .map(|target| view! { "about " {lozenges::single(target)} " · " });
-            let priority = routing.priority().ok().map(|p| format!("{p} · "));
-            Some(view! { {about} {priority} })
+            Some(view! { {about} {routing.priority().ok().map(how_soon)} })
         })
         .into_any(),
         Kind::Ruling => (move || {
@@ -1075,6 +1080,12 @@ mod tests {
     /// refused.
     fn offered(kind: Kind, facts: MoveFacts) -> Vec<(Move, Option<String>)> {
         offers(kind, &facts, id(ME), handle).into_iter().map(|o| (o.mv, o.refused)).collect()
+    }
+
+    #[test]
+    fn a_questions_row_says_how_soon_it_wants_its_answer() {
+        let said = [MessagePriority::Now, MessagePriority::Next, MessagePriority::Later].map(how_soon);
+        assert_eq!(said, ["Blocker · ", "Soon · ", "Someday · "]);
     }
 
     fn task(status: TaskStatus, needs_review: bool, assignee: Option<u8>, submitted_by: Option<u8>) -> MoveFacts {
