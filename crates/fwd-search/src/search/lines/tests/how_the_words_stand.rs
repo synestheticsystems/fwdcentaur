@@ -81,6 +81,19 @@ fn of_words_that_were_never_filled_whole_the_first_line_does_not_say_that_they_a
 }
 
 #[test]
+fn of_words_that_were_never_filled_whole_and_are_no_longer_kept_the_first_line_says_only_the_second() -> Tested {
+    let quay = Quay::new()?;
+    let mut answer = quay.answer("nets", &unbound(&[]), &options())?;
+    for was_level in [false, true] {
+        let failed = at(WordsLevel::Failed, was_level);
+        let of_whole = said(&quay, &mut answer, true, failed)?;
+        assert!(of_whole.starts_with("; the search index is no longer kept, and "), "{of_whole}");
+        assert_eq!(said(&quay, &mut answer, false, failed)?, of_whole);
+    }
+    Ok(())
+}
+
+#[test]
 fn the_first_line_counts_the_records_that_could_not_be_read_beside_whatever_else_it_says() -> Tested {
     let quay = Quay::new()?;
     let mut answer = quay.answer("nets", &unbound(&[]), &options())?;

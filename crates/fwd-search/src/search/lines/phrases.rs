@@ -83,10 +83,11 @@ pub(super) fn degraded(answer: &Answer) -> String {
 
 /// What there is to say of the words of the search index, and nothing when they are level with the store. Of
 /// words that were never filled whole it is not said as well that they are being compared with the store: the
-/// first filling is that comparison, and says more.
+/// first filling is that comparison, and says more. Of words that are no longer kept it is not said that they are
+/// being filled, since nothing fills them any more.
 fn how_the_words_stand(state: &WordsState, filled_whole: bool) -> String {
     let mut said = String::new();
-    if !filled_whole {
+    if !filled_whole && state.level != WordsLevel::Failed {
         said += "; the search index is still being filled for the first time, so records may be missing";
     }
     match state.level {
