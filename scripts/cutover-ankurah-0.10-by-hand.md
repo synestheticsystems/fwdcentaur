@@ -386,11 +386,17 @@ After a `forward` that undid itself, the backup that it made has the files as th
 name, the newest that `ls "$backups"` lists. This is run once the other daemon is gone, and before any command of `fwd`:
 
 ```sh
-diff -rqN -x 'store*' "$backups/<name>" "$data" | grep 'checkouts.json differ'
+backup="$backups/<name>"
+if [ -f "$backup/projects.toml" ]; then
+  diff -rqN -x 'store*' "$backup" "$data" | grep 'checkouts.json differ'
+else
+  echo "nothing was looked at: $backup is no backup"
+fi
 ```
 
 It prints nothing where the files are alike, and names a file too that only one of the two has. While no daemon serves
-`$data`, each that it names is put back by a `cp` from the backup, or moved away where the backup has none.
+`$data`, each that it names is put back by a `cp` from the backup, or moved away where the backup has none. Where it says
+`nothing was looked at`, `<name>` is not as `ls` lists it, and nothing is known of the files yet.
 
 If a command of `fwd` was run first, a difference can be its daemon's own. After a `back` that undid itself, and after
 `done`, no backup need have the ids of the folder at `$data`. Go then by what `"$fwd" --project <project id> checkouts`

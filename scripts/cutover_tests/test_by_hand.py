@@ -57,6 +57,10 @@ class StepsByHandWithoutAKill(CutoverTest):
                 wait_until(lambda: written.exists() and machine.new in written.read_text(), "the other daemon to write by the path that it began with")
                 (named,) = steps.run("Look after the checkouts", name=backup.name).splitlines()
                 self.assertIn(str(written), named)
+                for mistyped in (f"{backup.name}0", ""):  # the second is the folder of all backups
+                    said = steps.run("Look after the checkouts", name=mistyped)
+                    self.assertIn("nothing was looked at", said)
+                    self.assertNotIn("checkouts.json", said)
                 as_it_was = backup / written.relative_to(machine.data)
                 if as_it_was.exists():
                     shutil.copy(as_it_was, written)
