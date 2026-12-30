@@ -2,9 +2,10 @@
 //! linked to its card on the Decisions page, its status and area, the scope it governs as that
 //! scope's lozenge or "project-wide" (docs/DECISIONS.md, D93), who ruled on it and when, the
 //! lozenges of what it is joined to (what cites it, what it cites and where it was decided, what
-//! supersedes it: `lozenges.rs`), and one line of the ruling. On a card's own row that line opens
-//! onto the whole record, where why it closed is the note of the comment its closing move wrote,
-//! its references drawn as lozenges ([`why_it_closed`]), and beneath its line the row offers, as
+//! supersedes it: `lozenges.rs`), and one line of the ruling, each reference in it named in words
+//! ([`opening`]). On a card's own row that line opens onto the whole record, its references drawn as
+//! lozenges, where why it closed is the note of the comment its closing move wrote
+//! ([`why_it_closed`]), and beneath its line the row offers, as
 //! the page's buttons, the moves its status allows (accept or reject a proposal; supersede or
 //! repeal a ruling in force), each asking for the reason it keeps as a comment on the decision.
 //! Beneath a decision hang its comments.
@@ -177,6 +178,12 @@ pub fn offers(status: Option<DecisionStatus>, elsewhere: bool) -> Vec<Offer> {
         .collect()
 }
 
+/// How a ruling begins, for one line of its row: `named` puts each reference in words
+/// (`references::plain`) before the text is cut, so that no id is cut in half.
+fn opening(ruling: &str, named: impl Fn(&str) -> String) -> String {
+    fmt::truncate(&named(ruling), 160)
+}
+
 #[component]
 pub fn DecisionRow(state: ThreadState, at: RowAt) -> impl IntoView {
     let id = at.id;
@@ -198,8 +205,9 @@ pub fn DecisionRow(state: ThreadState, at: RowAt) -> impl IntoView {
             None => view! { <span class="governs muted">"project-wide"</span> }.into_any(),
         },
     });
-    let words = move || decision.get().map(|(d, _)| ops::text(d.decision()).unwrap_or_default()).unwrap_or_default();
     let prose = move |field: fn(&DecisionView) -> String| decision.get().map(|(d, _)| field(&d)).unwrap_or_default();
+    let ruling = move || prose(|d| ops::text(d.decision()).unwrap_or_default());
+    let begins = move || opening(&ruling(), references::plain);
     let (edit, report, me) = (state.edit(&at), state.report(at.appearance), state.me);
     // A move made from a card's own row deals with what the card is about, as a reply does.
     let dealt_with = at.card_sent().filter(|_| card);
@@ -307,13 +315,15 @@ pub fn DecisionRow(state: ThreadState, at: RowAt) -> impl IntoView {
     let full = move || {
         let parts = [
             ("Context", prose(|d| ops::text(d.context()).unwrap_or_default())),
-            ("Ruling", prose(|d| ops::text(d.decision()).unwrap_or_default())),
+            ("Ruling", ruling()),
             ("Consequences", prose(|d| ops::text(d.consequences()).unwrap_or_default())),
         ];
         parts
             .into_iter()
             .filter(|(_, text)| !text.trim().is_empty())
-            .map(|(label, text)| view! { <section class="prose"><h4>{label}</h4><p>{text}</p></section> })
+            .map(|(label, text)| {
+                view! { <section class="prose"><h4>{label}</h4><p>{move || references::content(&text)}</p></section> }
+            })
             .collect::<Vec<_>>()
     };
     let line = view! {
@@ -330,12 +340,12 @@ pub fn DecisionRow(state: ThreadState, at: RowAt) -> impl IntoView {
             <span class="meta">{move || decision.get().map(|(d, _)| ruled(&d))}</span>
             " "
             {strip}
-            {(!card).then(|| view! { <p class="content" title=words>{move || fmt::truncate(&words(), 160)}</p> })}
+            {(!card).then(|| view! { <p class="content" title=move || references::plain(&ruling())>{begins}</p> })}
             // A card lists one line of the ruling too, and opens onto the whole record.
             {card.then(|| {
                 view! {
                     <details class="decision-full">
-                        <summary class="content">{move || fmt::truncate(&words(), 160)}</summary>
+                        <summary class="content">{begins}</summary>
                         {full}
                         {closing_section(id)}
                     </details>
@@ -398,6 +408,16 @@ mod tests {
         for open in [Proposed, Accepted] {
             assert!(offers(Some(open), true).is_empty(), "nor does another project's {open} decision");
         }
+    }
+
+    /// A ruling as it is stored names a task by its whole id, which here stands across the place where the
+    /// line is cut.
+    #[test]
+    fn a_rulings_line_names_what_the_ruling_refers_to_before_it_is_cut() {
+        let task = format!("[[{}]]", EntityId::from_bytes([7; 32]).to_base64());
+        let before = "x".repeat(150);
+        let begins = opening(&format!("{before} {task}, and no other"), |text| text.replace(&task, "[Ship the beta]"));
+        assert_eq!(begins, format!("{before} [Ship the…"));
     }
 
     /// A comment on a decision written at `created`, whose `context.move` names the move that wrote
