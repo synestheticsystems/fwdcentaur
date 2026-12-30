@@ -9,6 +9,7 @@ use fwd_core::ops;
 
 use super::*;
 use crate::testing::converted::through_fwd;
+use crate::testing::made_store::id;
 
 /// What is to be printed of `old`: its id, and under each of `names` what the former store has under the property of
 /// that name.
@@ -81,6 +82,7 @@ fn each_message_is_printed_with_every_value_it_had_and_with_its_last_edit() {
         "status",
         "task",
         "anchor",
+        // None in the fixture: the next test has a message with one.
         "scope",
         "decision",
         "reply_to",
@@ -105,5 +107,19 @@ fn each_message_is_printed_with_every_value_it_had_and_with_its_last_edit() {
             let edited = graph.component_of::<EditedView>(&message.0).await.unwrap();
             assert_eq!(ops::json_of_message(&message, edited.as_ref()).unwrap(), expected, "{}", old.record.id);
         }
+    });
+}
+
+#[test]
+fn a_message_about_a_scope_is_printed_with_the_id_that_the_scope_has_now() {
+    let mut store = MadeStore::new();
+    let scope = store.first_in("scope");
+    let message = store.message(&[("message.scope", id(scope))]);
+    let converted = Converted::of(store.survey());
+    through_fwd(&converted.store(), |projects| async move {
+        let graph = project_of(&converted, &message, &projects);
+        let message: (PlacementView, MessageParts) = graph.get(converted.new_id(&message)).await.unwrap();
+        let printed = ops::json_of_message(&message, None).unwrap();
+        assert_eq!(printed["scope"], json!(converted.new_id(&scope).to_base64()));
     });
 }
