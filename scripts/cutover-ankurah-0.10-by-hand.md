@@ -351,16 +351,26 @@ since a daemon makes one by itself where its build has another name for a model.
   `installed` and `undone` in what the script said. Once a run has ended with `done`, each looks whether its write is
   there, and makes it again where it is not. The folder is kept as it is.
 
-Two things that a command writes are not in the store, so the number says nothing of them. A project that one registered
-meanwhile (`fwd init`) is in the folder's own index, and it takes no daemon to register one:
+Two things that a command writes are not in the store, so the number says nothing of them. The binding of a checkout to a
+scope (`fwd scope attach-dir`) is in the folder's `projects/<project id>/checkouts.json`. A session that made one
+meanwhile looks with `"$fwd" checkouts`, in that checkout, whether it is there, and makes it again where it is not. And a
+project that was registered meanwhile is in the folder's own index:
+[look for a project that a command registered](#look-for-a-project-that-a-command-registered).
+
+### Look for a project that a command registered
+
+A command registers a project (`fwd init`) by a write to the index of the folder that is in place, and it takes no daemon
+to do so. `<folder>` is the one of which the script said that it `was in place for a time`, by the name that it has now.
 
 ```sh
 diff "$data/projects.toml" "<folder>/projects.toml"
 ```
 
-The binding of a checkout to a scope (`fwd scope attach-dir`) is in the folder's `projects/<project id>/checkouts.json`.
-A session that made one meanwhile looks with `"$fwd" checkouts`, in that checkout, whether it is there, and makes it
-again where it is not.
+Only the lines that begin with `>` are looked for: `<folder>` alone has them. Each `id` in them is of a project that was
+registered there meanwhile: register it again with `"$fwd" init`, in its checkout. Where they give no `id`, a repository
+joined a project that both folders have, and joins it again with `"$fwd" init --project <project id>`. The lines that
+begin with `<` are in `$data` alone, and nothing is done about them: after a `back` that undid itself they are what was
+registered since the switch.
 
 ### Move a converted folder aside
 
