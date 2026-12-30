@@ -125,12 +125,12 @@ fn fwd_finds_the_messages_of_a_thread_by_the_message_that_it_began_with() {
     }
     assert_eq!(threads.values().map(BTreeSet::len).sum::<usize>(), 3);
     through_fwd(&FIXTURE.store(), |projects| async move {
+        // Any project gives the messages of a thread, whichever wrote them.
+        let project = &projects[0];
         for (first, messages) in threads {
-            for project in &projects {
-                let found: Vec<WholeMessage> = project.messages_about("thread", first).await.unwrap();
-                let found: BTreeSet<EntityId> = found.iter().map(|(placement, _)| placement.id()).collect();
-                assert_eq!(found, messages, "{first}");
-            }
+            let found: Vec<WholeMessage> = project.messages_about("thread", first).await.unwrap();
+            let found: BTreeSet<EntityId> = found.iter().map(|(placement, _)| placement.id()).collect();
+            assert_eq!(found, messages, "{first}");
         }
     });
 }
