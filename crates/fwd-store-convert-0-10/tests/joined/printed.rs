@@ -27,16 +27,19 @@ const LISTS: [(&[&str], &str); 4] = [
 const RELATIONS_OF_TASKS: &str = "SELECT id FROM relation WHERE project = ?1 AND status IN ('accepted', 'proposed')
     AND EXISTS (SELECT * FROM task WHERE task.project = ?1 AND task.id IN (from_id, to_id))";
 
-/// What `task show` is to give of a task that had no hold, or one while it was open or in progress.
+/// What `task show` is to give of a task that had no hold, or one while it was open or in progress. Its `context` is
+/// held where the JSON of every record is, in the library's tests, and so is that of a message.
 const TASK: &str = "SELECT json_object('id', id, 'title', title, 'status', iif(hold IS NULL, status, 'on_hold'),
     'hold_reason', hold, 'what', ifnull(what, ''), 'why', ifnull(why, ''), 'done_when', ifnull(done_when, ''),
-    'priority', priority, 'labels', json(labels), 'assignee', assignee, 'created_by', created_by, 'created', created,
+    'needs_review', json(iif(needs_review, 'true', 'false')), 'not_before', not_before, 'priority', priority,
+    'labels', json(labels), 'assignee', assignee, 'created_by', created_by, 'created', created, 'updated', updated,
     'closed', closed, 'closed_reason', closed_reason) FROM task WHERE title = ?";
 
-/// What `message show` is to give of a message that someone wrote.
+/// What `message show` is to give of a message that someone wrote. No message of the fixture has a scope, and the
+/// former table no column for one.
 const MESSAGE: &str = "SELECT json_object('id', id, 'content', content, 'author', author, 'created', created,
-    'priority', priority, 'status', status, 'task', task, 'edited', edited, 'edited_by', edited_by) FROM message
-    WHERE content = ?";
+    'priority', priority, 'status', status, 'task', task, 'anchor', anchor, 'scope', NULL, 'decision', decision,
+    'reply_to', reply_to, 'thread', thread, 'edited', edited, 'edited_by', edited_by) FROM message WHERE content = ?";
 
 /// What `message show` is to give of the comment of a hold on a task that someone is assigned to.
 const COMMENT_OF_A_HOLD: &str = "SELECT json_object('content', hold, 'author', assignee, 'task', id, 'edited', NULL,
