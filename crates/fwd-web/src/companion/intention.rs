@@ -255,9 +255,9 @@ async fn write<T>(act: impl Future<Output = anyhow::Result<T>>) -> Written<T> {
 
 /// How a write ended, from what the act itself answered, `made`, none where the write never began,
 /// and what the write as a whole answered, `done`, which says otherwise only when the connection to
-/// the daemon dropped while it ran, a reason the write path keeps to itself: confirmed; unconfirmed,
-/// where the act was made, or failed with the connection gone, since the daemon may have it all the
-/// same; else failed, as the act or the write said.
+/// the daemon dropped while it ran: confirmed; unconfirmed, where the act was made, or failed with the
+/// connection gone, since the daemon may have it all the same; else failed, as the act or the write
+/// said.
 fn written<T>(made: Option<Result<(), String>>, done: anyhow::Result<T>) -> Written<T> {
     match (made, done) {
         (_, Ok(answered)) => Written::Confirmed(answered),

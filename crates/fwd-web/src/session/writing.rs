@@ -11,9 +11,11 @@ use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-/// Why a write the page made is not reported as made ([`while_writing`]).
+/// Why a write the page made is not reported as made ([`while_writing`]). It is in the error's chain, so
+/// a caller to whom a write that may have been made is not one refused tells the two apart by it
+/// (`downcast_ref`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Lost {
+pub enum Lost {
     /// The connection to the daemon was down when the write was to begin, so it began nothing.
     BeforeWriting,
     /// The connection dropped at some moment while the write ran: a commit made while it was down

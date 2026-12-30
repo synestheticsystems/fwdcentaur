@@ -19,7 +19,8 @@
 //! those, so before the box reads a name that nothing the page holds settles ([`unsettled`]), it
 //! asks the daemon for the project's former ids that start with it
 //! (`store::own_former_ids_starting`). What becomes of the answer when the box, or whom the page
-//! acts as, has changed meanwhile is `name_box.rs`'s.
+//! acts as, has changed meanwhile is `name_box.rs`'s, and so is what becomes of the name when the
+//! write that adds its scope fails.
 //!
 //! What the control shows and which scope the box adds are worked out as data and tested natively,
 //! and so is that a write which leaves the task's scopes as they are draws nothing again
@@ -236,25 +237,26 @@ fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyVi
 }
 
 /// The scopes control on `task`'s panel, beside the words "scope" (or "scopes"), and after it why
-/// a name or a move was refused.
+/// a name was refused or a move failed, and each name whose move failed.
 #[component]
 pub fn TaskScopes(task: EntityId) -> impl IntoView {
     let name_box = NameBox::new();
     let scopes = Memo::new(move |_| store::scopes_of_task(task));
     let loaded = Signal::derive(store::standing_loaded);
-    // One write per move (`ops::change_scopes`), as `me`.
-    let change_as = move |me: EntityId, add: Vec<EntityId>, take_off: Vec<EntityId>| {
+    // One write per move (`ops::change_scopes`), as `me`, for the `name` taken from the box where it
+    // came from there.
+    let change_as = move |me: EntityId, name: Option<String>, add: Vec<EntityId>, take_off: Vec<EntityId>| {
         spawn_local(async move {
-            let changed = ops::change_scopes(&graph(), me, task, &add, &take_off).await;
+            let changed = session::while_writing(ops::change_scopes(&graph(), me, task, &add, &take_off)).await;
             if changed.is_ok() {
                 session::wrote(me);
             }
-            name_box.moved(changed.map_err(|e| e.to_string()));
+            name_box.moved(name, changed.map_err(|e| e.to_string()));
         });
     };
     let take_off = Callback::new(move |scope: EntityId| {
         if let Some(me) = session::me() {
-            change_as(me, Vec::new(), vec![scope]);
+            change_as(me, None, Vec::new(), vec![scope]);
         }
     });
     // The scopes the box offers, each with what its option says: drawn again only when they
@@ -275,8 +277,8 @@ pub fn TaskScopes(task: EntityId) -> impl IntoView {
                 Ok(former) => scope_to_add(taken.text(), &offers, |name| scope_named(name, &not_in, &all, &former)),
                 Err(e) => Err(format!("`{}` could not be looked up: {e}", taken.text().trim())),
             };
-            if let Some(NamedMove { by, record }) = name_box.answered(taken, named) {
-                change_as(by, vec![record], Vec::new());
+            if let Some(NamedMove { by, record, name }) = name_box.answered(taken, named) {
+                change_as(by, Some(name), vec![record], Vec::new());
             }
         });
     });
@@ -294,7 +296,8 @@ pub fn TaskScopes(task: EntityId) -> impl IntoView {
         <span class="field-label">{move || field_label(scopes.with(Vec::len))}</span>
         {shown}
         {labels::datalist(list, move || offers.get().into_iter().map(|(_, option)| option).collect())}
-        {move || name_box.refusals().into_iter().map(|why| view! { <span class="error">{why}</span> }).collect_view()}
+        {move || name_box.failures().into_iter().map(|why| view! { <span class="error">{why}</span> }).collect_view()}
+        {name_box.unsent_names()}
     }
 }
 
