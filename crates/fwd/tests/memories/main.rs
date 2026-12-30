@@ -3,9 +3,11 @@
 //! list holds, and for whom. `standing`: what is said of a memory that is not the reader's or has ended,
 //! before the memory itself. `unreadable`: what is said of memories that cannot be read, and which of
 //! them can be let go. `acts`: how a command names the memories and the principals it is for, what a
-//! touch that is not written answers, and that reading a memory touches nothing.
+//! touch that is not written answers, and that reading a memory touches nothing. `at_a_start`: what
+//! `fwd context` gives an agent of its memories.
 
 mod acts;
+mod at_a_start;
 mod lists;
 mod standing;
 mod unreadable;

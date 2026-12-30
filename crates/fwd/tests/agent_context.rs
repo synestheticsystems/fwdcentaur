@@ -140,9 +140,12 @@ impl Drop for Scratch {
     }
 }
 
-/// What `fwd context` tells an agent of keeping its lists true, where its tasks and its questions
-/// are both among them.
-const UPKEEP: &str = "Keep these lists true as you work, not at the end: `fwd task hold <id> --reason <why>` when you stop working on a task, `fwd task start <id>` when you go on, `fwd task submit <id> --evidence <what shows it>` once it is merged or finished; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one; `fwd intention unassign <id>` when an intention no longer guides the work. The person reads them beside your chat as what is current.";
+/// What `fwd context` tells an agent of keeping its lists true, where its tasks, its questions and its
+/// memories are all among them.
+const UPKEEP: &str = "Keep these lists true as you work, not at the end: `fwd task hold <id> --reason <why>` when you stop working on a task, `fwd task start <id>` when you go on, `fwd task submit <id> --evidence <what shows it>` once it is merged or finished; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one; `fwd intention unassign <id>` when an intention no longer guides the work; `fwd memory create '<one sentence>' --why <why>` for what the next reader would otherwise have to learn again, `fwd memory touch --for <what it bore on> <id>` for one that shaped what you did, and only for that, `fwd memory detach --reason <why> <id>` when one no longer bears on the work. The person reads them beside your chat as what is current.";
+
+/// What [`UPKEEP`] says of the memories, which it leaves out where they are not included.
+const OF_MEMORIES: &str = "; `fwd memory create '<one sentence>' --why <why>` for what the next reader would otherwise have to learn again, `fwd memory touch --for <what it bore on> <id>` for one that shaped what you did, and only for that, `fwd memory detach --reason <why> <id>` when one no longer bears on the work";
 
 /// What alpha holds for the session's own thread, `impl-sam`, once [`one_of_each`] has run.
 struct Held {
@@ -463,7 +466,8 @@ fn the_backlog_and_the_tasks_on_hold_are_counted_and_not_listed_among_the_active
         Ok((text.lines().skip(1).map(str::to_string).collect(), ids(principal, "assigned"), counts))
     };
     let told = UPKEEP
-        .replace("; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one", "");
+        .replace("; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one", "")
+        .replace(OF_MEMORIES, "");
 
     let (lines, listed, counts) = tasks()?;
     assert_eq!(lines, ["Active tasks (1):", started.as_str(), "Backlog: 1", told.as_str()]);
