@@ -30,6 +30,10 @@
 //! by a share of what it holds, since a share grows with the store. A set of that many or more is not compared
 //! whole. An index that holds fewer in all can be asked once it is prepared. One that holds more, and could only
 //! answer by comparing them all, may not be asked yet, and says so.
+//!
+//! What keeps vectors need not be able to find the nearest by itself. A table of them that has no index behind
+//! it is filled as every vector index is, and gives a record's vector. It may not be asked for the nearest, in
+//! its state and in [`NearestVectors::nearest`] alike, and says why.
 
 use super::bounds::{Candidate, CandidateBounds, SearchedKind};
 use super::embedded_text::TextHash;
