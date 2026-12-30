@@ -112,7 +112,8 @@ Their tests are child modules too, and use the Graph page's test helpers `id`, `
 and the layout's test helpers `open`, `task` and `crossings_drawn`.
 Everything else the wallboard uses is crate-public: `store`'s standing queries and lookups, with
 `open_with` and `Collection`; `session`'s project, client and context, with `wallboard_node` and
-`wallboard_context`; `fmt`'s labels; and `clock`'s `keep_time` and `comes_due`.
+`wallboard_context`; `fmt`'s labels; and `clock`'s `keep_time` and `comes_due`, with `still_to_come`
+in the tests.
 
 ## Configuration
 
@@ -470,8 +471,8 @@ itself, in real time and with real writes. It covers the Rust wiring the synthet
 reach: the renderer asking the clock about a task's date, the clock starting only once the store has
 opened, a card's revision stating its task's relations, the store opening no collection the display
 does not show, which its browser cache records, a new message drawn with no new packing, which the
-drawing's timings record, and the real renderer's card text kept inside its card. It takes about
-thirteen minutes:
+drawing's timings record, the real renderer's card text kept inside its card, and a card faded by its
+own task's hold. It takes about thirteen minutes:
 
 ```sh
 bash scripts/build-wallboard.sh
@@ -491,8 +492,9 @@ after the store opens, and the field's first registration), `dates` (the first l
 passing with no write, setting and clearing a date), `reconnect` (dates during an outage),
 `page-clock` (a hidden page, a corrected clock), `membership` (a chain and a parent coming and
 going), `relations` (a real dependency change, batched with an unrelated arrival and with an
-unrelated departure) and `card-text` (a title of wide characters, one of capitals and a long
-excerpt, against the real renderer's wrapping and clipping).
+unrelated departure), `card-text` (a title of wide characters, one of capitals and a long excerpt,
+against the real renderer's wrapping and clipping) and `on-hold` (a task put on hold before the
+display starts, and released while it runs).
 
 It cannot reach a daemon it did not start. Before anything starts, it removes every inherited
 `FWD_*`, `CLAUDE*` and `CODEX_*` variable from its own environment, which everything it starts

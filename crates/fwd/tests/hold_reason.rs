@@ -1,8 +1,9 @@
 //! The reason a task is on hold for, as the CLI takes and prints it: the comment that keeps it, named
 //! for people as a message's text is, what refuses a hold without one, and a comment of a hold that
-//! does not read, which fails the command that would print the reason. And the comment a migration made
-//! of such a reason, whose author may never have written it: every command that prints it with its
-//! author says that it was carried over. Each test runs the CLI against a scratch daemon of its own.
+//! does not read, which fails the command that would print the reason, but not a hold or an amendment,
+//! which are answered as made. And the comment a migration made of such a reason, whose author may
+//! never have written it: every command that prints it with its author says that it was carried over.
+//! Each test runs the CLI against a scratch daemon of its own.
 
 #[path = "common/checkout.rs"]
 mod checkout;
@@ -13,10 +14,12 @@ mod unreadable_message;
 
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::property::{Json, Ref};
+use ankurah::EntityId;
 use anyhow::{anyhow, Result};
 use checkout::Checkout;
 use fwd_core::hold::HELD;
-use fwd_core::model::{MessageRouting, Migrated};
+use fwd_core::messages::MessageParts;
+use fwd_core::model::{MessageRouting, Migrated, PlacementView, TaskParts, TaskView};
 use fwd_core::ops::MOVE_KEY;
 use serde_json::{json, Value};
 
@@ -75,6 +78,52 @@ async fn a_comment_of_a_hold_that_does_not_read_fails_the_command_that_would_giv
     Ok(())
 }
 
+/// A hold and an amendment are answered as made where a comment that does not read keeps the task from
+/// being read back: the command succeeds with the task's id, and says beside it that the change was made,
+/// and what running it again would do: the hold would give the task a second comment, and an amendment that
+/// appends would append its text twice. One that sets a title anew would change nothing, and says nothing.
+#[tokio::test]
+async fn a_change_to_a_task_that_cannot_be_read_back_is_answered_as_made() -> Result<()> {
+    let s = Checkout::new("reason")?;
+    let task = s.made(&["task", "create", "Draw the panel", "--why", "People ask for it."])?;
+    let id: EntityId = task.parse()?;
+    let client = s.client().await?;
+    let trx = client.node.context_async(DEFAULT_CONTEXT).await?.begin();
+    trx.create(&unreadable_message::on_task(client.graph.project(), id, s.tester()?, 1, "Draw it twice.")).await?;
+    trx.commit().await?;
+
+    let twice = "; running this command again would append its text twice\n";
+    for (args, done, again) in [
+        (
+            ["task", "hold", &task, "--reason", "waits for the review"],
+            "put on hold",
+            "; running this command again would add a second comment of the hold\n",
+        ),
+        (["task", "amend", &task, "--why-append", "Twice a week."], "amended", twice),
+        (["task", "amend", &task, "--done-when-append", "It is drawn."], "amended", twice),
+        (["task", "amend", &task, "--title", "Draw the side panel"], "amended", ")\n"),
+    ] {
+        let out = s.output("json", &args)?;
+        let said = String::from_utf8(out.stderr)?;
+        assert!(out.status.success(), "{args:?}: {said}");
+        assert_eq!(serde_json::from_slice::<Value>(&out.stdout)?, json!({ "id": task }), "{args:?}");
+        let made =
+            format!("NOTE: the task {} was {done}, but it could not be read back (why the task {task}", short(&task));
+        assert!(said.starts_with(&made), "{args:?}: {said}");
+        assert!(said.ends_with(again), "{args:?}: {said}");
+        assert_eq!(said.contains("again"), again != ")\n", "{args:?}: {said}");
+    }
+    let mut comments = Vec::new();
+    for (_, (said, ..)) in client.graph.messages_about::<(PlacementView, MessageParts)>("task", id).await? {
+        comments.push(said.content()?.to_string());
+    }
+    comments.sort();
+    assert_eq!(comments, ["Draw it twice.", "waits for the review"]);
+    let (_, (_, _, why, ..)): (TaskView, TaskParts) = client.graph.get(id).await?;
+    assert_eq!(why.reason()?.to_string(), "People ask for it.\n\nTwice a week.");
+    Ok(())
+}
+
 /// The reason a migration made a comment of is given as it was typed, a handle and a reference that
 /// names nothing among it. Wherever the comment is printed with its author, it says that it was carried
 /// over: as JSON under `migrated`, the migration's name, and for people after the author's name. A
@@ -86,6 +135,9 @@ async fn a_comment_a_migration_made_says_so_beside_its_author_and_no_other_does(
     let s = Checkout::new("reason")?;
     let task = s.made(&["task", "create", "Draw the panel"])?;
     let remark = s.made(&["comment", &task, "Draw it twice."])?;
+    s.json(&["task", "hold", &task, "--reason", "for a reason a later comment gives"])?;
+    let shown = s.json(&["task", "show", &task, "--include", "messages"])?;
+    let held = shown["messages"][1]["id"].as_str().ok_or_else(|| anyhow!("no comment of the hold in {shown}"))?;
     let client = s.client().await?;
     let graph = &client.graph;
     let trx = graph.begin();
@@ -102,20 +154,19 @@ async fn a_comment_a_migration_made_says_so_beside_its_author_and_no_other_does(
         let messages = messages.as_array().into_iter().flatten();
         messages.map(|m| (m["id"].as_str().unwrap_or_default().to_string(), m.get("migrated").cloned())).collect()
     };
-    let expected = vec![(remark.clone(), None), (carried.clone(), Some(json!(MIGRATION)))];
-    // Ready, it is the next task.
-    assert_eq!(marks(&s.json(&["task", "next"])?["messages"]), expected);
-    assert_eq!(marks(&s.json(&["task", "explain", &task])?["messages"]), expected);
-
-    s.json(&["task", "hold", &task, "--reason", "for a reason a later comment gives"])?;
+    let expected = vec![(remark.clone(), None), (held.to_string(), None), (carried.clone(), Some(json!(MIGRATION)))];
     let shown = s.json(&["task", "show", &task, "--include", "messages"])?;
     assert_eq!(shown["hold_reason"], json!(TYPED));
-    let of_the_hold = marks(&shown["messages"]).into_iter().filter(|(id, _)| expected.iter().any(|(e, _)| e == id));
-    assert_eq!(of_the_hold.collect::<Vec<_>>(), expected);
+    assert_eq!(marks(&shown["messages"]), expected);
     let text = s.text(&["task", "show", &task, "--include", "messages"])?;
     assert!(text.contains(&format!(" · hold: {TYPED}\n")), "the reason, with no author, says no more: {text}");
     assert!(text.contains(&format!("\n  @tester, carried over at the migration (id {}, ", short(&carried))), "{text}");
     assert!(text.contains(&format!("\n  @tester (id {}, ", short(&remark))), "{text}");
+
+    // Released, it is ready, and so the next task.
+    s.json(&["task", "release", &task])?;
+    assert_eq!(marks(&s.json(&["task", "next"])?["messages"]), expected);
+    assert_eq!(marks(&s.json(&["task", "explain", &task])?["messages"]), expected);
 
     assert_eq!(s.json(&["message", "show", &carried])?["migrated"], json!(MIGRATION));
     assert_eq!(s.json(&["message", "show", &remark])?.get("migrated"), None);

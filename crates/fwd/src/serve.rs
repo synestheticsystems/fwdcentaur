@@ -314,12 +314,13 @@ pub async fn serve(paths: Paths) -> Result<()> {
     dev_runner.starting();
 
     let store = SqliteStorageEngine::open(paths.store_path()).await.context("opening the daemon's store")?;
-    // After the store, so that a start cut short between the two leaves a store without its signpost,
-    // which the next start mends, and never a signpost to a store that is not there.
+    let node = Arc::new(DaemonNode::open(store).await?);
+    // After the node is over the store, so that the signpost never leads to a store that is not there or
+    // that no node opens. A start cut short in between leaves a store without its signpost, which the
+    // next start mends.
     if folder != FolderState::Signposted {
         StoreSignpost::write(&paths)?;
     }
-    let node = Arc::new(DaemonNode::open(store).await?);
     let mut projects = BTreeMap::new();
     for entry in &index.projects {
         let project = NamedProject::from(entry);

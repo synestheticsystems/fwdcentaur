@@ -897,7 +897,7 @@ fn a_project_named_on_the_command_is_read_where_the_directory_finds_several() ->
     Ok(())
 }
 
-/// The command the last line names for the rest of the active tasks reads the same working set:
+/// The command the last line names for the active tasks a budget left out reads the same working set:
 /// it carries the `--project` and the `--as` the caller typed.
 #[test]
 fn the_command_that_prints_the_rest_reads_the_same_working_set() -> Result<()> {
@@ -914,8 +914,7 @@ fn the_command_that_prints_the_rest_reads_the_same_working_set() -> Result<()> {
     )?;
     let last = text.lines().last().unwrap_or_default();
     assert!(
-        last.contains("0 of 3 active tasks")
-            && last.contains("`fwd --project 'beta' --as 'lead-b' context --format text`"),
+        last.contains(": `fwd --project 'beta' --as 'lead-b' context --format text` prints every active task"),
         "{text}"
     );
     Ok(())

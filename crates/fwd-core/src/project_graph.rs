@@ -130,9 +130,11 @@ use selections::{
 };
 use write_gate::WriteGate;
 
-/// The most ids one read of [`ProjectGraph::messages_about_any`] selects by. SQLite binds a value for each
-/// id and one for each message found, 32,766 at most in one statement, and refuses the whole read past
-/// that, so the ids of a read are few enough that a part's messages come nowhere near it.
+/// The most ids one read of [`ProjectGraph::messages_about_any`] selects by. SQLite binds 32,766 values at
+/// most in one statement, and Ankurah's engine binds one for each id a read selects by and then, in a
+/// statement of its own, one for each record found. This keeps the first far below that, however many ids a
+/// caller names; it bounds nothing that is found, so a read whose ids have more messages between them than
+/// that fails whole, as any read of the engine's that finds so many records does.
 pub const IDS_PER_READ: usize = 100;
 
 /// A component whose records each name their project: seven of fwd's own of a project's work,

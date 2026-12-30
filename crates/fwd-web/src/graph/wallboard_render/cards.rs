@@ -83,9 +83,7 @@ pub(super) fn read(selection: &TaskSelection, presentation: &Presentation) -> Ca
     let all_relations = store::relations();
     let availability: Vec<_> = tasks
         .iter()
-        .map(|(task, _)| {
-            Availability::of(task.id(), task.status().ok() == Some(TaskStatus::OnHold), &store::dependencies(task.id()))
-        })
+        .map(|(task, _)| Availability::of(task.id(), task.status().ok(), &store::dependencies(task.id())))
         .collect();
     let content_width = presentation.node_width as f64;
     let mut drawn = Vec::with_capacity(tasks.len());

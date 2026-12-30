@@ -5,24 +5,25 @@
 //! the former ids (`ProjectGraph::renumbered_own_first`), or for the start of one that a session's view
 //! is read for (`session_view::read`), and one more until it has learned that the node keeps any, one
 //! for each part of the records whose messages it reads together
-//! (`ProjectGraph::messages_about_any`), as a task's move reads the replies in its threads, and none
-//! more for each message among a principal's work (`naming::Loaded`), which tells by itself whether a
-//! migration made it, also where its task moves to another project before the next request. Every trip
-//! more is paid by each record a command or a page reads so. The client's node and the daemon's stand
-//! in this process, joined by what a socket would carry, where the requests can be counted, and one
-//! held back while the daemon's graph changes.
+//! (`ProjectGraph::messages_about_any`), as a task's move reads the replies in its threads and
+//! `fwd graph` the messages of the tasks it lists, and none more for each message among a principal's
+//! work (`naming::Loaded`), which tells by itself whether a migration made it, also where its task moves
+//! to another project before the next request. Every trip more is paid by each record a command or a page
+//! reads so.
 
 #[path = "common/highlight.rs"]
 mod highlight;
 #[path = "common/nobodys.rs"]
 mod nobodys;
+#[path = "common/peers.rs"]
+mod peers;
 
-use ankurah::core::connector::{PeerSender, SendError};
 use ankurah::proto::NodeMessage;
-use ankurah::{policy::DEFAULT_CONTEXT, EntityId, Node, PermissiveAgent};
+use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
+use fwd_core::hold;
 use fwd_core::intentions::{self, IntentionParts};
 use fwd_core::memories::{self, Actor, NewMemory};
 use fwd_core::model::{
@@ -37,33 +38,12 @@ use fwd_core::session_view::{self, Reader};
 use fwd_core::task_move::{self, Destination, MoveLock};
 use fwd_core::working_set::Holder;
 use nobodys::nobodys;
+use peers::SqliteNode;
 use serde_json::json;
 use std::collections::BTreeSet;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, oneshot};
-
-type SqliteNode = Node<SqliteStorageEngine, PermissiveAgent>;
-
-/// One node's way to the other, `to`.
-#[derive(Clone)]
-struct Way {
-    to: EntityId,
-    messages: mpsc::UnboundedSender<NodeMessage>,
-}
-
-impl PeerSender for Way {
-    fn send_message(&self, message: NodeMessage) -> Result<(), SendError> {
-        self.messages.send(message).map_err(|_| SendError::ConnectionClosed)
-    }
-
-    fn recipient_node_id(&self) -> EntityId {
-        self.to
-    }
-
-    fn cloned(&self) -> Box<dyn PeerSender> {
-        Box::new(self.clone())
-    }
-}
+use tokio::sync::oneshot;
 
 /// What a client has asked the daemon for, one text for each request: whatever a request asks, a record
 /// by its id or the records a query selects, its text holds each id it names.
@@ -83,16 +63,20 @@ struct Pause {
 }
 
 impl Asked {
-    /// Hears a message on its way to the daemon, which goes on once this ends.
-    async fn hear(&self, message: &NodeMessage) {
-        let NodeMessage::Request { request, .. } = message else { return };
-        let due =
-            self.pause.lock().expect("no test panicked holding it").take_if(|pause| self.times_by(pause.after) > 0);
-        self.requests.lock().expect("no test panicked holding it").push(format!("{:?}", request.body));
-        if let Some(Pause { reached, over, .. }) = due {
-            // Either end is gone only with the test that set the pause.
-            let _ = reached.send(());
-            let _ = over.await;
+    /// Hears a message on its way to the daemon, which goes on once what this gives is over.
+    fn hear(&self, message: &NodeMessage) -> impl Future<Output = ()> {
+        let mut due = None;
+        if let NodeMessage::Request { request, .. } = message {
+            due =
+                self.pause.lock().expect("no test panicked holding it").take_if(|pause| self.times_by(pause.after) > 0);
+            self.requests.lock().expect("no test panicked holding it").push(format!("{:?}", request.body));
+        }
+        async move {
+            if let Some(Pause { reached, over, .. }) = due {
+                // Either end is gone only with the test that set the pause.
+                let _ = reached.send(());
+                let _ = over.await;
+            }
         }
     }
 
@@ -128,27 +112,12 @@ impl Asked {
     }
 }
 
-/// A way to `node`, which takes each message sent on it once `asked` has heard it.
-fn way_to(node: &SqliteNode, asked: Asked) -> Box<Way> {
-    let (messages, mut sent) = mpsc::unbounded_channel();
-    let taking = node.clone();
-    tokio::spawn(async move {
-        while let Some(message) = sent.recv().await {
-            asked.hear(&message).await;
-            let node = taking.clone();
-            tokio::spawn(async move { node.handle_message(message).await });
-        }
-    });
-    Box::new(Way { to: node.id, messages })
-}
-
-/// Joins `client` to `daemon`, and gives what it asks the daemon for from then on.
-async fn join(client: &SqliteNode, daemon: &SqliteNode) -> Result<Asked> {
+/// A client's node joined to `daemon`, and what it asks the daemon for from then on.
+async fn client_of(daemon: &SqliteNode) -> Result<(SqliteNode, Asked)> {
     let asked = Asked::default();
-    client.register_peer(daemon.presence().await?, way_to(daemon, asked.clone())).await?;
-    daemon.register_peer(client.presence().await?, way_to(client, Asked::default())).await?;
-    client.wait_ready().await?;
-    Ok(asked)
+    let heard = asked.clone();
+    let client = peers::client_of(daemon, move |message| heard.hear(message)).await?;
+    Ok((client, asked))
 }
 
 #[tokio::test]
@@ -163,8 +132,7 @@ async fn a_client_asks_the_daemon_once_for_a_record_it_reads_by_its_id() -> Resu
         intentions::create(&hosted, ines, "Readers keep their place", "The list stays.".into(), None).await?;
     let intention = intention.0.id();
 
-    let client = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
-    let asked = join(&client, &daemon).await?;
+    let (client, asked) = client_of(&daemon).await?;
     let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
     assert_eq!((asked.times(task), asked.times(intention)), (0, 0), "before either is read");
     assert_eq!(alpha.get::<TaskView>(task).await?.created_by()?.id()?, ines);
@@ -201,8 +169,7 @@ async fn a_client_asks_the_daemon_once_for_a_cited_record_of_whichever_kind() ->
     let new = NewMemory { title: "The delay doubles", why: "a retry came too soon", description: "" };
     let memory = memories::create(&hosted, &writer, new).await?.memory;
 
-    let client = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
-    let asked = join(&client, &daemon).await?;
+    let (client, asked) = client_of(&daemon).await?;
     let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
     type Is = fn(&Referent) -> bool;
     let cited: [(EntityId, Is); 9] = [
@@ -250,8 +217,7 @@ async fn a_page_asks_the_daemon_for_an_id_among_the_former_ids_only_where_the_no
     let daemon = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
     let uuid = uuid::Uuid::new_v4();
     let hosted = ProjectGraph::ensure(daemon.context_async(DEFAULT_CONTEXT).await?, uuid, "alpha").await?;
-    let client = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
-    let asked = join(&client, &daemon).await?;
+    let (client, asked) = client_of(&daemon).await?;
     let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
     // The component's own registration is asked for with the first read of it, so that comes before.
     alpha.all::<FormerIdView>().await?;
@@ -288,8 +254,7 @@ async fn a_sessions_view_asks_the_daemon_for_former_ids_for_the_start_of_an_id_a
     trx.create(&FormerId { project: hosted.project(), former: EntityId::random().to_base64(), record: ines }).await?;
     trx.commit().await?;
 
-    let client = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
-    let asked = join(&client, &daemon).await?;
+    let (client, asked) = client_of(&daemon).await?;
     let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
     let whole = ines.to_base64();
     // The components' own registrations are asked for with the first read of each, so that comes before.
@@ -327,8 +292,7 @@ async fn a_client_asks_the_daemon_once_for_each_part_of_the_tasks_whose_messages
         tasks.push(task);
     }
 
-    let client = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
-    let asked = join(&client, &daemon).await?;
+    let (client, asked) = client_of(&daemon).await?;
     let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
     let mut requests = Vec::new();
     for named in [BTreeSet::new(), tasks.iter().copied().collect(), nobodys(IDS_PER_READ - 1).chain(tasks).collect()] {
@@ -340,7 +304,55 @@ async fn a_client_asks_the_daemon_once_for_each_part_of_the_tasks_whose_messages
     Ok(())
 }
 
-/// A task's move asks once for the replies in all the threads about it, however many they are.
+/// Where many tasks are given together (`hold::message_counts_and_hold_reasons`), the messages about one on
+/// hold are asked for once, so that its count holds the comment its reason is taken from whatever is written
+/// meanwhile, and those about the tasks that are not on hold in a request of their own.
+#[tokio::test]
+async fn a_client_asks_the_daemon_once_for_the_messages_it_counts_and_takes_a_holds_reason_from() -> Result<()> {
+    let daemon = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+    let uuid = uuid::Uuid::new_v4();
+    let hosted = ProjectGraph::ensure(daemon.context_async(DEFAULT_CONTEXT).await?, uuid, "alpha").await?;
+    let ines = ops::ensure_principal(&hosted, "ines", "Ines", PrincipalKind::Human, None).await?;
+    let mut tasks = Vec::new();
+    for title in ["Cap the retry delay", "Log each retry", "Name the page"] {
+        tasks.push(ops::create_task(&hosted, ines, CreateTask { title: title.into(), ..Default::default() }).await?);
+    }
+    let [held, open, quiet] = tasks[..] else { panic!("three tasks: {tasks:?}") };
+    for task in [held, open] {
+        let on_it = MessageContext { task_id: Some(task), ..Default::default() };
+        ops::post_message(&hosted, ines, "Is it capped?", MessagePriority::Next, on_it).await?;
+    }
+    hold::hold(&hosted, ines, held, "waits for the review").await?;
+
+    let (client, asked) = client_of(&daemon).await?;
+    let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
+    let on_hold = Some((2, Some("waits for the review".to_string())));
+    let mut requests = Vec::new();
+    for (listed, expected) in
+        [(&[held][..], vec![on_hold.clone()]), (&[held, open, quiet], vec![on_hold, Some((1, None)), None])]
+    {
+        let mut views: Vec<TaskView> = Vec::new();
+        for task in listed {
+            views.push(alpha.get(*task).await?);
+        }
+        let before = (asked.in_all(), asked.times(held));
+        let mut about = hold::message_counts_and_hold_reasons(&alpha, &views).await?;
+        requests.push((asked.in_all() - before.0, asked.times(held) - before.1));
+        let mut given = Vec::new();
+        for task in listed {
+            given.push(match about.remove(task) {
+                Some(of_it) => Some((of_it.message_count, of_it.hold_reason?)),
+                None => None,
+            });
+        }
+        assert_eq!(given, expected, "each task's messages and the reason of its hold, none for one with none");
+    }
+    assert_eq!(requests, [(1, 1), (2, 1)], "the requests made, and those that name the task on hold");
+    Ok(())
+}
+
+/// A task's move gathers what belongs to the task before it moves and once more after, and each time asks
+/// once for the replies in all the threads about it, however many they are.
 #[tokio::test]
 async fn a_client_asks_the_daemon_once_for_the_replies_in_every_thread_of_a_task_it_moves() -> Result<()> {
     let daemon = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
@@ -355,8 +367,7 @@ async fn a_client_asks_the_daemon_once_for_the_replies_in_every_thread_of_a_task
         ops::post_message(&hosted, ines, text, MessagePriority::Next, on_it).await?;
     }
 
-    let client = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
-    let asked = join(&client, &daemon).await?;
+    let (client, asked) = client_of(&daemon).await?;
     let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, from).await?;
     let folders = tempfile::tempdir()?;
     let paths = Paths { runtime_dir: folders.path().join("run"), data_dir: folders.path().join("data") };
@@ -365,7 +376,7 @@ async fn a_client_asks_the_daemon_once_for_the_replies_in_every_thread_of_a_task
     let beta = Destination::named(&alpha, "beta", None).await?;
     let moved = task_move::place(&alpha, &[task], beta, lock).await?.make(&alpha, ines, None).await?.remove(0);
     assert_eq!(moved.brought.messages, 2);
-    assert_eq!(asked.times_by("thread"), 1, "the replies to both comments");
+    assert_eq!(asked.times_by("thread"), 2, "the replies to both comments, before the task moved and after");
     Ok(())
 }
 
@@ -392,8 +403,7 @@ async fn a_client_asks_the_daemon_nothing_more_for_the_messages_among_a_principa
     let task = CreateTask { title: "Cap the retry delay".into(), ..Default::default() };
     let task = ops::create_task(&hosted, ines, task).await?;
 
-    let client = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
-    let asked = join(&client, &daemon).await?;
+    let (client, asked) = client_of(&daemon).await?;
     let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
     // The components' own registrations are asked for with the first message read, so that comes before.
     carried_over(&hosted, ines, task).await?;
@@ -431,8 +441,7 @@ async fn a_carried_comment_whose_task_moves_between_a_commands_reads_gives_its_a
     let paths = Paths { runtime_dir: folders.path().join("run"), data_dir: folders.path().join("data") };
     paths.ensure()?;
 
-    let client = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
-    let asked = join(&client, &daemon).await?;
+    let (client, asked) = client_of(&daemon).await?;
     let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, from).await?;
     let (reached, end) = asked.pause_after("by");
     let builders = [builder];
