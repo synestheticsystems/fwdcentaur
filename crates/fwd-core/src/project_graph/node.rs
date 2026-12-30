@@ -1,8 +1,8 @@
 //! The reads of every project's records at once, which routing alone makes.
 
-use super::selections::selecting;
 use super::{InProjectView, ProjectGraph, RecordViews};
 use crate::model::*;
+use crate::query::selecting;
 use ankurah::ankql::ast::Predicate;
 use ankurah::error::RetrievalError;
 use ankurah::property::PropertyAccessError;

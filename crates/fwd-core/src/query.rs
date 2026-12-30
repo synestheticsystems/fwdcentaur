@@ -35,6 +35,11 @@ pub fn with_strings(predicate: &str, values: &[&str]) -> Result<Selection<Parsed
     Ok(selection)
 }
 
+/// Every record a selection with this predicate is made from.
+pub(crate) fn selecting(predicate: Predicate<Parsed>) -> Selection<Parsed> {
+    Selection { predicate, order_by: None, limit: None }
+}
+
 /// `<field> <operator> <value>`, with the value a typed literal: a string literal compared with a
 /// `Ref` field once missed live updates (Ankurah issue #259); 0.10.2 casts it to the property's
 /// type, which no test here shows.

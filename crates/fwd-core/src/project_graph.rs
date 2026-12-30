@@ -78,7 +78,7 @@
 
 use crate::messages::MessageParts;
 use crate::model::*;
-use crate::query::{starting, with_string};
+use crate::query::{selecting, starting, with_string};
 use crate::routing::ADDRESSED_GIVES;
 use ankurah::ankql::ast::{Parsed, Predicate, Selection};
 use ankurah::component::Component;
@@ -106,8 +106,8 @@ pub use record::{NewRecord, Parts, RecordViews};
 pub use transaction::ProjectTransaction;
 
 use selections::{
-    among, answers_to, equals, named_by_start, open_questions_by, open_questions_to, relations_to_any, selecting,
-    touching, unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
+    among, answers_to, equals, named_by_start, open_questions_by, open_questions_to, relations_to_any, touching,
+    unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
 };
 
 /// The most ids one read of [`ProjectGraph::messages_about_any`] selects by. SQLite binds 32,766 values at

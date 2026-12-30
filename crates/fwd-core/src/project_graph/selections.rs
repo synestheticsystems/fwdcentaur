@@ -4,7 +4,7 @@
 
 use crate::model::*;
 use crate::ops::{ASKS_KEY, ASKS_PROJECT};
-use crate::query::{comparing, with_id, with_ids, with_string};
+use crate::query::{comparing, selecting, with_id, with_ids, with_string};
 use ankurah::ankql::ast::{ComparisonOperator, Expr, Parsed, PathExpr, Predicate, Selection};
 use ankurah::{EntityId, Value};
 use std::collections::BTreeSet;
@@ -44,11 +44,6 @@ pub(super) fn named_by_start(prefix: &str, formerly: &[EntityId]) -> Selection<P
         .iter()
         .fold(started, |any, record| Predicate::Or(Box::new(any), Box::new(equals("id", Value::Ref(*record)))));
     selecting(named)
-}
-
-/// Every record a selection with this predicate is made from.
-pub(super) fn selecting(predicate: Predicate<Parsed>) -> Selection<Parsed> {
-    Selection { predicate, order_by: None, limit: None }
 }
 
 /// The relations whose `end` (`from_id` or `to_id`) is `id`, of `kind` when one is given.

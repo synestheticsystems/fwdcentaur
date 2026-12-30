@@ -351,6 +351,12 @@ impl Known {
         }
         Ok(Known { projects: known })
     }
+
+    /// The subject of every principal of every project that has one, retired ones included, less any
+    /// that cannot be read: what a session's name is looked for among (`subject::SessionName::find`).
+    pub(crate) fn subjects(&self) -> impl Iterator<Item = String> + '_ {
+        self.projects.iter().flat_map(|(_, principals)| principals).filter_map(|p| p.subject().ok().flatten())
+    }
 }
 
 /// What the principals bound to the agents of a Claude Code session hold, as the person's view of

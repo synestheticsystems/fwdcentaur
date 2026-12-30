@@ -22,12 +22,15 @@
 //! makes is still found by its session. Local ids are attribution under local trust, not a security
 //! boundary.
 //!
-//! Whom a command that carries a subject acts as is `acting`'s, with the refusals.
+//! What a person names a session by, and what a reader that follows it listens to, is
+//! `session_name`'s; whom a command that carries a subject acts as is `acting`'s, with the refusals.
 
 mod acting;
+mod session_name;
 
 pub(crate) use acting::wrote_last_first;
 pub use acting::{caller, caller_bound, principal_among, principal_of, unnamed, unstamped, SeveralNotRetired};
+pub use session_name::{NamedSession, SessionFound, SessionName, SessionSubjects};
 
 use crate::model::PrincipalView;
 use crate::query::with_strings;
