@@ -10,11 +10,20 @@ use ankurah::{PropertyId, Value};
 
 use super::*;
 use crate::carry::c8df01cc::shapes::{Id32, PropertyId as Old, Value as OldValue};
+use crate::carry::c8df01cc::survey::Record;
 use crate::carry::change::entries_of;
 use crate::carry::translation::CarriedRecord;
 use crate::fwd::former::kinds::Kind;
+use crate::testing::converted::FIXTURE;
 use crate::testing::fixture;
 use crate::testing::made_store::MadeStore;
+
+/// The carried records of the fixture that are in the component labelled `label`.
+fn members(names: &MadeStore, label: &str) -> Vec<&'static Record> {
+    let component = names.component(label);
+    let carried = |record: &&Record| FIXTURE.conversion.translation.record_ids.contains_key(&record.id);
+    FIXTURE.old.records.iter().filter(carried).filter(|record| record.memberships.contains(&component)).collect()
+}
 
 /// A store with its conversion.
 struct MadeConversion {

@@ -12,8 +12,7 @@ use fwd_core::project_graph::ProjectGraph;
 use serde_json::{json, Value as Json};
 
 use super::*;
-use crate::carry::c8df01cc::survey::Record;
-use crate::testing::converted::{Converted, FIXTURE};
+use crate::testing::converted::Converted;
 
 /// The one of `projects` that `record` of the former store of `converted` belongs to.
 fn project_of<'p>(converted: &Converted, record: &Id32, projects: &'p [ProjectGraph]) -> &'p ProjectGraph {
@@ -28,11 +27,9 @@ struct Former<'a> {
     record: &'static Record,
 }
 
-/// The records of the former store that are in the component labelled `label`.
+/// The carried records of the fixture that are in the component labelled `label`, as the former store has them.
 fn former<'a>(names: &'a MadeStore, label: &'a str) -> Vec<Former<'a>> {
-    let component = names.component(label);
-    let members = FIXTURE.old.records.iter().filter(|record| record.memberships.contains(&component));
-    members.map(|record| Former { names, label, record }).collect()
+    members(names, label).into_iter().map(|record| Former { names, label, record }).collect()
 }
 
 impl Former<'_> {
