@@ -4,6 +4,7 @@
 mod catalog;
 mod holds;
 mod intentions;
+mod printed;
 mod whole;
 
 use ankurah::EntityId;
@@ -40,8 +41,9 @@ impl Former<'_> {
         FIXTURE.new_id(&self.record.id)
     }
 
-    /// What it says under the property `name` of its component, an id as the one that the new store has for it. Null
-    /// where there is nothing, but for a collaborative text, which is an empty one then.
+    /// What it says under the property `name` of its component, an id as the one that the new store has for it, also
+    /// where it is a whole string of a JSON value. One inside a text stays as it was typed. Null where there is
+    /// nothing, but for a collaborative text, which is an empty one then.
     fn said(&self, name: &str) -> Json {
         let property = self.names.property(&format!("{}.{name}", self.label));
         let Old::EntityId(definition) = property else { unreachable!() };
@@ -50,11 +52,26 @@ impl Former<'_> {
         }
         match self.record.value(&property) {
             None => Json::Null,
+            Some(OldValue::Bool(is_so)) => json!(is_so),
             Some(OldValue::I64(number)) => json!(number),
             Some(OldValue::String(string)) => json!(string),
             Some(OldValue::EntityId(id)) => json!(FIXTURE.new_id(id).to_base64()),
-            Some(OldValue::Json(bytes)) => serde_json::from_slice(bytes).unwrap(),
+            Some(OldValue::Json(bytes)) => with_new_ids(serde_json::from_slice(bytes).unwrap()),
             Some(other) => panic!("{name}: {other:?}"),
         }
+    }
+}
+
+/// `json` with the new id of a record for each of its strings that is, whole, the id that the record had.
+fn with_new_ids(json: Json) -> Json {
+    let new_id = |string: &str| {
+        let old = Id32::from_base64(string).ok()?;
+        FIXTURE.conversion.translation.record_ids.get(&old).map(EntityId::to_base64)
+    };
+    match json {
+        Json::String(string) => Json::String(new_id(&string).unwrap_or(string)),
+        Json::Array(items) => items.into_iter().map(with_new_ids).collect(),
+        Json::Object(entries) => entries.into_iter().map(|(key, value)| (key, with_new_ids(value))).collect(),
+        other => other,
     }
 }
