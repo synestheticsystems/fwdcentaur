@@ -2,7 +2,7 @@
 //! in a `Ref` predicate once missed live updates (Ankurah issue #259), and a typed one did not;
 //! 0.10.2 casts the string to the property's type, which no test here shows.
 
-use ankurah::ankql::ast::{Expr, Parsed, Selection};
+use ankurah::ankql::ast::{ComparisonOperator, Expr, Parsed, PathExpr, Predicate, Selection};
 use ankurah::ankql::parser::parse_selection;
 use ankurah::{EntityId, Value};
 use anyhow::Result;
@@ -35,6 +35,30 @@ pub fn with_strings(predicate: &str, values: &[&str]) -> Result<Selection<Parsed
     Ok(selection)
 }
 
+/// `<field> <operator> <value>`, with the value a typed literal: a string literal compared with a
+/// `Ref` field once missed live updates (Ankurah issue #259); 0.10.2 casts it to the property's
+/// type, which no test here shows.
+pub(crate) fn comparing(field: &str, operator: ComparisonOperator, value: Value) -> Predicate<Parsed> {
+    Predicate::Comparison {
+        left: Box::new(Expr::Path(PathExpr::simple(field))),
+        operator,
+        right: Box::new(Expr::Literal(value)),
+    }
+}
+
+/// The values of the text `field` that start with `prefix`, an ASCII text: from `prefix` up to,
+/// not including, the text whose last character is the one after `prefix`'s. The store compares
+/// text by its bytes (SQLite's binary collation), as Ankurah does where it reads a predicate
+/// itself, and in that order the texts that start with `prefix` are exactly those of that range.
+pub(crate) fn starting(field: &str, prefix: &str) -> Predicate<Parsed> {
+    let Some((&last, rest)) = prefix.as_bytes().split_last() else { return Predicate::True };
+    let rest = std::str::from_utf8(rest).expect("an ASCII text's bytes before its last are ASCII");
+    let after = format!("{rest}{}", char::from(last + 1));
+    let from = comparing(field, ComparisonOperator::GreaterThanOrEqual, Value::String(prefix.to_string()));
+    let before = comparing(field, ComparisonOperator::LessThan, Value::String(after));
+    Predicate::And(Box::new(from), Box::new(before))
+}
+
 /// A string literal safe to splice into a predicate: only the characters handles, statuses and
 /// base64 ids use are allowed, so no quoting is needed.
 pub fn literal(s: &str) -> Result<String> {
@@ -53,7 +77,6 @@ pub(crate) fn evaluate(
     selection: &Selection<Parsed>,
     row: &[(&str, Value)],
 ) -> Result<bool, ankurah::core::selection::filter::Error> {
-    use ankurah::ankql::ast::PathExpr;
     use ankurah::core::selection::filter::{evaluate_predicate, ValueLookup};
     struct Row<'a>(&'a [(&'a str, Value)]);
     impl ValueLookup<Parsed> for Row<'_> {

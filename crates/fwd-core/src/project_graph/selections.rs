@@ -4,21 +4,10 @@
 
 use crate::model::*;
 use crate::ops::{ASKS_KEY, ASKS_PROJECT};
-use crate::query::{with_id, with_ids, with_string};
+use crate::query::{comparing, with_id, with_ids, with_string};
 use ankurah::ankql::ast::{ComparisonOperator, Expr, Parsed, PathExpr, Predicate, Selection};
 use ankurah::{EntityId, Value};
 use std::collections::BTreeSet;
-
-/// `<field> <operator> <value>`, with the value a typed literal: a string literal compared with a
-/// `Ref` field once missed live updates (Ankurah issue #259); 0.10.2 casts it to the property's
-/// type, which no test here shows.
-pub(super) fn comparing(field: &str, operator: ComparisonOperator, value: Value) -> Predicate<Parsed> {
-    Predicate::Comparison {
-        left: Box::new(Expr::Path(PathExpr::simple(field))),
-        operator,
-        right: Box::new(Expr::Literal(value)),
-    }
-}
 
 /// `<field> = <value>` ([`comparing`]).
 pub(super) fn equals(field: &str, value: Value) -> Predicate<Parsed> {
@@ -36,19 +25,6 @@ pub(super) fn among(field: &str, ids: &BTreeSet<EntityId>) -> Predicate<Parsed> 
         operator: ComparisonOperator::In,
         right: Box::new(Expr::ExprList(ids.iter().map(|id| Expr::Literal(Value::Ref(*id))).collect())),
     }
-}
-
-/// The values of the text `field` that start with `prefix`, an ASCII text: from `prefix` up to,
-/// not including, the text whose last character is the one after `prefix`'s. The store compares
-/// text by its bytes (SQLite's binary collation), as Ankurah does where it reads a predicate
-/// itself, and in that order the texts that start with `prefix` are exactly those of that range.
-pub(super) fn starting(field: &str, prefix: &str) -> Predicate<Parsed> {
-    let Some((&last, rest)) = prefix.as_bytes().split_last() else { return Predicate::True };
-    let rest = std::str::from_utf8(rest).expect("an ASCII text's bytes before its last are ASCII");
-    let after = format!("{rest}{}", char::from(last + 1));
-    let from = comparing(field, ComparisonOperator::GreaterThanOrEqual, Value::String(prefix.to_string()));
-    let before = comparing(field, ComparisonOperator::LessThan, Value::String(after));
-    Predicate::And(Box::new(from), Box::new(before))
 }
 
 /// The records whose id starts with `prefix`, the start of an id someone typed, read as one range
