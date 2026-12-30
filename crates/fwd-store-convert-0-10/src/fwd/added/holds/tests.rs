@@ -7,7 +7,7 @@ use crate::carry::c8df01cc::shapes::{Id32, PropertyId as OldProperty, Value as O
 use crate::carry::c8df01cc::survey::Record;
 use crate::carry::change::entries_of;
 use crate::carry::translation::Present;
-use crate::fwd::added::tests::form;
+use crate::fwd::added::tests::{form, Form};
 use crate::fwd::former::own::Own;
 use crate::testing::converted::{with_told_holds, Converted, FIXTURE};
 use crate::testing::made_store::MadeStore;
@@ -76,19 +76,14 @@ fn the_comment_of_each_hold_says_what_the_readme_tells_and_nothing_else() {
     }
 }
 
-/// Holds `comment`, the fixture's for a hold, to the form of `message`, which has no mark: they differ in that alone.
-fn assert_form_of_a_message_but_for_the_mark(comment: &Event, message: &Event) {
+/// The form of `comment`, the fixture's for a hold, without the mark, which a message has not that someone wrote.
+fn form_but_for_the_mark(comment: &Event) -> Form {
     let (marked, migration) = mark(&FIXTURE);
-    let (mut comment, message) = (form(comment), form(message));
-    assert_eq!(comment.operations.pop(), Some(None), "one membership more, the mark's");
-    assert!(comment.components.remove(&marked));
-    assert!(comment.values.remove(&migration).is_some());
-    assert_eq!((&comment.operations, &comment.components), (&message.operations, &message.components));
-    assert_eq!(comment.texts, message.texts);
-    assert!(comment.values.keys().eq(message.values.keys()));
-    // One that is cleared in either is of no kind that shows.
-    let kinds = comment.values.values().zip(message.values.values());
-    assert!(kinds.into_iter().all(|(one, other)| one.is_none() || other.is_none() || one == other));
+    let mut form = form(comment);
+    assert_eq!(form.operations.pop(), Some(None), "the last one is a membership, the mark's");
+    assert!(form.components.remove(&marked));
+    assert!(form.values.remove(&migration).is_some());
+    form
 }
 
 /// So that whatever reads a message reads the comment as well.
@@ -100,8 +95,15 @@ fn the_comment_of_a_hold_has_the_form_of_a_message_that_was_never_edited_or_reso
     let never_changed: Vec<_> = messages.filter(|record| record.present().components.len() == 4).collect();
     assert!(!never_changed.is_empty());
     for comment in &FIXTURE.conversion.added.in_order {
+        let comment = form_but_for_the_mark(comment);
         for message in &never_changed {
-            assert_form_of_a_message_but_for_the_mark(comment, &message.events[0].new);
+            let message = form(&message.events[0].new);
+            assert_eq!((&comment.operations, &comment.components), (&message.operations, &message.components));
+            assert_eq!(comment.texts, message.texts);
+            assert!(comment.values.keys().eq(message.values.keys()));
+            // A message need not be about a task, and one that is cleared in either is of no kind that shows.
+            let kinds = comment.values.values().zip(message.values.values());
+            assert!(kinds.into_iter().all(|(one, other)| one.is_none() || other.is_none() || one == other));
         }
     }
 }

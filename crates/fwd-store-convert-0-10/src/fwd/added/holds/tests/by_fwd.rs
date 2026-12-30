@@ -98,7 +98,7 @@ fn the_comment_of_a_hold_is_as_the_one_that_fwds_own_hold_writes_but_for_the_mar
         ["priority", "status", "context"].map(|name| values[&FIXTURE.own_property("message", name)].clone().unwrap())
     };
     for comment in &FIXTURE.conversion.added.in_order {
-        assert_form_of_a_message_but_for_the_mark(comment, &by_fwd);
+        assert_eq!(form_but_for_the_mark(comment), form(&by_fwd));
         assert_eq!(same_in_every_hold(comment), same_in_every_hold(&by_fwd));
     }
 }
