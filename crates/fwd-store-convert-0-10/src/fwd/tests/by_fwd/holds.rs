@@ -1,4 +1,4 @@
-//! What fwd tells of a hold that was carried over. It was a field of its task, which kept the status it had, and it is
+//! What fwd reads of a hold that was carried over. It was a field of its task, which kept the status it had, and it is
 //! a status and a comment now.
 
 use fwd_core::hold::reason_of;
@@ -15,9 +15,9 @@ use crate::testing::fixture::ToldHold;
 /// What the mark on the comment of a hold says.
 const MARK: &str = "ankurah-0.10/hold-reason";
 
-/// What fwd tells of a task that was ever on hold.
+/// A task that was ever on hold, as fwd reads it.
 #[derive(Debug, PartialEq)]
-struct Told {
+struct ReadTask {
     status: String,
     /// Why it is on hold.
     reason: Option<String>,
@@ -25,7 +25,7 @@ struct Told {
     comments: BTreeMap<EntityId, (String, Option<String>)>,
 }
 
-impl Told {
+impl ReadTask {
     async fn of(converted: &Converted, task: &Id32, projects: &[ProjectGraph]) -> Self {
         let graph = project_of(converted, task, projects);
         let task: TaskView = graph.get(converted.new_id(task)).await.unwrap();
@@ -40,20 +40,20 @@ impl Told {
     }
 
     /// The texts of the comments that say a migration made them.
-    fn made(&self) -> Vec<&str> {
-        let made = self.comments.values().filter(|(_, migration)| migration.as_deref() == Some(MARK));
-        made.map(|(text, _)| text.as_str()).collect()
+    fn marked_comments(&self) -> Vec<&str> {
+        let marked = self.comments.values().filter(|(_, migration)| migration.as_deref() == Some(MARK));
+        marked.map(|(text, _)| text.as_str()).collect()
     }
 }
 
-/// What fwd tells of each of `tasks`, by their ids in the former store of `converted`.
-fn told_of(converted: &Converted, tasks: impl Iterator<Item = Id32>) -> Vec<Told> {
+/// Each of `tasks`, by their ids in the former store of `converted`, as fwd reads it.
+fn read_of(converted: &Converted, tasks: impl Iterator<Item = Id32>) -> Vec<ReadTask> {
     through_fwd(&converted.store(), |projects| async move {
-        let mut told = Vec::new();
+        let mut read = Vec::new();
         for task in tasks {
-            told.push(Told::of(converted, &task, &projects).await);
+            read.push(ReadTask::of(converted, &task, &projects).await);
         }
-        told
+        read
     })
 }
 
@@ -67,15 +67,15 @@ fn former_value<'a>(converted: &'a Converted, task: &Id32, name: &str) -> Option
 fn a_task_that_was_open_or_in_progress_is_on_hold_for_the_reason_it_had_and_any_other_has_the_comment_alone() {
     let (mut reasons, mut others) = (Vec::new(), 0);
     for (converted, holds) in with_told_holds() {
-        let told = told_of(converted, holds.iter().map(|hold| hold.task));
-        for (ToldHold { task, status, reason, .. }, told) in holds.into_iter().zip(told) {
-            assert_eq!(told.made(), [&reason], "{task}");
+        let read = read_of(converted, holds.iter().map(|hold| hold.task));
+        for (ToldHold { task, status, reason, .. }, read) in holds.into_iter().zip(read) {
+            assert_eq!(read.marked_comments(), [&reason], "{task}");
             let could_be_worked_on = ["open", "in_progress"].contains(&status.as_str());
             if could_be_worked_on {
-                assert_eq!((told.status.as_str(), told.reason.as_ref()), ("on_hold", Some(&reason)), "{task}");
+                assert_eq!((read.status.as_str(), read.reason.as_ref()), ("on_hold", Some(&reason)), "{task}");
                 reasons.push(reason);
             } else {
-                assert_eq!((told.status, told.reason), (status, None), "{task}");
+                assert_eq!((read.status, read.reason), (status, None), "{task}");
                 others += 1;
             }
         }
@@ -111,21 +111,21 @@ fn a_message_that_someone_wrote_does_not_say_that_a_migration_made_it() {
 }
 
 #[test]
-fn a_hold_that_had_ended_and_a_reason_that_another_had_replaced_change_nothing_that_fwd_tells_of_the_task() {
+fn a_hold_that_had_ended_and_a_reason_that_another_had_replaced_change_nothing_that_fwd_reads_of_the_task() {
     let mut statuses = Vec::new();
     for ((converted, holds), name) in with_told_holds().into_iter().zip(["migrated", "unmarked"]) {
-        let former = fixture::former_holds_told_of(name);
-        let told = told_of(converted, former.iter().map(|hold| hold.task));
-        for (former, told) in former.iter().zip(told) {
-            let standing = holds.iter().find(|hold| hold.task == former.task).map(|hold| &hold.reason);
-            assert_eq!(standing.is_some(), former.replaced, "{}", former.task);
-            assert_eq!(told.reason.as_ref(), standing, "{}", former.task);
-            assert_eq!(told.made(), Vec::from_iter(standing), "{}", former.task);
-            if !former.replaced {
-                let status = former_value(converted, &former.task, "status");
-                assert_eq!(Some(&OldValue::String(told.status.clone())), status, "{}", former.task);
+        let past = fixture::past_holds_told_of(name);
+        let read = read_of(converted, past.iter().map(|hold| hold.task));
+        for (past, read) in past.iter().zip(read) {
+            let standing = holds.iter().find(|hold| hold.task == past.task).map(|hold| &hold.reason);
+            assert_eq!(standing.is_some(), past.replaced, "{}", past.task);
+            assert_eq!(read.reason.as_ref(), standing, "{}", past.task);
+            assert_eq!(read.marked_comments(), Vec::from_iter(standing), "{}", past.task);
+            if !past.replaced {
+                let status = former_value(converted, &past.task, "status");
+                assert_eq!(Some(&OldValue::String(read.status.clone())), status, "{}", past.task);
             }
-            statuses.push(told.status);
+            statuses.push(read.status);
         }
     }
     assert_eq!(statuses, ["open", "done", "on_hold", "open"]);
@@ -140,15 +140,15 @@ fn a_task_whose_hold_was_carried_over_is_released_or_started_as_any_other_and_ke
         through_fwd(&converted.store(), |projects| async move {
             for (hold, status) in [(in_progress, TaskStatus::Open), (nobodys, TaskStatus::InProgress)] {
                 let (graph, task) = (project_of(converted, &hold.task, &projects), converted.new_id(&hold.task));
-                let before = Told::of(converted, &hold.task, &projects).await;
+                let before = ReadTask::of(converted, &hold.task, &projects).await;
                 assert_eq!((before.status.as_str(), before.reason.as_ref()), ("on_hold", Some(&hold.reason)));
                 let moved = match status {
                     TaskStatus::Open => ops::release(graph, task).await,
                     _ => ops::start(graph, converted.new_id(&hold.author), task, None).await,
                 };
                 assert_eq!(moved.unwrap(), status);
-                let expected = Told { status: status.to_string(), reason: None, comments: before.comments };
-                assert_eq!(Told::of(converted, &hold.task, &projects).await, expected, "{}", hold.task);
+                let expected = ReadTask { status: status.to_string(), reason: None, comments: before.comments };
+                assert_eq!(ReadTask::of(converted, &hold.task, &projects).await, expected, "{}", hold.task);
             }
         });
     }

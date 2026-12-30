@@ -60,7 +60,7 @@ fn every_entry_under_hold_stays_in_its_event_and_so_do_the_reasons_that_stand_no
         }
     }
     assert_eq!(entries, 41);
-    let over = fixture::former_holds_told_of("migrated");
+    let over = fixture::past_holds_told_of("migrated");
     assert_eq!(over.len(), 3);
     for hold in over {
         assert!(reasons[&hold.task].contains(&hold.reason), "{}", hold.task);

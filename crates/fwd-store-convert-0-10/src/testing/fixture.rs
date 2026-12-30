@@ -50,19 +50,19 @@ pub fn holds_told_of(name: &str) -> Vec<ToldHold> {
 }
 
 /// A hold that is over, as the README tells of it, whose reason no comment is to say.
-pub struct ToldFormerHold {
+pub struct ToldPastHold {
     pub task: Id32,
     /// Whether the task was given another reason while it was on hold. Where it was not, the hold ended.
     pub replaced: bool,
     pub reason: String,
 }
 
-pub fn former_holds_told_of(name: &str) -> Vec<ToldFormerHold> {
+pub fn past_holds_told_of(name: &str) -> Vec<ToldPastHold> {
     let readme = readme_of(name);
     let rows = readme.lines().map(|line| line.split(" | ").collect::<Vec<_>>());
     let hold = |columns: Vec<&str>| {
         let [_, task, was @ ("ended" | "replaced"), reason] = columns[..] else { return None };
-        Some(ToldFormerHold {
+        Some(ToldPastHold {
             task: Id32::from_base64(task.trim_matches('`')).unwrap(),
             replaced: was == "replaced",
             reason: serde_json::from_str(reason.trim_end_matches(" |").trim_matches('`')).unwrap(),
