@@ -3,19 +3,26 @@
 //! which tell it apart from a later process the system gave the same pid; only the lock itself says
 //! whether anyone holds it ([`super::find`]). docs/design/daemon.md says why the daemon names itself.
 
+use crate::now_ms;
 use crate::project::Paths;
 use anyhow::{anyhow, Context as _, Result};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::path::Path;
+use std::time::Duration;
 
 /// What the daemon writes into the daemon lock once it holds it, and again once it listens: its
-/// pid, and when its process started, so that a record is never taken for whatever has its pid now.
+/// pid, and when its process started, so that a record is never taken for whatever has its pid now;
+/// and when it took the lock, which tells a daemon that is starting from one that is stuck.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LockHolder {
     pub pid: u32,
     /// When the process started, as the system tells it: only ever compared with itself.
     pub process_started: u64,
+    /// When the daemon took the lock, by the machine's clock, in milliseconds since 1970: a time of its
+    /// own, since on Linux `process_started` is none. A record that an earlier build wrote has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_at: Option<i64>,
     /// The port the daemon listens on, written once it listens and its port file is in place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listening_on: Option<u16>,
@@ -30,7 +37,7 @@ impl LockHolder {
         let pid = std::process::id();
         let process_started =
             process_started(pid)?.ok_or_else(|| anyhow!("the system knows no process {pid}, which is this one"))?;
-        Ok(Some(LockHolder { pid, process_started, listening_on: None }))
+        Ok(Some(LockHolder { pid, process_started, taken_at: Some(now_ms()), listening_on: None }))
     }
 
     /// This process, which has just taken the daemon lock and does not listen yet; `None` when
@@ -41,7 +48,9 @@ impl LockHolder {
         let pid = std::process::id();
         let stat = std::fs::read_to_string("/proc/self/stat").context("reading /proc/self/stat")?;
         Ok(match Stat::parse(&stat, pid)? {
-            Stat::Started(process_started) => Some(LockHolder { pid, process_started, listening_on: None }),
+            Stat::Started(process_started) => {
+                Some(LockHolder { pid, process_started, taken_at: Some(now_ms()), listening_on: None })
+            }
             Stat::AnotherPid(_) => None,
             Stat::Zombie => anyhow::bail!("/proc/self/stat says this process has ended"),
         })
@@ -51,8 +60,9 @@ impl LockHolder {
     /// line ended by a newline. The file is never emptied first, so it keeps its inode, and so its
     /// lock; a reader finds the record before, this one, or bytes that are no whole line. The
     /// system does not promise that a write this small is never split, and a split write that then
-    /// failed could read as this record's pid and start time with an older record's port: a reader
-    /// verifies the pid and the start time, and uses the port only in the reason it prints.
+    /// failed could read as this record's pid and start time with an older record's other fields: a
+    /// reader verifies the pid and the start time, and uses the others only for what it says of the
+    /// daemon.
     pub fn write(&self, lock: &File) -> Result<()> {
         use std::os::unix::fs::FileExt;
         let mut line = serde_json::to_vec(self)?;
@@ -60,8 +70,14 @@ impl LockHolder {
         lock.write_all_at(&line, 0).context("writing the daemon's record into its lock")
     }
 
+    /// Whether the daemon took the lock less than `bound` ago, as of `now`. A record that gives no time
+    /// does not say so, nor does one whose time is still to come, as a clock set back since leaves it.
+    pub(super) fn took_the_lock_within(&self, bound: Duration, now: i64) -> bool {
+        self.taken_at.is_some_and(|taken_at| (0..bound.as_millis() as i64).contains(&now.saturating_sub(taken_at)))
+    }
+
     /// Whether the recorded process still runs, as that process and not another given its pid.
-    fn runs(&self) -> Result<bool> {
+    pub(super) fn runs(&self) -> Result<bool> {
         Ok(process_started(self.pid)? == Some(self.process_started))
     }
 }
@@ -206,6 +222,12 @@ pub(super) mod tests {
         child.id()
     }
 
+    /// The record of the process with this pid, which runs, as a daemon that does not listen yet.
+    pub(in crate::daemon) fn record_of(pid: u32) -> LockHolder {
+        let process_started = process_started(pid).expect("asked").expect("it runs");
+        LockHolder { pid, process_started, taken_at: None, listening_on: None }
+    }
+
     #[test]
     fn the_record_names_the_process_that_wrote_it_only_while_that_process_runs() {
         let dir = tempfile::tempdir().expect("a temp dir");
@@ -228,6 +250,20 @@ pub(super) mod tests {
         assert_eq!(lock_holder(&paths).expect("a record"), None, "a process that has ended");
     }
 
+    /// A daemon took the lock lately from the moment it did until the bound has passed. A record without
+    /// the time, and one whose time is still to come, do not say that it did.
+    #[test]
+    fn a_daemon_took_its_lock_lately_only_by_a_time_that_has_come_and_is_within_the_bound() {
+        let lately = |taken_at: Option<i64>, now: i64| {
+            LockHolder { pid: 7, process_started: 8, taken_at, listening_on: None }
+                .took_the_lock_within(Duration::from_secs(60), now)
+        };
+        assert!(lately(Some(1_000_000), 1_000_000) && lately(Some(1_000_000), 1_059_999));
+        assert!(!lately(Some(1_000_000), 1_060_000), "the bound has passed");
+        assert!(!lately(Some(1_000_000), 999_999), "a time still to come");
+        assert!(!lately(None, 1_000_000), "no time");
+    }
+
     /// What a reader can find in the lock: nothing; a line a write left without its newline; a
     /// shorter record written over a longer one, of which it takes the first line; bytes that are
     /// no record.
@@ -239,7 +275,7 @@ pub(super) mod tests {
             std::fs::write(&lock, bytes).expect("written");
             read_record(&lock).expect("read")
         };
-        let short = LockHolder { pid: 7, process_started: 8, listening_on: None };
+        let short = LockHolder { pid: 7, process_started: 8, taken_at: None, listening_on: None };
         assert_eq!(read(b""), Record::Empty);
         assert_eq!(read(br#"{"pid":7,"process_started":8"#), Record::Unreadable);
         assert_eq!(read(b"{\"pid\":7,\"process_started\":8}\n,\"listening_on\":4242}\n"), Record::Whole(short));

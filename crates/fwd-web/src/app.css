@@ -786,14 +786,15 @@ table.list.decisions td.title { width: 34%; }
    The heading is as tall as its toggle, with a figure at its right or without one (`.across-both`,
    below), so that the room above it is what the rules here give it. The count starts at the
    title's top rather than centred beside it, a fraction of a pixel lower, which the browser would
-   round to a whole one at some places on the page and not at others. */
+   round to a whole one at some places on the page and not at others; and its line is a whole number
+   of pixels, 16 beside its 11 px text, so that its outline is as tall at every place. */
 .companion-section.collapsible h2 { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .section-toggle { display: inline-flex; align-items: center; gap: 7px; margin-left: -4px; padding: 1px 6px 1px 4px; border-radius: 4px; cursor: pointer; user-select: none; }
 .section-toggle:hover { background: var(--bg); }
 .section-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .section-toggle .chevron { flex: none; margin: 0 1px 1px; }
 .section-toggle[aria-expanded=true] .chevron { transform: translateY(-1px) rotate(45deg); }
-.section-toggle .pill { align-self: flex-start; font-weight: 400; }
+.section-toggle .pill { align-self: flex-start; font-weight: 400; line-height: calc(16em / 11); }
 /* Where the session holds more of the tasks nobody works on than it should (companion/section.rs,
    `OverMark`), quietly and with no colour of attention, since a parked task is no blocker: what the
    backlog and the tasks on hold hold between them, at the right of the first of the two headings,

@@ -4,7 +4,8 @@
 //! nothing but its title is made with each of them all the same, and each of the five reads finds it: a
 //! list of its project's, a read by its id, one followed from another project, a live query, and the
 //! live read of the records a page names. Each field an amend gives lands in the component that holds
-//! it, and says when the task changed. A task of another project is neither made nor changed. The
+//! it, and says when the task changed; a new why or done-when and an addition to it given together are
+//! both kept. A task of another project is neither made nor changed. The
 //! lists of tasks end on the id, since a store hands them out in no order.
 
 #[path = "common/two.rs"]
@@ -54,8 +55,8 @@ fn held(query: &LiveQuery<Whole>) -> BTreeSet<EntityId> {
 }
 
 /// A task given nothing but its title, and one given everything, are each found by the five reads, the
-/// live query under the two selections a page opens it with, every task of the project and the
-/// wallboard's by their statuses; and as many tasks are found whole as by fwd's own component, which
+/// live query under the selections a page opens it with, every task of the project and the wallboard's by
+/// their statuses, on hold among them; and as many tasks are found whole as by fwd's own component, which
 /// every task carries by being one.
 #[tokio::test]
 async fn a_task_is_found_by_the_five_reads_whatever_it_leaves_out() -> Result<()> {
@@ -70,6 +71,7 @@ async fn a_task_is_found_by_the_five_reads_whatever_it_leaves_out() -> Result<()
         ..titled("Retry on disconnect")
     };
     let given = ops::create_task(&t.alpha, t.ines, given).await?;
+    ops::hold(&t.alpha, t.ines, given, "waits for the review").await?;
     let theirs = ops::create_task(&t.beta, t.omar, titled("Cap the backoff")).await?;
     let nothing_said = [json!("Cap the backoff"), json!(""), json!(""), json!(""), Value::Null, json!([])];
     assert_eq!(said(&t.node, bare).await?, nothing_said);
@@ -85,10 +87,14 @@ async fn a_task_is_found_by_the_five_reads_whatever_it_leaves_out() -> Result<()
     let followed = t.beta.follow::<Whole>(bare).await?;
     assert!(matches!(followed, Followed::Held { record, .. } if record == bare), "followed from beta");
 
-    let wallboard = "created > 0 AND (status = 'open' OR status = 'in_progress')";
-    for query in [t.alpha.query_all::<Whole>()?, t.alpha.query::<Whole>(wallboard)?] {
+    let wallboard = |statuses: &str| t.alpha.query::<Whole>(format!("created > 0 AND ({statuses})").as_str());
+    for (query, tasks) in [
+        (t.alpha.query_all::<Whole>()?, both),
+        (wallboard("status = 'open' OR status = 'in_progress'")?, BTreeSet::from([bare])),
+        (wallboard("status = 'on_hold'")?, BTreeSet::from([given])),
+    ] {
         query.wait_initialized().await?;
-        assert_eq!(held(&query), both, "held by the project's live query, and not beta's");
+        assert_eq!(held(&query), tasks, "held by the project's live query, and not beta's");
     }
     let named = t.alpha.follow_live::<Whole>(&BTreeSet::from([theirs]))?;
     named.live().wait_initialized().await?;
@@ -230,6 +236,27 @@ async fn what_is_appended_to_an_empty_text_is_the_whole_text() -> Result<()> {
     ops::amend(&t.alpha, task, append("Phones too.", "Within 5s.")).await?;
     let [_, _, why, done_when, ..] = said(&t.node, task).await?;
     assert_eq!((why, done_when), (json!("Laptops drop.\n\nPhones too."), json!("One rejoins.\n\nWithin 5s.")));
+    Ok(())
+}
+
+/// A new why given together with an addition to it is the new text with the addition after it, neither the
+/// one alone nor the addition after the text the new one replaces; and so is a done-when.
+#[tokio::test]
+async fn a_new_text_and_an_addition_given_together_are_both_kept() -> Result<()> {
+    let t = two().await?;
+    let made =
+        CreateTask { why: "Laptops drop.".into(), done_when: "One rejoins.".into(), ..titled("Cap the backoff") };
+    let task = ops::create_task(&t.alpha, t.ines, made).await?;
+    let amend = Amend {
+        why: Some("The battery drains.".into()),
+        why_append: Some("Phones too.".into()),
+        done_when: Some("Each rejoins.".into()),
+        done_when_append: Some("Within 5s.".into()),
+        ..Default::default()
+    };
+    ops::amend(&t.alpha, task, amend).await?;
+    let [_, _, why, done_when, ..] = said(&t.node, task).await?;
+    assert_eq!((why, done_when), (json!("The battery drains.\n\nPhones too."), json!("Each rejoins.\n\nWithin 5s.")));
     Ok(())
 }
 

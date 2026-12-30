@@ -51,7 +51,7 @@ use crate::session_key;
 use crate::working_set::{Holding, Known};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use memory::AttachedMemory;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
@@ -161,12 +161,7 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
     let session = key.id;
     let known = Known::read(graph).await?;
     let records = HeldRecords::read(graph, &known, &session, reader).await?;
-    let here = known
-        .projects
-        .iter()
-        .map(|(project, _)| project)
-        .find(|project| project.record == graph.record())
-        .ok_or_else(|| anyhow!("the node holds no record of the project the view joined through"))?;
+    let here = joined_project(graph, &known)?;
     let (memories, unreadable_memories) = memory::attached_to_session(graph, here, &known, &session).await?;
     let holders = || records.holdings.iter().chain(&records.left_on_hold);
     let every_record = || holders().flat_map(|h| h.sections.iter().flat_map(|s| &s.records));
@@ -203,16 +198,31 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
 }
 
 /// How many questions of the session `named` names wait on the person `reader` names, and how many
-/// of its tasks nobody works on, without the view being made: the counts its sections give, whole,
-/// each against the threshold. It takes what [`read`] takes, and fails as it does where the
-/// session's key or what its principals hold cannot be read; the cited records, the memories and the
-/// intentions, which bear on neither count, are not read. A record the view says it could not read
-/// is in neither count, and a reader who names no person has no question that waits on them, as in
-/// the view, which says so in its lines.
+/// of its tasks nobody works on, without the view being made: the counts its sections give, each
+/// against the threshold. It takes what [`read`] takes, and fails as it does where the session's key
+/// or what its principals hold cannot be read, or where the node holds no record of the project of
+/// `graph` ([`JoinedProjectNotHeld`]); the cited records, the memories and the intentions, which bear
+/// on neither count, are not read. Where the view says in its lines that it could not count
+/// everything, the counts say so too ([`Waiting::whole`]).
 pub async fn waiting(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Result<Waiting> {
     let session = session_key::named(graph, named).await?.id;
     let known = Known::read(graph).await?;
-    Ok(HeldRecords::read(graph, &known, &session, reader).await?.waiting())
+    let records = HeldRecords::read(graph, &known, &session, reader).await?;
+    joined_project(graph, &known)?;
+    Ok(records.waiting())
+}
+
+/// The node holds no record of the project whose graph a view, or its counts, are read through. A
+/// session's principals are found project by project among those the node holds, so what the
+/// principals of this project hold would be missing from either without a word.
+#[derive(Debug, thiserror::Error)]
+#[error("the node holds no record of the project the view joined through")]
+pub struct JoinedProjectNotHeld;
+
+/// The project of `graph`, among those `known` holds.
+fn joined_project<'a>(graph: &ProjectGraph, known: &'a Known) -> Result<&'a ProjectRecord, JoinedProjectNotHeld> {
+    let mut projects = known.projects.iter().map(|(project, _)| project);
+    projects.find(|project| project.record == graph.record()).ok_or(JoinedProjectNotHeld)
 }
 
 impl Held {

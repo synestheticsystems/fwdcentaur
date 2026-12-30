@@ -140,25 +140,58 @@ fn waiting(view: &Held) -> Waiting {
 
 /// The two counts had without the document are those of its sections, over in the one, in the other
 /// or in neither as those are: the questions every agent of the session asks the person, less one
-/// the person has answered and one that asks someone else, and every agent's tasks nobody works on,
-/// with what a retired one left on hold and less those in progress.
+/// the person has answered, one that asks someone else and one that asks another agent of the
+/// session by its name, and every agent's tasks nobody works on, one proposed among them, with what a
+/// retired one left on hold and less those in progress.
 #[test]
 fn the_counts_had_without_the_document_are_those_of_its_sections() {
     let view = |questions: usize, open: usize, parked: usize| {
         let mut lead = holds(0, questions, 2, open, 0);
-        lead[0].records.extend([ask(90, by(to(1)), 0), ask(91, by(to(30)), 0)]);
-        let holdings =
-            vec![holding(200, "lead-sam", "main", lead), holding(201, "impl-sam", "a1", holds(100, 1, 1, 1, 1))];
+        let of_an_agent = by(Addressee::Name("impl-sam".into()));
+        lead[0].records.extend([ask(90, by(to(1)), 0), ask(91, by(to(30)), 0), ask(92, of_an_agent, 0)]);
+        let mut its = holds(100, 1, 1, 1, 1);
+        its[1].records.push(task(120, TaskStatus::Proposed, "", 0));
+        its.push(section(SectionKind::AskedOfYou, vec![ask(92, from(200), 0)]));
+        let holdings = vec![holding(200, "lead-sam", "main", lead), holding(201, "impl-sam", "a1", its)];
         let mut view = held(holdings, person(&[id(90)]));
         view.records.retired = BTreeSet::from([id(202)]);
         view.records.left_on_hold = vec![holding(202, "impl-done", "a2", holds(150, 0, 0, 0, parked))];
         view
     };
     let most = WAITING_THRESHOLD;
-    assert_eq!(waiting(&view(most, 1, 1)), Waiting { questions: most + 1, tasks: 4 });
-    assert_eq!(waiting(&view(1, 3, most - 4)), Waiting { questions: 2, tasks: most + 1 });
-    assert_eq!(waiting(&view(most - 1, 3, most - 5)), Waiting { questions: most, tasks: most });
-    assert_eq!(waiting(&held(Vec::new(), person(&[]))), Waiting { questions: 0, tasks: 0 });
+    assert_eq!(waiting(&view(most, 1, 1)), Waiting { questions: most + 1, tasks: 5, whole: true });
+    assert_eq!(waiting(&view(1, 3, most - 5)), Waiting { questions: 2, tasks: most + 1, whole: true });
+    assert_eq!(waiting(&view(most - 1, 3, most - 6)), Waiting { questions: most, tasks: most, whole: true });
+    assert_eq!(waiting(&held(Vec::new(), person(&[]))), Waiting { questions: 0, tasks: 0, whole: true });
+}
+
+/// The counts are whole but where the view says it could not count everything: for a reader who names
+/// no person, where their name is shared in a project, and where a task of the session's agents, a
+/// retired one's among them, or a question they asked could not be read. A question asked of the
+/// agents that could not be read is said too, and would be in neither count.
+#[test]
+fn the_counts_are_whole_but_where_the_view_says_it_could_not_count_everything() {
+    let unread = |kind| vec![Section { unreadable: vec![id(40)], ..section(kind, Vec::new()) }];
+    let of_the_lead = |sections| held(vec![holding(200, "lead-sam", "main", sections)], person(&[]));
+    let for_reader = |person| held(vec![holding(200, "lead-sam", "main", holds(0, 1, 1, 1, 1))], person);
+    let mut left = for_reader(person(&[]));
+    left.records.left_on_hold = vec![holding(202, "impl-done", "a2", unread(SectionKind::Assigned))];
+    let nobody = Person { handle: None, principals: BTreeMap::new(), said: Some("no one".into()), ..person(&[]) };
+    let shared = Person { shared: vec![project(1)], ..person(&[]) };
+    for (view, says_something, whole, which) in [
+        (for_reader(person(&[])), false, true, "everything read"),
+        (for_reader(nobody), true, false, "a reader who names no person"),
+        (for_reader(shared), true, false, "a name two people share"),
+        (of_the_lead(unread(SectionKind::Assigned)), true, false, "a task"),
+        (left, true, false, "a task of a retired agent"),
+        (of_the_lead(unread(SectionKind::YouAsked)), true, false, "a question they asked"),
+        (of_the_lead(unread(SectionKind::AskedOfYou)), true, true, "a question asked of them"),
+    ] {
+        let document = view.document(PAGE);
+        // The first section, the active intentions, says that there are none.
+        let mut lines = document.lines.iter().chain(document.sections[1..].iter().flat_map(|list| &list.lines));
+        assert_eq!((lines.next().is_some(), waiting(&view).whole), (says_something, whole), "{which}");
+    }
 }
 
 /// What waits on others is not the person's to read through, and is never over.

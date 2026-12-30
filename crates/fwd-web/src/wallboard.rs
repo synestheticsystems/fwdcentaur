@@ -29,14 +29,15 @@ pub struct Availability {
 }
 
 impl Availability {
-    /// What holds back the task `id`, given whether it is on hold and its prerequisites as readiness
-    /// weighs them (`store::dependencies`), wherever each leads: one of another project blocks until it
-    /// is done there, and one that cannot be followed here is a prerequisite to check.
-    pub fn of(id: EntityId, on_hold: bool, dependencies: &[rules::Dependency]) -> Self {
-        let mut availability = Self { held: on_hold, ..Self::default() };
-        // Workflow status is displayed separately, and a task's own date decides whether it is drawn
-        // at all. Here only prerequisites are left to weigh, so no date is given to judge, and the
-        // present that would judge one goes unread.
+    /// What holds back the task `id`, given its `status`, none for one that does not read, and its
+    /// prerequisites as readiness weighs them (`store::dependencies`), wherever each leads: one of
+    /// another project blocks until it is done there, and one that cannot be followed here is a
+    /// prerequisite to check.
+    pub fn of(id: EntityId, status: Option<TaskStatus>, dependencies: &[rules::Dependency]) -> Self {
+        let mut availability = Self { held: status == Some(TaskStatus::OnHold), ..Self::default() };
+        // Of a status only on hold holds a task back here, since the card says the status itself; and a
+        // task's own date decides whether it is drawn at all. Only prerequisites are left to weigh, so no
+        // date is given to judge, and the present that would judge one goes unread.
         let card = TaskSnapshot { id, status: TaskStatus::Open, not_before: None };
         match rules::readiness(&card, dependencies, 0) {
             Readiness::Ready => {}
@@ -171,30 +172,34 @@ mod tests {
         let id = EntityId::from_bytes([1; 32]);
         let prerequisite = EntityId::from_bytes([2; 32]);
         let elsewhere = |status| Elsewhere { task: prerequisite, project: "beta".into(), status };
-        assert_eq!(Availability::of(id, false, &[]), Availability::default());
-        assert_eq!(Availability::of(id, false, &[Here(prerequisite, Some(TaskStatus::Done))]), Availability::default());
-        assert_eq!(Availability::of(id, false, &[elsewhere(TaskStatus::Done)]), Availability::default(), "done there");
-        for status in [TaskStatus::Proposed, TaskStatus::Open, TaskStatus::InProgress, TaskStatus::InReview] {
-            assert_eq!(Availability::of(id, false, &[Here(prerequisite, Some(status))]).labels(), ["Blocked"]);
-            assert_eq!(Availability::of(id, false, &[elsewhere(status)]).labels(), ["Blocked"], "{status:?} there");
+        for status in TaskStatus::all() {
+            let held = status == TaskStatus::OnHold;
+            let availability = Availability::of(id, Some(status), &[]);
+            assert_eq!(availability, Availability { held, ..Availability::default() }, "{status:?}");
         }
-        let on_hold = Availability::of(id, true, &[]);
+        assert_eq!(Availability::of(id, None, &[]), Availability::default(), "a status that does not read");
+        let open = |dependencies: &[rules::Dependency]| Availability::of(id, Some(TaskStatus::Open), dependencies);
+        let held = |dependencies: &[rules::Dependency]| Availability::of(id, Some(TaskStatus::OnHold), dependencies);
+        assert_eq!(open(&[Here(prerequisite, Some(TaskStatus::Done))]), Availability::default());
+        assert_eq!(open(&[elsewhere(TaskStatus::Done)]), Availability::default(), "done there");
+        for status in [TaskStatus::Proposed, TaskStatus::Open, TaskStatus::InProgress, TaskStatus::InReview] {
+            assert_eq!(open(&[Here(prerequisite, Some(status))]).labels(), ["Blocked"]);
+            assert_eq!(open(&[elsewhere(status)]).labels(), ["Blocked"], "{status:?} there");
+        }
+        let on_hold = held(&[]);
         assert!(on_hold.held && on_hold.quiet() && on_hold.labels().is_empty(), "its card's status says on hold");
-        let both = Availability::of(id, true, &[Here(prerequisite, Some(TaskStatus::Open))]);
+        let both = held(&[Here(prerequisite, Some(TaskStatus::Open))]);
         assert_eq!(both.labels(), ["Blocked"]);
         assert!(both.held && both.quiet());
         for status in [TaskStatus::Cancelled, TaskStatus::Rejected] {
-            for issue in [
-                Availability::of(id, false, &[Here(prerequisite, Some(status))]),
-                Availability::of(id, false, &[elsewhere(status)]),
-            ] {
+            for issue in [open(&[Here(prerequisite, Some(status))]), open(&[elsewhere(status)])] {
                 assert_eq!(issue.labels(), ["Check dependency"]);
                 assert!(!issue.quiet());
             }
         }
-        let unfollowed = Availability::of(id, false, &[NotHeld(prerequisite)]);
+        let unfollowed = open(&[NotHeld(prerequisite)]);
         assert_eq!(unfollowed.labels(), ["Check dependency"], "one the node does not hold blocks as one to check");
-        let unknown = Availability::of(id, false, &[Here(prerequisite, None)]);
+        let unknown = open(&[Here(prerequisite, None)]);
         assert_eq!(unknown.labels(), ["Dependency unknown"]);
         assert!(!unknown.quiet());
     }

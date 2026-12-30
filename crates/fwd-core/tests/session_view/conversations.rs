@@ -59,8 +59,8 @@ async fn the_view_of_an_unrecorded_conversation_follows_it_on_a_store_too_large_
 /// conversation to another session, as two first commands at once can leave one. It changes no
 /// principal and nothing else the view listens to, so it wakes the view through the conversation's
 /// records alone: read again, the view is refused as a fresh read of it is, fwd not guessing which
-/// session the conversation belongs to, and so are its counts (`session_view::waiting`). The view asked for by the session's key shows the session
-/// still, and listens to no conversation's records.
+/// session the conversation belongs to, and so are its counts (`session_view::waiting`). The view
+/// asked for by the session's key shows the session still, and listens to no conversation's records.
 #[tokio::test]
 async fn the_view_asked_for_by_a_recorded_conversation_hears_a_record_give_it_to_another_session() -> Result<()> {
     let t = two().await?;
@@ -154,7 +154,9 @@ async fn a_view_that_reads_a_record_without_a_field_it_needs_says_that_a_field_c
         "{failed:#}"
     );
     let counts = session_view::waiting(&t.alpha, conversation, Reader::Identity("tester")).await;
-    assert_eq!(format!("{:#}", counts.expect_err("no session")), format!("{failed:#}"));
+    let refused = counts.expect_err("no session");
+    assert!(is_of_a_field(&failed) && is_of_a_field(&refused), "{failed:#}; {refused:#}");
+    assert_eq!(format!("{refused:#}"), format!("{failed:#}"));
     assert_eq!(said.sections, shown.sections);
     Ok(())
 }

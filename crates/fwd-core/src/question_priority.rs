@@ -2,35 +2,39 @@
 //! holds up the asker's work, `next` is wanted soon, and `later` is fine to answer someday
 //! (docs/DECISIONS.md, D312, "A question to a person says whether it is a blocker, wanted soon or
 //! fine to answer someday, and the Current Session page shows a blocker at a glance"). Whoever
-//! asked it says so, and may say otherwise once it is asked, as may an agent that succeeded its
-//! asker and the person it asks ([`set`]).
+//! asks it says so, and once it is asked whoever answers for it (`answering`) and the person it asks
+//! may say otherwise ([`set`]).
 
+use crate::answering::{Answerer, AnswererNotKnown, Answering};
 use crate::messages::{self, MessageParts};
 use crate::model::{MessagePriority, PlacementView, PrincipalKind, PrincipalView};
 use crate::naming;
 use crate::ops::{self, MessageContext};
 use crate::project_graph::{Followed, ProjectGraph};
-use crate::routing::{self, Asked, Successors};
+use crate::routing::{self, Asked};
 use crate::rules::{self, short_id, RuleError};
+use crate::working_set::Known;
 use ankurah::EntityId;
-use anyhow::{bail, Context as _, Result};
+use anyhow::{anyhow, bail, Context as _, Result};
+use std::collections::HashMap;
 
 /// Why a priority was not set.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Refused {
     #[error("message {} asks no one anything, and only a question's priority is set once it is sent", short_id(.message))]
     NotAQuestion { message: EntityId },
-    /// Whoever set it neither asked the question, nor succeeded the agent that did, nor is the
-    /// person it asks (`rules::can_set_question_priority`). Each is named as a reader of the
-    /// question's project is shown them.
-    #[error("{}", rules::priority_not_theirs_to_set(.asker, .successor.as_deref(), .person.as_deref()))]
+    /// Whoever set it neither answers for the question nor is the person it asks
+    /// (`rules::can_set_question_priority`).
+    #[error("{who_may}")]
     NotTheirsToSet {
-        asker: String,
-        /// The last of the asker's successors, the agent at work in the asker's place.
-        successor: Option<String>,
-        /// The person it asks; none for a question to an agent or to no one in particular.
-        person: Option<String>,
+        answerer: Answerer,
+        /// The sentence that says who may set it, each named as a reader of the question's project is
+        /// shown them.
+        who_may: String,
     },
+    /// Who answers for the question is not known, and whoever set it is not the person it asks.
+    #[error("{0}; until that is known, no agent sets its priority")]
+    AnswererNotKnown(AnswererNotKnown),
 }
 
 /// The priority of a question whose asker gives none: to the person `asked`, `next`, since a
@@ -66,13 +70,14 @@ async fn person_asked(graph: &ProjectGraph, principals: &[PrincipalView], asked:
     Ok(std::iter::once(record).chain(here).collect())
 }
 
-/// Sets how soon the question `message` wants its answer, as `by`: whoever asked it, an agent that
-/// succeeded its asker, or the person it asks (`rules::can_set_question_priority`); anyone else is
-/// refused, and so is a message that asks no one ([`Refused`]). The question is set by the rules of
-/// its own project, wherever it now is: a question moves with its task, while the notification of
-/// it, by whose id a command may name it, stays in its recipient's project. It is no edit of the
-/// question's text, so the question gains no `Edited`. Each notification of the question keeps its
-/// place in its inbox by a copy of the priority, which is brought to the question's once that is set
+/// Sets how soon the question `message` wants its answer, as `by`: whoever answers for it, among
+/// the principals of every project (`answering::Answering`), or the person it asks
+/// (`rules::can_set_question_priority`); anyone else is refused, and so is a message that asks no
+/// one ([`Refused`]). The question is set by the rules of its own project, wherever it now is: a
+/// question moves with its task, while the notification of it, by whose id a command may name it,
+/// stays in its recipient's project. It is no edit of the question's text, so the question gains no
+/// `Edited`. Each notification of the question keeps its place in its inbox by a copy of the
+/// priority, which is brought to the question's once that is set
 /// (`routing::bring_priority_to_notifications`). Setting the priority the question has already
 /// writes nothing on the question, and brings to it a copy that was left behind.
 pub async fn set(graph: &ProjectGraph, by: EntityId, message: EntityId, priority: MessagePriority) -> Result<()> {
@@ -86,28 +91,28 @@ pub async fn set(graph: &ProjectGraph, by: EntityId, message: EntityId, priority
     if !context.asks_someone() {
         return Err(Refused::NotAQuestion { message }.into());
     }
-    let principals = ops::principals(graph).await?;
-    let persons_principals = match routing::asked_of(graph, &principals, &context).await? {
-        Some(Asked::Principal(id)) => person_asked(graph, &principals, id).await?,
+    let known = Known::read(graph).await?;
+    let (_, principals) = known
+        .projects
+        .iter()
+        .find(|(project, _)| project.record == graph.record())
+        .ok_or_else(|| anyhow!("the node holds no record of the question's project"))?;
+    let persons_principals = match routing::asked_of(graph, principals, &context).await? {
+        Some(Asked::Principal(id)) => person_asked(graph, principals, id).await?,
         Some(Asked::FrontLine(_)) | None => Vec::new(),
     };
     let asker = written.by()?.id()?;
-    let successors = Successors::of(&principals).chain(asker);
-    match rules::can_set_question_priority(asker, &successors, &persons_principals, by) {
-        Err(RuleError::PriorityNotTheirsToSet { asker, successor, person }) => {
-            let named = |id: Option<EntityId>| async move {
-                anyhow::Ok(match id {
-                    Some(id) => Some(ops::at_handle(graph, id).await?),
-                    None => None,
-                })
-            };
-            return Err(Refused::NotTheirsToSet {
-                asker: ops::at_handle(graph, asker).await?,
-                successor: named(successor).await?,
-                person: named(person).await?,
+    let answerer = Answering::among(known.projects.iter().flat_map(|(_, principals)| principals)).answers_for(asker);
+    match rules::can_set_question_priority(asker, answerer, &persons_principals, by) {
+        Err(RuleError::PriorityNotTheirsToSet { asker, answerer, person }) => {
+            let mut handles = HashMap::new();
+            for id in [Some(asker), answerer.principal(), person].into_iter().flatten() {
+                handles.insert(id, ops::at_handle(graph, id).await?);
             }
-            .into());
+            let who_may = rules::priority_not_theirs_to_set(asker, answerer, person, |id| handles[&id].clone());
+            return Err(Refused::NotTheirsToSet { answerer, who_may }.into());
         }
+        Err(RuleError::AnswererNotKnown(why)) => return Err(Refused::AnswererNotKnown(why).into()),
         other => other?,
     }
     if routing.priority()? != priority {

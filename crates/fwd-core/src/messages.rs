@@ -18,7 +18,7 @@
 //! ([`set_status`]) and what says anew how soon it wants an answer ([`set_priority`]) stand here too.
 //! Who may write or change one, and what a text's references name, is decided before, by the operation
 //! that calls these (`ops::post_message`, `ops::edit_message`, `ops::resolve_message`,
-//! `question_priority::set`).
+//! `question_priority::set`); only what the text that two edits made at once come to names is read here.
 
 mod mention;
 pub mod migrated;
@@ -28,12 +28,15 @@ pub use mention::{mention_ordinal, EDITED_KEY};
 
 use crate::lifecycle;
 use crate::model::*;
+use crate::ops;
 use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction};
+use crate::references;
+use ankurah::error::RetrievalError;
 use ankurah::property::{Json, PropertyAccessError, PropertyError, Ref};
 use ankurah::EntityId;
 use ankurah_commons::messaging::{Message, MessageView};
 use ankurah_commons::records::{CreatedView, EditedView};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use mention::{write_mentions, WrittenBy};
 use serde_json::{json, Value};
 
@@ -109,13 +112,27 @@ pub fn written_at(written: &CreatedView) -> Result<i64, PropertyAccessError> {
     Ok(written.created()?.unix_millis())
 }
 
-/// When a message's text was last changed, as its `Edited` says, in milliseconds since the Unix epoch, and
-/// by whom: its author, or an agent that succeeded its author, by whose name a reader knows whose words
-/// the text holds now. No one is named on a message last edited before 2026-09-30, when only its author
-/// edited one.
-pub fn last_edit(edited: &EditedView) -> Result<(i64, Option<EntityId>), PropertyAccessError> {
+/// When a message's text was last changed, in milliseconds since the Unix epoch, and by whom: its author,
+/// or an agent that succeeded its author, by whose name a reader knows whose words the text holds now. No
+/// one is named on a message last edited before 2026-09-30, when only its author edited one.
+pub type LastEdit = (i64, Option<EntityId>);
+
+/// The last edit of a message, as its `Edited` says.
+pub fn last_edit(edited: &EditedView) -> Result<LastEdit, PropertyAccessError> {
     let by = edited.by()?.map(|by| by.id().map_err(PropertyError::from)).transpose()?;
     Ok((edited.edited()?.unix_millis(), by))
+}
+
+/// The last edit of a message, by `look`, what looking on the message itself for its `Edited` gave, as the
+/// page looks while it draws and cannot wait for a read. None only where the message carries no `Edited`,
+/// and so was never edited: any other look that failed, and an edit that does not read, is an error, so
+/// that no reader takes an edited message for one never edited.
+pub fn last_edit_found(look: Result<EditedView, RetrievalError>) -> Result<Option<LastEdit>, PropertyAccessError> {
+    match look {
+        Ok(edited) => last_edit(&edited).map(Some),
+        Err(RetrievalError::MissingComponent { .. }) => Ok(None),
+        Err(unread) => Err(unread.into()),
+    }
 }
 
 /// `messages`, as a read gave them, in the order a list of them comes in: the one written first first,
@@ -138,7 +155,8 @@ pub(crate) async fn author_of(graph: &ProjectGraph, id: EntityId) -> Result<Opti
 
 /// Replaces the text of the message `message` places, one of `graph`'s project, with `text`, as `by`,
 /// in one transaction with who edited it and when and with the `mention` relations that `named`, what
-/// the new text's references name, asks for.
+/// the new text's references name, asks for; and then brings those relations to the text the message
+/// has, where another edit was made at the same moment ([`settle_mentions`]).
 pub(crate) async fn edit(
     graph: &ProjectGraph,
     message: &PlacementView,
@@ -152,7 +170,40 @@ pub(crate) async fn edit(
     trx.edit_part::<Message>(message).await?.content()?.replace(text)?;
     lifecycle::record_edit(graph, &trx, message, by, at).await?;
     write_mentions(&trx, by, message.id(), named, WrittenBy::Edit { before }, at).await?;
-    Ok(trx.commit().await?)
+    trx.commit().await?;
+    settle_mentions(graph, message.id(), by, text, named)
+        .await
+        .context("the message has its new text, but whether its mentions match the text could not be checked")
+}
+
+/// Brings the `mention` relations of the message `id` to the text it has, once `by` has given it `text`,
+/// which names `named`. Two edits made at once each write the relations their own text asks for, by those
+/// they found, while the text comes to be the later one, or to hold the words of both. Each looks again
+/// after it has written, so the one that writes last sees all that was written, and looks until it finds
+/// nothing to change.
+async fn settle_mentions(
+    graph: &ProjectGraph,
+    id: EntityId,
+    by: EntityId,
+    text: &str,
+    named: &[EntityId],
+) -> Result<()> {
+    loop {
+        let (_, message): (PlacementView, MessageView) = graph.get(id).await?;
+        let stored = ops::text(message.content())?;
+        let named = if stored == text {
+            named.to_vec()
+        } else {
+            let present = ops::with_present_ids(graph, &stored).await?;
+            references::stored(&present).into_iter().map(|(_, id)| id).collect()
+        };
+        let before = graph.relations_from(id, Some(RelationKind::Mention)).await?;
+        let trx = graph.begin();
+        if !write_mentions(&trx, by, id, &named, WrittenBy::Edit { before }, crate::now_ms()).await? {
+            return Ok(());
+        }
+        trx.commit().await?;
+    }
 }
 
 /// Moves the message `message` places, one of `graph`'s project, to `status` in `trx`, and says so in the

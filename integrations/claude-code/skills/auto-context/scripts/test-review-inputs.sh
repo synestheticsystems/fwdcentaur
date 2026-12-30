@@ -92,7 +92,7 @@ Ab12Cd34 Readers keep their place
     The list stays where I left it.
 Ij90Kl12 Pages open without a wait
 fwdcentaur context for lead-demo (lead) in demo.
-fwd: 1 of 2 active intentions with their words and 0 of 2 unread notifications shown; \`fwd context --format text\` and \`fwd inbox --unread\` list the rest
+fwd: 1 of 2 active intentions with their words fit, since this session holds more than the 8000 characters of this text can give: \`fwd context --session short --format text\` prints every intention whole, \`fwd inbox --unread\` every notification
 EOF'
 check 'when fwd left out some intentions’ words, it says how many kept theirs and what prints them all' \
   test "$(intentions <<< "$(with wordless short)")" = $'Active Intentions (2):\nAb12Cd34 Readers keep their place\n  @dana, 2026-11-13:\n    The list stays where I left it.\nIj90Kl12 Pages open without a wait\n(1 of these 2 intentions are shown with their words; fwd left out the others\' words to keep within its bound. Print all of them with: fwd context --session short --format text)'

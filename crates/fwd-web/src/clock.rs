@@ -82,7 +82,12 @@ pub fn present() -> i64 {
 /// again through the field it read.
 pub fn comes_due(task: &TaskView) -> Option<i64> {
     let date = task.not_before().ok().flatten()?;
-    rules::not_yet_due(task.status().ok()?, Some(date), present()).then_some(date)
+    still_to_come(task.status().ok()?, date, present())
+}
+
+/// The not-before `date` of a task of `status` while the task is not yet due at `now`; none once it is.
+pub fn still_to_come(status: TaskStatus, date: i64, now: i64) -> Option<i64> {
+    rules::not_yet_due(status, Some(date), now).then_some(date)
 }
 
 /// Starts the checks, until the component it is called in goes (in `App`, for as long as the page

@@ -34,6 +34,16 @@ impl Folder {
         self.at(name).display().to_string()
     }
 
+    /// Leaves in the folder what a start killed while SQLite made its store leaves, an empty file at the
+    /// store's name and the journal of an empty database beside it, and gives what a refusal says of that
+    /// journal: SQLite cuts to nothing a store it finds the journal beside, the store put back among them.
+    fn with_the_journal_of_a_first_start(&self) -> Result<String> {
+        let journal = format!("{STORE}-journal");
+        self.put(STORE, "")?;
+        std::fs::write(self.at(&journal), journal_header(0))?;
+        Ok(format!("move {} out of the folder, deleting nothing, before you put any store there", self.named(&journal)))
+    }
+
     /// A client of the daemon that this starts on the folder.
     async fn hosted(&self) -> Result<Client> {
         let spawn = Autostart::Spawn { daemon_bin: PathBuf::from(env!("CARGO_BIN_EXE_fwd")) };
@@ -146,7 +156,63 @@ fn a_signpost_to_a_store_that_is_not_there_is_refused_and_no_store_is_made() -> 
         ])
     };
     refused_over("there is nothing")?;
-    folder.with_each_foreign_thing(STORE, |found| refused_over(found))
+    folder.with_each_foreign_thing(STORE, |found| refused_over(found))?;
+    refused_over(&folder.with_the_journal_of_a_first_start()?)
+}
+
+/// A folder of projects that cannot be searched may hold a hosted project's, so the daemon ends there and
+/// makes no store: with one made, the next start would find it with its signpost and host it, empty.
+#[cfg(unix)]
+#[test]
+fn a_folder_of_projects_that_cannot_be_searched_ends_the_start_and_no_store_is_made() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::new()?;
+    let hosted = folder.paths.storage_dir(&folder.project);
+    std::fs::create_dir_all(&hosted)?;
+    let before = listing(&folder.paths.data_dir)?;
+    let allow = |mode| std::fs::set_permissions(folder.at("projects"), std::fs::Permissions::from_mode(mode));
+    allow(0o000)?;
+    let refused = refusal_of_the_daemon(&folder.paths);
+    allow(0o755)?;
+    let error = refused?;
+    assert!(error.contains(&format!("looking at {}", hosted.display())), "{error}");
+    assert_eq!(listing(&folder.paths.data_dir)?, before, "the folder is as it was");
+    Ok(())
+}
+
+/// The daemon makes a project's folder only once its store is open, so one in a folder with neither the
+/// store nor the signpost says that the records are somewhere else. The store put back is hosted.
+#[tokio::test]
+async fn a_folder_that_lost_its_store_and_the_signpost_is_refused_and_no_store_is_made() -> Result<()> {
+    let folder = Folder::new()?;
+    assert_eq!(folder.titles_with("first").await?, ["first"]);
+    let kept = folder.root.path().join("kept.sqlite");
+    std::fs::rename(folder.at(STORE), &kept)?;
+    std::fs::remove_file(folder.at(SIGNPOST))?;
+    let refused_over = |found: &str| {
+        folder.is_refused(&[
+            &format!(
+                "neither the store {} nor the signpost to it, {}, is there",
+                folder.named(STORE),
+                folder.named(SIGNPOST)
+            ),
+            &folder.paths.storage_dir(&folder.project).display().to_string(),
+            found,
+            "Put that store back at its name, or restore a backup into a new folder",
+        ])
+    };
+    refused_over("there is nothing")?;
+    folder.with_each_foreign_thing(STORE, |found| refused_over(found))?;
+    let log = format!("{STORE}-wal");
+    folder.put(&log, "the last writes")?;
+    refused_over(&format!("What SQLite kept beside it, {}, belongs to the store", folder.named(&log)))?;
+    std::fs::remove_file(folder.at(&log))?;
+    refused_over(&folder.with_the_journal_of_a_first_start()?)?;
+    std::fs::remove_file(folder.at(&format!("{STORE}-journal")))?;
+
+    std::fs::rename(&kept, folder.at(STORE))?;
+    assert_eq!(folder.titles_with("second").await?, ["first", "second"]);
+    folder.has_its_store_and_signpost()
 }
 
 #[test]
@@ -193,19 +259,46 @@ async fn an_empty_file_at_the_stores_name_with_nothing_else_is_a_fresh_folder() 
     folder.is_hosted_and_signposted().await
 }
 
+/// What SQLite 3.46.0 writes first into the rollback journal of a statement on a database of
+/// `former_pages` pages: no magic number and no count of the pages in it until it is synced, a nonce,
+/// the database's size before the statement, and the size of a sector and of a page.
+fn journal_header(former_pages: u32) -> [u8; 512] {
+    let mut header = [0; 512];
+    header[12..16].copy_from_slice(&[0xe5, 0x25, 0xfb, 0xfa]);
+    header[16..20].copy_from_slice(&former_pages.to_be_bytes());
+    header[20..24].copy_from_slice(&512u32.to_be_bytes());
+    header[24..28].copy_from_slice(&4096u32.to_be_bytes());
+    header
+}
+
 /// The first statement on a new store makes its first page under a rollback journal. A daemon killed
-/// there leaves the store's file empty and the journal's header beside it, whose bytes these are, as
-/// SQLite 3.46.0 wrote them: no magic number and no page, a nonce, the size of a sector and of a page.
+/// there leaves the store's file empty and the journal's header beside it, or as much of the header as was
+/// written.
 #[tokio::test]
 async fn a_folder_left_by_a_start_killed_while_sqlite_made_the_store_is_a_fresh_folder() -> Result<()> {
-    let mut journal = [0; 512];
-    journal[12..16].copy_from_slice(&[0xe5, 0x25, 0xfb, 0xfa]);
-    journal[20..24].copy_from_slice(&512u32.to_be_bytes());
-    journal[24..28].copy_from_slice(&4096u32.to_be_bytes());
+    for written in [&journal_header(0)[..], &journal_header(0)[..12]] {
+        let folder = Folder::new()?;
+        folder.put(STORE, "")?;
+        std::fs::write(folder.at(&format!("{STORE}-journal")), written)?;
+        folder.is_hosted_and_signposted().await?;
+    }
+    Ok(())
+}
+
+/// A journal over a database that had pages holds them as they were before its last statement, and is
+/// no first start's: the store it belongs to was emptied since.
+#[test]
+fn a_rollback_journal_of_a_store_with_pages_beside_an_empty_file_is_refused() -> Result<()> {
     let folder = Folder::new()?;
+    let journal = format!("{STORE}-journal");
+    let way_on = format!("move {} out of the folder, and delete nothing", folder.named(&journal));
     folder.put(STORE, "")?;
-    std::fs::write(folder.at(&format!("{STORE}-journal")), journal)?;
-    folder.is_hosted_and_signposted().await
+    let page = [1u32.to_be_bytes().as_slice(), &[b'r'; 4096], &[0; 4]].concat();
+    std::fs::write(folder.at(&journal), [&journal_header(2)[..], &page].concat())?;
+    folder.is_refused(&["is a file SQLite keeps beside a database", &way_on])?;
+    std::fs::remove_file(folder.at(&journal))?;
+    std::fs::create_dir(folder.at(&journal))?;
+    folder.is_refused(&["is a file SQLite keeps beside a database", &way_on])
 }
 
 #[test]
@@ -228,12 +321,9 @@ async fn a_file_of_a_database_beside_no_store_is_refused_when_it_holds_something
         let way_on = format!("move {} out of the folder, and delete nothing", folder.named(&file));
         folder.put(&file, "the writes of a store that is gone")?;
         folder.is_refused(&["is a file SQLite keeps beside a database", &way_on])?;
-        // Beside an empty file, a journal is what a start cut short leaves.
-        if suffix != "-journal" {
-            folder.put(STORE, "")?;
-            folder.is_refused(&["is a file SQLite keeps beside a database", &way_on])?;
-            std::fs::remove_file(folder.at(STORE))?;
-        }
+        folder.put(STORE, "")?;
+        folder.is_refused(&["is a file SQLite keeps beside a database", &way_on])?;
+        std::fs::remove_file(folder.at(STORE))?;
 
         folder.put(&file, "")?;
         folder.is_hosted_and_signposted().await?;
@@ -281,6 +371,24 @@ async fn a_store_without_its_signpost_is_hosted_and_given_one() -> Result<()> {
     folder.has_its_store_and_signpost()
 }
 
+/// The signpost says that the folder's store is one this build reads, so none is written to a store
+/// its node refuses. A store of the former format under the new name is such a store, and no build here
+/// makes one: one with an entry of its catalog spoiled stands for it.
+#[tokio::test]
+async fn a_store_the_daemons_node_refuses_is_given_no_signpost() -> Result<()> {
+    let folder = Folder::new()?;
+    folder.is_hosted_and_signposted().await?;
+    std::fs::remove_file(folder.at(SIGNPOST))?;
+    let store = rusqlite::Connection::open(folder.at(STORE))?;
+    let entry = "id = (SELECT id FROM _ankurah_model LIMIT 1)";
+    assert_eq!(store.execute(&format!("UPDATE _ankurah_entity SET state_buffer = x'00' WHERE {entry}"), [])?, 1);
+    drop(store);
+    let error = refusal_of_the_daemon(&folder.paths)?;
+    assert!(error.contains("starting a node over the store"), "{error}");
+    assert!(!folder.at(SIGNPOST).exists());
+    Ok(())
+}
+
 /// Without its signpost a store is hosted by no daemon, since an older build would make a store of its
 /// own beside it. A folder at the name of the signpost's draft keeps it from being written. The store is
 /// made before it, so that a start that ends between the two leaves no signpost to a store that is not
@@ -294,6 +402,24 @@ async fn a_start_that_cannot_write_the_signpost_ends_naming_it_once_the_store_is
     assert!(std::fs::read(folder.at(STORE))?.starts_with(b"SQLite format 3\0"), "the store was made first");
     assert!(!folder.at(SIGNPOST).exists());
     std::fs::remove_dir(folder.at("store.sqlite.tmp"))?;
+    folder.is_hosted_and_signposted().await
+}
+
+/// The name of the signpost's draft is one a person may have given a copy of a store, and no backup
+/// keeps a file of that ending.
+#[tokio::test]
+async fn a_database_at_the_name_of_the_signposts_draft_stays_and_the_start_ends_naming_it() -> Result<()> {
+    let folder = Folder::new()?;
+    let draft = "store.sqlite.tmp";
+    folder.put_database(draft)?;
+    let kept = std::fs::read(folder.at(draft))?;
+    let error = refusal_of_the_daemon(&folder.paths)?;
+    assert!(error.contains(&format!("could not be written at {}", folder.named(SIGNPOST))), "{error}");
+    assert!(error.contains(&format!("{} has the name of the signpost's draft", folder.named(draft))), "{error}");
+    assert!(error.contains("move it out of the folder, and delete nothing"), "{error}");
+    assert_eq!(std::fs::read(folder.at(draft))?, kept);
+    assert!(!folder.at(SIGNPOST).exists());
+    std::fs::remove_file(folder.at(draft))?;
     folder.is_hosted_and_signposted().await
 }
 

@@ -2,22 +2,27 @@
 //! and nothing else, every relation staying with its `from` end's project, every connection it has
 //! is found from both ends afterwards, the principals it names stay the ones they were, the ids it
 //! and its messages had still find them, a move stopped partway finishes when run again, a task
-//! there already keeps its scopes, each refusal writes nothing, and each project's lists and live
-//! queries see the task leave and arrive.
+//! there already keeps its scopes, a move refused before it begins writes nothing, and each project's
+//! lists and live queries see the task leave and arrive. What is written about a task while it moves
+//! goes with it, but for a relation of a kind this build does not know, which stays where it is and
+//! fails the move.
 
 #[path = "common/message.rs"]
 mod message;
+#[path = "common/peers.rs"]
+mod peers;
 #[path = "common/relation_of_a_word.rs"]
 mod relation_of_a_word;
 
 use ankurah::changes::{ChangeSet, ItemChange};
 use ankurah::policy::DEFAULT_CONTEXT;
+use ankurah::proto::{NodeMessage, NodeRequestBody};
 use ankurah::signals::Subscribe;
 use ankurah::{Context, EntityId, LiveQuery, Ref, View};
 use ankurah_commons::messaging::Message;
 use ankurah_commons::records::CreatedView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use fwd_core::durable;
 use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
@@ -29,6 +34,9 @@ use fwd_core::task_move::{self, Brought, Destination, MoveLock, Moved, Refused};
 use message::by_hand;
 use relation_of_a_word::make_relation;
 use serde_json::json;
+use std::collections::VecDeque;
+use std::future::Future;
+use std::pin::Pin;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
@@ -311,6 +319,203 @@ async fn a_moved_task_takes_the_replies_of_each_of_its_threads() -> Result<()> {
         now_in.push(project_of::<PlacementView>(&t, reply).await?);
     }
     assert_eq!(now_in, ["beta", "beta", "alpha"]);
+    Ok(())
+}
+
+/// A task of alpha's with nothing that belongs to it, and beta, on a daemon's node.
+struct Hosted {
+    daemon: peers::SqliteNode,
+    project: uuid::Uuid,
+    alpha: ProjectGraph,
+    beta: ProjectGraph,
+    ines: EntityId,
+    task: EntityId,
+}
+
+/// What someone else writes while a task is moved.
+type Meanwhile = Pin<Box<dyn Future<Output = Result<()>> + Send>>;
+
+impl Hosted {
+    async fn new() -> Result<Hosted> {
+        let daemon = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+        let ctx = daemon.context_async(DEFAULT_CONTEXT).await?;
+        let project = uuid::Uuid::new_v4();
+        let alpha = ProjectGraph::ensure(ctx.clone(), project, "alpha").await?;
+        let beta = ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "beta").await?;
+        let ines = ops::ensure_principal(&alpha, "ines", "Ines", PrincipalKind::Human, None).await?;
+        let task = task(&alpha, ines, "Write the catalog").await?;
+        Ok(Hosted { daemon, project, alpha, beta, ines, task })
+    }
+
+    /// Moves the task alone, as [`Hosted::moved_in_turn_with`] does.
+    async fn moved_with<const N: usize>(&self, meanwhile: [Meanwhile; N]) -> Result<Moved> {
+        Ok(self.moved_in_turn_with(&[self.task], meanwhile).await?.remove(0))
+    }
+
+    /// Moves `tasks` to beta from a client's node, and does each of `meanwhile` on the daemon's as the
+    /// daemon is about to take one of the client's commits: the first at the one that moves [`Hosted::task`]
+    /// itself, so after what belongs to it was gathered, and each other at the next one.
+    async fn moved_in_turn_with<const N: usize>(
+        &self,
+        tasks: &[EntityId],
+        meanwhile: [Meanwhile; N],
+    ) -> Result<Vec<Moved>> {
+        let (told, mut done) = mpsc::unbounded_channel();
+        let (task, mut meanwhile, mut moving) = (self.task.to_base64(), VecDeque::from(meanwhile), false);
+        let client = peers::client_of(&self.daemon, move |message| {
+            let commit = match message {
+                NodeMessage::Request { request, .. } => match &request.body {
+                    NodeRequestBody::CommitTransaction { .. } => Some(format!("{:?}", request.body)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            moving |= commit.as_ref().is_some_and(|commit| commit.contains(&task));
+            let now = if moving && commit.is_some() { meanwhile.pop_front() } else { None };
+            let told = told.clone();
+            async move {
+                if let Some(now) = now {
+                    let _ = told.send(now.await);
+                }
+            }
+        })
+        .await?;
+        let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, self.project).await?;
+        let folders = tempfile::tempdir()?;
+        let paths = Paths { runtime_dir: folders.path().join("run"), data_dir: folders.path().join("data") };
+        paths.ensure()?;
+        let lock = MoveLock::take(&paths, || panic!("no other move holds the lock")).await?;
+        let to = Destination::named(&alpha, "beta", None).await?;
+        let moved = task_move::place(&alpha, tasks, to, lock).await?.make(&alpha, self.ines, None).await?;
+        for _ in 0..N {
+            done.try_recv().context("the move made too few commits for what is written meanwhile")??;
+        }
+        Ok(moved)
+    }
+
+    /// The comments on the task by their texts, in order of those, each with whether it is beta's.
+    async fn comments(&self) -> Result<Vec<(String, bool)>> {
+        let mut comments = Vec::new();
+        for (placement, (said, ..)) in ops::messages_about(&self.beta, "task", self.task).await? {
+            comments.push((ops::text(said.content())?, self.beta.owns(&placement)));
+        }
+        comments.sort();
+        Ok(comments)
+    }
+}
+
+/// What was written in alpha after a move gathered what belongs to the task goes to beta with the task all
+/// the same and is counted: here the reason of a hold made just before the task itself is moved, with the
+/// former id its comment is given, and a dependency.
+#[tokio::test]
+async fn a_hold_made_while_its_task_is_moved_has_its_reason_in_the_destination() -> Result<()> {
+    let h = Hosted::new().await?;
+    let prerequisite = task(&h.alpha, h.ines, "Pick the store").await?;
+    let (alpha, ines, on_hold) = (h.alpha.clone(), h.ines, h.task);
+    let hold = async move {
+        ops::hold(&alpha, ines, on_hold, "waits for the ontology").await?;
+        let (comment, _) = ops::messages_about(&alpha, "task", on_hold).await?.remove(0);
+        renumbered(&alpha, comment.id()).await?;
+        ops::link(&alpha, ines, RelationKind::DependsOn, on_hold, prerequisite, None, false, json!({})).await?;
+        Ok(())
+    };
+    let moved = h.moved_with([Box::pin(hold)]).await?;
+
+    assert_eq!(h.beta.get::<TaskView>(h.task).await?.status()?, TaskStatus::OnHold);
+    let both = [("Moved from alpha to beta.".into(), true), ("waits for the ontology".into(), true)];
+    assert_eq!(h.comments().await?, both, "each comment, and whether it is beta's");
+    assert_eq!(moved.brought, Brought { messages: 1, relations: 1, former_ids: 1 });
+    Ok(())
+}
+
+/// What is written while a move takes in what came late is taken in too: the move goes on until it finds
+/// nothing that came.
+#[tokio::test]
+async fn a_comment_written_while_a_move_takes_in_a_late_one_goes_with_the_task_too() -> Result<()> {
+    let h = Hosted::new().await?;
+    let comment = |text: &'static str| -> Meanwhile {
+        let (alpha, ines, task) = (h.alpha.clone(), h.ines, h.task);
+        Box::pin(async move {
+            let on_it = MessageContext { task_id: Some(task), ..Default::default() };
+            ops::post_message(&alpha, ines, text, MessagePriority::Next, on_it).await.map(drop)
+        })
+    };
+    let moved = h.moved_with([comment("a late one"), comment("a later one")]).await?;
+
+    let all = ["Moved from alpha to beta.", "a late one", "a later one"].map(|text| (text.to_string(), true));
+    assert_eq!(h.comments().await?, all, "each comment, and whether it is beta's");
+    assert_eq!(moved.brought, Brought { messages: 2, ..Default::default() });
+    Ok(())
+}
+
+/// A task put in a scope of the project it leaves while it is moved is taken off that scope as off those it
+/// was in before, with the move as the reason, and the move says so.
+#[tokio::test]
+async fn a_task_put_in_a_scope_of_the_project_it_leaves_while_it_moves_is_taken_off_it() -> Result<()> {
+    let h = Hosted::new().await?;
+    let inbox =
+        ops::create_scope(&h.alpha, h.ines, CreateScope { title: "Inbox".into(), ..Default::default() }).await?;
+    let (alpha, ines, task) = (h.alpha.clone(), h.ines, h.task);
+    let into_the_inbox = async move {
+        ops::link(&alpha, ines, RelationKind::WorkedIn, task, inbox, None, false, json!({})).await.map(drop)
+    };
+    let moved = h.moved_with([Box::pin(into_the_inbox)]).await?;
+
+    assert_eq!((moved.taken_off.as_slice(), moved.worked_in.as_slice()), (&[inbox][..], &[][..]));
+    let relations = ops::relations_from(&h.beta, h.task, Some(RelationKind::WorkedIn)).await?;
+    let [relation] = &relations[..] else { panic!("one relation to the scope, not {}", relations.len()) };
+    assert_eq!(relation.status()?, RelationStatus::Retracted);
+    assert_eq!(relation.closed_reason()?.as_deref(), Some("the task moved from alpha to beta"));
+    assert_eq!(moved.brought, Brought { relations: 1, ..Default::default() });
+    Ok(())
+}
+
+/// A relation of a kind this build does not know that is written while its task moves is changed no more
+/// than one that was there before: it stays in the project the task left, with its former id, and the move
+/// fails, naming it. By then the task has moved with everything else that was written about it meanwhile, is
+/// off the scope it was put in, and is the last to move of those given.
+#[tokio::test]
+async fn a_relation_of_an_unknown_kind_written_while_its_task_moves_stays_and_fails_the_move() -> Result<()> {
+    let h = Hosted::new().await?;
+    let next = task(&h.alpha, h.ines, "Pick the store").await?;
+    let inbox =
+        ops::create_scope(&h.alpha, h.ines, CreateScope { title: "Inbox".into(), ..Default::default() }).await?;
+    let (alpha, ines, moving) = (h.alpha.clone(), h.ines, h.task);
+    let seconded_and_held = async move {
+        let seconded =
+            make_relation(&alpha, ines, Some("seconded_by"), (moving, next), RelationStatus::Accepted).await?;
+        renumbered(&alpha, seconded).await?;
+        ops::hold(&alpha, ines, moving, "waits for the ontology").await?;
+        ops::link(&alpha, ines, RelationKind::WorkedIn, moving, inbox, None, false, json!({})).await.map(drop)
+    };
+    let alpha = h.alpha.clone();
+    let commented = async move {
+        let on_it = MessageContext { task_id: Some(moving), ..Default::default() };
+        ops::post_message(&alpha, ines, "a later one", MessagePriority::Next, on_it).await.map(drop)
+    };
+    let meanwhile: [Meanwhile; 2] = [Box::pin(seconded_and_held), Box::pin(commented)];
+    let refused = h.moved_in_turn_with(&[h.task, next], meanwhile).await.unwrap_err();
+
+    let Some(ChangeRefused::UnknownKind { relation, word }) = refused.downcast_ref() else { panic!("{refused:?}") };
+    assert_eq!(word, "seconded_by");
+    let all = ["Moved from alpha to beta.", "a later one", "waits for the ontology"].map(|c| (c.to_string(), true));
+    assert_eq!(h.comments().await?, all, "each comment, and whether it is beta's");
+    let mut relations = Vec::new();
+    for r in ops::relations_from(&h.beta, h.task, None).await? {
+        relations.push((r.to_id()?, r.status()?, h.beta.owns(&r)));
+    }
+    relations.sort_by_key(|(_, _, betas)| *betas);
+    let expected = [(next, RelationStatus::Accepted, false), (inbox, RelationStatus::Retracted, true)];
+    assert_eq!(relations, expected, "what each relation is to, its status, and whether it is beta's");
+    let former = h.alpha.former_ids_of(&[*relation]).await?;
+    assert_eq!(former.iter().map(|f| h.alpha.owns(f)).collect::<Vec<_>>(), [true], "its former id is alpha's");
+    assert!(h.beta.get::<TaskView>(h.task).await.is_ok(), "the task is beta's");
+    assert!(h.alpha.get::<TaskView>(next).await.is_ok(), "the task given after it is alpha's");
+    let said = format!(
+        "the task `{}` moved to beta, but not with all that was written about it meanwhile, and no task given after it was moved",
+        &h.task.to_base64()[..8]
+    );
+    assert_eq!(refused.to_string(), said);
     Ok(())
 }
 
