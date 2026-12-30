@@ -47,12 +47,19 @@ use std::error::Error;
 /// that no search's work grows with the store.
 pub const COMPARED_WHOLE_BELOW: usize = 256;
 
+/// How many vectors and changes of facts together may be written into an index that may be asked, before it is
+/// prepared again: every search meanwhile compares with all that wait.
+pub const MOST_BEFORE_PREPARING: usize = 64;
+
 /// Filling the vector index.
 ///
 /// A list that is handed to it may have any length: a sweep takes everything that is gone out in one
 /// call. An index that could be asked before facts were changed or records were taken out can be asked
-/// after it, so [`Self::prepare`] is not called after each of these. It is called after vectors were put,
-/// at the end of a batch that wrote anything, those two among it, and as a sweep ends.
+/// after it. All the same [`Self::prepare`] is called after each round that wrote anything, changes of facts
+/// among them, and while the index may be asked never after more than [`MOST_BEFORE_PREPARING`] vectors and
+/// changes of facts together. What was written since the last call can wait beside what the database has built,
+/// and every search then compares with all that waits. An index that nobody may ask yet is filled in lists of any
+/// length.
 pub trait FillVectorIndex {
     /// Whose vectors it was opened to hold.
     fn fingerprint(&self) -> &Fingerprint;
