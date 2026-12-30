@@ -57,7 +57,8 @@ pub fn embedded(state: ThreadState, at: RowAt) -> AnyView {
     view! { <ScopeRow state=state at=at/> }.into_any()
 }
 
-/// What heads the Tasks page filtered to the scope: its line, its intention, what it is joined to
+/// What heads the Tasks page filtered to the scope, and what the panel over a companion view shows of
+/// one, since its full mode is a form: its line, its intention, what it is joined to
 /// (the tasks worked in it, counted, and the messages naming it), and a link to its panel.
 pub fn heading(id: EntityId) -> AnyView {
     let intention =

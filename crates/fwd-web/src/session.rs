@@ -19,7 +19,7 @@
 
 mod writing;
 
-pub use writing::{while_writing, Lost};
+pub use writing::{while_writing, write_under_way, Lost};
 
 use crate::route::Route;
 use ankurah::signals::Get as AnkurahGet;

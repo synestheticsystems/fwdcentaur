@@ -382,6 +382,11 @@ fn principals_answer() -> Answer {
     principal_records(store()).listed.answer()
 }
 
+/// What the page can say of a highlight that the project's do not hold, as [`messages_answer`] says it.
+fn anchors_answer() -> Answer {
+    anchor_records(store()).listed.answer()
+}
+
 /// What the page can say of a decision that [`decisions`] does not hold, as [`messages_answer`] says it.
 pub fn decisions_answer() -> Answer {
     decision_records(store()).listed.answer()
@@ -819,6 +824,39 @@ pub fn answer(id: EntityId, model: Option<Model>) -> Answer {
             let answers: Vec<Answer> = kinds_read(store()).into_iter().map(of).collect();
             answers.into_iter().find(|a| *a != Answer::NotHeld).unwrap_or(Answer::NotHeld)
         }
+    }
+}
+
+/// Why the page could not read `id`, a record of the kind `model` names that it does not hold; none for
+/// one it holds, one on its way and one there is none of. Read inside a closure, which then runs again
+/// when that changes.
+pub fn read_failure(id: EntityId, model: Model) -> Option<String> {
+    if held(model, id) {
+        return None;
+    }
+    failure(answer(id, Some(model)))
+}
+
+/// Why one of the standing queries did not load, so that what the page draws from it is not all there
+/// is: a query that failed is not made again while the page lives.
+pub fn standing_failure() -> Option<String> {
+    let answers: [fn() -> Answer; 8] = [
+        tasks_answer,
+        relations_answer,
+        scopes_answer,
+        principals_answer,
+        messages_answer,
+        decisions_answer,
+        anchors_answer,
+        migrated_answer,
+    ];
+    answers.into_iter().find_map(|answer| failure(answer()))
+}
+
+fn failure(answer: Answer) -> Option<String> {
+    match answer {
+        Answer::Failed(why) => Some(why),
+        Answer::Waiting | Answer::NotHeld => None,
     }
 }
 

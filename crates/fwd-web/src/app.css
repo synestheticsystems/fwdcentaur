@@ -694,6 +694,8 @@ table.list.decisions td.title { width: 34%; }
    panel's first line, Back at its start and the toggle at its end, above the task. */
 .panel-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
 .panel-bar .full-screen-toggle { float: none; margin: 0; }
+/* Close stands at the end of the line whether or not Back stands at its start. */
+.panel-bar .panel-close { float: none; margin: 0 0 0 auto; }
 
 /* The Graph page's task panel and the Decisions page's decision panel (task CyqBDRUz) take the
    task panel's edge and Full screen button from the rules above (panel.rs). On the Graph page the
@@ -729,7 +731,12 @@ table.list.decisions td.title { width: 34%; }
 /* A Claude Code session's companion view (companion.rs): one column, for the pane beside the chat
    at 380 to 720 px and the same column centred in a wider window, under the view's title and none
    of the app's navigation. */
-.companion { max-width: 760px; min-height: 100%; margin: 0 auto; background: var(--panel); }
+.companion { width: 100%; max-width: 760px; margin: 0 auto; background: var(--panel); }
+/* The room the view has, which its layout goes by and not by the window's width, since the panel over
+   the view (below) takes a part of a wide window: an element of its own, since none can be asked for its
+   own width. It is as tall as the window at the least, and the view as tall as it. */
+.companion-column { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 100%; }
+.companion-column, .overlay { container: companion / inline-size; }
 /* The measures of a record's line (.record-head, below): the room at its sides, the width of its
    caret and of its mark, and the gap after each. Its title's text starts after them, at
    --record-inset, and so does what stands under a title: an opened record's body, the box an
@@ -747,14 +754,14 @@ table.list.decisions td.title { width: 34%; }
 /* While the connection to the daemon is lost: a quiet line under the title, above what the page
    last showed. */
 .connection-note { margin: 0; padding: 8px 16px; color: var(--muted); background: var(--bg); border-bottom: 1px solid var(--line); font-size: calc(12rem / 14); }
-@media (min-width: 600px) {
+@container companion (min-width: 600px) {
   .connection-note { padding-inline: 20px; }
 }
 .companion-content { padding: 18px 16px 24px; }
-@media (min-width: 600px) {
+@container companion (min-width: 600px) {
   .companion-header, .companion-content { padding-inline: 20px; }
 }
-@media (min-width: 761px) {
+@container companion (min-width: 761px) {
   .companion { border-inline: 1px solid var(--line); }
 }
 /* The document's words, each a Markdown block, and what is said of the whole view or of a section,
@@ -914,7 +921,7 @@ details:not([open]) > summary > .row-tags.priority-alone { display: none; }
    whole, so its line does not say it. */
 .hold-reason { min-width: 120px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; margin-top: 3px; color: var(--muted); font-size: calc(12rem / 14); overflow-wrap: anywhere; }
 details[open] > summary > .hold-reason { display: none; }
-@media (min-width: 600px) {
+@container companion (min-width: 600px) {
   .hold-reason { -webkit-line-clamp: 1; line-clamp: 1; }
 }
 /* How fresh a row is (fwd_core::session_view::Freshness), as a subtle difference in the colour of
@@ -1015,9 +1022,37 @@ summary.record-head[hidden] { display: none; }
 .reply-apart .reply-apart-words { margin-top: 7px; padding: 6px 9px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
 .reply-apart-footer { justify-content: space-between; }
 .reply-apart-actions { display: flex; gap: 8px; }
-@media (min-width: 600px) {
+@container companion (min-width: 600px) {
   .replies-apart { padding-inline: 20px; }
 }
 @media (forced-colors: active) {
   .chevron, .kind-mark.task::before, .kind-mark.intention::before, .kind-mark.memory::before, .kind-mark.memory::after, .record-head > .priority-mark::before, .record-head > .priority-mark::after { border-color: ButtonText; }
+}
+/* What is open over the view (companion/overlay.rs), in a layer fixed to the window and beneath a
+   lozenge's preview, so that the view beneath keeps its layout and its place, and with nothing open is
+   as if the layer were not there. Each thing open has a level that scrolls by itself under the
+   panel's bar; the last shows, and the others are invisible as they stand, which keeps the place each
+   is scrolled to. Up to 900 px the panel fills the window under the view's own title line, and the view
+   beneath is invisible and holds still; wider, it stands at the right edge, 560 px wide or what leaves
+   the view 380, and the view keeps the room at its left. */
+.companion-column, .overlay { --overlay-width: min(560px, 100vw - 380px); }
+.overlay { position: fixed; z-index: 10; inset: 0; display: flex; flex-direction: column; background: var(--panel); visibility: hidden; }
+.overlay.open, .overlay.open .overlay-level.shown { visibility: visible; }
+.overlay:focus { outline: none; }
+.overlay-head { flex: none; width: 100%; max-width: 760px; margin: 0 auto; }
+.overlay > .panel-bar { flex: none; margin: 0; padding: 9px 16px; border-bottom: 1px solid var(--line); }
+.overlay-levels { flex: 1; position: relative; min-height: 0; }
+.overlay-level { position: absolute; inset: 0; padding: 16px 16px 24px; overflow: auto; overscroll-behavior: contain; visibility: hidden; }
+.overlay-level > .reading-note { margin-top: 0; }
+@container companion (min-width: 600px) {
+  .overlay > .panel-bar, .overlay-level { padding-inline: 20px; }
+}
+@media (max-width: 900px) {
+  .companion-column.beneath { visibility: hidden; }
+  :root:has(.overlay.open) { overflow: hidden; }
+}
+@media not all and (max-width: 900px) {
+  .companion-column.beneath { margin-right: var(--overlay-width); }
+  .overlay { left: auto; width: var(--overlay-width); border-left: 1px solid var(--line); }
+  .overlay-head { display: none; }
 }

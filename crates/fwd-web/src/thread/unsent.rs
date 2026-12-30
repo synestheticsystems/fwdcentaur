@@ -58,12 +58,16 @@ impl Apart {
     }
 }
 
+/// The class of a text that stands apart, by which the page finds that there is one: what holds it must
+/// not go with the text unread (`companion/overlay.rs`).
+pub const UNSENT: &str = "unsent-text";
+
 /// The texts `apart`, each with why its write failed and a button that dismisses it, by its place.
 pub fn shown(apart: Signal<Vec<Unsent>>, dismiss: impl Fn(usize) + Copy + Send + Sync + 'static) -> impl IntoView {
     move || {
         let text = move |(at, unsent): (usize, Unsent)| {
             view! {
-                <div class="msg" role="status">
+                <div class=format!("msg {UNSENT}") role="status">
                     <p class="error">{unsent.why}</p>
                     <p class="content">{unsent.text}</p>
                     <span class="row-actions">

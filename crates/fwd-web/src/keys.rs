@@ -1,6 +1,11 @@
-//! What the inbox's keyboard handling needs to know about a key press and about the element that
-//! has the focus.
+//! What the page's keyboard handling needs to know about a key press and about the element that
+//! has the focus, and who gets Escape on a page with a panel: the panel that fills the page in place of
+//! its list (`panel.rs`), or what is open over a session's companion view (`companion/overlay.rs`).
 
+use crate::lozenges;
+use leptos::prelude::on_cleanup;
+use send_wrapper::SendWrapper;
+use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{Element, HtmlElement, HtmlInputElement, HtmlTextAreaElement, KeyboardEvent};
 
@@ -51,9 +56,67 @@ pub fn is_text_field(element: &Element) -> bool {
     }
 }
 
+/// Escape pressed on a page with a panel, with what decides whether the panel takes it: the key is the
+/// panel's only while the panel has something to do with it and nothing else on the page takes it.
+#[derive(Clone, Copy, Default)]
+struct Escape {
+    /// A handler on the page used the key already: a reply box's Escape leaves the box for its row.
+    used: bool,
+    /// A modifier key was held with it.
+    modified: bool,
+    /// The panel stands where the key would take it away: it fills the page, or lies over it.
+    open: bool,
+    /// A text field has the keyboard, and Escape there is the field's.
+    typing: bool,
+    /// A lozenge's preview is open, and Escape closes it first.
+    previewing: bool,
+}
+
+impl Escape {
+    /// Whether this press is the panel's.
+    fn is_the_panels(self) -> bool {
+        self.open && !(self.used || self.modified || self.typing || self.previewing)
+    }
+}
+
+/// Has Escape do `take` while `open` says that the page's panel stands where the key would take it
+/// away, unless something else on the page takes the key first: a reply box, a text field, a lozenge's
+/// open preview ([`Escape`]). The listener is on the document, which a key reaches after the page's own
+/// elements and before the window, where the lozenge preview listens, so the preview is still open when
+/// this one looks. It goes with the component it is asked for in, so that of the pages with a panel the
+/// one shown is the only one listening.
+pub fn on_escape(open: impl Fn() -> bool + 'static, take: impl Fn() + 'static) {
+    let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
+    let on_key = Closure::<dyn Fn(KeyboardEvent)>::new(move |ev: KeyboardEvent| {
+        if ev.key() != "Escape" {
+            return;
+        }
+        let active = web_sys::window().and_then(|w| w.document()).and_then(|d| d.active_element());
+        let escape = Escape {
+            used: ev.default_prevented(),
+            modified: !is_plain(&ev),
+            open: open(),
+            typing: active.is_some_and(|a| is_text_field(&a)),
+            previewing: lozenges::previewing(),
+        };
+        if escape.is_the_panels() {
+            ev.prevent_default();
+            take();
+        }
+    })
+    .into_js_value();
+    if document.add_event_listener_with_callback("keydown", on_key.unchecked_ref()).is_err() {
+        return;
+    }
+    let (document, on_key) = (SendWrapper::new(document), SendWrapper::new(on_key));
+    on_cleanup(move || {
+        let _ = document.remove_event_listener_with_callback("keydown", on_key.unchecked_ref());
+    });
+}
+
 #[cfg(test)]
 mod tests {
-    use super::caret_edges;
+    use super::{caret_edges, Escape};
 
     fn utf16(text: &str) -> Vec<u16> {
         text.encode_utf16().collect()
@@ -75,5 +138,22 @@ mod tests {
         let text = utf16("\u{1F600}\nx");
         assert_eq!(caret_edges(&text, 2, 2), (true, false));
         assert_eq!(caret_edges(&text, 3, 3), (false, true));
+    }
+
+    /// Of a panel that fills the page in place of its list, and of one that lies over a companion view:
+    /// each takes Escape while it stands so, and leaves it to whatever on the page uses the key itself.
+    #[test]
+    fn escape_is_the_panels_only_while_it_stands_and_nothing_else_on_the_page_takes_it() {
+        let stands = Escape { open: true, ..Escape::default() };
+        assert!(stands.is_the_panels());
+        for (what, escape) in [
+            ("the panel shares the page with its list, or nothing is open over the page", Escape::default()),
+            ("a reply box used it to leave the box", Escape { used: true, ..stands }),
+            ("a modifier key was held", Escape { modified: true, ..stands }),
+            ("a text field has the keyboard", Escape { typing: true, ..stands }),
+            ("a lozenge's preview is open", Escape { previewing: true, ..stands }),
+        ] {
+            assert!(!escape.is_the_panels(), "{what}");
+        }
     }
 }

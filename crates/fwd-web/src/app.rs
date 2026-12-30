@@ -180,32 +180,35 @@ pub fn NewerBuild() -> impl IntoView {
     let newer = session::newer_build();
     move || {
         newer.get().map(|build| {
-            let (says, button) = if session::locked() {
-                (
-                    "The daemon restarted on a newer build of fwd since this view opened. This view's page comes \
-                     with the extension: reload the window to load the extension's newer page.",
-                    "Reload window",
-                )
+            let says = if session::locked() {
+                "The daemon restarted on a newer build of fwd since this view opened. This view's page comes \
+                 with the extension: reload the window to load the extension's newer page."
             } else {
-                (
-                    "The daemon restarted on a newer build of fwd since this page loaded, and serves a newer page.",
-                    "Reload page",
-                )
+                "The daemon restarted on a newer build of fwd since this page loaded, and serves a newer page."
             };
             let builds = format!("This page came from {}; the daemon now runs {build}.", session::booted_on());
             view! {
                 <div class="newer-build" role="status" title=builds>
                     <span class="newer-build-text">{says}</span>
-                    <button
-                        class="btn primary tiny"
-                        title="Anything typed and not sent yet is lost"
-                        on:click=move |_| session::reload()
-                    >
-                        {button}
-                    </button>
+                    <ReloadPage/>
                 </div>
             }
         })
+    }
+}
+
+/// The button that loads the page again, or in the VS Code webview, whose page comes with the extension,
+/// the window (`session::reload`).
+#[component]
+pub fn ReloadPage() -> impl IntoView {
+    view! {
+        <button
+            class="btn primary tiny"
+            title="Anything typed and not sent yet is lost"
+            on:click=move |_| session::reload()
+        >
+            {if session::locked() { "Reload window" } else { "Reload page" }}
+        </button>
     }
 }
 

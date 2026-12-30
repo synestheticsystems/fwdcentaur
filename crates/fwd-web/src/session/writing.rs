@@ -8,7 +8,7 @@ use super::client;
 use ankurah::signals::{Peek, Subscribe};
 use std::fmt;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 /// Why a write the page made is not reported as made ([`while_writing`]). It is in the error's chain, so
@@ -45,7 +45,30 @@ impl std::error::Error for Lost {}
 /// requests of a connection that closes fail at once, so `work` ends by itself.
 pub async fn while_writing<T>(work: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
     let state = client().connection_state();
-    watching(&state.map(|state| state.to_string() == "Connected"), work).await
+    let connected = state.map(|state| state.to_string() == "Connected");
+    counted(&UNDER_WAY, watching(&connected, work)).await
+}
+
+/// How many writes the page has under way.
+static UNDER_WAY: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether a write of the page's is under way ([`while_writing`]), wherever on the page it was made: what
+/// it was made from must stay, to take back a text whose write fails.
+pub fn write_under_way() -> bool {
+    UNDER_WAY.load(Ordering::Relaxed) > 0
+}
+
+/// Runs `work` counted in `under_way`, until it ends or is dropped.
+async fn counted<T>(under_way: &AtomicUsize, work: impl Future<Output = T>) -> T {
+    struct Counted<'a>(&'a AtomicUsize);
+    impl Drop for Counted<'_> {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+    under_way.fetch_add(1, Ordering::Relaxed);
+    let _counted = Counted(under_way);
+    work.await
 }
 
 /// Runs `work` as [`while_writing`] does, `connected` saying whether the connection is up. The
@@ -87,6 +110,7 @@ mod tests {
     use futures::channel::oneshot;
     use futures::executor::block_on;
     use futures::future::join;
+    use futures::FutureExt;
 
     /// A write begins only while the connection is up, and while it stays up the write ends as it
     /// did: with what it made, or with its own error, which is no loss of the connection's.
@@ -105,6 +129,25 @@ mod tests {
         assert_eq!(block_on(watching(&up.read(), async { Ok(7) })).unwrap(), 7);
         let failed = block_on(watching(&up.read(), async { Err::<(), _>(anyhow!("refused")) })).unwrap_err();
         assert_eq!(failed.downcast_ref::<Lost>(), None, "{failed:#}");
+    }
+
+    /// Two writes under way, one of which is dropped before it ends, as one is with the page it was made
+    /// on: each is counted from its start until it is over, either way.
+    #[test]
+    fn a_write_is_under_way_from_its_start_until_it_ends_or_is_dropped() {
+        let under_way = AtomicUsize::new(0);
+        let count = || under_way.load(Ordering::Relaxed);
+        let (release, released) = oneshot::channel::<()>();
+        let mut ends = Box::pin(counted(&under_way, released));
+        let mut dropped = Box::pin(counted(&under_way, std::future::pending::<()>()));
+        assert_eq!(count(), 0, "neither has begun");
+        assert!(ends.as_mut().now_or_never().is_none() && dropped.as_mut().now_or_never().is_none());
+        assert_eq!(count(), 2);
+        drop(dropped);
+        assert_eq!(count(), 1);
+        release.send(()).unwrap();
+        block_on(ends).unwrap();
+        assert_eq!(count(), 0);
     }
 
     /// A write during which the connection drops and comes back is unconfirmed: when it succeeded,

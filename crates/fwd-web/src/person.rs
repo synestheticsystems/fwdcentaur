@@ -1,11 +1,10 @@
 //! A person or an agent (a principal) in the four modes. Its lozenge is its handle, with its role
 //! beside an agent's ("lead", "triage", "implementer", "reviewer", or "agent" for one with no
-//! role), and its
-//! preview gives the display name and the role; it leads nowhere yet, since there is no page for a
-//! person, and the preview says so. Its list item is one line (handle, display name, role), its
-//! row the same line with nothing beneath (no conversation hangs beneath a person), and its full
-//! mode that line with the tasks assigned to it. A task's assignee, a `[[<id>]]` naming a
-//! principal and an `@handle` in older text draw as its lozenge.
+//! role), and its preview gives the display name and the role; it leads nowhere yet, since there is no
+//! page for a person, and the preview says so. Its list item is one line (handle, display name, role),
+//! its row the same line with nothing beneath (no conversation hangs beneath a person), and its full
+//! mode that line with the open tasks assigned to it, where it is one of the project's own. A task's
+//! assignee, a `[[<id>]]` naming a principal and an `@handle` in older text draw as its lozenge.
 
 use crate::lozenges::{self, Target};
 use crate::referents::{Mode, Models};
@@ -69,7 +68,9 @@ pub fn embedded(state: ThreadState, at: RowAt) -> AnyView {
     thread::frame(state, at, line, Actions::default())
 }
 
-/// The full mode: the principal's line, and the tasks assigned to it, each as its list item.
+/// The full mode: the principal's line, and the open tasks assigned to it, each as its list item. A
+/// principal of another project is assigned that project's tasks, which the page does not list, so
+/// nothing is said of its tasks.
 pub fn full(id: EntityId) -> AnyView {
     let assigned = move || {
         let mut tasks: Vec<(i64, EntityId)> = store::tasks()
@@ -87,13 +88,16 @@ pub fn full(id: EntityId) -> AnyView {
             })
             .collect::<Vec<_>>()
     };
+    let of_this_project = Memo::new(move |_| store::principal(id).is_some_and(|p| store::is_this_projects(&p)));
     view! {
         <div class="detail">
             <header class="detail-head">{list_item(id)}</header>
-            <section class="prose">
-                <h4>"Assigned to them, open"</h4>
-                <ul class="plain-list">{assigned}</ul>
-            </section>
+            {move || of_this_project.get().then(|| view! {
+                <section class="prose">
+                    <h4>"Assigned to them, open"</h4>
+                    <ul class="plain-list">{assigned}</ul>
+                </section>
+            })}
         </div>
     }
     .into_any()
