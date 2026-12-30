@@ -1367,6 +1367,7 @@ dependencies = [
  "ankurah-websocket-server",
  "anyhow",
  "axum",
+ "bb8",
  "chrono",
  "clap",
  "dirs",

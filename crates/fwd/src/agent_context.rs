@@ -3,13 +3,17 @@
 //! the agent's own. Its active intentions come first, read from the intentions assigned to its
 //! principals (`fwd_core::intentions::assigned_to`); then the working set, read by
 //! `fwd_core::working_set`, of its tasks the active ones listed and those in its backlog and on
-//! hold counted. Both are printed as the text an agent reads or as the JSON a panel draws, within a
-//! budget of characters that guards against a text too long to be taken whole: past it records are
-//! left out, the active tasks last and never an intention, and the last line says so ([`cut`]). The
-//! command still answers to the name it had before ([`old_name`]).
+//! hold counted; then the memories attached to it ([`memories`]). All are printed as the text an
+//! agent reads or as the JSON a panel draws, within a budget of characters that guards against a
+//! text too long to be taken whole: past it records are left out, the active tasks last and never an
+//! intention, and the last line says so ([`cut`]). The command still answers to the name it had
+//! before ([`old_name`]).
 
 mod cut;
+mod memories;
 pub(crate) mod old_name;
+#[cfg(test)]
+mod store_too_large;
 
 use crate::{
     autostart, bound_here, format_of, lead_guidance, project_here, runs_in, scope_for_checkout, subject_of,
@@ -31,6 +35,7 @@ use fwd_core::rules::{short_id, ListedAs, ScopeHere};
 use fwd_core::session_key::{self, NotVouched, Origin};
 use fwd_core::subject::{self, AgentIds};
 use fwd_core::working_set::{self, Addressee, Asking, Extent, Holder, Holding, Record, RecordKind, SectionKind};
+use memories::Memories;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::future::Future;
@@ -144,13 +149,12 @@ pub(crate) async fn for_agent(
     let read = async {
         let graph = &client.graph;
         let here = resolved.as_ref().map(|_| graph.record());
-        let extent = extent(include, here);
-        let mut holdings = working_set::read(graph, Holder::Agent(agent), &extent).await?;
-        if let (true, Some(_)) = (holdings.is_empty(), here) {
+        let mut held = Held::read(graph, Holder::Agent(agent), include, here).await?;
+        if let (true, Some(_)) = (held.holdings.is_empty(), here) {
             if let Some(Some(stand_in)) = thread_hook_stand_in(cli, graph, agent, key, thread_hook).await? {
                 // A retired principal acts for no one, as every hook of it does.
                 if graph.get::<PrincipalView>(stand_in).await?.active()? {
-                    holdings = working_set::read(graph, Holder::Principal(stand_in), &extent).await?;
+                    held = Held::read(graph, Holder::Principal(stand_in), include, here).await?;
                 }
             }
         }
@@ -163,14 +167,14 @@ pub(crate) async fn for_agent(
             (None, None) => None,
         };
         // What the agent is told beside it is its principal's in the project the command runs in.
-        let notices = match holdings.iter().find(|h| Some(h.project.record) == here) {
+        let notices = match held.holdings.iter().find(|h| Some(h.project.record) == here) {
             Some(h) => Notices::to(graph, h.principal, scope).await?,
             None => Notices::default(),
         };
         let project = resolved.as_ref().map(|r| (r.project.id, r.project.name.as_str()));
         let whole = whole_command(project, directory, typed_as, session);
         let contents =
-            Contents::new(graph, format, holdings, Some(&read_for), directory, scope, client.port, whole).await?;
+            Contents::new(graph, format, held, Some(&read_for), directory, scope, client.port, whole).await?;
         anyhow::Ok((contents, notices))
     };
     let (contents, notices) = client.while_connected(read).await?;
@@ -195,7 +199,7 @@ pub(crate) async fn for_agent(
 /// thread an MCP call comes from, which is an agent and is read as one.
 pub(crate) async fn for_app(app: &App, max_chars: Option<usize>, include: &[Section]) -> Result<()> {
     let graph = app.graph();
-    let holdings = working_set::read(graph, app.holder(), &extent(include, Some(graph.record()))).await?;
+    let held = Held::read(graph, app.holder(), include, Some(graph.record())).await?;
     let notices = Notices::to(graph, app.me, app.scope).await?;
     // An MCP call runs in the daemon, whose directory is no caller's.
     let directory = match app.out {
@@ -203,8 +207,7 @@ pub(crate) async fn for_app(app: &App, max_chars: Option<usize>, include: &[Sect
         Output::Stdout => directory_project(&app.paths),
     };
     let whole = whole_command(Some((app.project.id, &app.project.name)), directory, app.typed_as.as_deref(), None);
-    let contents =
-        Contents::new(graph, app.format, holdings, None, directory, app.scope, app.daemon_port, whole).await?;
+    let contents = Contents::new(graph, app.format, held, None, directory, app.scope, app.daemon_port, whole).await?;
     match (contents.answer(max_chars, &notices.lines()), &app.out) {
         (Answer::Text(text), _) => write_answer(&text)?,
         (Answer::Json(value, cut), Output::Captured(_)) => {
@@ -222,6 +225,33 @@ pub(crate) async fn for_app(app: &App, max_chars: Option<usize>, include: &[Sect
         app.note(format!("fwd: {guidance}"));
     }
     Ok(())
+}
+
+/// What `fwd context` reads of whomever it is run for: their working set, one holding for each
+/// principal, and their memories, where those are included.
+struct Held {
+    holdings: Vec<Holding>,
+    memories: Option<Memories>,
+}
+
+impl Held {
+    /// What `holder` holds, as `include` selects it (everything when it names no section), with the
+    /// ready tasks of `here`, the project the command runs in, by its record.
+    async fn read(
+        graph: &ProjectGraph,
+        holder: Holder<'_>,
+        include: &[Section],
+        here: Option<EntityId>,
+    ) -> Result<Held> {
+        let holdings = working_set::read(graph, holder, &extent(include, here)).await?;
+        let included = include.is_empty() || include.contains(&Section::Memories);
+        // An agent no principal is bound to is given one line alone, so no memory is read for it.
+        let memories = match included && !holdings.is_empty() {
+            true => Some(Memories::read(graph, holder).await?),
+            false => None,
+        };
+        Ok(Held { holdings, memories })
+    }
 }
 
 /// What a working set is read for `include` (every section when it names none), with the ready
@@ -265,6 +295,7 @@ pub(crate) enum Section {
     Assigned,
     Unread,
     Ready,
+    Memories,
 }
 
 /// What `fwd context` tells the principal of the project it runs in beside what it holds, as its
@@ -305,6 +336,8 @@ struct Contents {
     /// How many of the tasks assigned to each principal are in its backlog and on hold, in
     /// `holdings`' order: said as counts, and not listed.
     aside: Vec<SetAside>,
+    /// The memories attached to whomever it was read for, none where they are not included.
+    memories: Option<Memories>,
     /// The agent read for, which the line for an agent no principal is bound to names.
     agent: Option<ReadFor>,
     /// The project the directory the command runs in finds ([`directory_project`]): a command the
@@ -315,7 +348,8 @@ struct Contents {
     /// The page's address, as `fwd ui --no-open` prints it without a project, for a panel that
     /// links to what it draws.
     page: String,
-    /// The command that prints the questions and the assigned tasks whole ([`whole_command`]).
+    /// The command that prints the questions, the assigned tasks and the memories whole
+    /// ([`whole_command`]).
     whole_command: String,
 }
 
@@ -327,12 +361,12 @@ enum Answer {
 }
 
 impl Contents {
-    /// What `fwd context` prints in `format` of `holdings`, read through `graph`.
+    /// What `fwd context` prints in `format` of `held`, read through `graph`.
     #[allow(clippy::too_many_arguments)]
     async fn new(
         graph: &ProjectGraph,
         format: Format,
-        mut holdings: Vec<Holding>,
+        Held { mut holdings, memories }: Held,
         agent: Option<&ReadFor>,
         directory: Option<Uuid>,
         scope: Option<EntityId>,
@@ -354,6 +388,7 @@ impl Contents {
             unreadable_intentions,
             holdings,
             aside,
+            memories,
             agent: agent.cloned(),
             directory,
             scope,
@@ -373,7 +408,7 @@ impl Contents {
         let chars = budget.map(Budget::chars);
         // Counted as printed, its last newline with it.
         let size = |out: &str| out.chars().count() + 1;
-        let none: Shown = self.holdings.iter().map(|h| vec![0; h.sections.len()]).collect();
+        let none = Shown { sections: self.holdings.iter().map(|h| vec![0; h.sections.len()]).collect(), memories: 0 };
         match self.format {
             Format::Pane => unreachable!("run_cli refuses --format pane for every command but reply"),
             Format::Json => {
@@ -435,10 +470,11 @@ impl Contents {
     /// ([`Contents::keeping`]); then for each holding, who the agent is there, then each section
     /// with records shown, one line each, a record of another project than its principal's naming
     /// that project, after its active tasks how many tasks it has in its backlog and how many on
-    /// hold, when it has any, and what of each section could not be read; then what the agent is
-    /// told of keeping these lists true ([`Contents::upkeep`]), `notices`, how to go on, and the
-    /// last line ([`Contents::last_line`]): that `budget` left something out, or that a list was held
-    /// to its limit, and, given `too_long` (the text's length), that it is longer than the budget.
+    /// hold, when it has any, and what of each section could not be read; then the agent's memories
+    /// ([`Memories::lines`]); then what it is told of keeping these lists true
+    /// ([`Contents::upkeep`]), `notices`, how to go on, and the last line ([`Contents::last_line`]):
+    /// that `budget` left something out, or that a list was held to its limit, and, given `too_long`
+    /// (the text's length), that it is longer than the budget.
     fn text(
         &self,
         shown: &Shown,
@@ -455,7 +491,7 @@ impl Contents {
                 .join("\n");
         }
         let mut lines = self.intention_lines(words);
-        for ((h, counts), aside) in self.holdings.iter().zip(shown).zip(&self.aside) {
+        for ((h, counts), aside) in self.holdings.iter().zip(&shown.sections).zip(&self.aside) {
             let scope = match &self.scope {
                 Some((project, title)) if *project == h.project.record => format!(", in the scope {title}"),
                 _ => String::new(),
@@ -486,6 +522,7 @@ impl Contents {
                 }
             }
         }
+        lines.extend(self.memories.iter().flat_map(|m| m.lines(shown.memories)));
         lines.push(self.upkeep());
         lines.extend(notices.iter().cloned());
         lines.extend(self.next());
@@ -530,17 +567,12 @@ impl Contents {
                 record
             })
             .collect();
-        let unreadable = self
-            .unreadable_intentions
-            .iter()
-            .min()
-            .map(|first| json!({"count": self.unreadable_intentions.len(), "first": first.to_base64()}));
         json!({
             "section": "active_intentions",
             "shown": records.len(),
             "of": records.len(),
             "rest": (words < self.active()).then(|| self.whole_command.clone()),
-            "unreadable": unreadable,
+            "unreadable": unreadable_json(&self.unreadable_intentions),
             "records": records,
         })
     }
@@ -554,8 +586,8 @@ impl Contents {
     /// The person reads the same lists beside the chat as what is current, so a task the agent
     /// stopped working on, a question since answered or an intention it no longer works by
     /// misleads them from the moment it is so until the agent says it, and an agent that says it
-    /// only at the end says it late. So the line names, for the tasks and the questions when they
-    /// are included and for the intentions always, the commands that say it.
+    /// only at the end says it late. So the line names, for the tasks, the questions and the memories
+    /// when they are included and for the intentions always, the commands that say it.
     fn upkeep(&self) -> String {
         let mut ways = Vec::new();
         if self.includes(SectionKind::Assigned) {
@@ -565,6 +597,9 @@ impl Contents {
             ways.push("`fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one");
         }
         ways.push("`fwd intention unassign <id>` when an intention no longer guides the work");
+        if self.memories.is_some() {
+            ways.push("`fwd memory create '<one sentence>' --why <why>` for what the next reader would otherwise have to learn again, `fwd memory touch --for <what it bore on> <id>` for one that shaped what you did, and only for that, `fwd memory detach --reason <why> <id>` when one no longer bears on the work");
+        }
         format!(
             "Keep these lists true as you work, not at the end: {}. The person reads them beside your chat as what is current.",
             ways.join("; ")
@@ -586,8 +621,9 @@ impl Contents {
     }
 
     /// The JSON a panel draws: the page's address; the section of the active intentions, the first
-    /// `words` of them with their words; and for each principal its project, its name and its role
-    /// and its sections, each with how many records it shows of how many, the command that prints
+    /// `words` of them with their words, and that of the memories, where they are included
+    /// ([`Memories::json`]); and for each principal its project, its name, its role and its
+    /// sections, each with how many records it shows of how many, the command that prints
     /// the rest when some are left out, how many could not be read and the first of them, and its
     /// records shown, in the text's order, each with its path on the page and, when it is another
     /// than the principal's, its project; the section of its active tasks also with how many tasks
@@ -606,7 +642,7 @@ impl Contents {
         let principals: Vec<Value> = self
             .holdings
             .iter()
-            .zip(shown)
+            .zip(&shown.sections)
             .zip(&self.aside)
             .map(|((h, counts), aside)| {
                 let sections: Vec<Value> = h
@@ -615,17 +651,12 @@ impl Contents {
                     .zip(counts)
                     .map(|(s, &n)| {
                         let records: Vec<Value> = s.records[..n].iter().map(|r| record_json(h, s.kind, r)).collect();
-                        let unreadable = s
-                            .unreadable
-                            .iter()
-                            .min()
-                            .map(|first| json!({"count": s.unreadable.len(), "first": first.to_base64()}));
                         let mut section = json!({
                             "section": s.kind.to_string(),
                             "shown": n,
                             "of": s.total,
                             "rest": (n < s.total).then(|| self.rest(h, s.kind, s.total + s.listed_elsewhere)),
-                            "unreadable": unreadable,
+                            "unreadable": unreadable_json(&s.unreadable),
                             "records": records,
                         });
                         if s.kind == SectionKind::Assigned {
@@ -643,7 +674,9 @@ impl Contents {
                 })
             })
             .collect();
-        json!({"state": "bound", "page": self.page, "sections": [self.intentions_json(words)], "principals": principals})
+        let mut sections = vec![self.intentions_json(words)];
+        sections.extend(self.memories.iter().map(|m| m.json(shown.memories, &self.whole_command)));
+        json!({"state": "bound", "page": self.page, "sections": sections, "principals": principals})
     }
 
     /// The one line for an agent no principal is bound to, which says how it comes to hold work.
@@ -850,6 +883,13 @@ fn record_json(h: &Holding, kind: SectionKind, r: &Record) -> Value {
     })
 }
 
+/// What the JSON says of the records of a section that could not be read, by their ids `unreadable`: how
+/// many they are and the least of them; null where each could.
+fn unreadable_json(unreadable: &[EntityId]) -> Value {
+    let first = unreadable.iter().min();
+    json!(first.map(|first| json!({"count": unreadable.len(), "first": first.to_base64()})))
+}
+
 /// What a record's line says of it after its id, in the section `kind`: a question asked of the
 /// agent by whom it is from, one it asked by whom it asks, each before its first words; a task
 /// assigned to it with its status in brackets, and a ready task by its title alone; a
@@ -974,13 +1014,14 @@ fn nothing_to_show(answered: &mut bool, json: bool, why: &str) {
 
 #[cfg(test)]
 mod tests {
+    use super::memories::tests::memories as some_memories;
     use super::*;
     use fwd_core::model::TaskStatus;
     use fwd_core::project_graph::ProjectRecord;
     use fwd_core::route::Route;
     use fwd_core::working_set::{Party, Section};
 
-    fn project(n: u8) -> ProjectRecord {
+    pub(super) fn project(n: u8) -> ProjectRecord {
         let name = ["alpha", "beta"][usize::from(n)].to_string();
         ProjectRecord { record: EntityId::from_bytes([100 + n; 32]), uuid: Uuid::from_bytes([n + 1; 16]), name }
     }
@@ -1042,12 +1083,18 @@ mod tests {
             unreadable_intentions: Vec::new(),
             holdings,
             aside,
+            memories: None,
             agent: None,
             directory,
             scope: None,
             page: "http://127.0.0.1:1/".into(),
             whole_command: "fwd context --format text".into(),
         }
+    }
+
+    /// The first of each section's records, as many as `sections` gives for each holding, and no memory.
+    pub(super) fn of_sections<const HOLDINGS: usize>(sections: [Vec<usize>; HOLDINGS]) -> Shown {
+        Shown { sections: sections.into(), memories: 0 }
     }
 
     use SectionKind::*;
@@ -1151,7 +1198,7 @@ mod tests {
         );
         assert_eq!((text.matches("Backlog:").count(), text.matches("On hold:").count()), (1, 2), "{text}");
 
-        let cut = p.text(&vec![vec![0], vec![1], vec![1]], 0, &[], Some(Budget::Start), None);
+        let cut = p.text(&of_sections([vec![0], vec![1], vec![1]]), 0, &[], Some(Budget::Start), None);
         assert_eq!(cut.lines().skip(1).take(2).collect::<Vec<_>>(), ["Backlog: 2", "On hold: 2"], "{cut}");
         assert!(
             cut.lines()
@@ -1206,6 +1253,21 @@ mod tests {
         let unbound = contents(Vec::new());
         let text = unbound.text(&unbound.fit(None, |_| 0), 0, &[], None, None);
         assert!(!text.contains("Keep these lists true"), "{text}");
+    }
+
+    /// Where the memories are included, and there alone, the agent is told with the rest how to write one
+    /// down, when to touch one and when to let one go, whether it has any or not.
+    #[test]
+    fn the_line_on_keeping_the_lists_true_names_the_memory_commands_where_memories_are_included() {
+        let read =
+            |held: Option<Memories>| Contents { memories: held, ..contents(vec![holding(0, &[(Unread, 0, 0)])]) };
+        let told = |ways: &str| {
+            format!("Keep these lists true as you work, not at the end: `fwd intention unassign <id>` when an intention no longer guides the work{ways}. The person reads them beside your chat as what is current.")
+        };
+        let of_memories = "; `fwd memory create '<one sentence>' --why <why>` for what the next reader would otherwise have to learn again, `fwd memory touch --for <what it bore on> <id>` for one that shaped what you did, and only for that, `fwd memory detach --reason <why> <id>` when one no longer bears on the work";
+        assert_eq!(read(None).upkeep(), told(""));
+        assert_eq!(read(Some(some_memories(0))).upkeep(), told(of_memories));
+        assert_eq!(read(Some(some_memories(2))).upkeep(), told(of_memories));
     }
 
     /// A record of another project than its principal's names that project on its line and in the

@@ -10,22 +10,37 @@ use fwd_core::working_set::{Holding, Section, SectionKind};
 use std::fmt;
 use uuid::Uuid;
 
-/// How many of each section's records are shown: for each holding, for each of its sections.
-pub(super) type Shown = Vec<Vec<usize>>;
+/// How many of the records of each list are shown, the first of each.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Shown {
+    /// For each holding, for each of its sections.
+    pub(super) sections: Vec<Vec<usize>>,
+    pub(super) memories: usize,
+}
+
+/// A list of records an answer gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum List {
+    /// The sections of a kind, one for each holding that has it.
+    Of(SectionKind),
+    /// The agent's memories, one list whatever it holds.
+    Memories,
+}
 
 /// The order in which a budget leaves records out, each list from its end and the last holding's
 /// before the first's. First what the agent does not hold: the ready tasks, which nobody has taken,
-/// and the notifications, which are mail. Then the questions from their tail, the least urgent and of
-/// those the oldest, the ones the agent marked as blocking its work after every other. The active
-/// tasks last of all, so that however many questions it has open, an agent whose context starts over
-/// reads what it is working on (D332).
-const LEFT_OUT: [(SectionKind, DownTo); 6] = [
-    (SectionKind::Ready, DownTo::Nothing),
-    (SectionKind::Unread, DownTo::Nothing),
-    (SectionKind::YouAsked, DownTo::Blockers),
-    (SectionKind::AskedOfYou, DownTo::Nothing),
-    (SectionKind::YouAsked, DownTo::Nothing),
-    (SectionKind::Assigned, DownTo::Nothing),
+/// and the notifications, which are mail. Then its memories, the one that came to it longest ago
+/// first. Then the questions from their tail, the least urgent and of those the oldest, the ones the
+/// agent marked as blocking its work after every other. The active tasks last of all, so that however
+/// many questions it has open, an agent whose context starts over reads what it is working on (D332).
+const LEFT_OUT: [(List, DownTo); 7] = [
+    (List::Of(SectionKind::Ready), DownTo::Nothing),
+    (List::Of(SectionKind::Unread), DownTo::Nothing),
+    (List::Memories, DownTo::Nothing),
+    (List::Of(SectionKind::YouAsked), DownTo::Blockers),
+    (List::Of(SectionKind::AskedOfYou), DownTo::Nothing),
+    (List::Of(SectionKind::YouAsked), DownTo::Nothing),
+    (List::Of(SectionKind::Assigned), DownTo::Nothing),
 ];
 
 /// How much of a list a step of [`LEFT_OUT`] leaves in.
@@ -74,7 +89,7 @@ impl fmt::Display for Budget {
 
 /// A list the answer does not give whole.
 struct Cut<'a> {
-    kind: SectionKind,
+    list: List,
     /// Its project's name, where the agent holds work in several.
     project: Option<&'a str>,
     shown: usize,
@@ -86,17 +101,22 @@ struct Cut<'a> {
 impl Cut<'_> {
     /// How many of how many of its records are shown.
     fn shown_of(&self) -> String {
-        format!("{} of {} {}{}", self.shown, self.of, noun(self.kind), self.in_project())
+        let records = match self.list {
+            List::Of(kind) => noun(kind),
+            List::Memories => "memories",
+        };
+        format!("{} of {} {records}{}", self.shown, self.of, self.in_project())
     }
 
-    /// One of the records its command prints. The questions and the active tasks are printed whole
-    /// wherever they are, and so name no project.
+    /// One of the records its command prints. The questions, the active tasks and the memories are
+    /// printed whole wherever they are, and so name no project.
     fn each(&self) -> String {
-        match self.kind {
-            SectionKind::AskedOfYou | SectionKind::YouAsked => "question".into(),
-            SectionKind::Assigned => "active task".into(),
-            SectionKind::Unread => format!("notification{}", self.in_project()),
-            SectionKind::Ready => format!("ready task{}", self.in_project()),
+        match self.list {
+            List::Of(SectionKind::AskedOfYou | SectionKind::YouAsked) => "question".into(),
+            List::Of(SectionKind::Assigned) => "active task".into(),
+            List::Of(SectionKind::Unread) => format!("notification{}", self.in_project()),
+            List::Of(SectionKind::Ready) => format!("ready task{}", self.in_project()),
+            List::Memories => "memory".into(),
         }
     }
 
@@ -110,22 +130,33 @@ impl Contents {
     /// print: one record at a time is left out, in the order of [`LEFT_OUT`], until the rest fits or
     /// nothing is left to leave out. The active intentions are in no section, and none is left out.
     pub(super) fn fit(&self, budget: Option<usize>, measure: impl Fn(&Shown) -> usize) -> Shown {
-        let mut shown: Shown =
-            self.holdings.iter().map(|h| h.sections.iter().map(|s| s.records.len()).collect()).collect();
+        let mut shown = Shown {
+            sections: self.holdings.iter().map(|h| h.sections.iter().map(|s| s.records.len()).collect()).collect(),
+            memories: self.memories.as_ref().map_or(0, |m| m.listed.len()),
+        };
         let Some(budget) = budget else { return shown };
-        // By kind, since holdings need not have the same sections: the ready tasks are read in one.
-        let order: Vec<(usize, usize, usize)> = LEFT_OUT
-            .iter()
-            .flat_map(|(kind, down_to)| {
-                self.holdings.iter().enumerate().rev().filter_map(move |(h, holding)| {
-                    let s = holding.sections.iter().position(|s| s.kind == *kind)?;
-                    Some((h, s, down_to.kept_of(&holding.sections[s])))
-                })
-            })
-            .collect();
-        while measure(&shown) > budget {
-            let Some(&(h, s, _)) = order.iter().find(|(h, s, kept)| shown[*h][*s] > *kept) else { break };
-            shown[h][s] -= 1;
+        let fits = |shown: &Shown| measure(shown) <= budget;
+        for (list, down_to) in &LEFT_OUT {
+            let List::Of(kind) = list else {
+                while shown.memories > 0 {
+                    if fits(&shown) {
+                        return shown;
+                    }
+                    shown.memories -= 1;
+                }
+                continue;
+            };
+            for (h, holding) in self.holdings.iter().enumerate().rev() {
+                // By kind, since holdings need not have the same sections: the ready tasks are read in one.
+                let Some(s) = holding.sections.iter().position(|s| s.kind == *kind) else { continue };
+                let kept = down_to.kept_of(&holding.sections[s]);
+                while shown.sections[h][s] > kept {
+                    if fits(&shown) {
+                        return shown;
+                    }
+                    shown.sections[h][s] -= 1;
+                }
+            }
         }
         shown
     }
@@ -160,18 +191,35 @@ impl Contents {
         let several = self.holdings.len() > 1;
         let mut cuts = Vec::new();
         let mut left_out = words < self.active();
-        for (h, counts) in self.holdings.iter().zip(shown) {
+        for (h, counts) in self.holdings.iter().zip(&shown.sections) {
             for (s, &n) in h.sections.iter().zip(counts).filter(|(s, n)| **n < s.total) {
                 left_out |= n < s.records.len();
                 let command = self.rest(h, s.kind, s.total + s.listed_elsewhere);
                 cuts.push(Cut {
-                    kind: s.kind,
+                    list: List::Of(s.kind),
                     project: several.then_some(h.project.name.as_str()),
                     shown: n,
                     of: s.total,
                     command,
                 });
             }
+        }
+        if let Some(m) = self.memories.as_ref().filter(|m| shown.memories < m.listed.len()) {
+            left_out = true;
+            let cut = Cut {
+                list: List::Memories,
+                project: None,
+                shown: shown.memories,
+                of: m.listed.len(),
+                command: self.whole_command.clone(),
+            };
+            // After the questions that lead the list, so that the line opens with the one command that
+            // prints what the agent holds.
+            let questions = cuts
+                .iter()
+                .take_while(|c| matches!(c.list, List::Of(SectionKind::AskedOfYou | SectionKind::YouAsked)))
+                .count();
+            cuts.insert(questions, cut);
         }
         let cut = match budget.filter(|_| left_out) {
             Some(budget) => {
@@ -212,9 +260,10 @@ impl Contents {
     }
 }
 
-/// The command that prints the questions and the assigned tasks whole: this one, without a budget,
-/// reading the same working set, with `--project` whenever the project it runs in (`project`) is
-/// not the one the directory finds, the `--as` its caller typed, and the session it named.
+/// The command that prints the questions, the assigned tasks and the memories whole: this one,
+/// without a budget, reading for the same agent, with `--project` whenever the project it runs in
+/// (`project`) is not the one the directory finds, the `--as` its caller typed, and the session it
+/// named.
 pub(super) fn whole_command(
     project: Option<(Uuid, &str)>,
     directory: Option<Uuid>,
@@ -301,7 +350,8 @@ fn and_list(items: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{contents, holding};
+    use super::super::memories::tests::memories;
+    use super::super::tests::{contents, holding, of_sections};
     use super::super::{pretty, Answer, Contents, Format, Printed, PrintedIntention, ReadFor, HOOK_CHARS};
     use super::{Budget, Shown};
     use ankurah::EntityId;
@@ -313,7 +363,7 @@ mod tests {
 
     /// A measure that counts the records shown, so that a budget of n keeps n of them.
     fn records(shown: &Shown) -> usize {
-        shown.iter().flatten().sum()
+        shown.sections.iter().flatten().sum::<usize>() + shown.memories
     }
 
     /// Over its budget, `fwd context` leaves out one record at a time: the ready tasks first, then
@@ -341,9 +391,9 @@ mod tests {
             (vec![0, 0, 0, 0, 0], vec![0, 0, 0, 0]),
         ];
         for (budget, (a, b)) in (0..=10).rev().zip(kept.clone()) {
-            assert_eq!(p.fit(Some(budget), records), [a, b], "a budget of {budget} records");
+            assert_eq!(p.fit(Some(budget), records), of_sections([a, b]), "a budget of {budget} records");
         }
-        let text = p.text(&vec![kept[3].0.clone(), kept[3].1.clone()], 0, &[], Some(Budget::Start), None);
+        let text = p.text(&of_sections([kept[3].0.clone(), kept[3].1.clone()]), 0, &[], Some(Budget::Start), None);
         assert_eq!(
             text.lines().last(),
             Some(
@@ -351,6 +401,29 @@ mod tests {
             ),
             "{text}"
         );
+    }
+
+    /// The memories are left out after every notification and before any question, the one that came to
+    /// the agent longest ago first; and the last line names the command that prints them with the others
+    /// it prints, once.
+    #[test]
+    fn the_memories_are_left_out_after_the_notifications_and_before_the_questions() {
+        let sections = [(YouAsked, 1, 1), (Assigned, 1, 1), (Unread, 1, 1)];
+        let p = Contents { memories: Some(memories(2)), ..contents(vec![holding(0, &sections)]) };
+        let kept = [([1, 1, 1], 2), ([1, 1, 0], 2), ([1, 1, 0], 1), ([1, 1, 0], 0), ([0, 1, 0], 0), ([0, 0, 0], 0)];
+        let shown = |(sections, memories): ([usize; 3], usize)| Shown { memories, ..of_sections([sections.to_vec()]) };
+        for (budget, kept) in (0..=5).rev().zip(kept) {
+            assert_eq!(p.fit(Some(budget), records), shown(kept), "a budget of {budget} records");
+        }
+        let text = p.text(&shown(kept[2]), 0, &[], Some(Budget::Start), None);
+        assert!(text.contains(" memory 0\n") && !text.contains(" memory 1\n"), "{text}");
+        let opens = "fwd: this session holds more than a start can give, so some of it is left out: `fwd context --format text` prints every";
+        for (kept, printed) in [(kept[2], "memory"), (kept[5], "question, memory and active task")] {
+            assert_eq!(
+                p.last_line(&shown(kept), 0, Some(Budget::Start), None),
+                Some(format!("{opens} {printed}, `fwd inbox --unread` every notification"))
+            );
+        }
     }
 
     /// The questions the agent marked as blocking its work, which head the list of those it asked, are
@@ -365,7 +438,7 @@ mod tests {
         you_asked.records[1].priority = Some(MessagePriority::Now);
         let kept = [[2, 3, 1], [2, 2, 1], [1, 2, 1], [0, 2, 1], [0, 1, 1], [0, 0, 1], [0, 0, 0]];
         for (budget, kept) in (0..=6).rev().zip(kept) {
-            assert_eq!(p.fit(Some(budget), records), [kept], "a budget of {budget} records");
+            assert_eq!(p.fit(Some(budget), records), of_sections([kept.to_vec()]), "a budget of {budget} records");
         }
     }
 
@@ -403,7 +476,7 @@ mod tests {
         let sections = [(AskedOfYou, 1, 1), (YouAsked, 2, 2), (Assigned, 2, 2), (Unread, 20, 31), (Ready, 10, 60)];
         let mut p = contents(vec![holding(0, &sections)]);
         p.holdings[0].sections[4].listed_elsewhere = 2;
-        let last = |shown: [usize; 5], budget| p.last_line(&vec![shown.to_vec()], 0, Some(budget), None);
+        let last = |shown: [usize; 5], budget| p.last_line(&of_sections([shown.to_vec()]), 0, Some(budget), None);
         assert_eq!(
             last([0, 0, 1, 0, 0], Budget::Start).as_deref(),
             Some("fwd: this session holds more than a start can give, so some of it is left out: `fwd context --format text` prints every question and active task, `fwd inbox --unread` every notification, `fwd task list --ready --limit 62` every ready task")
@@ -457,7 +530,7 @@ mod tests {
             ([1, 1, 0], ", `fwd inbox --unread` every notification"),
             ([0, 0, 0], ", and every question and active task, `fwd inbox --unread` every notification"),
         ] {
-            let last = p.last_line(&vec![shown.to_vec()], 2, Some(Budget::Start), None);
+            let last = p.last_line(&of_sections([shown.to_vec()]), 2, Some(Budget::Start), None);
             assert_eq!(last, Some(format!("{opens}{goes_on}")));
         }
     }
@@ -552,7 +625,7 @@ mod tests {
         };
 
         let p = read_for(Format::Text);
-        let budget = just_holds(&p, &vec![vec![0]], 2);
+        let budget = just_holds(&p, &of_sections([vec![0]]), 2);
         let Answer::Text(text) = p.answer(Some(budget), &[]) else { panic!("text") };
         for n in 1..=3 {
             assert!(text.contains(&format!("intention {n}\n")), "every title stays: {text}");
@@ -564,7 +637,7 @@ mod tests {
         assert_eq!(text.lines().last(), Some(cut(budget).as_str()));
 
         let p = read_for(Format::Json);
-        let budget = pretty(&p.json(&vec![vec![0]], 2)).chars().count() + 1;
+        let budget = pretty(&p.json(&of_sections([vec![0]]), 2)).chars().count() + 1;
         let Answer::Json(json, said) = p.answer(Some(budget), &[]) else { panic!("JSON") };
         let section = &json["sections"][0];
         assert_eq!(
@@ -593,12 +666,12 @@ mod tests {
         };
 
         let p = read_for(Format::Text);
-        let budget = just_holds(&p, &vec![vec![2]], 1);
+        let budget = just_holds(&p, &of_sections([vec![2]]), 1);
         let Answer::Text(text) = p.answer(Some(budget), &[]) else { panic!("text") };
-        assert_eq!(text, p.text(&vec![vec![2]], 1, &[], Some(Budget::MaxChars(budget)), None));
+        assert_eq!(text, p.text(&of_sections([vec![2]]), 1, &[], Some(Budget::MaxChars(budget)), None));
 
         let p = read_for(Format::Json);
-        let expected = p.json(&vec![vec![2]], 1);
+        let expected = p.json(&of_sections([vec![2]]), 1);
         let Answer::Json(json, _) = p.answer(Some(pretty(&expected).chars().count() + 1), &[]) else { panic!("JSON") };
         assert_eq!(json, expected);
     }
