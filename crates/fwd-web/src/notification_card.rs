@@ -23,7 +23,7 @@ use crate::cards::{id_at, Item, Page};
 use crate::lozenges::{self, Target};
 use crate::referents::{Mode, Models};
 use crate::thread::{self, Model};
-use crate::{fmt, modes, references, store, task_row, whose};
+use crate::{fmt, message_row, modes, references, store, task_row, whose};
 use ankurah::EntityId;
 use fwd_core::model::{NotificationStatus, NotificationType, NotificationView};
 use fwd_core::ops;
@@ -85,11 +85,8 @@ fn about(n: &NotificationView) -> Option<(EntityId, Model)> {
 pub fn place(n: &NotificationView) -> Place {
     match about(n) {
         Some((message, Model::Message)) => {
-            let first = store::message(message)
-                .and_then(|(_, (said, ..))| {
-                    said.thread().ok().flatten().or(said.reply_to().ok().flatten()).and_then(|r| r.id().ok())
-                })
-                .unwrap_or(message);
+            let first =
+                store::message(message).and_then(|(_, (said, ..))| message_row::thread_root(&said)).unwrap_or(message);
             Place { key: first, root: Some((first, Model::Message)) }
         }
         Some((id, model)) => Place { key: id, root: Some((id, model)) },

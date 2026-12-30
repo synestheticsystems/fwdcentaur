@@ -436,6 +436,7 @@ impl Page {
             sent,
             task_fields: None,
             strip_above: false,
+            opens_at: None,
             beneath: None,
         }
     }

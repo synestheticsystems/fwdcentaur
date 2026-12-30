@@ -276,12 +276,33 @@ pub struct Hooks {
     pub task_fields: Option<Signal<Vec<task_row::Field>>>,
     /// Whether the page draws the lozenges of the card's own entity itself, above the card's own
     /// row (a decision's panel, under its own heading), so the row leaves them out rather than
-    /// showing them twice.
+    /// showing them twice. On a page that shows a message in full, the entity is that message, and the
+    /// row its own, wherever in the thread it is ([`Hooks::opens_at`]).
     pub strip_above: bool,
+    /// The message the card opens its thread at, on a page that shows the message in full.
+    pub opens_at: Option<OpensAt>,
     /// The entity the page shows the card's own row beneath, as a step opened in place shows
     /// beneath its task: the row leaves that entity's lozenge out, as a row does the entity of
     /// the row it hangs under.
     pub beneath: Option<EntityId>,
+}
+
+/// The message a card opens its thread at, wherever beneath the card's own row it is. The rows it hangs
+/// under open, however deep, and show as many rows as it takes to reach it; its own row opens, with its
+/// reply box, and scrolls into sight; the keyboard's focus stays where it was. A row is opened so once,
+/// as it first arrives: what the person closes stays closed.
+#[derive(Clone, Copy)]
+pub struct OpensAt {
+    pub message: EntityId,
+    /// The messages it hangs under, as far as the page has read them ([`navigation::way_up`]).
+    pub under: Memo<Vec<EntityId>>,
+}
+
+impl OpensAt {
+    /// Whether the row of `id` is the message's or one it hangs under.
+    fn is_on_the_way(self, id: EntityId) -> bool {
+        id == self.message || self.under.with(|under| under.contains(&id))
+    }
 }
 
 /// A reply box's text, sent: the id of the entity it became, or why it could not be sent.
@@ -339,10 +360,11 @@ impl RowAt {
     }
 
     /// Whether the page draws what the row's entity is joined to above the row, under a heading of
-    /// its own (a card's own row in a decision's or a highlight's panel), so the row leaves it out
-    /// rather than showing it twice.
+    /// its own (a card's own row in a decision's or a highlight's panel, the row of a message shown in
+    /// full), so the row leaves it out rather than showing it twice.
     pub fn joined_drawn_above(&self) -> bool {
-        self.is_card_row() && self.tree.hooks.strip_above
+        let Hooks { strip_above, opens_at, .. } = self.tree.hooks;
+        strip_above && opens_at.map_or(self.is_card_row(), |at| at.message == self.id)
     }
 
     /// The row's lozenges, for its line: every entity joined to the row's by a relation, less the
@@ -655,6 +677,57 @@ impl ThreadState {
         }
         self.open.update(|rows| {
             rows.insert(row, open);
+        });
+    }
+
+    /// Does for `row`, the row of `id` with the rows of `level` beneath it, what a card that opens at a
+    /// message asks of it ([`OpensAt`]); `arrives` says that the row is on the page for the first time.
+    fn open_at(
+        self,
+        opens_at: OpensAt,
+        row: Appearance,
+        id: EntityId,
+        level: Memo<Level<EntityId, Model, Link>>,
+        arrives: bool,
+    ) {
+        if id == opens_at.message {
+            if arrives {
+                self.set_open(row, true, true);
+                self.editors.update(|editors| {
+                    editors.insert(row);
+                });
+                self.scroll_into_sight(row);
+            }
+            return;
+        }
+        let on_the_way = Memo::new(move |_| opens_at.is_on_the_way(id));
+        Effect::new(move |_| {
+            if arrives && on_the_way.get() {
+                self.set_open(row, true, false);
+            }
+        });
+        Effect::new(move |_| {
+            let hidden = |level: &Level<EntityId, Model, Link>| {
+                navigation::way_is_hidden(level.rows.iter().map(|r| opens_at.is_on_the_way(r.child.id)), level.hidden)
+            };
+            if on_the_way.get() && level.with(hidden) {
+                self.show_more(row);
+            }
+        });
+    }
+
+    /// Scrolls `row` into sight, once it is drawn. A card's own row stays where the page shows the card.
+    fn scroll_into_sight(self, row: Appearance) {
+        if self.appearances.with_value(|ap| ap.parent(row)).is_none() {
+            return;
+        }
+        let id = self.element_id(row);
+        request_animation_frame(move || {
+            if let Some(element) = document().and_then(|d| d.get_element_by_id(&id)) {
+                let options = web_sys::ScrollIntoViewOptions::new();
+                options.set_block(web_sys::ScrollLogicalPosition::Nearest);
+                element.scroll_into_view_with_scroll_into_view_options(&options);
+            }
         });
     }
 
@@ -1143,9 +1216,13 @@ pub fn frame(state: ThreadState, at: RowAt, line: AnyView, actions: Actions) -> 
     state.arrive(row, id);
     let level = state.follow(row, id, &models);
     let starts_open = left_out || navigation::starts_open(levels_left, state.open_elsewhere(id, row));
+    let arrives = state.open.with_untracked(|open| !open.contains_key(&row));
     state.open.update_untracked(|open| {
         open.entry(row).or_insert(starts_open);
     });
+    if let Some(opens_at) = tree.hooks.opens_at {
+        state.open_at(opens_at, row, id, level, arrives);
+    }
     let open = Memo::new(move |_| state.open.with(|open| open.get(&row).copied().unwrap_or(false)));
     let openable = Memo::new(move |_| level.with(Level::may_have_children));
     // An open row shows its children; a closed one only those with a box open beneath them: a
@@ -1416,4 +1493,72 @@ fn reply_box(state: ThreadState, tree: Tree, row: Appearance, editor: Editor, ca
         </div>
     }
     .into_any()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use any_spawner::Executor;
+
+    fn id(n: u8) -> EntityId {
+        EntityId::from_bytes([n; 32])
+    }
+
+    /// Whether `row` is open, once the page's effects have run.
+    fn is_open(state: ThreadState, row: Appearance) -> bool {
+        Executor::poll_local();
+        state.open.with_untracked(|open| open.get(&row).copied().unwrap_or(false))
+    }
+
+    /// The thread is drawn from its first message, 1, before the page has read what message 9 hangs
+    /// under. Once it has, the row of message 1 opens for it, and a row beside the way does not. Closed by
+    /// the person, it stays closed as it comes back to the page.
+    #[test]
+    fn a_row_opens_once_for_the_message_the_card_opens_at_and_only_where_the_message_hangs_under_it() {
+        // One executor serves all the tests of the process, so another may have set it already.
+        let _ = Executor::init_futures_executor();
+        let owner = Owner::new();
+        owner.set();
+        let state = ThreadState::new(id(100));
+        let [first, beside] = state
+            .appearances
+            .try_update_value(|ap| {
+                let first = ap.root(id(1), id(1));
+                [first, ap.child(first, Link::Replies, id(3))]
+            })
+            .unwrap();
+        let read = RwSignal::new(Vec::new());
+        let opens_at = OpensAt { message: id(9), under: Memo::new(move |_| read.get()) };
+        let nothing_beneath = Memo::new(|_| Level::empty());
+        state.open_at(opens_at, first, id(1), nothing_beneath, true);
+        state.open_at(opens_at, beside, id(3), nothing_beneath, true);
+        assert!(!is_open(state, first), "nothing says yet that the message hangs under it");
+        read.set(vec![id(2), id(1)]);
+        assert!(is_open(state, first));
+        assert!(!is_open(state, beside));
+        state.set_open(first, false, false);
+        state.open_at(opens_at, first, id(1), nothing_beneath, false);
+        assert!(!is_open(state, first), "the person closed it");
+    }
+
+    /// A message shown in full that is its thread's first: its own row opens, with its reply box, which
+    /// stays as the person leaves it when the row comes back to the page.
+    #[test]
+    fn the_message_the_card_opens_at_has_its_reply_box_open_until_the_person_closes_it() {
+        let owner = Owner::new();
+        owner.set();
+        let state = ThreadState::new(id(100));
+        let row = state.appearances.try_update_value(|ap| ap.root(id(1), id(1))).unwrap();
+        let opens_at = OpensAt { message: id(1), under: Memo::new(|_| Vec::new()) };
+        let nothing_beneath = Memo::new(|_| Level::empty());
+        state.open_at(opens_at, row, id(1), nothing_beneath, true);
+        assert!(state.open.with_untracked(|open| open.get(&row) == Some(&true)));
+        assert!(state.editors.with_untracked(|editors| editors.contains(&row)));
+        assert_eq!(state.focused.get_untracked(), None, "the focus stays where it was");
+        state.editors.update(|editors| {
+            editors.remove(&row);
+        });
+        state.open_at(opens_at, row, id(1), nothing_beneath, false);
+        assert!(!state.editors.with_untracked(|editors| editors.contains(&row)));
+    }
 }

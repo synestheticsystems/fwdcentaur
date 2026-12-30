@@ -8,8 +8,8 @@
 //! the text (`thread::edit_box`). Beneath it hang its replies and the forwards of it (messages
 //! whose `reply_to` is this message), each drawn as the row of its own models. That row is the
 //! message's embedded mode; its list item is who wrote it and how it begins, and its full mode the
-//! row standing alone with its references. Every place that shows a message with its author names them
-//! as [`author`] does.
+//! thread it is in, open at its row, with its references. Every place that shows a message with its
+//! author names them as [`author`] does.
 
 mod author;
 
@@ -18,10 +18,11 @@ pub use author::{author, author_beside};
 use crate::lozenges::{self, Target};
 use crate::referents::{Child, Listing, Models};
 use crate::session::{self, graph};
-use crate::thread::{self, Actions, Editor, Hooks, Link, Model, Query, RowAt, Sending, ThreadState};
-use crate::{empty, fmt, references, steps, store};
+use crate::thread::{self, Actions, Editor, Hooks, Link, Model, OpensAt, Query, RowAt, Sending, ThreadState};
+use crate::{empty, fmt, navigation, references, steps, store};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
+use ankurah_commons::messaging::MessageView;
 use anyhow::{bail, Context as _};
 use fwd_core::messages::{self, LastEdit};
 use fwd_core::model::{MessagePriority, MessageRoutingView, MessageStatus, PlacementView};
@@ -122,15 +123,32 @@ pub fn embedded(state: ThreadState, at: RowAt) -> AnyView {
     view! { <MessageRow state=state at=at/> }.into_any()
 }
 
-/// The full mode: the message's row standing alone with every reply beneath it, then what it is
-/// joined to, among them the messages that mention it.
+/// The first message of the thread that the message `said` is in; none for one that is the first itself.
+pub fn thread_root(said: &MessageView) -> Option<EntityId> {
+    said.thread().ok().flatten().or(said.reply_to().ok().flatten()).and_then(|r| r.id().ok())
+}
+
+/// The full mode: the thread the message is in, from its first message, open at the message with its
+/// reply box open, since an answer to the thread's first message would leave a question forwarded in it
+/// waiting; then what the message is joined to, among them the messages that mention it.
 pub fn full(id: EntityId) -> AnyView {
+    // The page may still be reading the message. Once it has, this changes no more, so that what the
+    // person writes in the thread is not drawn away.
+    let first = Memo::new(move |_| store::message(id).map(|(_, (said, ..))| thread_root(&said).unwrap_or(id)));
+    let answered = |id| store::message(id).and_then(|(_, (said, ..))| said.reply_to().ok().flatten()?.id().ok());
+    let under = Memo::new(move |_| first.get().map(|top| navigation::way_up(id, top, answered)).unwrap_or_default());
+    let thread = move || {
+        let me = session::acting().get()?.id();
+        let Some(first) = first.get() else {
+            return Some(view! { <p class="empty">{empty::absent(id, Some(Model::Message))}</p> }.into_any());
+        };
+        let opens_at = Some(OpensAt { message: id, under });
+        let hooks = Hooks { strip_above: true, opens_at, ..Hooks::default() };
+        Some(thread::card_row(ThreadState::new(me), first, first, Models::one(Model::Message), hooks))
+    };
     view! {
         <div class="detail">
-            {move || session::acting().get().map(|p| {
-                let hooks = Hooks { strip_above: true, ..Hooks::default() };
-                thread::card_row(ThreadState::new(p.id()), id, id, Models::one(Model::Message), hooks)
-            })}
+            {thread}
             {lozenges::section(id, "References", &[])}
         </div>
     }

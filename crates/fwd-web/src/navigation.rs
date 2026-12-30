@@ -30,6 +30,27 @@ pub fn levels_below(levels_left: usize, opened_by_hand: bool) -> usize {
     }
 }
 
+/// The entities whose rows open so that the row of `target` shows in a card headed by the row of `top`:
+/// those it hangs under, from the one right above it to `top`; none for `top` itself. `above` gives the
+/// entity whose row another's hangs under, none where that has not been read yet, where the way up
+/// ends for now; it ends too where it comes round again to a row it passed.
+pub fn way_up<I: Copy + Eq>(target: I, top: I, above: impl Fn(I) -> Option<I>) -> Vec<I> {
+    let mut way = Vec::new();
+    let mut at = target;
+    while at != top {
+        let Some(up) = above(at).filter(|up| *up != target && !way.contains(up)) else { break };
+        way.push(up);
+        at = up;
+    }
+    way
+}
+
+/// Whether the next row on the way down to a row is among the `hidden` ones that "N more" stands for, by
+/// whether each of the rows `shown` is `on_the_way`.
+pub fn way_is_hidden(mut shown: impl Iterator<Item = bool>, hidden: usize) -> bool {
+    hidden > 0 && !shown.any(|on_the_way| on_the_way)
+}
+
 /// What heads a card's rows. Where a thread is shown on its own, the row of the entity it is about
 /// says what the thread is about; where the page names that entity above the rows already, that
 /// row would only say it again, so the rows beneath it head the card.
@@ -490,6 +511,30 @@ mod tests {
         assert_eq!(refocus(&[three, four, six], &[three], six, Some(two)), Some(three), "else the previous one");
         assert_eq!(refocus(&[three, four], &[five], three, Some(two)), Some(two), "else the parent");
         assert_eq!(refocus(&[three, four], &[], four, None), None);
+    }
+
+    /// A thread's first message is 1, and each later one answers the one before it.
+    fn answered(message: u32) -> Option<u32> {
+        (message > 1).then(|| message - 1)
+    }
+
+    #[test]
+    fn the_rows_that_open_for_a_message_are_those_it_hangs_under_however_deep() {
+        assert_eq!(way_up(1, 1, answered), Vec::<u32>::new(), "the thread's first message hangs under none");
+        assert_eq!(way_up(2, 1, answered), [1]);
+        assert_eq!(way_up(10, 1, answered), [9, 8, 7, 6, 5, 4, 3, 2, 1], "past the levels that open by themselves");
+        // The page has not read message 7 yet, and once it has the way goes on.
+        assert_eq!(way_up(10, 1, |m| answered(m).filter(|_| m != 7)), [9, 8, 7]);
+        // Answers that arrived looping back on themselves have no way up.
+        assert_eq!(way_up(4, 1, |m| Some(if m == 2 { 4 } else { m - 1 })), [3, 2]);
+        assert_eq!(way_up(4, 1, |m| Some(if m == 2 { 3 } else { m - 1 })), [3, 2]);
+    }
+
+    #[test]
+    fn a_row_shows_more_beneath_it_only_while_the_way_to_the_message_is_hidden() {
+        assert!(way_is_hidden([false, false].into_iter(), 3), "among the 3 more");
+        assert!(!way_is_hidden([false, true].into_iter(), 3), "shown already");
+        assert!(!way_is_hidden([false, false].into_iter(), 0), "not there yet, and no more to show");
     }
 
     #[test]

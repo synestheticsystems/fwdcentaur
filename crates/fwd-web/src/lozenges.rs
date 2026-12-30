@@ -730,8 +730,7 @@ fn message_route(id: EntityId) -> Route {
     if message_row::addressee(&routing).is_some() {
         return Route::question(id);
     }
-    let root = said.thread().ok().flatten().or(said.reply_to().ok().flatten()).and_then(|r| r.id().ok());
-    if let Some(root) = root.filter(|root| is_question(*root)) {
+    if let Some(root) = message_row::thread_root(&said).filter(|root| is_question(*root)) {
         return Route::question(root);
     }
     if let Some(task) = routing.task().ok().flatten().and_then(|r| r.id().ok()) {
