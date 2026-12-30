@@ -3,6 +3,7 @@
 
 mod found;
 mod judged;
+mod printed;
 mod served;
 
 use std::collections::BTreeMap;
