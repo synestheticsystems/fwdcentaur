@@ -16,8 +16,11 @@
 //! 3. One that an older build laid out is emptied, or brought to this build's layout with all it holds. One
 //!    that is brought over is checked before the change is kept, and if the check fails it is left as it was
 //!    and does not open.
-//! 4. Whoever opens it to fill it says whose vectors it is to hold, by their fingerprint. One that
-//!    holds another's is emptied.
+//! 4. Whoever opens it to fill it says whose vectors it is to hold, by their fingerprint. One that holds an
+//!    earlier model's is emptied. One that holds a later model's is refused and left as it is: two builds used
+//!    in turn would otherwise each have every record embedded again. A fingerprint does not say which of two
+//!    models is the later, so whoever opens it says that too. An index that is filled again from a table of
+//!    vectors, with no call to a model, may be emptied in both cases.
 //!
 //! One process fills an index at a time, and a second is refused with a sentence. Each call that writes
 //! does all that it was asked or nothing, and no search sees half of it. A search that meets an index

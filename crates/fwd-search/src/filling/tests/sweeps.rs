@@ -12,7 +12,7 @@ fn every_record_waits_again_when_the_vector_index_comes_back_empty() -> Tested {
     embed(&mut filling, &mut embedder, &tasks)?;
     drop(filling);
 
-    // As one does that was opened for another model, and one that was deleted.
+    // As one does that was opened for a later model, and one that was deleted.
     indexes.vectors = ComparesAll::new("another");
     let mut filling = indexes.filling()?;
     let mut again = filling.sweep(DRIFT_ALLOWED)?;
