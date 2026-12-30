@@ -288,9 +288,10 @@ pub struct Hooks {
 }
 
 /// The message a card opens its thread at, wherever beneath the card's own row it is. The rows it hangs
-/// under open, however deep, and show as many rows as it takes to reach it; its own row opens, with its
-/// reply box, and scrolls into sight; the keyboard's focus stays where it was. A row is opened so once,
-/// as it first arrives: what the person closes stays closed.
+/// under open, however deep, and show as many rows as it takes to reach it; its own row opens and scrolls
+/// into sight; the keyboard's focus stays where it was. A row is opened so once, as it first arrives: what
+/// the person closes stays closed. The message's reply box stands open for good, as a highlight's page has
+/// its box, since the message is shown in full to be answered.
 #[derive(Clone, Copy)]
 pub struct OpensAt {
     pub message: EntityId,
@@ -756,15 +757,26 @@ impl ThreadState {
         row == tree.root && tree.hooks.reply_box.is_some()
     }
 
-    /// Escape in a reply box: the caret leaves it for its row. A box with nothing written in it
-    /// closes; one with a draft stays open, so the draft stays in sight, and the card's own box
-    /// stays while the card is selected.
-    fn leave_editor(self, tree: Tree, row: Appearance) {
-        let empty = self.drafts.with_untracked(|drafts| drafts.get(&row).is_none_or(|text| text.trim().is_empty()));
-        if empty && !Self::is_card_box(tree, row) {
+    /// Whether `row`'s reply box stands open whatever is done in it: the card's own, while the card is
+    /// selected, and that of the message the card opens its thread at.
+    fn box_stands(self, tree: Tree, row: Appearance) -> bool {
+        Self::is_card_box(tree, row) || tree.hooks.opens_at.is_some_and(|at| at.message == self.entity(row))
+    }
+
+    /// Closes `row`'s reply box, unless it stands open.
+    fn close_box(self, tree: Tree, row: Appearance) {
+        if !self.box_stands(tree, row) {
             self.editors.update(|editors| {
                 editors.remove(&row);
             });
+        }
+    }
+
+    /// Escape in a reply box: the caret leaves it for its row. A box with nothing written in it
+    /// closes ([`close_box`](Self::close_box)); one with a draft stays open, so the draft stays in sight.
+    fn leave_editor(self, tree: Tree, row: Appearance) {
+        if self.drafts.with_untracked(|drafts| drafts.get(&row).is_none_or(|text| text.trim().is_empty())) {
+            self.close_box(tree, row);
         }
         self.focus(row, true);
     }
@@ -783,28 +795,32 @@ impl ThreadState {
         self.focus(row, true);
     }
 
-    /// Sends what is written in `row`'s reply box. The card's own box stays open with the caret in
-    /// it, ready for the next reply; any other box closes, its row opens so the reply shows
-    /// beneath it, and the reply's row takes the focus when it arrives. A failed send puts the
-    /// text back with the reason under the row, where the text shows too when something new was
-    /// written in the box meanwhile.
-    fn send(self, tree: Tree, row: Appearance) {
-        let text =
-            self.drafts.with_untracked(|drafts| drafts.get(&row).map(|t| t.trim().to_string()).unwrap_or_default());
-        let editor = self.facts.with_value(|facts| facts.get(&row).and_then(|f| f.editor));
-        let Some(editor) = editor.filter(|_| !text.is_empty()) else { return };
-        let card_box = Self::is_card_box(tree, row);
-        let under = self.entity(row);
+    /// Takes what is written in `row`'s reply box out of it, to be sent, and closes the box
+    /// ([`close_box`](Self::close_box)); none, and the box left as it is, where nothing is written.
+    fn take_written(self, tree: Tree, row: Appearance) -> Option<String> {
+        let written = self.drafts.with_untracked(|drafts| drafts.get(&row).map(|text| text.trim().to_string()));
+        let text = written.filter(|text| !text.is_empty())?;
         self.drafts.update(|drafts| {
             drafts.remove(&row);
         });
         self.errors.update(|errors| {
             errors.remove(&row);
         });
-        if !card_box {
-            self.editors.update(|editors| {
-                editors.remove(&row);
-            });
+        self.close_box(tree, row);
+        Some(text)
+    }
+
+    /// Sends what is written in `row`'s reply box. A box that stands open keeps the caret in
+    /// it, ready for the next reply; any other box closes, its row opens so the reply shows
+    /// beneath it, and the reply's row takes the focus when it arrives. A failed send puts the
+    /// text back with the reason under the row, where the text shows too when something new was
+    /// written in the box meanwhile.
+    fn send(self, tree: Tree, row: Appearance) {
+        let Some(editor) = self.facts.with_value(|facts| facts.get(&row).and_then(|f| f.editor)) else { return };
+        let Some(text) = self.take_written(tree, row) else { return };
+        let stands = self.box_stands(tree, row);
+        let under = self.entity(row);
+        if !stands {
             self.focus(row, true);
         }
         self.set_open(row, true, true);
@@ -813,7 +829,7 @@ impl ThreadState {
             match (editor.send)(me, under, text.clone()).await {
                 Ok(reply) => {
                     session::wrote(me);
-                    if !card_box {
+                    if !stands {
                         self.expect(row, reply);
                     }
                     if let Some(sent) = sent {
@@ -824,7 +840,7 @@ impl ThreadState {
                     self.drafts.try_update(|drafts| {
                         self.put_back(row, Some(drafts.entry(row).or_default()), text, reason);
                     });
-                    if !card_box {
+                    if !stands {
                         self.editors.try_update(|editors| {
                             editors.insert(row);
                         });
@@ -1449,7 +1465,8 @@ pub fn edit_box(state: ThreadState, row: Appearance, editor: Editor) -> AnyView 
 }
 
 /// A row's reply box. The card's own box (`card_box`) is the one the page gives the focus to
-/// when the card is selected; its keys move between cards rather than rows.
+/// when the card is selected; its keys move between cards rather than rows. A box that stands open has
+/// no Cancel.
 fn reply_box(state: ThreadState, tree: Tree, row: Appearance, editor: Editor, card_box: bool) -> AnyView {
     let draft = Memo::new(move |_| state.drafts.with(|drafts| drafts.get(&row).cloned().unwrap_or_default()));
     let write = move |text: String| {
@@ -1487,7 +1504,7 @@ fn reply_box(state: ThreadState, tree: Tree, row: Appearance, editor: Editor, ca
             <MentionList mentions=mentions text=draft.into() write=Callback::new(write)/>
             <div class="actions">
                 <button class="btn primary" on:click=move |_| state.send(tree, row)>"Send"</button>
-                {(!card_box).then(|| view! { <button class="btn subtle" on:click=move |_| state.cancel(row)>"Cancel"</button> })}
+                {(!state.box_stands(tree, row)).then(|| view! { <button class="btn subtle" on:click=move |_| state.cancel(row)>"Cancel"</button> })}
                 <span class="keys">{hint}</span>
             </div>
         </div>
@@ -1541,24 +1558,43 @@ mod tests {
         assert!(!is_open(state, first), "the person closed it");
     }
 
-    /// A message shown in full that is its thread's first: its own row opens, with its reply box, which
-    /// stays as the person leaves it when the row comes back to the page.
+    /// A message shown in full that is its thread's first: its own row arrives open, its reply box open and
+    /// the focus where it was. The box is there for the next reply once one is sent from it, while one the
+    /// person opened on the row beneath closes.
     #[test]
-    fn the_message_the_card_opens_at_has_its_reply_box_open_until_the_person_closes_it() {
+    fn the_reply_box_of_the_message_a_card_opens_at_stays_open_once_a_reply_is_sent() {
         let owner = Owner::new();
         owner.set();
         let state = ThreadState::new(id(100));
-        let row = state.appearances.try_update_value(|ap| ap.root(id(1), id(1))).unwrap();
+        let [message, beneath] = state
+            .appearances
+            .try_update_value(|ap| {
+                let message = ap.root(id(1), id(1));
+                [message, ap.child(message, Link::Replies, id(2))]
+            })
+            .unwrap();
         let opens_at = OpensAt { message: id(1), under: Memo::new(|_| Vec::new()) };
-        let nothing_beneath = Memo::new(|_| Level::empty());
-        state.open_at(opens_at, row, id(1), nothing_beneath, true);
-        assert!(state.open.with_untracked(|open| open.get(&row) == Some(&true)));
-        assert!(state.editors.with_untracked(|editors| editors.contains(&row)));
+        let hooks = Hooks { opens_at: Some(opens_at), ..Hooks::default() };
+        let tabbable = Memo::new(move |_| message);
+        let tree = Tree { root: message, head: Head::OwnRow, tabbable, hooks, first: RwSignal::new(None) };
+        let boxes = move || state.editors.get_untracked();
+
+        state.open_at(opens_at, message, id(1), Memo::new(|_| Level::empty()), true);
+        assert!(state.open.with_untracked(|open| open.get(&message) == Some(&true)));
+        assert_eq!(boxes(), [message].into());
         assert_eq!(state.focused.get_untracked(), None, "the focus stays where it was");
+
+        assert_eq!(state.take_written(tree, message), None, "nothing is written in it");
         state.editors.update(|editors| {
-            editors.remove(&row);
+            editors.insert(beneath);
         });
-        state.open_at(opens_at, row, id(1), nothing_beneath, false);
-        assert!(!state.editors.with_untracked(|editors| editors.contains(&row)));
+        for row in [beneath, message] {
+            state.drafts.update(|drafts| {
+                drafts.insert(row, " yes, do that ".into());
+            });
+            assert_eq!(state.take_written(tree, row).as_deref(), Some("yes, do that"));
+        }
+        assert_eq!(boxes(), [message].into());
+        assert!(state.drafts.with_untracked(|drafts| drafts.is_empty()), "the box is empty for the next reply");
     }
 }

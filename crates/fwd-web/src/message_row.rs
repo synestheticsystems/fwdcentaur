@@ -128,8 +128,8 @@ pub fn thread_root(said: &MessageView) -> Option<EntityId> {
     said.thread().ok().flatten().or(said.reply_to().ok().flatten()).and_then(|r| r.id().ok())
 }
 
-/// The full mode: the thread the message is in, from its first message, open at the message with its
-/// reply box open, since an answer to the thread's first message would leave a question forwarded in it
+/// The full mode: the thread the message is in, from its first message, open at the message, whose
+/// reply box stands open, since an answer to the thread's first message would leave a question forwarded in it
 /// waiting; then what the message is joined to, among them the messages that mention it.
 pub fn full(id: EntityId) -> AnyView {
     // The page may still be reading the message. Once it has, this changes no more, so that what the
