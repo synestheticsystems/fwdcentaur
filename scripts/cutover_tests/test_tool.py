@@ -51,6 +51,7 @@ class RunsStoppedWhileTheToolWorks(CutoverTest):
                 script.send_signal(signal.SIGTERM)
                 said, _ = script.communicate(timeout=GIVES_UP_AFTER)
                 self.assertFalse(is_running(tool["pid"]))
+                self.assertNotIn("which killed the hop's tool", said)
                 self.assert_undone(machine, Ended(script.returncode, said), BEFORE_FORWARD)
 
     def test_a_second_signal_kills_the_tool_and_says_where_what_it_left_is_cleared(self):
