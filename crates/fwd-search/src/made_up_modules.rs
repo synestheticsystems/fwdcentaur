@@ -122,8 +122,13 @@ pub(crate) struct ComparesAll {
 
 impl ComparesAll {
     pub(crate) fn new(model: &str) -> ComparesAll {
+        ComparesAll::made_for(fingerprint(model))
+    }
+
+    /// One that is new and empty, for the vectors of `fingerprint`.
+    pub(crate) fn made_for(fingerprint: Fingerprint) -> ComparesAll {
         ComparesAll {
-            fingerprint: fingerprint(model),
+            fingerprint,
             rows: RefCell::default(),
             is_prepared: Cell::new(false),
             times_prepared: Cell::new(0),
@@ -293,6 +298,36 @@ mod tests {
     use super::*;
     use crate::embedding::{embed_query, QueryVector};
     use crate::SearchReach;
+
+    /// The suite of the contract, on [`ComparesAll`].
+    mod compares_all {
+        use super::*;
+
+        fn filled(made_by: &Fingerprint, scenario: &mut dyn FnMut(&mut dyn FillVectorIndex)) {
+            scenario(&mut &ComparesAll::made_for(made_by.clone()));
+        }
+
+        fn asked(made_by: &Fingerprint, scenario: &mut dyn FnMut(&mut dyn FillVectorIndex, &dyn NearestVectors)) {
+            let vectors = ComparesAll::made_for(made_by.clone());
+            scenario(&mut &vectors, &vectors);
+        }
+
+        fwd_core::vector_index_suite!(filling: filled, asking: asked);
+    }
+
+    /// The asking half on one whose lists come back short. It is filled as the other is, so the filling half has
+    /// nothing more to say of it.
+    mod compares_all_and_comes_back_short {
+        use super::*;
+
+        fn asked(made_by: &Fingerprint, scenario: &mut dyn FnMut(&mut dyn FillVectorIndex, &dyn NearestVectors)) {
+            let vectors = ComparesAll::made_for(made_by.clone());
+            vectors.comes_back_short.set(true);
+            scenario(&mut &vectors, &vectors);
+        }
+
+        fwd_core::vector_index_suite!(asking: asked);
+    }
 
     const EVERY_KIND: &[SearchedKind] = &SearchedKind::ALL;
     const TASKS: &[SearchedKind] = &[SearchedKind::Task];

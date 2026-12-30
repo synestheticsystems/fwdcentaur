@@ -46,6 +46,9 @@ use super::embedder::Fingerprint;
 use super::vector::Vector;
 use std::error::Error;
 
+#[cfg(feature = "test-support")]
+pub mod suite;
+
 /// A query may be compared with each vector of a set in reach that holds fewer than this. It is a fixed count, so
 /// that no search's work grows with the store.
 pub const COMPARED_WHOLE_BELOW: usize = 256;

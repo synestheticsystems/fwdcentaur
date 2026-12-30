@@ -7,7 +7,8 @@
 //!
 //! Features: `native` (default) adds the daemon client, the project directories, git-driven
 //! anchoring and the contracts of a search's modules; `wasm` compiles the rest for the browser
-//! (crates/fwd-web); `uniffi` gives the components bindings for a Swift app.
+//! (crates/fwd-web); `uniffi` gives the components bindings for a Swift app; `test-support` brings the
+//! tests that every vector index runs, for the tests of the crate that has one.
 
 #[cfg(feature = "uniffi")]
 uniffi::setup_scaffolding!();

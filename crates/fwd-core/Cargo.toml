@@ -46,6 +46,9 @@ wasm = [
 # fwd-core builds with it against Ankurah 0.10.2; no build of fwd and no step of its checks turns it
 # on.
 uniffi = ["ankurah/uniffi", "dep:uniffi"]
+# The suite of tests that every vector index runs (src/search_contract/vector_index/suite.rs). Only a
+# dev-dependency turns it on, so it is in no build but a test's.
+test-support = ["native"]
 
 [dependencies]
 ankurah = { workspace = true }
