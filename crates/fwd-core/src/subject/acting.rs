@@ -3,7 +3,7 @@
 //! name beside it, and what an agent no principal is bound to is told (docs/design/agents-and-inbox.md,
 //! "An agent's identity"; docs/DECISIONS.md, D112 and D118).
 
-use super::{bound_to, parts, words};
+use super::{bound_to, words, CLAUDE_CODE};
 use crate::model::PrincipalView;
 use crate::project_graph::ProjectGraph;
 use crate::{naming, ops};
@@ -72,9 +72,9 @@ fn refusal_of_several_not_retired(subject: &str, not_retired: &[&PrincipalView])
         .map(|p| format!("{} ({})", p.id().to_base64().chars().take(8).collect::<String>(), naming::what(p)))
         .collect();
     listed.sort();
-    let itself = match parts(subject) {
-        Some(("Claude Code", ..)) => ", or the agent itself does in a command the fwd plugin does not stamp, as one that starts with `env` is not, with `--as` naming the one it is (`env fwd --as <its id> principal retire <the other's id>`)",
-        _ => "",
+    let itself = match CLAUDE_CODE.issued(subject) {
+        true => ", or the agent itself does in a command the fwd plugin does not stamp, as one that starts with `env` is not, with `--as` naming the one it is (`env fwd --as <its id> principal retire <the other's id>`)",
+        false => "",
     };
     format!(
         "{} principals of this project that are not retired are bound to {}, and a command acts as one, so each of its commands is refused, `fwd principal retire` too, until all but one of them are retired: the person or another agent retires the ones it is not (`fwd principal retire <id>`){itself}: {}",
@@ -104,11 +104,11 @@ pub(crate) fn wrote_last_first<'a>(
 }
 
 /// Whom a command that carries `subject` acts as, given the `--as` typed on its command line, when
-/// one was (`FWD_AS` is not read where a subject is, since a settings file's `env` block reaches
-/// every agent of the session): the principal bound to the subject, and none while the agent has
-/// not named itself. A typed `--as` must name that principal, since an agent acts only as itself;
-/// one that names another principal, or any `--as` while the agent has not named itself, is refused
-/// with the sentence saying so. `fwd principal bind` reads its `--as` itself.
+/// one was (`FWD_AS` is not read where a subject is, since every agent of a session can inherit it):
+/// the principal bound to the subject, and none while the agent has not named itself. A typed `--as`
+/// must name that principal, since an agent acts only as itself; one that names another principal,
+/// or any `--as` while the agent has not named itself, is refused with the sentence saying so. `fwd
+/// principal bind` reads its `--as` itself.
 pub async fn caller(graph: &ProjectGraph, subject: &str, typed_as: Option<&str>) -> Result<Option<EntityId>> {
     caller_bound(graph, principal_of(graph, subject).await?, subject, typed_as).await
 }
@@ -149,7 +149,7 @@ fn how_to_name_itself() -> String {
 }
 
 /// The refusal of a command that writes, or that reads or marks the caller's own inbox or reads its
-/// own tasks, from the Claude Code agent `subject` while no principal of the project is bound to it.
+/// own tasks, from the agent `subject` while no principal of the project is bound to it.
 pub fn unnamed(subject: &str) -> String {
     format!(
         "this command runs as {}, which has not named itself in this project, and an agent writes, and reads its own inbox and its own tasks, only as itself: {}",

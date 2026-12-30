@@ -5,6 +5,7 @@
 use super::*;
 use fwd_core::session_key::{self, AppRecord, SessionsDisagree};
 use fwd_core::session_view::Held;
+use fwd_core::subject::Issuer;
 
 /// Records the conversation `conversation` for the session the desktop app's id `app` names, as the
 /// first command that carries the two does where the app's record of the session lists the
@@ -12,7 +13,7 @@ use fwd_core::session_view::Held;
 pub(super) async fn record(graph: &ProjectGraph, conversation: &str, app: &str) -> Result<()> {
     let listed = |_: &str| AppRecord::Lists(vec![conversation.to_string()]);
     let found = session_key::find(graph, conversation, Some(app), listed).await?;
-    found.recording.expect("the conversation to record").write(graph).await?;
+    found.recording.expect("the conversation to record").write(graph, &Issuer::new("claude-code")).await?;
     Ok(())
 }
 

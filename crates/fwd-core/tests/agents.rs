@@ -14,7 +14,7 @@ use fwd_core::model::*;
 use fwd_core::ops::{self, CreateScope, CreateTask, MessageContext};
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::routing;
-use fwd_core::subject;
+use fwd_core::subject::{self, Issuer};
 
 /// The graph of a project alone in a store in memory.
 async fn project() -> Result<ProjectGraph> {
@@ -105,16 +105,16 @@ async fn an_agent_that_names_itself_is_bound_and_acts_as_itself_from_then_on() -
 #[tokio::test]
 async fn the_subject_names_the_agent_and_a_typed_as_for_another_is_refused() -> Result<()> {
     let graph = project().await?;
-    ops::ensure_principal(&graph, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
+    ops::ensure_principal(&graph, "omar", "Omar", PrincipalKind::Human, None).await?;
     let a1 = agent("a1");
     let alice =
         ops::add_principal(&graph, "impl-alice", Some(AgentRole::Implementer), None, None, None, Some(&a1)).await?;
     assert_eq!(subject::caller(&graph, &a1, Some("impl-alice")).await?, Some(alice), "its own name");
     assert_eq!(subject::caller(&graph, &a1, Some(&alice.to_base64())).await?, Some(alice), "or its id");
-    let other = refusal(subject::caller(&graph, &a1, Some("dnorman")).await);
+    let other = refusal(subject::caller(&graph, &a1, Some("omar")).await);
     assert_eq!(
         other,
-        "`--as dnorman` asks to act as another principal, but this command runs as the Claude Code agent claude-code:s1/a1, whose principal is @impl-alice, and an agent acts only as itself: leave `--as` off"
+        "`--as omar` asks to act as another principal, but this command runs as the agent claude-code:s1/a1, whose principal is @impl-alice, and an agent acts only as itself: leave `--as` off"
     );
     let none = refusal(subject::caller(&graph, &a1, Some("nobody")).await);
     assert!(none.starts_with("`--as nobody` asks to act as another principal"), "{none}");
@@ -123,7 +123,7 @@ async fn the_subject_names_the_agent_and_a_typed_as_for_another_is_refused() -> 
     let a2 = agent("a2");
     let unnamed = refusal(subject::caller(&graph, &a2, Some("impl-alice")).await);
     assert!(
-        unnamed.starts_with("this command runs as the Claude Code agent claude-code:s1/a2, which has not named itself in this project, and an agent acts only as itself, so `--as impl-alice` is refused")
+        unnamed.starts_with("this command runs as the agent claude-code:s1/a2, which has not named itself in this project, and an agent acts only as itself, so `--as impl-alice` is refused")
             && unnamed.contains("`fwd principal add <name> --role lead|triage|implementer|reviewer`")
             && unnamed.contains("`fwd --as <its name> principal bind <its name>`"),
         "{unnamed}"
@@ -153,7 +153,7 @@ async fn bind_takes_over_a_principal_from_before_the_plugin_once_and_on_purpose(
     assert_eq!(subject::caller(&graph, &main, None).await?, Some(claude), "its commands act as claude from now on");
     // Once: the subject is bound, and so is the principal.
     let again = refusal(ops::bind_principal(&graph, "claude", &main, Some(claude)).await);
-    assert_eq!(again, "this command runs as the Claude Code agent claude-code:s1/main, which is @claude already, and a subject binds one principal");
+    assert_eq!(again, "this command runs as the agent claude-code:s1/main, which is @claude already, and a subject binds one principal");
     let taken = refusal(ops::bind_principal(&graph, "claude", &agent("a9"), Some(claude)).await);
     assert!(
         taken.starts_with("`@claude` is bound to another Claude Code agent (claude-code:s1/main)")
@@ -184,8 +184,10 @@ async fn bind_takes_over_a_principal_from_before_the_plugin_once_and_on_purpose(
     Ok(())
 }
 
-/// The principals bound to a session's agents are found by the session, which is how a command that
-/// carries no stamp is known to come from a session whose agents act as themselves.
+/// The principals bound to a session's agents are found by the session, its issuer with its key,
+/// which is how a command that carries no stamp is known to come from a session whose agents act as
+/// themselves. A principal of another session of the issuer is not among them, and nor is one of
+/// another issuer's session under the same key.
 #[tokio::test]
 async fn a_sessions_bound_agents_are_found_by_the_session() -> Result<()> {
     let graph = project().await?;
@@ -203,13 +205,22 @@ async fn a_sessions_bound_agents_are_found_by_the_session() -> Result<()> {
         Some("claude-code:s2/main"),
     )
     .await?;
+    let theirs =
+        ops::add_principal(&graph, "lead-theirs", Some(AgentRole::Lead), None, None, None, Some("zed9:s1/main"))
+            .await?;
     let principals = ops::principals(&graph).await?;
-    let mut found: Vec<EntityId> = subject::of_session(&principals, "s1").iter().map(|p| p.id()).collect();
+    let of_session = |issuer: Issuer, key: &str| {
+        let bound = issuer.session(key).principals(&principals);
+        bound.iter().map(|p| p.id()).collect::<Vec<_>>()
+    };
+    let ours = Issuer::new("claude-code");
+    let mut found = of_session(ours.clone(), "s1");
     found.sort();
     let mut expected = vec![lead, sub];
     expected.sort();
     assert_eq!(found, expected);
-    assert!(subject::of_session(&principals, "s3").is_empty());
+    assert!(of_session(ours, "s3").is_empty());
+    assert_eq!(of_session(Issuer::new("zed9"), "s1"), [theirs]);
     let refusal = subject::unstamped("s1", "claude");
     assert!(
         refusal.starts_with("this command runs in the Claude Code session s1, whose agents act as themselves (@claude is bound to one of them), but it carries no agent's stamp")
@@ -218,10 +229,27 @@ async fn a_sessions_bound_agents_are_found_by_the_session() -> Result<()> {
     );
     let unnamed = subject::unnamed(&agent("a7"));
     assert!(
-        unnamed.starts_with("this command runs as the Claude Code agent claude-code:s1/a7, which has not named itself in this project, and an agent writes, and reads its own inbox and its own tasks, only as itself")
+        unnamed.starts_with("this command runs as the agent claude-code:s1/a7, which has not named itself in this project, and an agent writes, and reads its own inbox and its own tasks, only as itself")
             && unnamed.contains("`fwd principal add <name> --role lead|triage|implementer|reviewer`"),
         "{unnamed}"
     );
+    Ok(())
+}
+
+/// Whether a session binds a principal whose subject cannot be read, a value that is no text being
+/// stored in its place, is an error and never no: a guard that took such a principal for none of the
+/// session's would let through what it refuses.
+#[tokio::test]
+async fn a_session_binds_a_principal_whose_subject_cannot_be_read_with_an_error() -> Result<()> {
+    let graph = project().await?;
+    let odd = ops::add_principal(&graph, "impl-odd", Some(AgentRole::Implementer), None, None, None, None).await?;
+    let trx = graph.begin();
+    let subject = trx.edit(&graph.get::<PrincipalView>(odd).await?)?.subject()?;
+    subject.backend.set(subject.property, Some(ankurah::Value::I64(7)));
+    trx.commit().await?;
+    let odd: PrincipalView = graph.get(odd).await?;
+    let said = Issuer::new("zed9").session("s1").binds(&odd);
+    assert!(said.is_err(), "{said:?}");
     Ok(())
 }
 
@@ -291,7 +319,7 @@ async fn a_subject_two_principals_carry_is_the_active_ones_or_refused() -> Resul
     let listed = listed.join(", ");
     assert_eq!(
         refusal(subject::caller(&graph, &a1, None).await),
-        format!("2 principals of this project that are not retired are bound to the Claude Code agent claude-code:s1/a1, and a command acts as one, so each of its commands is refused, `fwd principal retire` too, until all but one of them are retired: the person or another agent retires the ones it is not (`fwd principal retire <id>`), or the agent itself does in a command the fwd plugin does not stamp, as one that starts with `env` is not, with `--as` naming the one it is (`env fwd --as <its id> principal retire <the other's id>`): {listed}")
+        format!("2 principals of this project that are not retired are bound to the agent claude-code:s1/a1, and a command acts as one, so each of its commands is refused, `fwd principal retire` too, until all but one of them are retired: the person or another agent retires the ones it is not (`fwd principal retire <id>`), or the agent itself does in a command the fwd plugin does not stamp, as one that starts with `env` is not, with `--as` naming the one it is (`env fwd --as <its id> principal retire <the other's id>`): {listed}")
     );
     ops::retire_principal(&graph, &second.to_base64()).await?;
     assert_eq!(subject::caller(&graph, &a1, None).await?, Some(first));
@@ -301,7 +329,7 @@ async fn a_subject_two_principals_carry_is_the_active_ones_or_refused() -> Resul
     bound_beside(&graph, "codex-two", &thread, true, None).await?;
     let both = refusal(subject::principal_of(&graph, &thread).await);
     assert!(
-        both.starts_with("2 principals of this project that are not retired are bound to the Codex thread codex:s1/t1")
+        both.starts_with("2 principals of this project that are not retired are bound to the agent codex:s1/t1")
             && both.contains("the person or another agent retires the ones it is not (`fwd principal retire <id>`): ")
             && !both.contains("stamp"),
         "{both}"
@@ -342,7 +370,7 @@ async fn a_subject_only_retired_principals_carry_is_the_one_that_wrote_last() ->
     bring_back(least).await?;
     let two = refusal(subject::principal_of(&graph, &a1).await);
     assert!(
-        two.starts_with("2 principals of this project that are not retired are bound to the Claude Code agent")
+        two.starts_with("2 principals of this project that are not retired are bound to the agent")
             && two.contains(&greatest.to_base64()[..8])
             && two.contains(&least.to_base64()[..8])
             && !two.contains(&middle.to_base64()[..8]),
@@ -396,7 +424,7 @@ async fn a_successor_takes_the_old_principals_role_and_its_unread_notifications(
     let third = refusal(
         ops::add_principal(&graph, "lead-3", Some(AgentRole::Lead), None, None, None, Some("claude-code:s2/a1")).await,
     );
-    assert!(third.starts_with("the Claude Code session s2 has a lead already, @lead-2"), "{third}");
+    assert!(third.starts_with("the session claude-code:s2 has a lead already, @lead-2"), "{third}");
     // The unread notification moved, saying whom it was for; the one read stays where it was.
     let moved: NotificationView = graph.get(waiting).await?;
     assert_eq!(moved.recipient()?.id()?, new);
@@ -736,7 +764,7 @@ async fn an_agent_names_itself_as_its_predecessors_successor_in_one_step() -> Re
     // An agent bound already has its principal: a subject binds one.
     let bound = refusal(ops::add_successor(&graph, "lead-3", None, None, None, Some(new), Some(s2), "lead-2").await);
     assert!(
-        bound.starts_with("this command runs as the Claude Code agent claude-code:s2/main, which is @lead-2 already"),
+        bound.starts_with("this command runs as the agent claude-code:s2/main, which is @lead-2 already"),
         "{bound}"
     );
     // A predecessor taken over already is refused, naming its successor and the command for it.
@@ -813,13 +841,32 @@ async fn succession_moves_a_triage_agents_scopes() -> Result<()> {
     Ok(())
 }
 
-/// A project has a lead per session or worktree that coordinates its work, and a Claude Code
-/// session has one, its own thread (docs/DECISIONS.md, D119): lead is refused to a principal bound
-/// to an agent of a session whose lead is bound already, by `add`, `role`, `bind`, `add
-/// --succeeds`, `succeed` and a retired lead's coming back, the sentence naming that lead; an agent
-/// of another session, and a principal with no subject, whose session fwd cannot tell, lead beside
-/// it. A successor of the session's lead takes lead as before, since the predecessor it retires no
-/// longer counts, nor does a retired lead.
+/// A session has one lead whatever its issuer, one no code names included: a second is refused,
+/// naming the session by its full id, while the own thread of another issuer's session under the
+/// same key takes lead beside it.
+#[tokio::test]
+async fn a_second_lead_in_one_session_is_refused_whatever_its_issuer() -> Result<()> {
+    for issuer in ["claude-code", "codex", "zed9"] {
+        let graph = project().await?;
+        let lead = async |name: &str, subject: &str| {
+            ops::add_principal(&graph, name, Some(AgentRole::Lead), None, None, None, Some(subject)).await
+        };
+        let first = lead("lead-1", &format!("{issuer}:s1/s1")).await?;
+        let second = refusal(lead("lead-2", &format!("{issuer}:s1/a1")).await);
+        assert!(second.starts_with(&format!("the session {issuer}:s1 has a lead already, @lead-1,")), "{second}");
+        let beside = lead("lead-3", "yak3:s1/main").await?;
+        assert_eq!(leads(&graph).await?, sorted([first, beside]));
+    }
+    Ok(())
+}
+
+/// A project has a lead per session or worktree that coordinates its work, and a session has one,
+/// its own thread (docs/DECISIONS.md, D119): lead is refused to a principal bound to an agent of a
+/// session whose lead is bound already, by `add`, `role`, `bind`, `add --succeeds`, `succeed` and a
+/// retired lead's coming back, the sentence naming that lead; an agent of another session, and a
+/// principal with no subject, whose session fwd cannot tell, lead beside it. A successor of the
+/// session's lead takes lead as before, since the predecessor it retires no longer counts, nor does
+/// a retired lead.
 #[tokio::test]
 async fn a_session_has_one_lead_and_a_project_one_per_session() -> Result<()> {
     let graph = project().await?;
@@ -836,24 +883,24 @@ async fn a_session_has_one_lead_and_a_project_one_per_session() -> Result<()> {
     );
     assert_eq!(
         named,
-        "the Claude Code session s1 has a lead already, @lead-1, and a session has one lead, its own thread: an agent a lead dispatches selects implementer, reviewer or triage instead; `@impl-a1` may hold lead in this session once @lead-1 holds another role or is retired"
+        "the session claude-code:s1 has a lead already, @lead-1, and a session has one lead, its own thread: an agent a lead dispatches selects implementer, reviewer or triage instead; `@impl-a1` may hold lead in this session once @lead-1 holds another role or is retired"
     );
     assert!(ops::principals(&graph).await?.iter().all(|p| p.handle().unwrap() != "impl-a1"), "none was made");
     // Named an implementer, it is refused lead by `role`.
     let a1 = ops::add_principal(&graph, "impl-a1", Some(AgentRole::Implementer), None, None, None, Some(&agent("a1")))
         .await?;
     let by_role = refusal(ops::set_role(&graph, "impl-a1", AgentRole::Lead, None).await);
-    assert!(by_role.starts_with("the Claude Code session s1 has a lead already, @lead-1,"), "{by_role}");
+    assert!(by_role.starts_with("the session claude-code:s1 has a lead already, @lead-1,"), "{by_role}");
     // An agent of s1 does not take over a lead from before the plugin by binding it.
     let by_bind = refusal(ops::bind_principal(&graph, "pilot", &agent("a2"), Some(pilot)).await);
-    assert!(by_bind.starts_with("the Claude Code session s1 has a lead already, @lead-1,"), "{by_bind}");
+    assert!(by_bind.starts_with("the session claude-code:s1 has a lead already, @lead-1,"), "{by_bind}");
     assert_eq!(subject_of(&graph, pilot).await?, None, "nothing was bound");
     // Nor does it carry on another session's lead, named already or naming itself.
     let by_succeeding = refusal(ops::succeed_principal(&graph, "lead-2", a1).await);
-    assert!(by_succeeding.starts_with("the Claude Code session s1 has a lead already, @lead-1,"), "{by_succeeding}");
+    assert!(by_succeeding.starts_with("the session claude-code:s1 has a lead already, @lead-1,"), "{by_succeeding}");
     let by_naming =
         refusal(ops::add_successor(&graph, "lead-2b", None, None, None, None, Some(&agent("a3")), "lead-2").await);
-    assert!(by_naming.starts_with("the Claude Code session s1 has a lead already, @lead-1,"), "{by_naming}");
+    assert!(by_naming.starts_with("the session claude-code:s1 has a lead already, @lead-1,"), "{by_naming}");
     let untouched: PrincipalView = graph.get(lead_2).await?;
     assert!(untouched.active()? && untouched.succeeded_by()?.is_none(), "lead-2 carries on its own job");
     // A successor of s1's lead takes lead in s1: the predecessor it retires no longer counts.
@@ -867,7 +914,7 @@ async fn a_session_has_one_lead_and_a_project_one_per_session() -> Result<()> {
     let back = refusal(
         ops::add_principal(&graph, "lead-1b", None, None, None, Some(heir.successor), Some(&agent("a3"))).await,
     );
-    assert!(back.starts_with("the Claude Code session s1 has a lead already, @impl-a1,"), "{back}");
+    assert!(back.starts_with("the session claude-code:s1 has a lead already, @impl-a1,"), "{back}");
     assert!(!graph.get::<PrincipalView>(heir.successor).await?.active()?, "it stays retired");
     ops::add_principal(
         &graph,

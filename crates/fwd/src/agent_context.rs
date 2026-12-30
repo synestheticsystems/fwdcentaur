@@ -1073,7 +1073,7 @@ mod tests {
             Answer::Text(_) => panic!("JSON"),
         };
         let unbound_to = |key: &str| {
-            format!("fwd: nothing to show: no principal is bound to the Claude Code agent claude-code:{key}/main in any project")
+            format!("fwd: nothing to show: no principal is bound to the agent claude-code:{key}/main in any project")
         };
         let name_or_succeed = "name yourself with `fwd principal add <name> --role <role>`, or `fwd principal add <name> --succeeds <old name>` when this session carries on another's work";
         let in_a_terminal = || unbound("claude-code:c1/main", Origin::Conversation, Format::Text);

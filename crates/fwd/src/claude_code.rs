@@ -28,8 +28,12 @@ pub(crate) mod app_record;
 
 use anyhow::{anyhow, Result};
 use fwd_core::session_key::AppRecord;
-use fwd_core::subject::{self, AgentIds};
+use fwd_core::subject::{self, AgentIds, Issuer};
 use serde_json::{json, Value};
+
+/// The issuer of the subjects of Claude Code's agents (`fwd_core::subject`), whose conversations
+/// alone are recorded for the sessions they belong to (`fwd_core::session_key`).
+pub static ISSUER: Issuer = Issuer::new("claude-code");
 
 /// fwd's commands the hook never approves: they act for the machine or its person, not for an
 /// agent, so they need no agent's stamp, and approving them without a prompt would give away more

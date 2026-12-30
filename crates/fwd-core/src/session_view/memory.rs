@@ -14,7 +14,7 @@ use crate::decision_log::date;
 use crate::memories::{self, Attached};
 use crate::ops::{and_list, text};
 use crate::project_graph::{ProjectGraph, ProjectRecord, Whose};
-use crate::subject;
+use crate::subject::{self, Agent};
 use crate::working_set::Known;
 use ankurah::property::{PropertyAccessError, PropertyError};
 use ankurah::EntityId;
@@ -85,7 +85,7 @@ fn principals_of(known: &Known, session: &str) -> Vec<SessionPrincipal> {
         of_session.extend(bound.into_iter().map(|p| SessionPrincipal {
             id: p.id(),
             project: project.clone(),
-            own_thread: p.subject().ok().flatten().is_some_and(|s| subject::is_main_thread(&s)),
+            own_thread: p.subject().ok().flatten().as_deref().and_then(Agent::read).is_some_and(|a| a.is_own_thread()),
         }));
     }
     of_session

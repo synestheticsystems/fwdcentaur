@@ -4,7 +4,7 @@
 
 use crate::model::{PrincipalKind, PrincipalView};
 use crate::project_graph::ProjectGraph;
-use crate::subject;
+use crate::subject::{self, Agent};
 use crate::working_set::{Holder, Known};
 use ankurah::EntityId;
 use anyhow::{bail, Result};
@@ -44,9 +44,9 @@ impl Actor {
             Holder::Agent(agent) => (among(&|p| subject::bound_to(p, agent)), Some(agent.to_string())),
             Holder::Principal(id) => (BTreeSet::from([id]), acting.subject()?),
         };
-        let session = subject.filter(|s| subject::session_of(s).is_some()).map(|agent| ActorsSession {
-            principals: among(&|p| subject::of_same_session(p, &agent)),
-            own_thread: subject::is_main_thread(&agent),
+        let session = subject.as_deref().and_then(Agent::read).map(|agent| ActorsSession {
+            principals: among(&|p| agent.session().principals(p)),
+            own_thread: agent.is_own_thread(),
         });
         Ok(Actor { me, kind: acting.kind()?, principals, session })
     }

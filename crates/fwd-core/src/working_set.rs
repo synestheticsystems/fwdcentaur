@@ -18,7 +18,8 @@ use crate::ops::{self, MessageContext, ASKS_KEY, ASKS_PROJECT};
 use crate::project_graph::{InProjectView, ProjectGraph, ProjectGraphError, ProjectRecord};
 use crate::query::with_strings;
 use crate::route::Route;
-use crate::{hold, reason, routing, subject};
+use crate::subject::{self, Agent};
+use crate::{hold, reason, routing};
 use ankurah::ankql::ast::{Parsed, Selection};
 use ankurah::EntityId;
 use ankurah_commons::records::EditedView;
@@ -100,7 +101,7 @@ impl Holding {
 
     /// Whether the principal is bound to its session's own thread, not to a subagent.
     pub fn is_own_thread(&self) -> bool {
-        self.subject.as_deref().is_some_and(subject::is_main_thread)
+        self.subject.as_deref().and_then(Agent::read).is_some_and(|agent| agent.is_own_thread())
     }
 
     /// What the principal is, as a sentence or a tag beside its name says it: its role, `agent` for

@@ -12,6 +12,7 @@ use fwd_core::daemon::{self, Autostart, Client};
 use fwd_core::model::AgentRole;
 use fwd_core::ops;
 use fwd_core::project::{NamedProject, Paths};
+use fwd_core::rules;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -530,7 +531,7 @@ async fn an_agent_two_principals_that_are_not_retired_are_bound_to_is_told_who_r
 
     let refused = s.refusal(&s.alpha, &stamped(C1, "a1"), &["principal", "retire", &two])?;
     assert!(
-        refused.contains(&format!("2 principals of this project that are not retired are bound to the Claude Code agent {subject}"))
+        refused.contains(&format!("2 principals of this project that are not retired are bound to the agent {subject}"))
             && refused.contains("or the agent itself does in a command the fwd plugin does not stamp, as one that starts with `env` is not, with `--as` naming the one it is")
             && refused.contains(&format!("{one} (implementer)"))
             && refused.contains(&format!("{two} (implementer)")),
@@ -594,8 +595,7 @@ fn a_write_awaiting_the_app_is_refused_with_what_context_says() -> Result<()> {
     s.app_lists(C1, &[])?;
     s.json(&s.alpha, &stamped(C1, "main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
     let refused = s.refusal(&s.alpha, &stamped(C2, "main"), &["task", "create", "Too early"])?;
-    let prefix =
-        format!("this command runs as the Claude Code agent claude-code:{C2}/main, which acts as no principal yet: ");
+    let prefix = format!("this command runs as the agent claude-code:{C2}/main, which acts as no principal yet: ");
     let words = refused.trim().split_once(&prefix).map(|(_, words)| words.to_string());
     let words = words.unwrap_or_else(|| panic!("{refused}"));
     assert!(
@@ -605,5 +605,41 @@ fn a_write_awaiting_the_app_is_refused_with_what_context_says() -> Result<()> {
     assert!(!refused.contains("principal bind") && !refused.contains("take over"), "{refused}");
     let told = s.text(&s.alpha, &stamped(C2, "main"), &["context", "--format", "text"])?;
     assert!(told.trim().ends_with(&format!("; {words}")), "fwd context says the same: {told}");
+    Ok(())
+}
+
+/// An unstamped write in a session is refused where the subject of a principal of the project cannot
+/// be read, with that principal's name and short id, or its short id alone where its name cannot be
+/// read either: fwd cannot say then that none of the session's agents is bound, which is what lets
+/// such a command act as the person. With no such principal the same write is taken.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unstamped_write_is_refused_where_a_principals_subject_cannot_be_read() -> Result<()> {
+    let s = Scratch::new()?;
+    s.app_lists(C1, &[])?;
+    s.json(&s.alpha, &[], &["--as", "impl-odd", "principal", "add", "impl-odd", "--role", "implementer"])?;
+    let unstamped = [("CLAUDE_CODE_SESSION_ID", C1), ("CLAUDE_CODE_HOST_SESSION_ID", X)];
+    s.json(&s.alpha, &unstamped, &["task", "create", "By the person"])?;
+    let client = s.client().await?;
+    let principals = ops::principals(&client.graph).await?;
+    let odd = principals.iter().find(|p| p.handle().is_ok_and(|handle| handle == "impl-odd"));
+    let odd = odd.expect("the principal made");
+    let id = rules::short_id(&odd.id());
+    for (of_the_name, whose) in [(false, format!("`@impl-odd` ({id})")), (true, id)] {
+        client
+            .while_writing(async {
+                let trx = client.graph.begin();
+                let record = trx.edit(odd)?;
+                let (subject, handle) = (record.subject()?, record.handle()?);
+                let property = if of_the_name { handle.property } else { subject.property };
+                subject.backend.set(property, Some(ankurah::Value::I64(7)));
+                Ok(trx.commit().await?)
+            })
+            .await?;
+        let refused = s.refusal(&s.alpha, &unstamped, &["task", "create", "Unstamped"])?;
+        let told = format!(
+            "the subject of the principal {whose} cannot be read, so fwd cannot tell whether an agent of this session is bound to it"
+        );
+        assert!(refused.contains(&told) && refused.contains("invalid variant"), "{refused}");
+    }
     Ok(())
 }

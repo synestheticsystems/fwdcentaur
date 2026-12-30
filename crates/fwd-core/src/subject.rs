@@ -1,21 +1,26 @@
-//! Which Claude Code agent runs a command, its subject, so that what an agent writes is attributed
-//! to that agent and not to its lead, the person or an agent before it (Daniel, 2026-09-29:
-//! "ideally there would be one user per agent, and each agent would name itself";
-//! docs/DECISIONS.md, D112 and D118; docs/design/agents-and-inbox.md, "An agent's identity"). The
-//! fwd plugin's hook (integrations/claude-code) puts into each command it stamps the id of the
-//! session's conversation, the agent's id and, where the Claude desktop app hosts the session, the
-//! app's id for it, as [`SESSION_VAR`], [`AGENT_VAR`] and [`APP_SESSION_VAR`] ([`AgentIds`]). The
-//! subject is `claude-code:<key>/<agent>`, where the key is the principal session's: the app's id
-//! where the app vouches for the conversation, which stays the same as the person rewinds or clears
-//! the conversation, and otherwise the conversation's id (docs/DECISIONS.md, D276, D277 and D278;
-//! `crate::session_key` finds it).
+//! An agent by the one text that names it, its subject, so that what an agent writes is attributed
+//! to that agent and not to its lead, the person or an agent before it (docs/DECISIONS.md, D112 and
+//! D118; docs/design/agents-and-inbox.md, "An agent's identity").
 //!
-//! A Codex thread that calls the daemon's MCP endpoint is a subject too, `codex:<session>/<thread>`
-//! ([`codex`]): the ids Codex attaches to each tool call the model makes (the thread's own id, and
-//! the id of the session tree it belongs to, which a subagent shares with the thread that spawned it
-//! and a fork does not), which the daemon reads at the transport boundary, never from the model's
-//! arguments (crates/fwd/src/mcp.rs). Local metadata is attribution under local trust, not a
-//! security boundary.
+//! A subject is `<issuer>:<key>/<agent>`. The text before the slash is the id of the agent's
+//! session: its issuer and its key, the key of the principal session the agent runs in, which stays
+//! the same as long as the agent's identity should (docs/DECISIONS.md, D276, D277 and D278;
+//! `crate::session_key`). The text after it is the agent's id in that session, [`MAIN`] or the key
+//! again for the session's own thread. An issuer is the word in front of a stored subject, which
+//! the recognizer of the harness the agent runs in gives. An agent is found, followed and held to
+//! the rules by comparing two issuers, whatever their words, so that an agent of a harness no code
+//! here has heard of is treated as any other: what differs by harness is known where the command
+//! line matches an agent to its principal and session, and the stored text is an opaque label, whose
+//! agent need not register (docs/DECISIONS.md, D306 and D307). Two issuers are known here by their
+//! words: Claude Code's, behind the constructor of its subjects ([`claude_code`]), and Codex's,
+//! behind the constructor of its own ([`codex`]) and the one question whether a subject is a Codex
+//! thread's ([`is_codex_thread`]). No other module of fwd-core reads an issuer's word, and an
+//! [`Issuer`] gives it to none.
+//!
+//! A stored subject is read as leniently as it can be ([`Agent::read`]), and made by one constructor
+//! that checks each part ([`Issuer::agent`]), so that a principal bound to a subject no constructor
+//! makes is still found by its session. Local ids are attribution under local trust, not a security
+//! boundary.
 //!
 //! Whom a command that carries a subject acts as is `acting`'s, with the refusals.
 
@@ -27,7 +32,14 @@ pub use acting::{caller, caller_bound, principal_among, principal_of, unnamed, u
 use crate::model::PrincipalView;
 use crate::query::with_strings;
 use ankurah::ankql::ast::{Parsed, Selection};
+use ankurah::property::PropertyAccessError;
 use anyhow::{bail, Result};
+use std::borrow::Cow;
+use std::fmt;
+
+/// The id of a session's own thread, as a recognizer gives it where the harness gives the thread
+/// none.
+pub const MAIN: &str = "main";
 
 /// The variable a stamped command carries the id of the session's conversation in, which Claude
 /// Code calls the session's id.
@@ -41,9 +53,6 @@ pub const AGENT_VAR: &str = "FWD_CLAUDE_AGENT";
 /// so that a stamped command carries the three ids its stamp saw together.
 pub const APP_SESSION_VAR: &str = "FWD_CLAUDE_APP_SESSION";
 
-/// What [`AGENT_VAR`] holds for the session's own thread, to which Claude Code gives no agent id.
-pub const MAIN: &str = "main";
-
 /// The variable Claude Code itself sets in every command it runs, stamped or not: the id of the
 /// session's conversation, the same for a session's subagents.
 pub const CLAUDE_CODE_SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
@@ -55,72 +64,218 @@ pub const CLAUDE_CODE_SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
 /// (`crate::session_key`).
 pub const CLAUDE_CODE_HOST_SESSION_VAR: &str = "CLAUDE_CODE_HOST_SESSION_ID";
 
-/// What every subject of a Claude Code agent starts with.
-const CLAUDE_CODE: &str = "claude-code:";
-
-/// What every subject of a Codex thread starts with.
-const CODEX: &str = "codex:";
-
-/// Whether `id` is an id the stamp may carry and a subject hold: 1 to 128 letters, digits, `.`,
-/// `_` and `-`, which a command can quote without escaping and a subject can be split at `/` again.
-/// Claude Code's session ids are UUIDs and its agent ids hex, so every real one is.
+/// Whether `id` can be a part of a subject: 1 to 128 letters, digits, `.`, `_` and `-`, which a
+/// command can quote without escaping and a subject can be split at `:` and `/` again.
 pub fn valid_id(id: &str) -> bool {
     (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-/// The subject of a command that `agent` (a subagent's id, or [`MAIN`]) of the Claude Code session
-/// whose key is `session` runs, refused for an id [`valid_id`] refuses.
-pub fn claude_code(session: &str, agent: &str) -> Result<String> {
-    for (what, id) in [("session", session), ("agent", agent)] {
-        if !valid_id(id) {
-            bail!(
-                "`{id}` is not a Claude Code {what} id: an id is 1 to 128 letters, digits, `.`, `_` and `-`, as the fwd plugin's stamp writes it"
-            );
-        }
+/// The parts of the subject of an agent, `<issuer>:<key>/<agent>`: the text before the first colon,
+/// the text from there to the first slash, and the rest, whether or not each is an id. None for a
+/// text with no slash, or with its first slash before its first colon, which is no agent's subject.
+fn parts(subject: &str) -> Option<(&str, &str, &str)> {
+    let (session, agent) = subject.split_once('/')?;
+    let (issuer, key) = session.split_once(':')?;
+    Some((issuer, key, agent))
+}
+
+/// The word in front of a subject, which the recognizer of a harness gives and no other module
+/// reads: what is offered here compares two issuers, or makes from one the sessions and the agents
+/// it is in front of.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Issuer(Cow<'static, str>);
+
+impl Issuer {
+    /// The issuer whose word is `word`, as its recognizer names it.
+    pub const fn new(word: &'static str) -> Issuer {
+        Issuer(Cow::Borrowed(word))
     }
-    Ok(format!("{CLAUDE_CODE}{session}/{agent}"))
+
+    fn read(word: &str) -> Issuer {
+        Issuer(Cow::Owned(word.to_string()))
+    }
+
+    /// This issuer's session whose key is `key`, to compare subjects with; making a subject checks
+    /// its parts ([`Issuer::agent`]).
+    pub fn session(&self, key: &str) -> Session {
+        Session { issuer: self.clone(), key: key.to_string() }
+    }
+
+    /// The agent `id` of this issuer's session whose key is `key`: the one constructor of a subject,
+    /// refused where a part is none [`valid_id`] accepts.
+    pub fn agent(&self, key: &str, id: &str) -> Result<Agent> {
+        for (what, part) in [("an issuer", &*self.0), ("a session's key", key), ("an agent's id", id)] {
+            if !valid_id(part) {
+                bail!("`{part}` is not {what}: an id is 1 to 128 letters, digits, `.`, `_` and `-`");
+            }
+        }
+        Ok(Agent { session: self.session(key), id: id.to_string() })
+    }
+
+    /// Whether `subject` is one of an agent of this issuer's.
+    pub fn issued(&self, subject: &str) -> bool {
+        parts(subject).is_some_and(|(issuer, ..)| issuer == self.0)
+    }
+}
+
+/// A session, as the subjects of its agents name it. Displayed, it is its full id,
+/// `<issuer>:<key>`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Session {
+    issuer: Issuer,
+    key: String,
+}
+
+impl fmt::Display for Session {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.issuer.0, self.key)
+    }
+}
+
+impl Session {
+    pub fn issuer(&self) -> &Issuer {
+        &self.issuer
+    }
+
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// Whether `subject` is one of an agent of this session, its own thread or a subagent.
+    pub fn includes(&self, subject: &str) -> bool {
+        parts(subject).is_some_and(|(issuer, key, _)| issuer == self.issuer.0 && key == self.key)
+    }
+
+    /// Whether `principal` is bound to an agent of this session; an error where its subject cannot
+    /// be read, for a reader that must not take such a principal for none of the session's.
+    pub fn binds(&self, principal: &PrincipalView) -> Result<bool, PropertyAccessError> {
+        Ok(principal.subject()?.is_some_and(|subject| self.includes(&subject)))
+    }
+
+    /// The principals of `principals` bound to an agent of this session, less any whose subject
+    /// cannot be read.
+    pub fn principals<'a>(&self, principals: &'a [PrincipalView]) -> Vec<&'a PrincipalView> {
+        principals.iter().filter(|p| self.binds(p).unwrap_or(false)).collect()
+    }
+}
+
+/// An agent, by its subject: its session, and its id in it. Displayed, it is its subject.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Agent {
+    session: Session,
+    id: String,
+}
+
+impl fmt::Display for Agent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.session, self.id)
+    }
+}
+
+impl Agent {
+    /// The agent the stored text `subject` names, whether or not each of its parts is an id; none
+    /// where it is no agent's subject, as a person's account elsewhere (`github:1234`) is not.
+    pub fn read(subject: &str) -> Option<Agent> {
+        let (issuer, key, id) = parts(subject)?;
+        Some(Agent { session: Issuer::read(issuer).session(key), id: id.to_string() })
+    }
+
+    pub fn session(&self) -> &Session {
+        &self.session
+    }
+
+    /// Its id in its session.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Whether it is its session's own thread, not a subagent. A stored subject spells the own
+    /// thread [`MAIN`] or by its session's key again, and both are read whatever the issuer.
+    pub fn is_own_thread(&self) -> bool {
+        self.id == MAIN || self.id == self.session.key
+    }
+
+    /// Whether `other` has this agent's id in another session of the same issuer. Where a harness
+    /// gives each agent an id that no other session's agent has, the two are one agent, seen under
+    /// two sessions. For the id [`MAIN`] it tells nothing of the agent, since that is the same id in
+    /// every session.
+    pub fn has_its_id_in_another_session(&self, other: &Agent) -> bool {
+        self.id == other.id && self.session.issuer == other.session.issuer && self.session.key != other.session.key
+    }
+
+    /// The same agent under `key`, another key of its session, as a move binds a principal to it
+    /// (`crate::session_key`); refused where `key` is no id. None where it would name another agent
+    /// than this one: for an own thread spelled by its session's key, which under another key would
+    /// be a subagent, and for a subagent whose id is `key`, which would be the own thread. An own
+    /// thread whose id is [`MAIN`] has one under any key.
+    pub fn under(&self, key: &str) -> Result<Option<Agent>> {
+        if self.id != MAIN && (self.is_own_thread() || self.id == key) {
+            return Ok(None);
+        }
+        self.session.issuer.agent(key, &self.id).map(Some)
+    }
+}
+
+/// A subject as the sentences name it: `the agent <subject>`.
+pub fn words(subject: &str) -> String {
+    format!("the agent {subject}")
+}
+
+/// The principals of `principals` bound to `subject`.
+pub fn bound_to<'a>(principals: &'a [PrincipalView], subject: &str) -> Vec<&'a PrincipalView> {
+    principals.iter().filter(|p| p.subject().ok().flatten().as_deref() == Some(subject)).collect()
+}
+
+/// `principals` by name, then by id, so that the order is the same in whatever order they are read:
+/// the order in which a session's principals of one project stand wherever they are listed, and in
+/// which those not retired move between its keys (`crate::session_key`).
+pub(crate) fn by_name<'a>(principals: impl IntoIterator<Item = &'a PrincipalView>) -> Vec<&'a PrincipalView> {
+    let mut principals: Vec<_> = principals.into_iter().collect();
+    principals.sort_by_key(|p| (p.handle().ok(), p.id()));
+    principals
+}
+
+/// The issuer of the subjects of Claude Code's agents.
+const CLAUDE_CODE: Issuer = Issuer::new("claude-code");
+
+/// The issuer of the subjects of Codex's threads.
+const CODEX: Issuer = Issuer::new("codex");
+
+/// The subject of a command that `agent` (a subagent's id, or [`MAIN`]) of the Claude Code session
+/// whose key is `session` runs.
+pub fn claude_code(session: &str, agent: &str) -> Result<String> {
+    Ok(CLAUDE_CODE.agent(session, agent)?.to_string())
+}
+
+/// Whether `subject` is a Codex thread's.
+pub fn is_codex_thread(subject: &str) -> bool {
+    CODEX.issued(subject)
 }
 
 /// The subject of the Codex thread `thread`, of the session tree `session` (the id of the thread at
-/// its root, which is `thread` itself for a thread that no other spawned), refused for an id
-/// [`valid_id`] refuses. Codex's ids are UUIDs, so every real one is valid.
+/// its root, which is `thread` itself for a thread that no other spawned). Codex's ids are UUIDs, so
+/// every real one is valid.
 pub fn codex(session: &str, thread: &str) -> Result<String> {
-    for (what, id) in [("session", session), ("thread", thread)] {
-        if !valid_id(id) {
-            bail!("`{id}` is not a Codex {what} id: an id is 1 to 128 letters, digits, `.`, `_` and `-`");
-        }
-    }
-    Ok(format!("{CODEX}{session}/{thread}"))
+    Ok(CODEX.agent(session, thread)?.to_string())
 }
 
-/// The session and the agent or thread a subject names, and which harness, when it is a Claude
-/// Code agent's or a Codex thread's.
-fn parts(subject: &str) -> Option<(&'static str, &str, &str)> {
-    let (harness, rest) = match (subject.strip_prefix(CLAUDE_CODE), subject.strip_prefix(CODEX)) {
-        (Some(rest), _) => ("Claude Code", rest),
-        (_, Some(rest)) => ("Codex", rest),
-        _ => return None,
-    };
-    let (session, agent) = rest.split_once('/')?;
-    Some((harness, session, agent))
+/// The principals of `principals` bound to an agent of the Claude Code session whose key is
+/// `session`, its own thread's or a subagent's.
+pub fn of_session<'a>(principals: &'a [PrincipalView], session: &str) -> Vec<&'a PrincipalView> {
+    CLAUDE_CODE.session(session).principals(principals)
 }
 
-/// A subject as the sentences name it: `the Claude Code agent claude-code:<key>/<agent>`, or `the
-/// Codex thread codex:<session>/<thread>`.
-pub fn words(subject: &str) -> String {
-    match parts(subject) {
-        Some(("Codex", ..)) => format!("the Codex thread {subject}"),
-        _ => format!("the Claude Code agent {subject}"),
-    }
-}
-
-/// The session of a subject as the sentences name it: `the Claude Code session <id>`, or `the
-/// Codex session <id>`.
-pub fn session_words(subject: &str) -> String {
-    match parts(subject) {
-        Some((harness, session, _)) => format!("the {harness} session {session}"),
-        None => format!("the session of {subject}"),
-    }
+/// A selection of the principals bound to an agent of the Claude Code session whose key is
+/// `session`, as [`of_session`] finds them among a list: every subject that starts with the
+/// session's, as one range of the text the store compares by its bytes, the subjects
+/// `claude-code:<session>/` up to, not including, `claude-code:<session>0`, `0` being the character
+/// after `/`. What a view of the session listens to for an agent of it naming itself, retiring or
+/// being renamed (`live_read`), rather than to every principal, which every write changes as it
+/// stamps its author.
+pub fn of_session_selection(session: &str) -> Result<Selection<Parsed>> {
+    let from = format!("{}/", CLAUDE_CODE.session(session));
+    let before = format!("{}0", CLAUDE_CODE.session(session));
+    with_strings("subject >= ? AND subject < ?", &[&from, &before])
 }
 
 /// What a command carries of the Claude Code agent that runs it, from which its subject is found
@@ -173,126 +328,101 @@ pub fn from_env(conversation: Option<&str>, agent: Option<&str>, app: Option<&st
     }
 }
 
-/// The subject of the agent `subject` names, of a Claude Code session, under `id`, its session's
-/// key: what the move to the key binds a principal to, so that the principal stays the same agent's
-/// as the session is keyed by the app's id (`crate::session_key`). None for a subject of no
-/// Claude Code agent; refused for an id [`valid_id`] refuses.
-pub fn same_agent_under(subject: &str, id: &str) -> Result<Option<String>> {
-    match parts(subject) {
-        Some(("Claude Code", _, agent)) => claude_code(id, agent).map(Some),
-        _ => Ok(None),
-    }
-}
-
-/// The agent a subject of a Claude Code agent names: a subagent's id, or [`MAIN`]; none for any
-/// other subject.
-pub fn agent_of(subject: &str) -> Option<&str> {
-    match parts(subject) {
-        Some(("Claude Code", _, agent)) => Some(agent),
-        _ => None,
-    }
-}
-
-/// The session a subject names, when it is a Claude Code agent's or a Codex thread's.
-pub fn session_of(subject: &str) -> Option<&str> {
-    parts(subject).map(|(_, session, _)| session)
-}
-
-/// Whether two subjects are agents of the same session of the same harness: a Codex session's id
-/// is never taken for a Claude Code session's.
-pub fn same_session(a: &str, b: &str) -> bool {
-    match (parts(a), parts(b)) {
-        (Some((ha, sa, _)), Some((hb, sb, _))) => ha == hb && sa == sb,
-        _ => false,
-    }
-}
-
-/// Whether a subject is a session's own thread, and not a subagent: a Claude Code session's
-/// ([`MAIN`]), or a Codex thread at the root of its session tree, whose id is the session's.
-pub fn is_main_thread(subject: &str) -> bool {
-    match parts(subject) {
-        Some(("Codex", session, thread)) => session == thread,
-        Some((_, _, agent)) => agent == MAIN,
-        None => false,
-    }
-}
-
-/// The principals of `principals` bound to `subject`.
-pub fn bound_to<'a>(principals: &'a [PrincipalView], subject: &str) -> Vec<&'a PrincipalView> {
-    principals.iter().filter(|p| p.subject().ok().flatten().as_deref() == Some(subject)).collect()
-}
-
-/// The principals of `principals` bound to an agent of the Claude Code session whose key is
-/// `session`, its own thread's or a subagent's.
-pub fn of_session<'a>(principals: &'a [PrincipalView], session: &str) -> Vec<&'a PrincipalView> {
-    principals
-        .iter()
-        .filter(|p| {
-            p.subject().ok().flatten().is_some_and(|s| s.starts_with(CLAUDE_CODE) && session_of(&s) == Some(session))
-        })
-        .collect()
-}
-
-/// A selection of the principals bound to an agent of the Claude Code session whose key is
-/// `session`, as [`of_session`] finds them among a list: every subject that starts with the
-/// session's, as one range of the text the store compares by its bytes, the subjects
-/// `claude-code:<session>/` up to, not including, `claude-code:<session>0`, `0` being the character
-/// after `/`. What a view of the session listens to for an agent of it naming itself, retiring or
-/// being renamed (`live_read`), rather than to every principal, which every write changes as it
-/// stamps its author.
-pub fn of_session_selection(session: &str) -> Result<Selection<Parsed>> {
-    let from = format!("{CLAUDE_CODE}{session}/");
-    let before = format!("{CLAUDE_CODE}{session}0");
-    with_strings("subject >= ? AND subject < ?", &[&from, &before])
-}
-
-/// The principals of `principals` bound to an agent of the session `subject` is an agent of, its
-/// own thread's or a subagent's, of either harness ([`same_session`]).
-pub fn of_same_session<'a>(principals: &'a [PrincipalView], subject: &str) -> Vec<&'a PrincipalView> {
-    principals.iter().filter(|p| p.subject().ok().flatten().is_some_and(|s| same_session(&s, subject))).collect()
-}
-
-/// `principals` by name, then by id, so that the order is the same in whatever order they are read:
-/// the order in which a session's principals of one project stand wherever they are listed, and in
-/// which those not retired move between its keys (`crate::session_key`).
-pub(crate) fn by_name<'a>(principals: impl IntoIterator<Item = &'a PrincipalView>) -> Vec<&'a PrincipalView> {
-    let mut principals: Vec<_> = principals.into_iter().collect();
-    principals.sort_by_key(|p| (p.handle().ok(), p.id()));
-    principals
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// A stored subject is read by its first colon and the first slash after it, whatever stands in
+    /// front: both forms fwd writes, one of a harness no code names, and one whose part is no id,
+    /// which is read and cannot be made. A text with no slash, or with its first slash before its
+    /// first colon, is no agent's.
     #[test]
-    fn a_subject_names_the_session_and_the_agent_and_only_real_ids() {
-        assert_eq!(claude_code("56693b92-71ca", "a7b8a42").unwrap(), "claude-code:56693b92-71ca/a7b8a42");
-        assert_eq!(claude_code("s1", MAIN).unwrap(), "claude-code:s1/main");
-        assert!(claude_code("s1", "a/b").is_err(), "a slash would split the subject elsewhere");
-        assert!(claude_code("s 1", "a").is_err());
-        assert!(claude_code("", "a").is_err());
-        assert!(claude_code("s1", "'; rm -rf ~").is_err());
-        assert_eq!(session_of("claude-code:s1/a1"), Some("s1"));
-        assert_eq!(session_of("github:1234"), None);
-        assert!(is_main_thread("claude-code:s1/main"));
-        assert!(!is_main_thread("claude-code:s1/a1"));
-        assert!(!is_main_thread("github:main"));
+    fn a_stored_subject_is_read_by_its_first_colon_and_slash_whatever_its_issuer() {
+        for (subject, session, key, id) in [
+            ("claude-code:s1/a7b8a42", "claude-code:s1", "s1", "a7b8a42"),
+            ("codex:t-root/t-child", "codex:t-root", "t-root", "t-child"),
+            ("zed9:s7/main", "zed9:s7", "s7", "main"),
+            ("zed9:s7:x/a/b", "zed9:s7:x", "s7:x", "a/b"),
+            ("zed9:s7/not an id", "zed9:s7", "s7", "not an id"),
+        ] {
+            let agent = Agent::read(subject).unwrap_or_else(|| panic!("{subject} is an agent's"));
+            assert_eq!(agent.session().to_string(), session);
+            assert_eq!((agent.session().key(), agent.id()), (key, id), "{subject}");
+            assert_eq!(agent.to_string(), subject, "it is printed as it is stored");
+        }
+        for not_an_agents in ["github:1234", "zed9", "", "zed9/s7:main", "/zed9:s7/main"] {
+            assert_eq!(Agent::read(not_an_agents), None, "{not_an_agents}");
+        }
+        assert_eq!(Issuer::new("zed9").agent("s7", MAIN).expect("three ids").to_string(), "zed9:s7/main");
+        for (issuer, key, id, refused) in [
+            ("zed 9", "s7", "a1", "`zed 9` is not an issuer"),
+            ("zed9", "", "a1", "`` is not a session's key"),
+            ("zed9", "s7", "a/b", "`a/b` is not an agent's id"),
+        ] {
+            let said = Issuer::new(issuer).agent(key, id).expect_err(refused).to_string();
+            assert_eq!(said, format!("{refused}: an id is 1 to 128 letters, digits, `.`, `_` and `-`"));
+        }
+    }
+
+    /// Two sessions are one where their issuer and their key are, so that a key two issuers give is
+    /// two sessions' and a key that starts another is another session's. An agent whose id no
+    /// constructor would take is found by its session as any other.
+    #[test]
+    fn a_session_includes_its_agents_and_none_of_another_issuers_or_another_key() {
+        let session = Issuer::new("zed9").session("s1");
+        for its_own in ["zed9:s1/main", "zed9:s1/a1", "zed9:s1/not an id"] {
+            assert!(session.includes(its_own), "{its_own}");
+        }
+        for another in ["yak3:s1/main", "zed9:s10/main", "zed:s1/main", "github:s1", "zed9:s1"] {
+            assert!(!session.includes(another), "{another}");
+        }
     }
 
     #[test]
-    fn a_codex_subject_names_its_session_tree_and_thread_and_is_another_harness_session() {
-        assert_eq!(codex("t-root", "t-root").unwrap(), "codex:t-root/t-root");
-        assert!(codex("s", "a/b").is_err());
-        assert!(codex("", "t").is_err());
-        assert_eq!(session_of("codex:s1/t2"), Some("s1"));
-        assert!(is_main_thread("codex:s1/s1"), "a thread at the root of its session tree is its own");
-        assert!(!is_main_thread("codex:s1/t2"), "a subagent shares its session with the thread that spawned it");
-        assert!(same_session("codex:s1/s1", "codex:s1/t2"));
-        assert!(!same_session("codex:s1/s1", "claude-code:s1/main"), "the harnesses' sessions are apart");
-        assert_eq!(words("codex:s1/t2"), "the Codex thread codex:s1/t2");
-        assert_eq!(words("claude-code:s1/main"), "the Claude Code agent claude-code:s1/main");
-        assert_eq!(session_words("codex:s1/t2"), "the Codex session s1");
+    fn the_own_thread_is_main_or_its_sessions_key_and_no_other_agent() {
+        let own = |subject: &str| Agent::read(subject).expect("an agent's").is_own_thread();
+        for issuer in ["claude-code", "codex", "zed9"] {
+            assert!(own(&format!("{issuer}:s1/main")) && own(&format!("{issuer}:s1/s1")), "{issuer}");
+            assert!(!own(&format!("{issuer}:s1/a1")) && !own(&format!("{issuer}:s1/s2")), "{issuer}");
+        }
+    }
+
+    /// The agent a move binds a principal to under another key of its session is the same agent's, of
+    /// the same issuer. An own thread spelled by its key has none, since it would be a subagent
+    /// there, and nor has a subagent whose id is the other key, which would be the own thread there.
+    #[test]
+    fn the_same_agent_under_another_key_keeps_its_issuer_and_an_own_thread_spelled_by_its_key_has_none() {
+        let under = |subject: &str, key: &str| {
+            let agent = Agent::read(subject).expect("an agent's");
+            agent.under(key).expect("a key").map(|agent| agent.to_string())
+        };
+        for issuer in ["claude-code", "codex", "zed9"] {
+            let of = |rest: &str| format!("{issuer}:{rest}");
+            assert_eq!(under(&of("c1/main"), "x"), Some(of("x/main")));
+            assert_eq!(under(&of("c1/a7"), "x"), Some(of("x/a7")));
+            assert_eq!(under(&of("c1/c1"), "x"), None, "an own thread spelled by its key");
+            assert_eq!(under(&of("c1/x"), "x"), None, "the key is the agent's own id");
+            assert_eq!(under(&of("c1/main"), MAIN), Some(of("main/main")), "`main` is the own thread under any key");
+        }
+        let refused =
+            Agent::read("zed9:c1/main").expect("an agent's").under("not a key").expect_err("no subject holds it");
+        assert!(refused.to_string().starts_with("`not a key` is not a session's key"), "{refused}");
+    }
+
+    /// An agent's id in another session of its issuer, an own thread spelled by its key included, and
+    /// two sessions' own threads, which are two agents, both having the id `main`; not in its own
+    /// session, nor another issuer's, nor another agent's id.
+    #[test]
+    fn an_agents_id_is_found_in_another_session_of_its_issuer_alone() {
+        let elsewhere = |a: &str, b: &str| {
+            let agent = |subject: &str| Agent::read(subject).expect("an agent's");
+            agent(a).has_its_id_in_another_session(&agent(b))
+        };
+        assert!(elsewhere("zed9:s1/t", "zed9:s2/t") && elsewhere("zed9:t/t", "zed9:s2/t"));
+        assert!(elsewhere("zed9:s1/main", "zed9:s2/main"));
+        for (a, b) in [("zed9:s1/t", "zed9:s1/t"), ("zed9:s1/t", "yak3:s2/t"), ("zed9:s1/t", "zed9:s2/u")] {
+            assert!(!elsewhere(a, b), "{a} and {b}");
+        }
     }
 
     #[test]
@@ -319,15 +449,5 @@ mod tests {
             let ids = from_env(Some("c1"), Some("a1"), Some(not_a_key)).unwrap().expect("an agent");
             assert_eq!(ids.app_session, None, "{not_a_key:?}");
         }
-    }
-
-    #[test]
-    fn a_subject_under_a_key_keeps_its_agent_and_a_codex_one_has_none() {
-        let under = |subject, id| same_agent_under(subject, id).unwrap();
-        assert_eq!(under("claude-code:c1/main", "local_x").as_deref(), Some("claude-code:local_x/main"));
-        assert_eq!(under("claude-code:c1/a7b8", "local_x").as_deref(), Some("claude-code:local_x/a7b8"));
-        assert_eq!(under("codex:s1/t1", "local_x"), None);
-        assert_eq!(under("github:1", "local_x"), None);
-        assert!(same_agent_under("claude-code:c1/main", "local x").is_err(), "no subject holds that id");
     }
 }
