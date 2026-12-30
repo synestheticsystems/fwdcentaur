@@ -20,9 +20,10 @@ def swap(a, b):
 
 
 def leads_into(path, folder):
-    """Whether a path is this folder or below it, or passes through it on its way to elsewhere, as by a link that lies
-    in it. The same folder can be written in several ways, in another case among them where the disk does not tell
-    cases apart."""
+    """Whether a path ends in this folder, at it or below it, or passes through it by a link that lies in it. A link
+    elsewhere that leads to such a link, and so into the folder and out again, is not met: a person has to build that
+    chain on purpose. The same folder can be written in several ways, in another case among them where the disk does
+    not tell cases apart."""
     folder = folder.resolve()
     for on_the_way in (path, *path.parents):
         there = on_the_way.resolve()
