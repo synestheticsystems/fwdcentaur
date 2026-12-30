@@ -13,7 +13,9 @@
 //!    since the place may be wrong.
 //! 2. So is an index that a newer build laid out: two builds in use on one machine would each empty what
 //!    the other filled.
-//! 3. One that an older build laid out is emptied.
+//! 3. One that an older build laid out is emptied, or brought to this build's layout with all it holds. One
+//!    that is brought over is checked before the change is kept, and if the check fails it is left as it was
+//!    and does not open.
 //! 4. Whoever opens it to fill it says whose vectors it is to hold, by their fingerprint. One that
 //!    holds another's is emptied.
 //!
