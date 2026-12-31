@@ -136,6 +136,8 @@ class DaemonsThroughAnotherRuntimeFolder(CutoverTest):
                     self.assert_names_the_other(machine, ended.said, machine.path(f"data.{layout}"))
                     self.assertIn(f"it serves the folder that is put back at {machine.data}, ", ended.said)
                     self.assert_has_a_row_by_hand(direction, "it serves the folder that is put back at", ended.said)
+                    # One that was there before the undo is told of before it, since an undo that fails makes no look after it.
+                    self.assertEqual("undone: " in ended.said.partition("to read")[0], right_before == "rename", ended.said)
                     self.assertEqual(ended.said.count("to read"), 1, ended.said)
                     self.assert_undone(machine, ended, undone(direction))
 

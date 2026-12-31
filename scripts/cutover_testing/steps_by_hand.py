@@ -1,15 +1,14 @@
 """cutover-ankurah-0.10-by-hand.md, followed on a scratch machine: each command is read from the file,
 below its heading, and run in the shell a person has on macOS."""
 
-import re
 import subprocess
 
 from cutover_testing.by_hand_file import commands, headings, places_linked, told_after_a_kill, told_after_a_run_undone
-from cutover_testing.machine import PROJECT, SCRIPT
+from cutover_testing.machine import GIVES_UP_AFTER, PROJECT, SCRIPT
 from cutover_testing.states import DIRECTIONS
 
 # These end with the status of the last thing they looked for, which need not be there.
-LOOKS = ("2. End what still runs", "3. Look into each folder", "Look after the checkouts")
+LOOKS = ("2. End what still runs", "3. Look into each folder", "Look for a project that a command registered or changed", "Look after the checkouts")
 CHECK = "Check what the daemon hosts"
 
 
@@ -42,7 +41,7 @@ class StepsByHand:
         env = self.machine.env(STAND_IN_FAULTS=",".join(self.machine.faults))
         env["PATH"] = f"{self.stand_ins}:{env['PATH']}"
         done = subprocess.run(
-            ["zsh", "-f", "-c", shell], cwd=self.machine.broken_worktree(), env=env, capture_output=True, text=True, timeout=120,
+            ["zsh", "-f", "-c", shell], cwd=self.machine.broken_worktree(), env=env, capture_output=True, text=True, timeout=GIVES_UP_AFTER,
         )
         self.case.assertEqual(done.stderr != "", complains, f"{heading}: {done.stderr}")
         self.case.assertEqual("nothing changed" in done.stdout, does == "nothing", done.stdout)
@@ -106,7 +105,7 @@ class StepsByHand:
             elif step not in ("Undo `forward`", CHECK):  # to undo is the other way out, and the check is made at the end
                 self.run(step)
         self.case.assertEqual(list(machine.backups.glob("*.partial")) + machine.leftovers(), [])
-        if re.search("`fwd` command starts", told):
+        if "`fwd` command starts" in told:
             machine.start_daemon()
         if f"run `{direction}` again" in told or "run the same command again" in told:
             ended = machine.cutover(direction, report=machine.home / "another-report")

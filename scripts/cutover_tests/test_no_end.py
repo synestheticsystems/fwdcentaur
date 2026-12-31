@@ -4,10 +4,11 @@ slow to end or never does."""
 import os
 import re
 import signal
+from datetime import datetime, timedelta
 
 from cutover_run.hops import HOPS
 from cutover_testing.case import CutoverTest, IN_THE_UNDO, at, undone
-from cutover_testing.machine import PROJECT, Ended, is_running, wait_until
+from cutover_testing.machine import GIVES_UP_AFTER, PROJECT, Ended, is_running, wait_until
 from cutover_testing.states import CONVERTED, DIRECTIONS, NEW_PAIR, OLD_PAIR
 from cutover_testing.steps_by_hand import StepsByHand
 
@@ -34,6 +35,9 @@ class CallsWithoutAnAnswer(CutoverTest):
                 self.assertGreaterEqual(ended.said.count("(try 1 of 3)"), {"fails": 5, "hangs": 7}[fault])
 
     def test_a_call_that_never_ends_ends_the_run_by_the_way_out_of_its_step(self):
+        # The seconds each call has. The one that hangs uses them up at every try. The others have no more either, and
+        # where a busy machine makes one of them take longer, the run ends at that one or tells of its tries too.
+        limit = 5
         for direction, (before, changes, _, incoming) in DIRECTIONS.items():
             outgoing = "old" if incoming == "new" else "new"
             of_a_forward = (("old", "graph", 3), ("old", "decisions", 3), ("new", "version-of-the-staged", 3), ("old", "backup", 1))
@@ -45,9 +49,9 @@ class CallsWithoutAnAnswer(CutoverTest):
                 with self.subTest(direction=direction, build=build, call=call):
                     machine = self.switchable("ankurah-0.10", direction)
                     daemon = machine.daemon()
-                    machine.limits = {"READ_LIMIT": 2, "BACKUP_LIMIT": 2}
+                    machine.limits = {"READ_LIMIT": limit, "BACKUP_LIMIT": limit}
                     machine.faults = [f"{getattr(machine, build)}:hangs-at-{call}"]
-                    ended = machine.cutover(direction, start_wait=6)
+                    ended = machine.cutover(direction, start_wait=3 * limit)  # a third of which each status of its daemon has
                     self.assertEqual(ended.status, 1, ended.said)
                     self.assert_has_a_row_by_hand(direction, "had not ended after", ended.said)
                     if (build, call) != (incoming, "status"):  # which is asked for as long as the daemon has to answer
@@ -98,7 +102,7 @@ class CallsWithoutAnAnswer(CutoverTest):
         self.addCleanup(script.stdout.close)
         wait_until((machine.record / "hangs-at-version").exists, "the new build to hang")
         script.send_signal(signal.SIGTERM)
-        said, _ = script.communicate(timeout=60)
+        said, _ = script.communicate(timeout=GIVES_UP_AFTER)
         self.assertNotIn("(try", said)
         self.assert_undone(machine, Ended(script.returncode, said), CONVERTED)
 
@@ -162,11 +166,13 @@ class DaemonsThatAreSlowToEnd(CutoverTest):
 
     def undone_with_a_daemon_that(self, fault, direction, stop_wait):
         """A run that starts a daemon which listens, though no answer of it comes, and which has `fault` once the undo
-        asks it to end."""
+        asks it to end. The run stands still until that daemon listens, since a signal before then ends any at once."""
         machine = self.switchable("ankurah-0.10", direction)
         incoming = machine.new if direction == "forward" else machine.old
         machine.faults = [f"{incoming}:unseen", f"{incoming}:{fault}"]
-        ended = machine.cutover(direction, stop_wait=stop_wait, start_wait=1)
+        ended = machine.cutover_while(
+            direction, "answer", lambda: wait_until(machine.daemon, "the daemon it started to listen"), stop_wait=stop_wait, start_wait=1,
+        )
         self.assert_undone(machine, ended, undone(direction))
         self.assert_has_a_row_by_hand(direction, "the daemon it started did not answer within", ended.said)
         self.assertIn(f"its process has {stop_wait} s, and is killed after that", ended.said)
@@ -183,7 +189,17 @@ class DaemonsThatAreSlowToEnd(CutoverTest):
 
     def test_an_undo_waits_for_a_daemon_that_is_late_to_end_and_leaves_no_log_beside_the_original(self):
         machine, ended = self.undone_with_a_daemon_that("late-to-end", "back", stop_wait=60)
-        self.assertNotIn("killed", ended.said.replace("is killed after that", ""))
+        # Before its undo the run kills each `fwd daemon status` that does not end in a third of its start wait, and says so.
+        of_the_undo = ended.said.partition("asked the daemon it started")[2]
+        self.assertRegex(of_the_undo, r"\] ended the daemon it started \(pid \d+\)\n")
+        # That the daemon was late shows only between these two lines: a busy machine makes the whole run long as well.
+        # The stand-in takes 12 s to end, and a second is left to a clock that is being set. The lines give no date.
+        asked, gone = (
+            datetime.strptime(time, "%H:%M:%S.%f")
+            for time in re.findall(r"\[([\d:.]+)\] (?:asked|ended) the daemon it started", ended.said)
+        )
+        self.assertGreater((gone - asked) % timedelta(days=1), timedelta(seconds=11), ended.said)
+        self.assertNotIn("killed", of_the_undo.replace("is killed after that", ""))
         self.assertEqual(list(machine.path("data.old").glob("store.sqlite-*")), [])
         self.assertNotIn("belongs with its database", ended.said)
 

@@ -4,7 +4,7 @@ import signal
 
 from cutover_run.hops import HOPS
 from cutover_testing.case import CutoverTest, undone
-from cutover_testing.machine import Ended, wait_until
+from cutover_testing.machine import GIVES_UP_AFTER, Ended, wait_until
 from cutover_testing.states import DIRECTIONS
 from cutover_testing.steps_by_hand import StepsByHand
 
@@ -46,7 +46,7 @@ class RunsWhoseDaemonEnds(CutoverTest):
                 script = machine.start_cutover(direction)
                 wait_until((machine.data / name).exists, "the daemon to open its store")
                 script.send_signal(signal.SIGTERM)
-                said, _ = script.communicate(timeout=60)
+                said, _ = script.communicate(timeout=GIVES_UP_AFTER)
                 self.assert_undone(machine, Ended(script.returncode, said), undone(direction))
                 log = machine.path(resting) / name
                 self.assertTrue(log.exists(), said)
@@ -79,7 +79,7 @@ class RunsWhoseDaemonEnds(CutoverTest):
                     wait_until(lambda: machine.serving_build() == written, "the daemon to answer")
                     machine.run_fwd("note", "written by a client")
                     script.send_signal(signal.SIGTERM)
-                    said, _ = script.communicate(timeout=60)
+                    said, _ = script.communicate(timeout=GIVES_UP_AFTER)
                     self.assert_undone(machine, Ended(script.returncode, said), undone(direction))
                     layout = machine.new if direction == "forward" else machine.old
                     self.assertEqual(machine.store_in(machine.path(incoming), layout)["notes"], ["written by a client"])
