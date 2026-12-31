@@ -607,6 +607,15 @@ a.attached-body:focus-visible { outline: 2px solid var(--accent); outline-offset
 .scope-full p { flex: 0 0 100%; margin: 2px 0 0; }
 .scope-edit { font-size: calc(12rem / 14); }
 ul.plain-list { list-style: none; margin: 0; padding: 0; }
+/* Rows with a thin rule between them, in the measures of a companion view's (.record-head): the title on
+   as many lines as it needs, and what is said of it (.row-tags) always at the right of the last, which
+   the title gives the room for. The whole row is the link. */
+.ruled-rows > li + li { border-top: 1px solid var(--line); }
+.ruled-row { display: flex; align-items: last baseline; padding: 8px 4px; border-radius: 4px; color: var(--ink); text-decoration: none; }
+.ruled-row > .record-title { flex: 1; min-width: 0; }
+.ruled-row > .row-tags { flex: none; margin-top: 0; }
+.ruled-row:hover { background: var(--bg); text-decoration: none; }
+.ruled-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* The forms in a panel (a scope's, scope_panel.rs): a name above each field, each field as wide
    as the panel, and the buttons with what they did beneath. */
 .panel-close { float: right; margin: 0 0 6px 10px; }
