@@ -305,6 +305,8 @@ pub fn DecisionRow(state: ThreadState, at: RowAt) -> impl IntoView {
                             ev.prevent_default();
                             apply();
                         } else if ev.key() == "Escape" {
+                            // Used here, so the panel leaves the key alone (`keys.rs`).
+                            ev.prevent_default();
                             choose(None);
                         }
                     }/>
