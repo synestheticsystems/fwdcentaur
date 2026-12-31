@@ -619,16 +619,25 @@ mod tests {
         assert_eq!(left.answered(taken, Ok(Some(id(NAMED)))), None);
     }
 
-    /// Counts the warnings logged on the thread it is the subscriber of.
+    /// Keeps the messages of the warnings logged on the thread it is the subscriber of.
     #[derive(Clone, Default)]
-    struct Warnings(Arc<AtomicU64>);
+    struct Warnings(Arc<Mutex<Vec<String>>>);
 
     impl Warnings {
-        /// How many warnings `does` logs.
-        fn of(does: impl FnOnce()) -> u64 {
+        /// The messages of the warnings that `does` logs.
+        fn of(does: impl FnOnce()) -> Vec<String> {
             let warnings = Warnings::default();
             tracing::subscriber::with_default(warnings.clone(), does);
-            warnings.0.load(Ordering::Relaxed)
+            let logged = warnings.0.lock().unwrap();
+            logged.clone()
+        }
+    }
+
+    impl tracing::field::Visit for Warnings {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "message" {
+                self.0.lock().unwrap().push(format!("{value:?}"));
+            }
         }
     }
 
@@ -636,8 +645,8 @@ mod tests {
         fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
             *metadata.level() == tracing::Level::WARN
         }
-        fn event(&self, _: &tracing::Event<'_>) {
-            self.0.fetch_add(1, Ordering::Relaxed);
+        fn event(&self, event: &tracing::Event<'_>) {
+            event.record(&mut self.clone());
         }
         fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
             tracing::span::Id::from_u64(1)
@@ -649,8 +658,8 @@ mod tests {
     }
 
     /// Once the panel is gone nothing on the page says why a name was refused or a move failed, so each
-    /// is logged, once. A name taken back or a move that was made leaves nothing to log, and neither does
-    /// what the control says.
+    /// is logged, once, with the name whose move failed, which stands nowhere else by then. A name taken
+    /// back or a move that was made leaves nothing to log, and neither does what the control says.
     #[test]
     fn a_failure_is_logged_only_once_the_panel_that_would_say_it_is_gone() {
         let no_scope = || Err("no scope has that name".to_string());
@@ -663,20 +672,24 @@ mod tests {
             name_box.moved(Some("docs".into()), away());
             name_box.moved(None, away());
         });
-        assert_eq!(said, 0, "the control says each");
+        assert_eq!(said, [""; 0], "the control says each");
         assert_eq!(name_box.failures(), ["no scope has that name", "the daemon is away"]);
 
         let ((_, refused), (_, named), (dismissed, taken_back)) = (taken(), taken(), taken());
         dismissed.dismiss();
         owner.cleanup();
-        assert_eq!(Warnings::of(|| assert_eq!(name_box.answered(refused, no_scope()), None)), 1, "a name refused");
-        assert_eq!(Warnings::of(|| name_box.moved(None, away())), 1, "a move that failed");
-        assert_eq!(Warnings::of(|| name_box.moved(Some("docs".into()), away())), 1, "a name whose move failed");
+        let logged =
+            |why: &str| [format!("a name was refused or a move failed once its control was gone from the page: {why}")];
+        let refused = Warnings::of(|| assert_eq!(name_box.answered(refused, no_scope()), None));
+        assert_eq!(refused, logged("no scope has that name"));
+        assert_eq!(Warnings::of(|| name_box.moved(None, away())), logged("the daemon is away"));
+        let lost = Warnings::of(|| name_box.moved(Some("docs".into()), away()));
+        assert_eq!(lost, logged("`docs`: the daemon is away"), "a name whose move failed");
         let unrefused = Warnings::of(|| {
             assert!(name_box.answered(named, Ok(Some(id(NAMED)))).is_some());
             name_box.moved(Some("docs".into()), Ok(()));
             assert_eq!(dismissed.answered(taken_back, no_scope()), None);
         });
-        assert_eq!(unrefused, 0, "a move made, and a name taken back");
+        assert_eq!(unrefused, [""; 0], "a move made, and a name taken back");
     }
 }
