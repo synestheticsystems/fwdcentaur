@@ -29,7 +29,7 @@
 use crate::comment_box::{CommentBox, Subject};
 use crate::decision_row::{self, moves};
 use crate::empty::{Empty, Nothing};
-use crate::fmt::CopyId;
+use crate::fmt::{CopyId, FieldGroup};
 use crate::lozenges::Target;
 use crate::panel::{FullScreenToggle, PanelEdge, PanelSize};
 use crate::referents::{Mode, Models};
@@ -624,9 +624,10 @@ fn Governs(decision: EntityId) -> impl IntoView {
     };
     view! {
         <div class="assignment" hidden=move || !loaded.get()>
-            <span class="field-label">"governs"</span>
-            {move || if may_attach.get() { picker() } else { words() }}
-            {move || error.get().map(|e| view! { <span class="error">{e}</span> })}
+            <FieldGroup label="governs">
+                {move || if may_attach.get() { picker() } else { words() }}
+                {move || error.get().map(|e| view! { <span class="error">{e}</span> })}
+            </FieldGroup>
         </div>
     }
 }

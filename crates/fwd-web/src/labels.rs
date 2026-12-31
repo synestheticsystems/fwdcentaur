@@ -9,6 +9,7 @@
 //! a label is. What the page offers, and in what order, is worked out as data first and tested
 //! natively.
 
+use crate::fmt::FieldGroup;
 use crate::session::{self, graph};
 use crate::thread::unsent::Apart;
 use crate::{fmt, keys, store};
@@ -208,21 +209,22 @@ pub fn TaskLabels(task: EntityId) -> impl IntoView {
     let suggested = move || suggestions(&text.get(), &in_use(), &labels.get());
     view! {
         <div class="task-labels" hidden=move || !loaded.get()>
-            <span class="field-label">"labels"</span>
-            {shown}
-            <input type="text" list=list.clone() aria-label="add a label" placeholder="add a label: bug, feature…"
-                prop:value=move || text.get()
-                on:input=move |ev| text.set(event_target_value(&ev))
-                on:keydown=move |ev| {
-                    if keys::is_send(&ev) {
-                        ev.prevent_default();
-                        add();
+            <FieldGroup label="labels">
+                {shown}
+                <input type="text" list=list.clone() aria-label="add a label" placeholder="add a label: bug, feature…"
+                    prop:value=move || text.get()
+                    on:input=move |ev| text.set(event_target_value(&ev))
+                    on:keydown=move |ev| {
+                        if keys::is_send(&ev) {
+                            ev.prevent_default();
+                            add();
+                        }
                     }
-                }
-                on:change=move |_| add()/>
-            {datalist(list, suggested)}
-            {move || error.get().map(|e| view! { <span class="error">{e}</span> })}
-            {unsent.view()}
+                    on:change=move |_| add()/>
+                {datalist(list, suggested)}
+                {move || error.get().map(|e| view! { <span class="error">{e}</span> })}
+                {unsent.view()}
+            </FieldGroup>
         </div>
     }
 }

@@ -27,6 +27,7 @@
 //! What the control shows and whom the box assigns are worked out as data and tested natively, and
 //! so is that a write which leaves the assignee as it is draws nothing again ([`drawn`]).
 
+use crate::fmt::FieldGroup;
 use crate::name_box::{NameBox, NamedMove, SharedByTask, Taken, TaskChanges};
 use crate::referents::{Mode, Models};
 use crate::session::{self, graph, Lost};
@@ -376,11 +377,12 @@ pub fn TaskAssignee(task: EntityId) -> impl IntoView {
     let moves = Moves { name_box, field, unassign, take };
     let shown = drawn(showing(assignee, name_box), moves, list.clone());
     view! {
-        <span class="field-label">"assignee"</span>
-        {shown}
-        {labels::datalist(list, move || offered.get().into_iter().map(|(_, option)| option).collect())}
-        {move || name_box.failures().into_iter().map(|why| view! { <span class="error">{why}</span> }).collect_view()}
-        {name_box.unsent_names()}
+        <FieldGroup label="assignee">
+            {shown}
+            {labels::datalist(list, move || offered.get().into_iter().map(|(_, option)| option).collect())}
+            {move || name_box.failures().into_iter().map(|why| view! { <span class="error">{why}</span> }).collect_view()}
+            {name_box.unsent_names()}
+        </FieldGroup>
     }
 }
 

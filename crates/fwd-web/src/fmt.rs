@@ -6,6 +6,19 @@ use fwd_core::model::{MessagePriority, TaskStatus};
 use leptos::prelude::*;
 use wasm_bindgen_futures::{spawn_local, JsFuture};
 
+/// A label in a record's head and what belongs to it (whom a task is assigned to, what a ruling
+/// governs), as one group. Where the groups of a line do not fit it, they wrap whole, and the values of
+/// one that is wider than the line wrap beside its label, so that no line ends with a label.
+#[component]
+pub fn FieldGroup(#[prop(into)] label: Signal<&'static str>, children: Children) -> impl IntoView {
+    view! {
+        <div class="field-group">
+            <span class="field-label">{label}</span>
+            <div class="field-values">{children()}</div>
+        </div>
+    }
+}
+
 /// A picker's principals as `<optgroup>`s under their headings, each option the text
 /// [`crate::store::principal_groups`] gives it (the bare handle, or beside a handle two or more
 /// principals share the scopes each one's work is in) with the principal's id as its value, the

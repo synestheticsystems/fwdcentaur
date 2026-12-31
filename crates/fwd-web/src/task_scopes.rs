@@ -26,6 +26,7 @@
 //! and so is that a write which leaves the task's scopes as they are draws nothing again
 //! ([`drawn`]).
 
+use crate::fmt::FieldGroup;
 use crate::name_box::{NameBox, NamedMove};
 use crate::referents::{Mode, Models};
 use crate::scope_filter::ordered_scopes;
@@ -293,11 +294,12 @@ pub fn TaskScopes(task: EntityId) -> impl IntoView {
     let moves = Moves { name_box, field, take_off, take };
     let shown = drawn(showing(loaded, scopes, name_box), moves, list.clone());
     view! {
-        <span class="field-label">{move || field_label(scopes.with(Vec::len))}</span>
-        {shown}
-        {labels::datalist(list, move || offers.get().into_iter().map(|(_, option)| option).collect())}
-        {move || name_box.failures().into_iter().map(|why| view! { <span class="error">{why}</span> }).collect_view()}
-        {name_box.unsent_names()}
+        <FieldGroup label=Signal::derive(move || field_label(scopes.with(Vec::len)))>
+            {shown}
+            {labels::datalist(list, move || offers.get().into_iter().map(|(_, option)| option).collect())}
+            {move || name_box.failures().into_iter().map(|why| view! { <span class="error">{why}</span> }).collect_view()}
+            {name_box.unsent_names()}
+        </FieldGroup>
     }
 }
 

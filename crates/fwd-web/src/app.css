@@ -579,18 +579,20 @@ a.attached-body:focus-visible { outline: 2px solid var(--accent); outline-offset
 .attached-embedded > ul.thread-rows[role=tree] { padding-left: 0; }
 .anchor-page .attached-embedded .anchor-row pre.anchor-text { display: block; }
 .anchor-page .attached-embedded .anchor-row .anchor-text-none { display: block; }
-/* Where a task is worked and who is assigned, side by side on its panel. */
-.assignment { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; margin: 6px 0 2px; }
+/* A label in a record's head and what belongs to it (fmt.rs, `FieldGroup`). The values wrap beside the
+   label and not with it, so that it never ends a line without the first of them. */
+.field-group { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.field-group > .field-label { flex: none; font-size: calc(11rem / 14); text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.field-values { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; min-width: 0; }
+/* Where a task is worked and who is assigned, side by side on its panel while both fit. */
+.assignment { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin: 6px 0 2px; }
 .assignment[hidden] { display: none; }
-.assignment .field-label { font-size: calc(11rem / 14); text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
-.assignment .field-label ~ .field-label { margin-left: 8px; }
 /* A task's labels (labels.rs): small pills after its title wherever the task is drawn, filled
    rather than outlined, so a label never reads as a status. On the panel, beneath where the task is
    worked, each pill has a button that takes it off, and a box beside them adds one. */
 .pill.label { color: var(--ink); background: var(--bg); font-weight: 400; }
-.task-labels { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin: 6px 0 2px; }
-.task-labels[hidden] { display: none; }
-.task-labels .field-label { font-size: calc(11rem / 14); text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.task-labels { margin: 6px 0 2px; }
+.task-labels .field-group, .task-labels .field-values { gap: 6px; }
 .task-labels .pill.label { padding-right: 3px; }
 .unlabel { font: inherit; line-height: 1; margin-left: 2px; padding: 0 2px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
 .unlabel:hover { color: var(--danger); }
