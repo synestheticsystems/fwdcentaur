@@ -218,7 +218,7 @@ fn AnchorRow(state: ThreadState, at: RowAt) -> impl IntoView {
     let strip = at.strip();
     let line = view! {
         <div class="anchor-row">
-            <a class="mono anchor-caption" href=crate::route::Route::Anchor(id).hash()
+            <a class="mono anchor-caption" href=move || lozenges::destination(Target::Anchor(id)).map(|to| to.hash())
                 on:click=move |ev| {
                     // In the VS Code webview the editor shows the lines instead.
                     if session::reveal(id, None) {

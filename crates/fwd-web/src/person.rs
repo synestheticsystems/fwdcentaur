@@ -1,11 +1,11 @@
-//! A person or an agent (a principal) in the four modes. Its lozenge is its handle, with its role
-//! beside an agent's ("lead", "triage", "implementer", "reviewer", or "agent" for one with no
-//! role), and its preview gives the display name and the role; it leads nowhere yet, since there is no
+//! A person or an agent (a principal) in the four modes. Its lozenge is its handle, with its role beside
+//! an agent's ("lead", "triage", "implementer", "reviewer", or "agent" for one with no role), and its
+//! preview gives the display name and the role; on a page of the app it leads nowhere, since there is no
 //! page for a person, and the preview says so. Its list item is one line (handle, display name where
 //! that is another, role), its row the same line with nothing beneath (no conversation hangs beneath a
-//! person), and its full mode that line with the unfinished tasks assigned to it, where it is one of
-//! the project's own, as rows like a companion view's. A task's
-//! assignee, a `[[<id>]]` naming a principal and an `@handle` in older text draw as its lozenge.
+//! person), and its full mode that line with the unfinished tasks assigned to it, where it is one of the
+//! project's own, as rows like a companion view's. A task's assignee, a `[[<id>]]` naming a principal
+//! and an `@handle` in older text draw as its lozenge.
 
 use crate::lozenges::{self, Target};
 use crate::thread::{self, Actions, Link, Model, RowAt, ThreadState};

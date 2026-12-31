@@ -173,6 +173,20 @@ impl Route {
         Route::Tasks { task, scope }
     }
 
+    /// The one thing the route names: what its page shows of it, or the scope whose tasks the Tasks page
+    /// lists, as a link to a scope leads there. None for a list, for a form, whatever it edits, and for a
+    /// session's page.
+    pub fn thing(&self) -> Option<EntityId> {
+        match self {
+            Route::Questions { question, .. } => *question,
+            Route::Tasks { task: None, scope } => scope.and_then(ScopeChoice::scope),
+            Route::Tasks { task, .. } | Route::Graph { task, .. } => *task,
+            Route::Decisions { decision, .. } => *decision,
+            Route::Anchor(id) => Some(*id),
+            Route::Inbox { .. } | Route::NewTask { .. } | Route::Scopes(_) | Route::Session(_) => None,
+        }
+    }
+
     /// Whether the route's page lists by the header's scope choice: the Questions, Tasks (with
     /// the form for a new task too), Decisions and Graph pages.
     pub fn filtered(&self) -> bool {
@@ -430,6 +444,34 @@ mod tests {
     /// The numbers of the things open over `page`, oldest first.
     fn open(page: &SessionPage) -> Vec<u8> {
         page.open().iter().map(|id| id.to_bytes()[0]).collect()
+    }
+
+    /// A route names the one thing its page shows; the Tasks page listing a scope's tasks names the scope,
+    /// but the task where it shows one. A list, a form and a session's page, whatever is open over it,
+    /// name nothing.
+    #[test]
+    fn a_route_names_the_thing_its_page_shows_and_a_scope_by_its_tasks() {
+        let scope = Some(ScopeChoice::Scope(thing(2)));
+        for (route, names) in [
+            (Route::question(thing(1)), Some(1)),
+            (Route::task(thing(1)), Some(1)),
+            (Route::tasks(Some(thing(1)), scope), Some(1)),
+            (Route::scope_tasks(thing(2)), Some(2)),
+            (Route::decision(thing(1)), Some(1)),
+            (Graph { task: Some(thing(1)), scope }, Some(1)),
+            (Anchor(thing(1)), Some(1)),
+            (Route::inbox(), None),
+            (Questions { question: None, whose: None, scope }, None),
+            (Tasks { task: None, scope: Some(ScopeChoice::All) }, None),
+            (NewTask { scope }, None),
+            (Decisions { decision: None, scope }, None),
+            (Graph { task: None, scope }, None),
+            (Scopes(None), None),
+            (Scopes(Some(ScopePanel::Edit(thing(2)))), None),
+            (Session(session_page(&[1])), None),
+        ] {
+            assert_eq!(route.thing(), names.map(thing), "{}", route.hash());
+        }
     }
 
     #[test]

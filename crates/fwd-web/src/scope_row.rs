@@ -11,7 +11,7 @@
 
 use crate::fmt::CopyId;
 use crate::lozenges::{self, Target};
-use crate::route::{Route, ScopePanel};
+use crate::route::{self, Route, ScopePanel};
 use crate::thread::{self, Actions, Link, Model, RowAt, ThreadState};
 use crate::{empty, fmt, store};
 use ankurah::EntityId;
@@ -33,7 +33,8 @@ pub fn lozenge(id: EntityId) -> AnyView {
     lozenges::single(Target::Scope(id))
 }
 
-/// The list item mode: its name (leading to the tasks worked in it) and its status.
+/// The list item mode: its name (leading to the tasks worked in it, or on a session's page to the scope
+/// open over it) and its status.
 pub fn list_item(id: EntityId) -> AnyView {
     (move || {
         let Some((s, title)) = store::scope(id) else {
@@ -42,7 +43,7 @@ pub fn list_item(id: EntityId) -> AnyView {
         };
         view! {
             <span class="list-item scope-item" title=ops::text(s.intention()).unwrap_or_default()>
-                <a class="scope-name" href=Route::scope_tasks(id).hash()>{title.title().unwrap_or_default()}</a>
+                <a class="scope-name" href=move || lozenges::destination(Target::Scope(id)).map(|to| to.hash())>{title.title().unwrap_or_default()}</a>
                 " "
                 {s.status().ok().map(|st| view! { <span class=format!("pill scope-{st}")>{st.to_string()}</span> })}
             </span>
@@ -60,18 +61,21 @@ pub fn embedded(state: ThreadState, at: RowAt) -> AnyView {
 /// What heads the Tasks page filtered to the scope, and what the panel over a companion view shows of
 /// one, since its full mode is a form: its line, its intention, what it is joined to
 /// (the tasks worked in it, counted, and the messages naming it), and a link to its panel, which only a
-/// scope of the page's project has, since the core refuses to change another's.
+/// scope of the page's project has, since the core refuses to change another's, and only on a page of the
+/// app, since a session's page has no form to lead to.
 pub fn heading(id: EntityId) -> AnyView {
     let intention =
         move || store::scope(id).map(|(s, _)| ops::text(s.intention()).unwrap_or_default()).unwrap_or_default();
-    let is_this_projects = Memo::new(move |_| store::scope(id).is_some_and(|(s, _)| store::is_this_projects(&s)));
+    let can_edit = Memo::new(move |_| {
+        route::session_page().is_none() && store::scope(id).is_some_and(|(s, _)| store::is_this_projects(&s))
+    });
     view! {
         <div class="scope-full">
             {list_item(id)}
             " "
             <CopyId id=id/>
             " "
-            {move || is_this_projects.get().then(|| view! {
+            {move || can_edit.get().then(|| view! {
                 <a class="scope-edit" href=Route::Scopes(Some(ScopePanel::Edit(id))).hash()
                     title="its name, intention, repository, branches and status, on the Scopes page">"edit"</a>
             })}

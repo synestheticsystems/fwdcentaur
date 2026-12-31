@@ -24,7 +24,8 @@
 //! page's store and opens no query of its own. These are the lozenge mode of every kind
 //! (`modes.rs`). A record of another project, which a relation or a field can name (docs/DECISIONS.md,
 //! D176), is named with its project's name after it, as the command line names it ("Ship the
-//! connector in beta"), and its lozenge leads to it on its own project's page.
+//! connector in beta"), and its lozenge leads to it on its own project's page. On a session's page every
+//! lozenge leads to that same page, with what it names open over it.
 
 use crate::referents::Models;
 use crate::route::{self, Route};
@@ -37,6 +38,7 @@ use fwd_core::messages::{self, MessageParts};
 use fwd_core::model::*;
 use fwd_core::ops;
 use fwd_core::project_graph::ProjectRecord;
+use fwd_core::route::SessionPage;
 use fwd_core::rules::known_to_be_held_up;
 use leptos::prelude::*;
 use std::collections::{BTreeMap, HashSet};
@@ -616,14 +618,29 @@ impl Target {
     }
 }
 
-/// Where a click on a lozenge naming `target` leads: a task to its panel, a decision to its panel,
-/// a scope to the tasks worked in it, a message to its question's card on the Questions page, else
-/// to the panel of the task or the decision it is on, else to the inbox; a highlight, and a file a
-/// mention names, to the highlight's own page (in the VS Code webview [`follow`] asks the editor to
-/// show it instead, a file at its version). A person leads nowhere yet: there is no page for one.
-/// Only a scope's names a scope: the page the others lead to lists by the page's scope choice, as
-/// the page it was clicked on did (`scope_filter::follow`).
+/// Where a click on a lozenge naming `target` leads: on a session's page, to the same page with what it
+/// names open over what is open there, of whatever kind; on a page of the app, to the page of its own
+/// ([`page_of`]).
 pub fn destination(target: Target) -> Option<Route> {
+    destination_from(route::session_page(), target)
+}
+
+/// [`destination`] from `page`, the session's page the browser is on; none for a page of the app.
+fn destination_from(page: Option<SessionPage>, target: Target) -> Option<Route> {
+    match page {
+        Some(page) => Some(Route::Session(page.opening(target.id()))),
+        None => page_of(target),
+    }
+}
+
+/// The page of the app that shows what `target` names: a task leads to its panel, a decision to its
+/// panel, a scope to the tasks worked in it, a message to its question's card on the Questions page,
+/// else to the panel of the task or the decision it is on, else to the inbox; a highlight, and a file a
+/// mention names, to the highlight's own page (in the VS Code webview [`follow`] asks the editor to show
+/// it instead, a file at its version). A person leads nowhere: there is no page for one. Only a scope's
+/// names a scope: the page the others lead to lists by the page's scope choice, as the page it was
+/// clicked on did (`scope_filter::follow`).
+fn page_of(target: Target) -> Option<Route> {
     match target {
         Target::Task(id) => Some(Route::task(id)),
         Target::Decision(id) => Some(Route::decision(id)),
@@ -657,19 +674,16 @@ pub fn revealed_instead(ev: &web_sys::MouseEvent, target: Target) {
 
 /// Goes where a click on a lozenge naming `target` leads, for what is not a link itself: Enter
 /// on a step, a click on a step's line. A highlight opens in the editor when the page runs in
-/// the VS Code webview and the extension takes it (`session::reveal`), else on its own page.
+/// the VS Code webview and the extension takes it (`session::reveal`), else where its link leads.
 pub fn follow(target: Target) {
     if revealed(target) {
         return;
     }
+    let Some(to) = untrack(|| destination(target)) else { return };
     match elsewhere(target) {
-        None => {
-            if let Some(to) = destination(target) {
-                route::go(to);
-            }
-        }
+        None => route::go(to),
         Some(project) => {
-            if let Some(url) = destination(target).and_then(|to| session::url_in(&project.uuid.to_string(), &to)) {
+            if let Some(url) = session::url_in(&project.uuid.to_string(), &to) {
                 session::load(&url);
             }
         }
@@ -690,8 +704,11 @@ pub fn open_in_its_project(selected: Memo<Option<EntityId>>, target: fn(EntityId
 }
 
 /// The project of the record `target` names, when it is another than the page's: a link to it
-/// leads to that project's page.
+/// leads to that project's page. None on a session's page, which opens a record of any project.
 fn elsewhere(target: Target) -> Option<ProjectRecord> {
+    if route::session_page().is_some() {
+        return None;
+    }
     match target {
         Target::Task(id) => store::task(id).and_then(|(t, _)| store::elsewhere(&t)),
         Target::Decision(id) => store::decision(id).and_then(|(v, _)| store::elsewhere(&v)),
@@ -702,8 +719,8 @@ fn elsewhere(target: Target) -> Option<ProjectRecord> {
     }
 }
 
-/// Where a link to `target` leads ([`destination`]): its route on this page, or for a record of
-/// another project its route on that project's page, which loads as choosing the project in the
+/// Where a link to `target` leads ([`destination`]): its route on this page, or on the app's pages, for a
+/// record of another project, its route on that project's page, which loads as choosing the project in the
 /// header does (`session::url_in`); none for what leads nowhere, and none for a record of another
 /// project on a page pinned to its own (the VS Code webview).
 pub fn href(target: Target) -> Option<String> {
@@ -955,7 +972,7 @@ pub fn single(target: Target) -> AnyView {
     )
 }
 
-/// The lozenge itself: a link to where it leads (none for what leads nowhere yet), whose preview
+/// The lozenge itself: a link to where it leads (none for what leads nowhere), whose preview
 /// opens on hover or on the keyboard's focus, and on a touch screen on the first tap.
 fn element_view(
     target: Target,
@@ -1162,6 +1179,31 @@ mod tests {
     /// The plan of a row's lozenges with no facet left out, as most of these tests read it.
     fn plan(own: Option<DecisionStatus>, joined: &[Joined<u32>], parent: Option<u32>) -> Vec<Group<u32>> {
         super::plan(own, joined, parent, &[])
+    }
+
+    /// On a session's page a lozenge of any kind, a person's and one the page cannot tell among them,
+    /// opens what it names over what is open there, by the id it names. On a page of the app each leads to
+    /// the page of its own, and a person's and an unknown one's nowhere.
+    #[test]
+    fn a_lozenge_opens_what_it_names_over_a_sessions_page_and_leads_to_the_apps_pages_elsewhere() {
+        let id = |n| EntityId::from_bytes([n; 32]);
+        let thing = id(2);
+        let on_the_app = [
+            (Target::Task(thing), Some(Route::task(thing))),
+            (Target::Decision(thing), Some(Route::decision(thing))),
+            (Target::Scope(thing), Some(Route::scope_tasks(thing))),
+            (Target::Anchor(thing), Some(Route::Anchor(thing))),
+            (Target::File(thing, FileVersion::Index), Some(Route::Anchor(thing))),
+            (Target::Principal(thing), None),
+            (Target::Unknown(thing), None),
+        ];
+        let page = SessionPage::new("s1").opening(id(1));
+        let over = Some(Route::Session(page.opening(thing)));
+        for (target, route) in on_the_app {
+            assert_eq!(destination_from(None, target), route, "{target:?}");
+            assert_eq!(destination_from(Some(page.clone()), target), over, "{target:?}");
+        }
+        assert_eq!(destination_from(Some(page.clone()), Target::Message(thing)), over);
     }
 
     #[test]

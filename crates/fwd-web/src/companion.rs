@@ -32,6 +32,7 @@ mod overlay;
 mod record;
 mod replies;
 mod section;
+mod this_page;
 
 use crate::app::NewerBuild;
 use crate::route::{self, Route};
@@ -46,6 +47,7 @@ use replies::{Replies, RepliesApart};
 use section::{show_waiting_on_you, Expanded, Lines, Section};
 use send_wrapper::SendWrapper;
 use std::time::Duration;
+use this_page::ThisPage;
 
 /// What the page says while its connection is lost and the bar over it offers the page of the
 /// daemon's newer build: the daemon answers, and may never take this page's connection again, so
@@ -73,6 +75,7 @@ pub struct Minute(pub ArcTrigger);
 /// The companion view of the Claude Code session `session`.
 #[component]
 pub fn Companion(session: String) -> impl IntoView {
+    provide_context(ThisPage::new(session.clone(), session::page_address()));
     let follow = Follow::start(session);
     let doc: Signal<Option<Document>> = follow.shown().into();
     // Which read gave what the page shows, for a removal to know when a read since shows its row.

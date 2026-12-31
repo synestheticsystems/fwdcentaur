@@ -162,7 +162,7 @@ pub fn Intention(
                 }
             })}
             <details open=opened>
-                <Head doc=doc row=row section=section hidden=Signal::derive(move || doing.get() == Doing::Retitling)/>
+                <Head row=row section=section hidden=Signal::derive(move || doing.get() == Doing::Retitling)/>
                 <div class="record-body">
                     <Words row=row/>
                     // Hidden rather than taken away while the person does something else, so that

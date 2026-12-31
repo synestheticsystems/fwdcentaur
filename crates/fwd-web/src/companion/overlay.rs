@@ -70,17 +70,9 @@ impl Panel {
     }
 }
 
-/// The session's page that the route names, with what is open over it; none once the page is leaving.
-fn page() -> Option<SessionPage> {
-    match route::route().get() {
-        Route::Session(page) => Some(page),
-        _ => None,
-    }
-}
-
 /// Goes to the page that `step` gives from the one the address names now.
 fn go(step: fn(&SessionPage) -> SessionPage) {
-    if let Some(page) = untrack(page) {
+    if let Some(page) = untrack(route::session_page) {
         route::go(Route::Session(step(&page)));
     }
 }
@@ -95,7 +87,7 @@ pub fn Overlay(
     /// Whether anything is open, which the page beneath makes room for.
     is_open: Memo<bool>,
 ) -> impl IntoView {
-    let page = Memo::new(|_| page());
+    let page = Memo::new(|_| route::session_page());
     let open = Memo::new(move |_| page.with(|page| page.as_ref().map(|page| page.open().to_vec())).unwrap_or_default());
     let shown = Memo::new(move |_| open.with(|open| open.last().copied()));
     let beneath = Memo::new(move |_| open.with(|open| open.iter().rev().nth(1).copied()));

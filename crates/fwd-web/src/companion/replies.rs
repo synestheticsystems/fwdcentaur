@@ -4,12 +4,12 @@
 //! unconfirmed may have gone to the page's own store alone, and Ankurah's fetch returns what that
 //! store matches as well as what the daemon holds, so the page's next read takes the reply for the
 //! person's answer and drops the question's row, with its box. The reply then shows under the
-//! page's title, with its words and why the daemon has not confirmed it, and the link to the
-//! question's page, where a page opened afresh shows the thread as the daemon holds it, so that the
-//! person looks, then sends it again or dismisses it.
+//! page's title, with its words and why the daemon has not confirmed it, and "open", which opens the
+//! question over the page, so that the person looks, then sends it again or dismisses it.
 
 use super::answer::send;
-use super::record::{answer_of, PageLink};
+use super::record::answer_of;
+use super::this_page::OpenLink;
 use super::Connected;
 use ankurah::EntityId;
 use fwd_core::session_view::{Document, List};
@@ -23,11 +23,9 @@ pub struct Replies(BTreeMap<EntityId, Reply>);
 /// A reply sent from this page that the daemon has not confirmed.
 #[derive(Debug)]
 pub struct Reply {
-    /// The title of the question it answers, and the link to the question's page, as the
-    /// question's row showed them when the reply was sent, which the reply shows by once the row is
-    /// gone.
+    /// The title of the question it answers, as the question's row showed it when the reply was sent,
+    /// which the reply shows by once the row is gone.
     pub title: String,
-    pub link: Option<String>,
     pub words: String,
     /// None while it is being sent; then the error it ended with, which says why the daemon has not
     /// confirmed it.
@@ -35,14 +33,14 @@ pub struct Reply {
 }
 
 impl Replies {
-    /// `words` are sent as the reply to the question `question`, titled `title`, whose page is at
-    /// `link`: whether they are, which they are unless a reply to it is being sent already. They
-    /// take the place of a reply to it that ended unconfirmed.
-    pub fn start(&mut self, question: EntityId, title: String, link: Option<String>, words: String) -> bool {
+    /// `words` are sent as the reply to the question `question`, titled `title`: whether they are, which
+    /// they are unless a reply to it is being sent already. They take the place of a reply to it that
+    /// ended unconfirmed.
+    pub fn start(&mut self, question: EntityId, title: String, words: String) -> bool {
         if self.0.get(&question).is_some_and(Reply::sending) {
             return false;
         }
-        self.0.insert(question, Reply { title, link, words, ended: None });
+        self.0.insert(question, Reply { title, words, ended: None });
         true
     }
 
@@ -121,15 +119,15 @@ fn ReplyApart(question: EntityId) -> impl IntoView {
         replies.with(|r| {
             let reply = r.get(question)?;
             let why = reply.ended.as_ref().map(|why| format!("{why:#}"));
-            Some((reply.title.clone(), reply.link.clone(), reply.words.clone(), why))
+            Some((reply.title.clone(), reply.words.clone(), why))
         })
     });
     move || {
-        shown.get().map(|(title, link, words, why)| {
+        shown.get().map(|(title, words, why)| {
             let sending = why.is_none();
             let again = {
-                let (title, link, words) = (title.clone(), link.clone(), words.clone());
-                move |_| send(replies, question, title.clone(), link.clone(), words.clone(), || {})
+                let (title, words) = (title.clone(), words.clone());
+                move |_| send(replies, question, title.clone(), words.clone(), || {})
             };
             view! {
                 <article class="reply-apart">
@@ -149,7 +147,7 @@ fn ReplyApart(question: EntityId) -> impl IntoView {
                                 "Dismiss"
                             </button>
                         </span>
-                        <PageLink link=Signal::stored(link)/>
+                        <OpenLink thing=question/>
                     </div>
                 </article>
             }
@@ -220,8 +218,8 @@ mod tests {
     fn a_reply_the_daemon_has_not_confirmed_outlives_its_questions_row_until_the_person_dismisses_it() {
         let (question, other) = (id(1), id(2));
         let mut replies = Replies::default();
-        assert!(replies.start(question, QUESTION.into(), None, "The bottom one.".into()));
-        assert!(!replies.start(question, QUESTION.into(), None, "The bottom one.".into()), "sent twice");
+        assert!(replies.start(question, QUESTION.into(), "The bottom one.".into()));
+        assert!(!replies.start(question, QUESTION.into(), "The bottom one.".into()), "sent twice");
         assert_eq!(replies.apart(Some(&waiting_on(&[1, 2]))), [], "shown apart while its row is drawn");
         replies.end(question, Err(anyhow!("it may or may not have reached the daemon")));
         let answered = waiting_on(&[2]);
@@ -235,7 +233,7 @@ mod tests {
         replies.dismiss(question);
         assert!(replies.get(question).is_none() && replies.apart(Some(&answered)).is_empty(), "kept once dismissed");
 
-        assert!(replies.start(other, QUESTION.into(), None, "Yes.".into()));
+        assert!(replies.start(other, QUESTION.into(), "Yes.".into()));
         replies.end(other, Ok(()));
         assert!(replies.get(other).is_none(), "a reply the daemon confirmed is kept");
     }

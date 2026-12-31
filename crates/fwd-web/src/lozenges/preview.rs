@@ -2,7 +2,7 @@
 //! it says of each kind of thing, when it opens and closes, and where it stands. On a touch screen
 //! the first tap on a lozenge opens it and it carries an "open" link.
 
-use super::{href, revealed_instead, FileVersion, Target};
+use super::{destination, href, revealed_instead, FileVersion, Target};
 use crate::thread::Model;
 use crate::{anchor_row, decision_row, empty, fmt, message_row, person, references, route, store};
 use ankurah::EntityId;
@@ -420,7 +420,9 @@ fn person_preview(id: EntityId) -> AnyView {
                 <span class="pill">{person::role(&p)}</span>
                 {inactive.then(|| view! { <span class="pill">"inactive"</span> })}
             </div>
-            <p class="muted">"No page of its own yet: this lozenge leads nowhere."</p>
+            {move || destination(Target::Principal(id)).is_none().then(|| view! {
+                <p class="muted">"No page of its own yet: this lozenge leads nowhere."</p>
+            })}
         }
         .into_any()
     })
