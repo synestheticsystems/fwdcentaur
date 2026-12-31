@@ -459,7 +459,8 @@ enum Command {
     },
     /// What the agent that runs it holds, in one read: for each principal bound to it, in every
     /// project of the node, the questions that wait on it and those it asked, the tasks assigned to
-    /// it, its unread notifications and the ready tasks it could start.
+    /// it, its unread notifications and the ready tasks it could start; then the memories attached to
+    /// it.
     ///
     /// Without an agent (no stamp, no hook's JSON, no --session), it reads for the principal the
     /// command acts as, in its project. The text, and the JSON a panel draws, list each record on
@@ -481,8 +482,9 @@ enum Command {
         #[arg(long)]
         max_chars: Option<usize>,
         /// The sections to print, commas between several: `questions` (those asked of the agent and
-        /// those it asked), `assigned`, `unread` and `ready`; all of them unless given. Who the agent
-        /// is is always printed, and `questions,assigned` changes only when what the agent holds does.
+        /// those it asked), `assigned`, `unread`, `ready` and `memories`; all of them unless given. Who
+        /// the agent is is always printed, and `questions,assigned` changes only when what the agent
+        /// holds does.
         #[arg(long, value_delimiter = ',', value_enum)]
         include: Vec<agent_context::Section>,
         /// Seconds within which the process ends with exit 0, whatever it is doing then: when the

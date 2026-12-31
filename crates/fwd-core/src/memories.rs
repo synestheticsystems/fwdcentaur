@@ -10,7 +10,8 @@
 //! A memory is attached to the session whose agent wrote it down, and may be attached to others. fwd
 //! holds no record of a session, so it is attached to principals of the session's agents, by an
 //! `attached_to` relation for each, which lives with the memory in its project (`attachments`). What
-//! a session has attached is what any of its principals has (`actor`). A memory that is attached to
+//! a session has attached is what any of its principals has (`actor`). An agent is given its own as its
+//! context starts over, with how many others its session has (`at_a_start`). A memory that is attached to
 //! someone else, or was, says so to whoever finds it (`standing`), so that no one takes it to hold
 //! more broadly than where it was learned. What is done to several memories at once is done to all of
 //! a project's or to none (`several`). An attachment that does not read has the lists that read it count
@@ -23,13 +24,15 @@
 //! Nothing here acts by how old a memory is or by how long nobody used it.
 
 mod actor;
+mod at_a_start;
 mod attachments;
 mod several;
 mod standing;
 mod touches;
 mod unread;
 
-pub use actor::Actor;
+pub use actor::{Actor, Attachees};
+pub use at_a_start::{at_a_start, AtAStart};
 pub use attachments::{attach, attached_to_any, detach, Attached, Detached};
 pub use standing::{of_project, standing, Standing};
 pub(crate) use touches::touch_named;
