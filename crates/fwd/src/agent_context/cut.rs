@@ -380,7 +380,7 @@ mod tests {
     use super::super::memories::tests::{memories, of_a_session_with};
     use super::super::tests::{contents, holding, of_sections};
     use super::super::{pretty, Answer, Contents, Format, Printed, PrintedIntention, ReadFor, HOOK_CHARS};
-    use super::{Budget, Shown};
+    use super::{Budget, Section, Shown};
     use ankurah::EntityId;
     use fwd_core::memories::ATTACHED_TO_SESSION_THRESHOLD;
     use fwd_core::model::MessagePriority;
@@ -472,17 +472,33 @@ mod tests {
 
     /// The questions the agent marked as blocking its work, which head the list of those it asked, are
     /// the last questions to go: after its other questions and after those asked of it, whatever these
-    /// are marked, and before its active tasks.
+    /// are marked, and before its active tasks. In each project as many are kept as it has there: two in
+    /// the first, one in the second.
     #[test]
     fn a_question_marked_as_a_blocker_is_the_last_question_left_out() {
-        let mut p = contents(vec![holding(0, &[(AskedOfYou, 2, 2), (YouAsked, 3, 3), (Assigned, 1, 1)])]);
-        let [asked_of_you, you_asked, _] = p.holdings[0].sections.as_mut_slice() else { panic!("three sections") };
-        asked_of_you.records[0].priority = Some(MessagePriority::Now);
-        you_asked.records[0].priority = Some(MessagePriority::Now);
-        you_asked.records[1].priority = Some(MessagePriority::Now);
-        let kept = [[2, 3, 1], [2, 2, 1], [1, 2, 1], [0, 2, 1], [0, 1, 1], [0, 0, 1], [0, 0, 0]];
-        for (budget, kept) in (0..=6).rev().zip(kept) {
-            assert_eq!(p.fit(Some(budget), records), of_sections([kept.to_vec()]), "a budget of {budget} records");
+        let sections = [(AskedOfYou, 2, 2), (YouAsked, 3, 3), (Assigned, 1, 1)];
+        let mut p = contents(vec![holding(0, &sections), holding(1, &[(YouAsked, 3, 3)])]);
+        let mark = |section: &mut Section, blockers: usize| {
+            section.records[..blockers].iter_mut().for_each(|r| r.priority = Some(MessagePriority::Now));
+        };
+        mark(&mut p.holdings[0].sections[0], 1);
+        mark(&mut p.holdings[0].sections[1], 2);
+        mark(&mut p.holdings[1].sections[0], 1);
+        let kept = [
+            ([2, 3, 1], [3]),
+            ([2, 3, 1], [2]),
+            ([2, 3, 1], [1]),
+            ([2, 2, 1], [1]),
+            ([1, 2, 1], [1]),
+            ([0, 2, 1], [1]),
+            ([0, 2, 1], [0]),
+            ([0, 1, 1], [0]),
+            ([0, 0, 1], [0]),
+            ([0, 0, 0], [0]),
+        ];
+        for (budget, (first, second)) in (0..=9).rev().zip(kept) {
+            let kept = of_sections([first.to_vec(), second.to_vec()]);
+            assert_eq!(p.fit(Some(budget), records), kept, "a budget of {budget} records");
         }
     }
 
