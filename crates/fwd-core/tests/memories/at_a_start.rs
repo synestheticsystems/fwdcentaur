@@ -44,7 +44,7 @@ async fn an_own_thread_is_given_its_own_memories_and_how_many_its_subagents_have
 async fn a_memory_an_own_thread_shares_with_a_subagent_is_its_own_and_counted_once() -> Result<()> {
     let w = world().await?;
     let shared = memory(&w.widgets, &w.sam().await?, RETRY).await?;
-    memories::attach(&w.widgets, &w.lead().await?, &shared).await?;
+    attach(&w.widgets, &w.lead().await?, &shared).await?;
     memory(&w.widgets, &w.sam().await?, "The backoff has a cap").await?;
 
     assert_eq!(given(&w, Holder::Agent(LEAD)).await?, (vec![id(&shared)], Some(1), 2));

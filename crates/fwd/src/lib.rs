@@ -43,6 +43,7 @@ pub mod mcp;
 mod mcp_stdio;
 mod memories;
 mod moved;
+mod nudges;
 mod relations;
 mod runs_in;
 mod serve;
@@ -6616,7 +6617,7 @@ mod tests {
                 vec![("title", id("- in short")), ("why", id("- seen twice")), ("description", id("- the rest"))],
             ),
             ("memory show".into(), vec![A], vec![("id", id(A))]),
-            ("memory attach".into(), vec![A], vec![("id", id(A))]),
+            ("memory attach".into(), vec![A, B], vec![("ids", format!("{:?}", [A, B]))]),
             (
                 "memory touch".into(),
                 vec!["--for", "- the reconnect", A, B],
