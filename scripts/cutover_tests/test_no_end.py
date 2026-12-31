@@ -4,6 +4,7 @@ slow to end or never does."""
 import os
 import re
 import signal
+from datetime import datetime, timedelta
 
 from cutover_run.hops import HOPS
 from cutover_testing.case import CutoverTest, IN_THE_UNDO, at, undone
@@ -191,6 +192,13 @@ class DaemonsThatAreSlowToEnd(CutoverTest):
         # Before its undo the run kills each `fwd daemon status` that does not end in a third of its start wait, and says so.
         of_the_undo = ended.said.partition("asked the daemon it started")[2]
         self.assertRegex(of_the_undo, r"\] ended the daemon it started \(pid \d+\)\n")
+        # That the daemon was late shows only between these two lines: a busy machine makes the whole run long as well.
+        # The stand-in takes 12 s to end, and a second is left to a clock that is being set. The lines give no date.
+        asked, gone = (
+            datetime.strptime(time, "%H:%M:%S.%f")
+            for time in re.findall(r"\[([\d:.]+)\] (?:asked|ended) the daemon it started", ended.said)
+        )
+        self.assertGreater((gone - asked) % timedelta(days=1), timedelta(seconds=11), ended.said)
         self.assertNotIn("killed", of_the_undo.replace("is killed after that", ""))
         self.assertEqual(list(machine.path("data.old").glob("store.sqlite-*")), [])
         self.assertNotIn("belongs with its database", ended.said)
