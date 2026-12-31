@@ -389,7 +389,7 @@ fn title(kind: Kind, subject: EntityId) -> AnyView {
     }
 }
 
-/// How soon a question asked at `priority` wants its answer, on its row's second line, set off from the
+/// How soon a question of `priority` wants its answer, on its row's second line, set off from the
 /// part after it.
 fn how_soon(priority: MessagePriority) -> String {
     format!("{} · ", fmt::question_priority_label(priority))

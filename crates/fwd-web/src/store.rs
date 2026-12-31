@@ -883,8 +883,8 @@ fn project_whose(
     }
 }
 
-/// Whether `record` is one of the project the page shows, which the page's own record always is and no
-/// other: one of another project is not while the page has not read that project yet either.
+/// Whether `record` is one of the project the page shows. The page can always tell of its own records; a
+/// record of another project is never one, whether or not the page has read that project yet.
 pub fn is_this_projects<R: RecordViews>(record: &R) -> bool {
     whose(record.own()) == Some(Whose::This)
 }

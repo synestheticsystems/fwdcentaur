@@ -149,8 +149,7 @@ pub fn priority_label(p: Option<i64>) -> String {
     p.map(|p| format!("P{p}")).unwrap_or_default()
 }
 
-/// How soon a question wants its answer, as every view that says it does: the word for the priority it
-/// was asked at.
+/// How soon a question wants its answer, as every view that says it does: the word for its priority.
 pub fn question_priority_label(priority: MessagePriority) -> &'static str {
     match priority {
         MessagePriority::Now => "Blocker",
