@@ -75,7 +75,7 @@ async fn a_memory_that_cannot_be_read_is_counted_and_never_listed_as_open() -> R
     assert!(memories::standing(&w.widgets, &unknown).await.is_err());
     // What cannot be judged is not acted on as open.
     let before = w.written().await?;
-    assert!(memories::attach(&w.widgets, &w.tide().await?, &unknown).await.is_err());
+    assert!(attach(&w.widgets, &w.tide().await?, &unknown).await.is_err());
     assert_eq!(w.written().await?, before);
     Ok(())
 }
@@ -141,7 +141,7 @@ async fn an_attachment_that_cannot_be_read_stops_the_session_it_is_to_and_no_oth
     let occasion = Occasion { words: "the reconnect", scope: None, at: 10 };
 
     assert_not_read(memories::standing(&w.widgets, &it).await, id(&it), broken);
-    assert_not_read(memories::attach(&w.widgets, &tide, &it).await, id(&it), broken);
+    assert_not_read(attach(&w.widgets, &tide, &it).await, id(&it), broken);
     assert_not_read(memories::touch(&w.widgets, &tide, one, occasion).await, id(&it), broken);
     assert_not_read(memories::detach(&w.widgets, &tide, one, &[], "merged").await, id(&it), broken);
     let of_tide = memories::attached_to_any(&w.widgets, tide.principals()).await?;
@@ -286,20 +286,31 @@ async fn a_memory_that_lacks_a_part_or_its_project_fails_no_list_of_the_others()
     Ok(())
 }
 
-/// A memory of the session that cannot be read may say the same, which is not known: the new one is
-/// written down, and says which it was not compared with.
+/// A memory of the project that says the same, and of which it cannot be read whether it ended, one that
+/// says the same and is not whole, and one that lacks its sentence may each stand in the way of a new one, which is not known: the new one is
+/// written down, by an agent of another session too, and says which it was not compared with. One that says
+/// something else is compared, though its end cannot be read.
 #[tokio::test]
-async fn a_memory_that_cannot_be_read_stops_no_other_from_being_written_down_and_is_said() -> Result<()> {
+async fn a_memory_that_cannot_be_compared_stops_no_other_from_being_written_down_and_is_said() -> Result<()> {
     let w = world().await?;
-    let sam = w.sam().await?;
-    let unknown = memory(&w.widgets, &sam, RETRY).await?;
+    let unknown = memory(&w.widgets, &w.sam().await?, RETRY).await?;
     end(&w.widgets, &unknown, "paused").await?;
+    let trx = w.widgets.begin();
+    let placement = || Placement { project: w.widgets.project() };
+    let partly = trx.create(&(placement(), Memory {}, Title { title: RETRY.into() })).await?.0.id();
+    trx.commit().await?;
+    related_at(&w.widgets, RelationKind::AttachedTo, partly, w.sam, 10).await?;
     let new = NewMemory { title: RETRY, why: RETRY_WHY, description: "" };
-    let made = memories::create(&w.widgets, &w.lead().await?, new).await?;
-    assert_eq!(ids(&made.not_compared), BTreeSet::from([id(&unknown)]));
-    assert_eq!(attached_to(&w, &made.memory).await?, [w.lead]);
-    let of_another_session = NewMemory { title: "The backoff has a cap", ..new };
-    let made = memories::create(&w.widgets, &w.tide().await?, of_another_session).await?;
-    assert_eq!(ids(&made.not_compared), BTreeSet::new(), "attached to another session");
+    let made = memories::create(&w.widgets, &w.tide().await?, new).await?;
+    assert_eq!(ids(&made.not_compared), BTreeSet::from([id(&unknown), partly]));
+    assert_eq!(attached_to(&w, &made.memory).await?, [w.tide]);
+
+    let trx = w.widgets.begin();
+    let untitled = trx.create(&(placement(), Memory {})).await?.0.id();
+    trx.commit().await?;
+    related_at(&w.widgets, RelationKind::AttachedTo, untitled, w.sam, 10).await?;
+    let another = NewMemory { title: "The backoff has a cap", ..new };
+    let made = memories::create(&w.widgets, &w.tide().await?, another).await?;
+    assert_eq!(ids(&made.not_compared), BTreeSet::from([partly, untitled]));
     Ok(())
 }

@@ -1,7 +1,9 @@
 //! What of `fwd context`'s answer fits in a budget of characters: which records and which words are
 //! left out ([`Contents::fit`], [`Contents::fit_words`]), and the last line, which says so and names
 //! the commands that print it all ([`Contents::last_line`]). The budget is a guard and not what keeps
-//! the text short: that is the session's own lists, kept to what is still open (D332).
+//! the text short: that is the session's own lists, kept to what is still open (D332, "Old questions are
+//! not collapsed behind a count: a page that spills over is in debt, and past a threshold the asker
+//! re-evaluates its questions or stops for answers").
 
 use super::{noun, Contents, HOOK_CHARS};
 use crate::runs_in;
@@ -27,17 +29,26 @@ enum List {
     Memories,
 }
 
+impl List {
+    /// Whether its records are what the session holds: not the ready tasks, which nobody has taken, nor
+    /// the notifications, which are mail.
+    fn is_the_sessions(self) -> bool {
+        !matches!(self, List::Of(SectionKind::Ready | SectionKind::Unread))
+    }
+}
+
 /// The order in which a budget leaves records out, each list from its end and the last holding's
 /// before the first's. First what the agent does not hold: the ready tasks, which nobody has taken,
 /// and the notifications, which are mail. Then its memories, the one that came to it longest ago
-/// first. Then the questions from their tail, the least urgent and of those the oldest, the ones the
-/// agent marked as blocking its work after every other. The active tasks last of all, so that however
-/// many questions it has open, an agent whose context starts over reads what it is working on (D332).
+/// first. Then the questions from their tail, the least urgent and of those the oldest, those the
+/// agent asked whose priority is `now` after every other: the ones it marked as blocking its work, and
+/// the ones to an agent or to no one that it gave no priority. The active tasks last of all, so that however
+/// many questions it has open, an agent whose context starts over reads what it is working on.
 const LEFT_OUT: [(List, DownTo); 7] = [
     (List::Of(SectionKind::Ready), DownTo::Nothing),
     (List::Of(SectionKind::Unread), DownTo::Nothing),
     (List::Memories, DownTo::Nothing),
-    (List::Of(SectionKind::YouAsked), DownTo::Blockers),
+    (List::Of(SectionKind::YouAsked), DownTo::Now),
     (List::Of(SectionKind::AskedOfYou), DownTo::Nothing),
     (List::Of(SectionKind::YouAsked), DownTo::Nothing),
     (List::Of(SectionKind::Assigned), DownTo::Nothing),
@@ -46,16 +57,16 @@ const LEFT_OUT: [(List, DownTo); 7] = [
 /// How much of a list a step of [`LEFT_OUT`] leaves in.
 enum DownTo {
     Nothing,
-    /// The questions marked `now`, that they block their asker's work, as one that asks no
-    /// person is unless its asker says otherwise. They stand at the head of a list of questions.
-    Blockers,
+    /// The questions whose priority is `now`: those their asker marked as blocking its work, and those to
+    /// an agent, or to no one, that were given none. They stand at the head of a list of questions.
+    Now,
 }
 
 impl DownTo {
     fn kept_of(&self, section: &Section) -> usize {
         match self {
             DownTo::Nothing => 0,
-            DownTo::Blockers => section.records.iter().take_while(|r| r.priority == Some(MessagePriority::Now)).count(),
+            DownTo::Now => section.records.iter().take_while(|r| r.priority == Some(MessagePriority::Now)).count(),
         }
     }
 }
@@ -114,7 +125,7 @@ impl Cut<'_> {
         match self.list {
             List::Of(SectionKind::AskedOfYou | SectionKind::YouAsked) => "question".into(),
             List::Of(SectionKind::Assigned) => "active task".into(),
-            List::Of(SectionKind::Unread) => format!("notification{}", self.in_project()),
+            List::Of(SectionKind::Unread) => format!("unread notification{}", self.in_project()),
             List::Of(SectionKind::Ready) => format!("ready task{}", self.in_project()),
             List::Memories => "memory".into(),
         }
@@ -176,11 +187,12 @@ impl Contents {
     }
 
     /// The last line, `shown` and `words` being what the answer gives. Where `budget` left out records
-    /// or words, it says that the session holds more than fits and names the command that prints each
-    /// list the answer does not give whole ([`more_than_fits`]). Where the answer lacks only what is
-    /// past the fixed number of ready tasks or notifications it lists, it says how many it shows of
-    /// how many ([`limits_line`]). And given `too_long`, the length of an answer longer than its
-    /// budget although every record that can be left out is, it says that. None when none is so.
+    /// or words, it says so, and that the session holds more than fits where any of them is what the
+    /// session holds, and names the command that prints each list the answer does not give whole
+    /// ([`left_out_line`]). Where the answer lacks only what is past the fixed number of ready tasks or
+    /// notifications it lists, it says how many it shows of how many ([`limits_line`]). And given
+    /// `too_long`, the length of an answer longer than its budget although every record that can be left
+    /// out is, it says that. None when none is so.
     pub(super) fn last_line(
         &self,
         shown: &Shown,
@@ -190,13 +202,18 @@ impl Contents {
     ) -> Option<String> {
         let several = self.holdings.len() > 1;
         let mut cuts = Vec::new();
-        let mut left_out = words < self.active();
+        let words_left_out = words < self.active();
+        // Whether the budget left out anything, and whether any of it is what the session holds.
+        let (mut left_out, mut holds_more) = (words_left_out, words_left_out);
         for (h, counts) in self.holdings.iter().zip(&shown.sections) {
             for (s, &n) in h.sections.iter().zip(counts).filter(|(s, n)| **n < s.total) {
-                left_out |= n < s.records.len();
+                let list = List::Of(s.kind);
+                let of_it = n < s.records.len();
+                left_out |= of_it;
+                holds_more |= of_it && list.is_the_sessions();
                 let command = self.rest(h, s.kind, s.total + s.listed_elsewhere);
                 cuts.push(Cut {
-                    list: List::Of(s.kind),
+                    list,
                     project: several.then_some(h.project.name.as_str()),
                     shown: n,
                     of: s.total,
@@ -205,7 +222,7 @@ impl Contents {
             }
         }
         if let Some(m) = self.memories.as_ref().filter(|m| shown.memories < m.listed.len()) {
-            left_out = true;
+            (left_out, holds_more) = (true, true);
             let cut = Cut {
                 list: List::Memories,
                 project: None,
@@ -223,8 +240,8 @@ impl Contents {
         }
         let cut = match budget.filter(|_| left_out) {
             Some(budget) => {
-                let words = (words < self.active()).then(|| (words, self.active()));
-                Some(more_than_fits(budget, words, &self.whole_command, &cuts))
+                let words = words_left_out.then(|| (words, self.active()));
+                Some(left_out_line(budget, words, holds_more, &self.whole_command, &cuts))
             }
             None => limits_line(&cuts),
         };
@@ -286,12 +303,19 @@ pub(super) fn whole_command(
 }
 
 /// What the last line says where a budget left something out: that the session holds more than fits,
-/// and for each list not given whole the command that prints it, each command named once. How many
-/// records were left out is not said, since a text that does not fit is no arrangement to go on with:
-/// what keeps a session's lists short is that they are gone through (D332). `words`, how many of how
-/// many active intentions keep their words where not all do, opens the line: auto-context's review
-/// reads it there (`review-inputs.sh`).
-fn more_than_fits(budget: Budget, words: Option<(usize, usize)>, whole_command: &str, cuts: &[Cut]) -> String {
+/// where it `holds_more`, some of what was left out being the session's own, and otherwise, where only
+/// ready tasks or notifications were, that not all of this fits; and for each list not given whole the
+/// command that prints it, each command named once. How many records were left out is not said, since a
+/// text that does not fit is no arrangement to go on with: what keeps a session's lists short is that
+/// they are gone through (D332). `words`, how many of how many active intentions keep their words where
+/// not all do, opens the line: auto-context's review reads it there (`review-inputs.sh`).
+fn left_out_line(
+    budget: Budget,
+    words: Option<(usize, usize)>,
+    holds_more: bool,
+    whole_command: &str,
+    cuts: &[Cut],
+) -> String {
     let mut printed: Vec<(&str, Vec<String>)> = Vec::new();
     for cut in cuts {
         let each = cut.each();
@@ -312,13 +336,16 @@ fn more_than_fits(budget: Budget, words: Option<(usize, usize)>, whole_command: 
         let prints = if ways.is_empty() { "prints " } else { "" };
         ways.push(format!("`{command}` {prints}{}", every(lists)));
     }
-    let more = format!("this session holds more than {budget} can give");
+    let why = match holds_more {
+        true => format!("this session holds more than {budget} can give"),
+        false => format!("{budget} cannot give all of this"),
+    };
     let ways = ways.join(", ");
     match words {
         Some((kept, active)) => {
-            format!("fwd: {kept} of {active} active intentions with their words fit, since {more}: {ways}")
+            format!("fwd: {kept} of {active} active intentions with their words fit, since {why}: {ways}")
         }
-        None => format!("fwd: {more}, so some of it is left out: {ways}"),
+        None => format!("fwd: {why}, so some of it is left out: {ways}"),
     }
 }
 
@@ -350,11 +377,12 @@ fn and_list(items: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::memories::tests::memories;
+    use super::super::memories::tests::{memories, of_a_session_with};
     use super::super::tests::{contents, holding, of_sections};
     use super::super::{pretty, Answer, Contents, Format, Printed, PrintedIntention, ReadFor, HOOK_CHARS};
-    use super::{Budget, Shown};
+    use super::{Budget, Section, Shown};
     use ankurah::EntityId;
+    use fwd_core::memories::ATTACHED_TO_SESSION_THRESHOLD;
     use fwd_core::model::MessagePriority;
     use fwd_core::rules::short_id;
     use fwd_core::session_key::Origin;
@@ -397,7 +425,7 @@ mod tests {
         assert_eq!(
             text.lines().last(),
             Some(
-                "fwd: this session holds more than a start can give, so some of it is left out: `fwd task list --ready --limit 2` prints every ready task in alpha, `fwd --project 'beta' inbox --unread` every notification in beta"
+                "fwd: a start cannot give all of this, so some of it is left out: `fwd task list --ready --limit 2` prints every ready task in alpha, `fwd --project 'beta' inbox --unread` every unread notification in beta"
             ),
             "{text}"
         );
@@ -421,24 +449,56 @@ mod tests {
         for (kept, printed) in [(kept[2], "memory"), (kept[5], "question, memory and active task")] {
             assert_eq!(
                 p.last_line(&shown(kept), 0, Some(Budget::Start), None),
-                Some(format!("{opens} {printed}, `fwd inbox --unread` every notification"))
+                Some(format!("{opens} {printed}, `fwd inbox --unread` every unread notification"))
             );
         }
     }
 
+    /// A budget that leaves out every record leaves in the sentence that asks the agent to go through what
+    /// its session holds, as text and as JSON.
+    #[test]
+    fn the_guard_never_leaves_out_a_nudge() {
+        let sections = [(YouAsked, 1, 1), (Assigned, 1, 1)];
+        let held = ATTACHED_TO_SESSION_THRESHOLD + 1;
+        let many = of_a_session_with(2, held);
+        let asks = format!("\nThis session has {held} memories attached: ");
+        let p = Contents { memories: Some(many), format: Format::Hook, ..contents(vec![holding(0, &sections)]) };
+        let Answer::Text(text) = p.answer(Some(1), &[]) else { panic!("a text") };
+        assert!(!text.contains("Memories (") && text.contains(&asks), "{text}");
+        let p = Contents { format: Format::Json, ..p };
+        let Answer::Json(json, _) = p.answer(Some(1), &[]) else { panic!("a JSON") };
+        assert_eq!((&json["sections"][1]["shown"], &json["nudges"][0]["about"]), (&json!(0), &json!("memories")));
+    }
+
     /// The questions the agent marked as blocking its work, which head the list of those it asked, are
     /// the last questions to go: after its other questions and after those asked of it, whatever these
-    /// are marked, and before its active tasks.
+    /// are marked, and before its active tasks. In each project as many are kept as it has there: two in
+    /// the first, one in the second.
     #[test]
     fn a_question_marked_as_a_blocker_is_the_last_question_left_out() {
-        let mut p = contents(vec![holding(0, &[(AskedOfYou, 2, 2), (YouAsked, 3, 3), (Assigned, 1, 1)])]);
-        let [asked_of_you, you_asked, _] = p.holdings[0].sections.as_mut_slice() else { panic!("three sections") };
-        asked_of_you.records[0].priority = Some(MessagePriority::Now);
-        you_asked.records[0].priority = Some(MessagePriority::Now);
-        you_asked.records[1].priority = Some(MessagePriority::Now);
-        let kept = [[2, 3, 1], [2, 2, 1], [1, 2, 1], [0, 2, 1], [0, 1, 1], [0, 0, 1], [0, 0, 0]];
-        for (budget, kept) in (0..=6).rev().zip(kept) {
-            assert_eq!(p.fit(Some(budget), records), of_sections([kept.to_vec()]), "a budget of {budget} records");
+        let sections = [(AskedOfYou, 2, 2), (YouAsked, 3, 3), (Assigned, 1, 1)];
+        let mut p = contents(vec![holding(0, &sections), holding(1, &[(YouAsked, 3, 3)])]);
+        let mark = |section: &mut Section, blockers: usize| {
+            section.records[..blockers].iter_mut().for_each(|r| r.priority = Some(MessagePriority::Now));
+        };
+        mark(&mut p.holdings[0].sections[0], 1);
+        mark(&mut p.holdings[0].sections[1], 2);
+        mark(&mut p.holdings[1].sections[0], 1);
+        let kept = [
+            ([2, 3, 1], [3]),
+            ([2, 3, 1], [2]),
+            ([2, 3, 1], [1]),
+            ([2, 2, 1], [1]),
+            ([1, 2, 1], [1]),
+            ([0, 2, 1], [1]),
+            ([0, 2, 1], [0]),
+            ([0, 1, 1], [0]),
+            ([0, 0, 1], [0]),
+            ([0, 0, 0], [0]),
+        ];
+        for (budget, (first, second)) in (0..=9).rev().zip(kept) {
+            let kept = of_sections([first.to_vec(), second.to_vec()]);
+            assert_eq!(p.fit(Some(budget), records), kept, "a budget of {budget} records");
         }
     }
 
@@ -466,25 +526,30 @@ mod tests {
         );
     }
 
-    /// Where a budget left records out, the last line says that the session holds more than fits, and
-    /// names the command that prints each list the text does not give whole, once each: the questions
+    /// Where a budget left out records that the session holds, the last line says that it holds more than
+    /// fits; where only ready tasks or notifications went, which it does not hold, that not all of this
+    /// fits, and nothing of the session. Either way it names the command that prints each list the text does not give whole, once each: the questions
     /// and the active tasks by one command, and the task list given a limit of every task it lists,
     /// the agent's own ready tasks, which the ready tasks leave out, among them. A budget that is not
     /// a start's is given by its number.
     #[test]
-    fn the_last_line_says_the_session_holds_more_than_a_start_can_give_and_names_each_command_once() {
+    fn the_last_line_says_the_session_holds_more_only_where_what_it_holds_was_left_out_and_names_each_command_once() {
         let sections = [(AskedOfYou, 1, 1), (YouAsked, 2, 2), (Assigned, 2, 2), (Unread, 20, 31), (Ready, 10, 60)];
         let mut p = contents(vec![holding(0, &sections)]);
         p.holdings[0].sections[4].listed_elsewhere = 2;
         let last = |shown: [usize; 5], budget| p.last_line(&of_sections([shown.to_vec()]), 0, Some(budget), None);
         assert_eq!(
             last([0, 0, 1, 0, 0], Budget::Start).as_deref(),
-            Some("fwd: this session holds more than a start can give, so some of it is left out: `fwd context --format text` prints every question and active task, `fwd inbox --unread` every notification, `fwd task list --ready --limit 62` every ready task")
+            Some("fwd: this session holds more than a start can give, so some of it is left out: `fwd context --format text` prints every question and active task, `fwd inbox --unread` every unread notification, `fwd task list --ready --limit 62` every ready task")
         );
+        for held in [[0, 2, 2, 0, 0], [1, 1, 2, 0, 0], [1, 2, 1, 0, 0]] {
+            let line = last(held, Budget::Start).expect("a last line");
+            assert!(line.starts_with("fwd: this session holds more than a start can give, "), "{held:?}: {line}");
+        }
         // The notifications are held to their limit alone, and are not given whole either.
         assert_eq!(
             last([1, 2, 2, 20, 9], Budget::MaxChars(8000)).as_deref(),
-            Some("fwd: this session holds more than the 8000 characters of this text can give, so some of it is left out: `fwd inbox --unread` prints every notification, `fwd task list --ready --limit 62` every ready task")
+            Some("fwd: the 8000 characters of this text cannot give all of this, so some of it is left out: `fwd inbox --unread` prints every unread notification, `fwd task list --ready --limit 62` every ready task")
         );
     }
 
@@ -527,8 +592,8 @@ mod tests {
         let opens = "fwd: 2 of 3 active intentions with their words fit, since this session holds more than a start can give: `fwd context --format text` prints every intention whole";
         for (shown, goes_on) in [
             ([1, 1, 1], ""),
-            ([1, 1, 0], ", `fwd inbox --unread` every notification"),
-            ([0, 0, 0], ", and every question and active task, `fwd inbox --unread` every notification"),
+            ([1, 1, 0], ", `fwd inbox --unread` every unread notification"),
+            ([0, 0, 0], ", and every question and active task, `fwd inbox --unread` every unread notification"),
         ] {
             let last = p.last_line(&of_sections([shown.to_vec()]), 2, Some(Budget::Start), None);
             assert_eq!(last, Some(format!("{opens}{goes_on}")));
@@ -621,7 +686,7 @@ mod tests {
         let three: Vec<(u8, &str, bool)> = (1..=3).map(|n| (n, words[usize::from(n) - 1].as_str(), true)).collect();
         let read_for = |format| with_intentions(contents(vec![holding(0, &[(Unread, 2, 2)])]), format, &three);
         let cut = |budget: usize| {
-            format!("fwd: 2 of 3 active intentions with their words fit, since this session holds more than the {budget} characters of this text can give: `fwd context --format text` prints every intention whole, `fwd inbox --unread` every notification")
+            format!("fwd: 2 of 3 active intentions with their words fit, since this session holds more than the {budget} characters of this text can give: `fwd context --format text` prints every intention whole, `fwd inbox --unread` every unread notification")
         };
 
         let p = read_for(Format::Text);

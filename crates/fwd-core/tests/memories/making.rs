@@ -90,35 +90,63 @@ async fn a_memory_with_no_description_is_listed_shown_and_held_as_one_with_a_des
 async fn an_agent_writes_and_attaches_a_memory_and_a_person_does_neither() -> Result<()> {
     let w = world().await?;
     let sams = memory(&w.widgets, &w.sam().await?, RETRY).await?;
-    memories::attach(&w.widgets, &w.tide().await?, &sams).await?;
+    attach(&w.widgets, &w.tide().await?, &sams).await?;
     assert_eq!(attached_to(&w, &sams).await?.into_iter().collect::<BTreeSet<_>>(), BTreeSet::from([w.sam, w.tide]));
 
     let before = w.written().await?;
     let omar = w.omar().await?;
     let written = refusal(memory(&w.widgets, &omar, "The backoff has a cap").await);
     assert!(written.contains("attached to the session of the agent that writes it down"), "{written}");
-    let attached = refusal(memories::attach(&w.widgets, &omar, &sams).await);
+    let attached = refusal(attach(&w.widgets, &omar, &sams).await);
     assert!(attached.contains("attached to an agent's session"), "{attached}");
     assert_eq!(w.written().await?, before);
     Ok(())
 }
 
-/// A command run twice makes one memory. What another session has attached, what another project
-/// holds and what the session let go stand in no one's way.
+/// A command run twice makes one memory, and so do two agents of one project that learned the same: the
+/// second is named the first's, whomever it is attached to, or was, and attaches it. What another project
+/// holds, and one that has ended, stand in no one's way.
 #[tokio::test]
-async fn a_second_memory_with_the_same_sentence_is_refused_naming_the_one_the_session_has() -> Result<()> {
+async fn a_memory_that_says_what_one_of_the_project_says_is_refused_naming_that_one_whoever_has_it() -> Result<()> {
     let w = world().await?;
-    let (lead, sam) = (w.lead().await?, w.sam().await?);
+    let (lead, sam, tide) = (w.lead().await?, w.sam().await?, w.tide().await?);
     let first = memory(&w.widgets, &sam, RETRY).await?;
     let again = RETRY.to_uppercase().replace(' ', "  ");
-    let refused = refusal(memory(&w.widgets, &lead, &again).await);
     let named = fwd_core::rules::short_id(&id(&first));
-    assert!(refused.contains(&named) && refused.contains("attached to your session"), "{refused}");
+    let before = w.written().await?;
+    for actor in [&sam, &lead, &tide] {
+        let refused = refusal(memory(&w.widgets, actor, &again).await);
+        assert!(refused.contains(&format!("the memory {named} of this project says the same")), "{refused}");
+        assert!(refused.contains(&format!("`fwd memory attach {named}`")), "{refused}");
+    }
+    memories::detach(&w.widgets, &sam, std::slice::from_ref(&first), &[], "said better now").await?;
+    let refused = refusal(memory(&w.widgets, &tide, RETRY).await);
+    assert!(refused.contains(&named), "attached to no one: {refused}");
+    assert_eq!(w.written().await?.1, before.1);
 
-    memory(&w.widgets, &w.tide().await?, RETRY).await?;
     let lead_in_relay = Actor::read(&w.relay, w.lead_in_relay, Holder::Agent(LEAD)).await?;
     memory(&w.relay, &lead_in_relay, RETRY).await?;
-    memories::detach(&w.widgets, &lead, &[first], &[], "said better now").await?;
+    end(&w.widgets, &first, "withdrawn").await?;
     memory(&w.widgets, &lead, RETRY).await?;
+    Ok(())
+}
+
+#[test]
+fn the_threshold_of_memories_is_twelve() {
+    assert_eq!(memories::ATTACHED_TO_SESSION_THRESHOLD, 12);
+}
+
+/// A new memory comes with how many its writer's session has with it, whichever of the session's agents
+/// has each; and with no count for a writer that is of no session.
+#[tokio::test]
+async fn a_new_memory_comes_with_how_many_its_writers_session_has() -> Result<()> {
+    let w = world().await?;
+    let bot = ops::add_principal(&w.widgets, "docs-bot", Some(AgentRole::Implementer), None, None, None, None).await?;
+    let bot = Actor::read(&w.widgets, bot, Holder::Principal(bot)).await?;
+    let writers = [(w.sam().await?, Some(1)), (w.lead().await?, Some(2)), (w.tide().await?, Some(1)), (bot, None)];
+    for (n, (writer, of_session)) in writers.iter().enumerate() {
+        let new = NewMemory { title: &format!("Lesson {n}"), why: RETRY_WHY, description: "" };
+        assert_eq!(memories::create(&w.widgets, writer, new).await?.of_session, *of_session, "the writer {n}");
+    }
     Ok(())
 }
