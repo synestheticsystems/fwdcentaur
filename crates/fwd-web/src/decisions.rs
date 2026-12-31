@@ -445,20 +445,10 @@ fn DecisionDetail(id: EntityId) -> impl IntoView {
     };
     let record = move || {
         let (d, _) = store::decision(id)?;
-        // A text of the ruling's, each whole id or handle in it drawn as the lozenge of what it names,
-        // as in a message's text, in a closure of its own: a handle is looked up among the principals,
-        // one of which changes at every write, and the rest of the record is not drawn again with it.
-        let prose = |label: &'static str, text: String| {
-            (!text.trim().is_empty()).then(|| {
-                view! {
-                    <section class="prose"><h4>{label}</h4><p>{move || references::content(&text)}</p></section>
-                }
-            })
-        };
         Some(view! {
-            {prose("Context", ops::text(d.context()).unwrap_or_default())}
-            {prose("Ruling", ops::text(d.decision()).unwrap_or_default())}
-            {prose("Consequences", ops::text(d.consequences()).unwrap_or_default())}
+            {references::labelled("Context", ops::text(d.context()).unwrap_or_default())}
+            {references::labelled("Ruling", ops::text(d.decision()).unwrap_or_default())}
+            {references::labelled("Consequences", ops::text(d.consequences()).unwrap_or_default())}
         })
     };
     view! {

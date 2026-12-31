@@ -379,19 +379,6 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
         let evidence = context["evidence"].as_str().unwrap_or("").to_string();
         let closed_reason = t.closed_reason().unwrap_or(None).unwrap_or_default();
 
-        // A text of the task's, each whole id or handle in it drawn as the lozenge of what it names,
-        // as in a message's text; a task keeps its texts as typed, unresolved, so the start of an id
-        // stays text. The text finds what it names in a closure of its own, since a handle is looked
-        // up among the principals, one of which changes at every write: the text is then drawn again,
-        // and not the box where a move's note is being written.
-        let prose = |label: &'static str, text: String| {
-            (!text.trim().is_empty()).then(|| {
-                view! {
-                    <section class="prose"><h4>{label}</h4><p>{move || references::content(&text)}</p></section>
-                }
-            })
-        };
-
         let action_buttons = verbs::offered(status, needs_review)
             // The submitter never accepts their own work (rules::can_accept).
             .filter(|button| button.verb != Verb::Accept || submitted_by.is_none() || submitted_by != me)
@@ -448,12 +435,12 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
                 <h4>"Readiness"</h4>
                 {readiness_view(&readiness)}
             </section>
-            {prose("What", what)}
-            {prose("Why", why)}
-            {prose("Done when", done_when)}
-            {prose("Evidence", evidence)}
+            {references::labelled("What", what)}
+            {references::labelled("Why", why)}
+            {references::labelled("Done when", done_when)}
+            {references::labelled("Evidence", evidence)}
             {hold::section(on_hold_for)}
-            {prose("Closed because", closed_reason)}
+            {references::labelled("Closed because", closed_reason)}
         }
         .into_any()
     };

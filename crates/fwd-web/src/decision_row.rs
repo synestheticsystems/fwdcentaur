@@ -319,13 +319,7 @@ pub fn DecisionRow(state: ThreadState, at: RowAt) -> impl IntoView {
             ("Ruling", ruling()),
             ("Consequences", prose(|d| ops::text(d.consequences()).unwrap_or_default())),
         ];
-        parts
-            .into_iter()
-            .filter(|(_, text)| !text.trim().is_empty())
-            .map(|(label, text)| {
-                view! { <section class="prose"><h4>{label}</h4><p>{move || references::content(&text)}</p></section> }
-            })
-            .collect::<Vec<_>>()
+        parts.map(|(label, text)| references::labelled(label, text))
     };
     let line = view! {
         <div class="decision-ref">

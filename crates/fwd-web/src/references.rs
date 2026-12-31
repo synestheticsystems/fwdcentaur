@@ -116,6 +116,16 @@ pub fn content(text: &str) -> AnyView {
         .into_any()
 }
 
+/// One text of a record on its panel: `label` over `text`, whose references are drawn as in a message's
+/// text ([`content`]); nothing where the text is blank. A record keeps its texts as typed, unresolved, so the
+/// start of an id stays text. The text finds what it names in a closure of its own, since a handle is looked
+/// up among the principals, one of which changes at every write: the text is then drawn again, and not the
+/// rest of the panel, where a note may be being written.
+pub fn labelled(label: &'static str, text: String) -> Option<impl IntoView> {
+    (!text.trim().is_empty())
+        .then(|| view! { <section class="prose"><h4>{label}</h4><p>{move || content(&text)}</p></section> })
+}
+
 /// A message's stored text as its writer would type it again, for the box that edits it: each
 /// reference as `as_typed` gives the record it names ([`as_typed`]), and by the start of its id in
 /// double brackets where that gives nothing (`fwd_core::references::editable`). `current` says
@@ -279,5 +289,14 @@ mod tests {
         let boxed = |task: u8| format!("should @lead-sam read [[D12]] before [[{}]]?", &id(task).to_base64()[..8]);
         assert_eq!(editable(&stored(1, 2, 3), current, as_typed), boxed(3), "by their present ids");
         assert_eq!(editable(&stored(11, 12, 13), current, as_typed), boxed(13), "by those they had before");
+    }
+
+    /// A task filed with no reason, and one whose reason is a blank line.
+    #[test]
+    fn a_text_that_is_blank_has_no_label_either() {
+        for blank in ["", " \n"] {
+            assert!(labelled("Why", blank.into()).is_none(), "{blank:?}");
+        }
+        assert!(labelled("Why", "the retry storms".into()).is_some());
     }
 }
