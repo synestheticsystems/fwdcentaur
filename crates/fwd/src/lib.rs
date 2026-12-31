@@ -476,7 +476,8 @@ enum Command {
         #[arg(long)]
         session: Option<String>,
         /// A budget of characters for the whole output, a guard for when the agent holds more than
-        /// can be taken in: past it records are left out, ready tasks first and active tasks last,
+        /// can be taken in: past it what it is told of keeping its lists true becomes one short line,
+        /// then records are left out, ready tasks first and active tasks last,
         /// and the last line says so, and by how much it is too long when leaving out every record
         /// is not enough. 10000 with --format hook, the most Claude Code keeps of a SessionStart
         /// hook's output; none otherwise.
