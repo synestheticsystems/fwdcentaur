@@ -76,6 +76,9 @@ getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"], 
 uniffi = { version = "0.29", features = ["tokio"], optional = true }
 
 [dev-dependencies]
+# The policy agent under which a server shares its node among people: the tests hold there that one
+# person reads and writes nothing of another's (src/project_graph/ownership/tests/shared_node.rs).
+ankurah-jwt-auth = "0.10.2"
 # `limits` lets a test lower SQLite's cap on the values one statement takes on a store's connection
 # (tests/common/mod.rs), and `trace` lets one count the statements a read runs there
 # (tests/project_graph.rs).
