@@ -1,6 +1,7 @@
 //! One thing open in the panel over a companion view: its read, what is said where that failed, and its
 //! drawing.
 
+use super::failed_read::FailedRead;
 use super::levels::PanelLevel;
 use super::{thing, Panel};
 use crate::app::ReloadPage;
@@ -55,26 +56,26 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
             Some(Ok(())) | None => thing.view(),
         })
     };
-    let failure = Memo::new(move |_| match thing.get()? {
-        Err(Answer::Failed(why)) => Some(why),
-        Err(_) => None,
+    let connected = expect_context::<Connected>().0;
+    let failed_read = Memo::new(move |before: Option<&Option<FailedRead>>| match thing.get()? {
+        Err(_) => panel.failed_reads.with(|failed| failed.get(&level).cloned()),
         Ok(_) => {
             let thing = to_draw()?;
             let model = thing.model().filter(|_| is_store_open())?;
-            store::read_failure(thing.id, model)
+            let why = store::read_failure(thing.id, model)?;
+            Some(FailedRead::standing(why, connected.get(), before.and_then(Option::as_ref)))
         }
     });
     let lists_failure = Memo::new(move |_| is_store_open().then(store::standing_failure).flatten());
-    let connected = expect_context::<Connected>().0;
     Effect::new(move |was: Option<bool>| {
         let now = connected.get();
-        if now && was == Some(false) && failure.with_untracked(Option::is_some) {
+        if now && was == Some(false) && failed_read.with_untracked(Option::is_some) {
             levels.update(|levels| levels.mount_anew(level, session::write_under_way(), holds_words));
         }
         now
     });
     let unread = move || {
-        let this = failure.get().map(|why| format!("This could not be read: {why}"));
+        let this = failed_read.get().map(|failed| failed.note(connected.get()));
         let says = this.or_else(|| Some(format!("Not all of this could be read: {}", lists_failure.get()?)))?;
         Some(view! {
             <p class="reading-note" role="status">

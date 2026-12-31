@@ -52,6 +52,16 @@ use std::time::Duration;
 /// nothing promises that the page will show the session again by itself, as [`OUT_OF_REACH`] does.
 const CONNECTION_LOST: &str = "This page has lost its connection to fwd's daemon; this is what the daemon last said.";
 
+/// What the panel over the page says of a thing whose read failed with the connection lost, while it is:
+/// the read is made again once the connection is back.
+const UNREAD_DISCONNECTED: &str = "This could not be read, because this page has lost its connection to fwd's daemon. \
+     It is read when the connection is back.";
+
+/// What it says of one that still stands unread with the connection back, as words in the panel that are
+/// not sent hold it.
+const UNREAD_WHILE_DISCONNECTED: &str =
+    "This could not be read while this page had lost its connection to fwd's daemon.";
+
 /// Whether the page's connection to the daemon is up, for the parts that write.
 #[derive(Clone, Copy)]
 pub struct Connected(pub Signal<bool>);

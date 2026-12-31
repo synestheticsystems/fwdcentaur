@@ -11,24 +11,26 @@
 //! they were (`app.css`, `.overlay`).
 //!
 //! Each thing open has a level of its own; which levels stay mounted is `overlay/levels.rs`'s, how one is
-//! read and drawn `overlay/level_view.rs`'s, and what its thing is `overlay/thing.rs`'s. The app's views
-//! read the app's store, which the companion view does without: it is opened for the first thing that is
-//! drawn from it (`overlay/app_store.rs`). Where the keyboard's focus goes as things open and close is
-//! `overlay/focus.rs`'s.
+//! read and drawn `overlay/level_view.rs`'s, what is said where its read failed `overlay/failed_read.rs`'s,
+//! and what its thing is `overlay/thing.rs`'s. The app's views read the app's store, which the companion
+//! view does without: it is opened for the first thing that is drawn from it (`overlay/app_store.rs`).
+//! Where the keyboard's focus goes as things open and close is `overlay/focus.rs`'s.
 
 mod app_store;
+mod failed_read;
 mod focus;
 mod level_view;
 mod levels;
 mod thing;
 
-use super::{ConnectionNote, TitleLine};
+use super::{Connected, ConnectionNote, TitleLine};
 use crate::app::NewerBuild;
 use crate::followed::Answer;
 use crate::route::{self, Route};
 use crate::{empty, keys, session};
 use ankurah::EntityId;
 use app_store::AppStore;
+use failed_read::FailedRead;
 use fwd_core::route::SessionPage;
 use leptos::prelude::*;
 use level_view::{holds_words, LevelView};
@@ -42,6 +44,8 @@ struct Panel {
     levels: RwSignal<PanelLevels>,
     /// What each level's thing is, once the daemon has answered.
     things: RwSignal<HashMap<PanelLevel, Result<Thing, Answer>>>,
+    /// The levels whose thing could not be read.
+    failed_reads: Memo<HashMap<PanelLevel, FailedRead>>,
     /// The thing that shows.
     shown: Memo<Option<EntityId>>,
     app_store: AppStore,
@@ -52,6 +56,12 @@ impl Panel {
     fn read(self, thing: EntityId) -> Option<Result<Thing, Answer>> {
         let level = self.levels.with(|levels| levels.of(thing))?;
         self.things.with(|things| things.get(&level).cloned())
+    }
+
+    /// How the read of `thing`, one of those open, failed, where it did.
+    fn failed_read(self, thing: EntityId) -> Option<FailedRead> {
+        let level = self.levels.with(|levels| levels.of(thing))?;
+        self.failed_reads.with(|failed| failed.get(&level).cloned())
     }
 
     /// What `thing`, one of those open, is, once it is read.
@@ -91,7 +101,19 @@ pub fn Overlay(
     let beneath = Memo::new(move |_| open.with(|open| open.iter().rev().nth(1).copied()));
     let levels = RwSignal::new(PanelLevels::default());
     let things = RwSignal::new(HashMap::new());
-    let panel = Panel { levels, things, shown, app_store: AppStore::new() };
+    let connected = expect_context::<Connected>().0;
+    let failed_reads = Memo::new(move |before: Option<&HashMap<PanelLevel, FailedRead>>| {
+        let connected = connected.get();
+        things.with(|things: &HashMap<PanelLevel, Result<Thing, Answer>>| {
+            let failed = things.iter().filter_map(|(level, thing)| {
+                let Err(Answer::Failed(why)) = thing else { return None };
+                let before = before.and_then(|before| before.get(level));
+                Some((*level, FailedRead::standing(why.clone(), connected, before)))
+            });
+            failed.collect()
+        })
+    });
+    let panel = Panel { levels, things, failed_reads, shown, app_store: AppStore::new() };
     Effect::new(move |_| {
         let open = open.get();
         levels.update(|levels| levels.follow(&open, session::write_under_way(), holds_words));
@@ -113,10 +135,16 @@ pub fn Overlay(
     let after_close = StoredValue::new(None);
     focus::follow(element, open, after_close);
     keys::on_escape(move || is_open.get_untracked(), || go(SessionPage::back));
-    let name = move || match shown.get().and_then(|thing| panel.read(thing)) {
-        Some(Ok(thing)) => thing.name(),
-        Some(Err(answer)) => empty::says_absent(None, &answer),
-        None => empty::LOADING.into(),
+    let name = move || {
+        let Some(thing) = shown.get() else { return empty::LOADING.into() };
+        if let Some(failed) = panel.failed_read(thing) {
+            return failed.label(connected.get());
+        }
+        match panel.read(thing) {
+            Some(Ok(thing)) => thing.name(),
+            Some(Err(answer)) => empty::says_absent(None, &answer),
+            None => empty::LOADING.into(),
+        }
     };
     let back = move || {
         beneath.get().map(|beneath| {
