@@ -124,10 +124,10 @@ impl Printer<'_> {
     }
 
     /// What `create` answers: the memory it made, or, where that cannot be read back, its id alone and a
-    /// note saying so, since it was made all the same; and how many memories of the session it was not
+    /// note saying so, since it was made all the same; and how many memories of the project it was not
     /// compared with.
     pub(super) async fn made(&self, Made { memory, not_compared }: &Made) -> Result<()> {
-        if let Some(unread) = could_not_be_read("attached to your session", not_compared) {
+        if let Some(unread) = could_not_be_read("of this project", not_compared) {
             let were = if not_compared.len() == 1 { "was" } else { "were" };
             self.app.note(format!("{unread}, and {were} not compared with this one"));
         }
@@ -242,14 +242,15 @@ impl Printer<'_> {
         self.app.print(Value::Array(listed))
     }
 
-    /// What `attach` answers: the attachment that stands.
-    pub(super) fn attached_now(&self, titles: &Titles, attachment: &RelationView) -> Result<()> {
-        if self.for_people() {
-            let (memory, since) = (attachment.from_id()?, date(attachment.created()?));
-            println!("{} attached to you since {since}: {}", short_id(&memory), titles.of(memory)?);
-            return Ok(());
+    /// What `attach` answers: for each memory, the attachment that stands.
+    pub(super) fn attached_now(&self, titles: &Titles, attachments: &[RelationView]) -> Result<()> {
+        let mut said = Vec::with_capacity(attachments.len());
+        for r in attachments {
+            let (memory, since) = (r.from_id()?, date(r.created()?));
+            let line = format!("{} attached to you since {since}: {}", short_id(&memory), titles.of(memory)?);
+            said.push((line, made_json(ops::json_of_relation(r)?)));
         }
-        self.app.print(made_json(ops::json_of_relation(attachment)?))
+        self.each(said)
     }
 
     /// What `touch` answers: for each memory, the touch written, or the one that covers it, when

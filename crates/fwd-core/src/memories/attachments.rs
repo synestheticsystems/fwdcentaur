@@ -77,9 +77,12 @@ pub async fn attached_to_any(graph: &ProjectGraph, principals: &BTreeSet<EntityI
     Ok(MemoriesRead { listed: came.into_iter().map(|(_, attached)| attached).collect(), unreadable })
 }
 
-/// The memory `id`, which an attachment names, wherever it is, with its project; none where the node
+/// The memory `id`, which an attachment or a list names, wherever it is, with its project; none where the node
 /// holds none whole by that id, or cannot tell which project it is in. A read that failed is an error.
-async fn followed(graph: &ProjectGraph, id: EntityId) -> Result<Option<(PlacedMemory, Whose)>, ProjectGraphError> {
+pub(super) async fn followed(
+    graph: &ProjectGraph,
+    id: EntityId,
+) -> Result<Option<(PlacedMemory, Whose)>, ProjectGraphError> {
     match graph.follow::<PlacedMemory>(id).await {
         Ok(Followed::Held { project, found, .. }) => Ok(Some((found, project))),
         Ok(Followed::NotHeld) | Err(ProjectGraphError::Property(_)) => Ok(None),
@@ -103,24 +106,45 @@ pub(super) fn made_once_read(r: &RelationView) -> Result<i64, PropertyAccessErro
     r.created()
 }
 
-/// Attaches the memory to the actor, as the principal it acts as: the attachment that stands to any
-/// of the actor's principals, where one does, so that attaching twice keeps one; else a new one,
-/// beside those that ended. It lives with the memory, in its project. An agent attaches one to
-/// itself alone.
-pub async fn attach(graph: &ProjectGraph, actor: &Actor, (placement, _): &PlacedMemory) -> Result<RelationView> {
+/// Attaches each of `memories` to the actor, as the principal it acts as: what came of each, each once.
+/// It is the attachment that stands to any of the actor's principals, where one does, so that attaching
+/// twice keeps one; else a new one, beside those that ended, which lives with the memory, in its project.
+/// All of them or none, within a project ([`in_each_project`]), every refusal found before anything is
+/// written. An agent attaches one to itself alone.
+pub async fn attach(graph: &ProjectGraph, actor: &Actor, memories: &[PlacedMemory]) -> Result<Vec<RelationView>> {
     actor.refuse_person(
         "a memory is attached to an agent's session, and a person's command is of none, so a person attaches none yet",
     )?;
-    refuse_ended(graph, placement, "not attached").await?;
-    if let Some(standing) = attachments(graph, placement.id(), actor.principals()).await?.into_iter().next() {
-        return Ok(standing);
+    // Each with the memory's place among those given.
+    let (mut attached, mut places, mut attaching) = (Vec::new(), Vec::new(), Vec::new());
+    for (place, memory) in each_once(memories).into_iter().enumerate() {
+        refuse_ended(graph, &memory.0, "not attached").await?;
+        match attachments(graph, memory.0.id(), actor.principals()).await?.into_iter().next() {
+            Some(standing) => attached.push((place, standing)),
+            None => {
+                places.push(place);
+                attaching.push((memory, Attaching { to: actor.me }));
+            }
+        }
     }
-    let trx = graph.graph_of(placement)?.begin();
-    // Read through the transaction, the view follows the relation once it is committed.
-    let made =
-        trx.create(&relation_to_maker(&trx, actor.me, RelationKind::AttachedTo, placement.id())).await?.read()?;
-    trx.commit().await?;
-    Ok(made)
+    attached.extend(places.into_iter().zip(in_each_project(graph, attaching, "attached").await?));
+    attached.sort_by_key(|(place, _)| *place);
+    Ok(attached.into_iter().map(|(_, attachment)| attachment).collect())
+}
+
+/// A new attachment of one memory to `to`, who makes it.
+struct Attaching {
+    to: EntityId,
+}
+
+impl Act for Attaching {
+    type Written = RelationView;
+
+    async fn write(self, trx: &ProjectTransaction, (placement, _): &PlacedMemory) -> Result<RelationView> {
+        let attachment = relation_to_maker(trx, self.to, RelationKind::AttachedTo, placement.id());
+        // Read through the transaction, the view follows the relation once it is committed.
+        Ok(trx.create(&attachment).await?.read()?)
+    }
 }
 
 /// The attachments of the memory `memory` to any of `principals` that stand, the first made first. Whose
