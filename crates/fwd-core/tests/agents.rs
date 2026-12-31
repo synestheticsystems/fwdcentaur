@@ -23,9 +23,9 @@ async fn project() -> Result<ProjectGraph> {
     Ok(ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "test").await?)
 }
 
-/// The subject of `agent` in the session `s1`, as the plugin's stamp names it.
+/// The subject of `agent` in the session `s1`.
 fn agent(agent: &str) -> String {
-    subject::claude_code("s1", agent).expect("a subject")
+    Issuer::new("claude-code").agent("s1", agent).expect("a subject").to_string()
 }
 
 /// What an operation refused with, as its sentence.
@@ -184,6 +184,22 @@ async fn bind_takes_over_a_principal_from_before_the_plugin_once_and_on_purpose(
     Ok(())
 }
 
+/// The person's bind takes the subject of an agent, whatever its issuer, and no other text, a person's
+/// account elsewhere among them, which leaves the lead bound to nothing.
+#[tokio::test]
+async fn the_persons_bind_takes_an_agents_subject_and_no_other_text() -> Result<()> {
+    let graph = project().await?;
+    let lead = ops::add_principal(&graph, "lead-streams", Some(AgentRole::Lead), None, None, None, None).await?;
+    for text in ["github:1234", "s1/main", "main", ""] {
+        let refused = refusal(ops::admin_bind(&graph, "lead-streams", text).await);
+        assert!(refused.starts_with(&format!("`{text}` is not an agent's subject")), "{refused}");
+        assert_eq!(subject_of(&graph, lead).await?, None, "{text}");
+    }
+    assert_eq!(ops::admin_bind(&graph, "lead-streams", "zed9:s1/main").await?, lead);
+    assert_eq!(subject_of(&graph, lead).await?.as_deref(), Some("zed9:s1/main"));
+    Ok(())
+}
+
 /// The principals bound to a session's agents are found by the session, its issuer with its key,
 /// which is how a command that carries no stamp is known to come from a session whose agents act as
 /// themselves. A principal of another session of the issuer is not among them, and nor is one of
@@ -221,12 +237,6 @@ async fn a_sessions_bound_agents_are_found_by_the_session() -> Result<()> {
     assert_eq!(found, expected);
     assert!(of_session(ours, "s3").is_empty());
     assert_eq!(of_session(Issuer::new("zed9"), "s1"), [theirs]);
-    let refusal = subject::unstamped("s1", "claude");
-    assert!(
-        refusal.starts_with("this command runs in the Claude Code session s1, whose agents act as themselves (@claude is bound to one of them), but it carries no agent's stamp")
-            && refusal.contains("run fwd on its own"),
-        "{refusal}"
-    );
     let unnamed = subject::unnamed(&agent("a7"));
     assert!(
         unnamed.starts_with("this command runs as the agent claude-code:s1/a7, which has not named itself in this project, and an agent writes, and reads its own inbox and its own tasks, only as itself")

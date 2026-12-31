@@ -28,7 +28,7 @@ use clap::{CommandFactory, FromArgMatches};
 use fwd_core::ops;
 use fwd_core::project::{NamedProject, Paths};
 use fwd_core::project_graph::{ProjectGraph, Whose};
-use fwd_core::subject;
+use fwd_core::subject::{self, Agent};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, InitializeResult,
     ListToolsResult, PaginatedRequestParams, ServerCapabilities, Tool, ToolAnnotations,
@@ -165,7 +165,7 @@ impl Operations {
             "thread": caller.thread,
             "session": caller.session,
             "parent_thread": caller.parent,
-            "main_thread": caller.main_thread(),
+            "main_thread": caller.is_own_thread(),
             "principal": null,
         });
         if let Some(key) = args.keys().find(|k| *k != tools::PROJECT) {
@@ -412,16 +412,17 @@ const CALLER_READS: &[&str] = &["inbox", "inbox pop", "context", "task next", "t
 /// another build or path report another, the thread would otherwise get a second principal, its
 /// inbox and its work split between two. A retired principal counts for nothing here, so a person
 /// who retires the old one lets the thread be made anew; no command moves a principal to another
-/// session.
+/// session. It is a rule of this door's alone: a thread's id is its own in every session, where the
+/// own thread of another harness's session may have the same id in each (`subject::MAIN`).
 async fn refuse_split(graph: &ProjectGraph, caller: &Caller) -> Result<()> {
-    let thread = |s: &str| s.strip_prefix("codex:").and_then(|rest| rest.rsplit_once('/')).map(|(_, t)| t.to_string());
+    let calling = caller::ISSUER.agent(&caller.session, &caller.thread)?;
     for p in ops::principals(graph).await? {
         // A retired principal does not split the thread: the person retired it.
         if !p.active().unwrap_or(false) {
             continue;
         }
-        let Some(bound) = p.subject().ok().flatten() else { continue };
-        if bound != caller.subject && thread(&bound).as_deref() == Some(caller.thread.as_str()) {
+        let Some(bound) = p.subject().ok().flatten().and_then(|bound| Agent::read(&bound)) else { continue };
+        if calling.has_its_id_in_another_session(&bound) {
             bail!(
                 "this thread, {}, is bound to @{} as {bound}, under another session than this call's ({}): fwd refuses rather than make the thread a second principal. No command moves a principal to another session; a person can retire @{} in a terminal (`fwd principal retire {}`), and the thread's next call that needs one then makes it anew under this session, its earlier work staying with @{}",
                 caller.thread,

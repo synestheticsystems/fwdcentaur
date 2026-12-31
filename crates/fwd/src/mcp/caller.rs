@@ -13,8 +13,15 @@
 
 use anyhow::{bail, Result};
 use fwd_core::model::AgentRole;
-use fwd_core::subject::{self, Agent};
+use fwd_core::subject::{Agent, Issuer};
 use serde_json::{Map, Value};
+
+/// The issuer of the subjects of Codex's threads (`fwd_core::subject`).
+pub static ISSUER: Issuer = Issuer::new("codex");
+
+/// What the subject of a Codex thread is and where it is read, as the person's bind (`fwd admin
+/// bind`) says it to refuse any other.
+pub const A_THREADS_SUBJECT: &str = "a Codex thread's subject, `codex:<session id>/<thread id>`, which `whoami` over the daemon's MCP endpoint gives the thread that calls it";
 
 /// The `_meta` key Codex puts the thread's turn metadata under: an object, on every call a model
 /// made over stdio and over Streamable HTTP alike (identity-report.md, http-identity-report.md). A
@@ -63,14 +70,14 @@ impl Caller {
                 turn_field("session_id").unwrap_or("none")
             )));
         }
-        let subject = subject::codex(session, thread)?;
+        let subject = ISSUER.agent(session, thread)?.to_string();
         let parent = turn_field("parent_thread_id").filter(|p| !p.is_empty()).map(str::to_string);
         Ok(Caller { subject, thread: thread.to_string(), session: session.to_string(), parent })
     }
 
     /// Whether the caller is the thread at the root of its session tree, which coordinates the
     /// session's work as a Claude Code session's own thread does, rather than a subagent.
-    pub fn main_thread(&self) -> bool {
+    pub fn is_own_thread(&self) -> bool {
         Agent::read(&self.subject).is_some_and(|agent| agent.is_own_thread())
     }
 
@@ -127,13 +134,13 @@ mod tests {
         let caller = Caller::from_codex_meta(&m).expect("attributed");
         assert_eq!(caller.subject, "codex:019a-root/019a-child");
         assert_eq!(caller.parent.as_deref(), Some("019a-root"));
-        assert!(!caller.main_thread());
+        assert!(!caller.is_own_thread());
         assert_eq!(caller.default_role(), AgentRole::Implementer);
         let caller = Caller::from_codex_meta(&meta(
             json!({"threadId": "s1", "sessionId": "s1", TURN_METADATA: {"thread_id": "s1", "session_id": "s1"}}),
         ))
         .unwrap();
-        assert!(caller.main_thread());
+        assert!(caller.is_own_thread());
         assert_eq!(caller.default_role(), AgentRole::Implementer, "a top-level thread is not taken for a lead");
     }
 

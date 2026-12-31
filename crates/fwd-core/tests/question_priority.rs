@@ -14,7 +14,7 @@ use fwd_core::project::Paths;
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::question_priority::{self, Refused};
 use fwd_core::routing;
-use fwd_core::subject;
+use fwd_core::subject::{self, Issuer};
 use fwd_core::task_move::{self, Destination, MoveLock};
 
 /// The project widgets: the person `tester`, `lead-1`, which `lead-2` succeeded, and `impl-a`.
@@ -69,7 +69,7 @@ impl Widgets {
 
     /// The agent `agent` of the Claude Code session `s1`, named `name`.
     async fn of_session(&self, name: &str, agent: &str) -> Result<EntityId> {
-        let bound = subject::claude_code("s1", agent)?;
+        let bound = Issuer::new("claude-code").agent("s1", agent)?.to_string();
         ops::add_principal(&self.graph, name, Some(AgentRole::Implementer), None, None, None, Some(&bound)).await
     }
 

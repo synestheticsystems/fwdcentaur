@@ -16,6 +16,7 @@ mod own_thread;
 #[cfg(test)]
 mod store_too_large;
 
+use crate::claude_code::agent_ids::AgentIds;
 use crate::nudges::Nudge;
 use crate::{
     autostart, bound_here, format_of, lead_guidance, project_here, runs_in, scope_for_checkout, subject_of,
@@ -36,7 +37,7 @@ use fwd_core::route::page_path;
 use fwd_core::rules::{short_id, ListedAs, ScopeHere};
 use fwd_core::session_key::{NotVouched, Origin};
 use fwd_core::session_view::COMES_TO_BE_BOUND;
-use fwd_core::subject::{self, AgentIds, SessionName};
+use fwd_core::subject::{self, SessionName};
 use fwd_core::working_set::{self, Addressee, Asking, Extent, Holder, Holding, Known, Record, RecordKind, SectionKind};
 use memories::Memories;
 use serde_json::{json, Value};

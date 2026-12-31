@@ -564,7 +564,8 @@ async fn the_person_binds_a_lead_from_before_to_its_thread_and_nothing_else() ->
     let not_lead = s.output(&["admin", "bind", "impl-x", "--subject", &v.subject()])?.expect_err("not a lead");
     assert!(not_lead.contains("is not a lead"), "{not_lead}");
     let claude = s.output(&["admin", "bind", "lead-two", "--subject", "claude-code:s/main"])?.expect_err("not Codex");
-    assert!(claude.contains("is not a Codex thread's subject"), "{claude}");
+    let words = "`claude-code:s/main` is not a Codex thread's subject, `codex:<session id>/<thread id>`, which `whoami` over the daemon's MCP endpoint gives the thread that calls it; a Claude Code agent takes over a principal from before the plugin itself, with `fwd --as <name> principal bind <name>`";
+    assert!(claude.contains(words), "{claude}");
     // An agent cannot run the person's bind: a Claude Code agent that named itself is refused.
     let agent = [("FWD_CLAUDE_SESSION", "s-1"), ("FWD_CLAUDE_AGENT", "main")];
     s.output_with(&["principal", "add", "claude-lead", "--role", "lead"], &agent)?.map_err(|e| anyhow!(e))?;
@@ -610,7 +611,8 @@ async fn a_thread_names_itself_or_succeeds_another_with_no_principal_made_first(
 }
 
 /// A thread bound under one session that calls under another is refused before any principal is
-/// made, rather than becoming a second principal with its inbox and work split.
+/// made, rather than becoming a second principal with its inbox and work split: a subagent, and a
+/// thread bound as the root of its own session tree that calls under another's.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_thread_seen_under_another_session_is_refused_not_split() -> Result<()> {
     let s = Scratch::new()?;
@@ -621,6 +623,12 @@ async fn a_thread_seen_under_another_session_is_refused_not_split() -> Result<()
     let moved = Thread { session: "019a5555-0000-7000-8000-0000000000ff".into(), ..child.clone() };
     let why = refused(&client, Some(moved.meta()), "task_create", json!({"title": "split"})).await?;
     assert!(why.contains("under another session"), "{why}");
+    assert!(s.bound_to(&moved.subject())?.is_empty());
+    let top = Thread::top("019a5555-0000-7000-8000-00000000000c");
+    ok(&client, &top, "task_create", json!({"title": "by a root"})).await?;
+    let moved = Thread::spawned("019a5555-0000-7000-8000-00000000000c", &root);
+    let why = refused(&client, Some(moved.meta()), "task_create", json!({"title": "split"})).await?;
+    assert!(why.contains(&format!("as {}, under another session", top.subject())), "{why}");
     assert!(s.bound_to(&moved.subject())?.is_empty());
     Ok(())
 }
