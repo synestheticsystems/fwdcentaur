@@ -106,11 +106,6 @@ impl Thing {
             None => view! { <p>{line(self.kind, &self.name)}</p> }.into_any(),
             // Its full mode is the form the Scopes page edits it in.
             Some(Model::Scope) => scope_row::heading(self.id),
-            // The class that leaves out of the ruling's row the copy of the record that stands above it.
-            Some(Model::Decision) => {
-                view! { <div class="decision-detail">{modes::full(self.id, &Models::one(Model::Decision))}</div> }
-                    .into_any()
-            }
             Some(model) => modes::full(self.id, &Models::one(model)),
         }
     }

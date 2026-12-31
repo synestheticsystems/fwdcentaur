@@ -278,7 +278,7 @@ pub struct Hooks {
     /// row is a task: what a reviewer or an approver needs without opening the task.
     pub task_fields: Option<Signal<Vec<task_row::Field>>>,
     /// Whether the page draws the lozenges of the card's own entity itself, above the card's own
-    /// row (a decision's panel, under its own heading), so the row leaves them out rather than
+    /// row (a highlight's page, under its own heading), so the row leaves them out rather than
     /// showing them twice. On a page that shows a message in full, the entity is that message, and the
     /// row its own, wherever in the thread it is ([`Hooks::opens_at`]).
     pub strip_above: bool,
@@ -345,8 +345,8 @@ impl RowAt {
     }
 
     /// Whether the page draws what the row's entity is joined to above the row, under a heading of
-    /// its own (a card's own row in a decision's or a highlight's panel, the row of a message shown in
-    /// full), so the row leaves it out rather than showing it twice.
+    /// its own (a card's own row on a highlight's page, the row of a message shown in full), so the
+    /// row leaves it out rather than showing it twice.
     pub fn joined_drawn_above(&self) -> bool {
         let Hooks { strip_above, opens_at, .. } = self.tree.hooks;
         strip_above && opens_at.map_or(self.is_card_row(), |at| at.message == self.id)

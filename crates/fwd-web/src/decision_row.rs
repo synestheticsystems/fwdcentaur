@@ -5,26 +5,23 @@
 //! supersedes it: `lozenges.rs`), and one line of the ruling, each reference in it named in words
 //! ([`opening`]). On a card's own row that line opens onto the whole record, its references drawn as
 //! lozenges, where why it closed is the note of the comment its closing move wrote
-//! ([`why_it_closed`]), and beneath its line the row offers, as
-//! the page's buttons, the moves its status allows (accept or reject a proposal; supersede or
-//! repeal a ruling in force), each asking for the reason it keeps as a comment on the decision.
+//! ([`why_it_closed`]), and beneath its line the row offers the moves its status allows ([`moves`]).
 //! Beneath a decision hang its comments.
+
+pub mod moves;
 
 use crate::fmt::CopyId;
 use crate::lozenges::{self, Target};
 use crate::referents::{Child, Listing, Mode, Models};
 use crate::session::{self, graph};
-use crate::thread::unsent::Apart;
 use crate::thread::{self, Actions, Editor, Link, Model, Query, RowAt, Sending, ThreadState};
-use crate::{empty, fmt, keys, modes, references, store};
+use crate::{empty, fmt, modes, references, store};
 use ankurah::EntityId;
 use fwd_core::decision_log;
 use fwd_core::messages;
 use fwd_core::model::{DecisionStatus, DecisionView, MessagePriority};
 use fwd_core::ops::{self, DecisionComment, MessageContext};
-use fwd_core::rules::DecisionMove;
 use leptos::prelude::*;
-use wasm_bindgen_futures::spawn_local;
 
 /// The links a decision follows to the messages beneath it: its comments.
 pub const FOLLOWS: &[Link] = &[Link::DecisionComments];
@@ -138,43 +135,6 @@ pub fn ruled(d: &DecisionView) -> String {
     }
 }
 
-/// A move a decision's own row offers, and whether its button is the page's primary one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Offer {
-    pub mv: DecisionMove,
-    pub primary: bool,
-}
-
-impl Offer {
-    /// The classes of the move's button: the page's own buttons, as a task's panel draws Approve
-    /// and Reject, so a move reads as one. Drawn as the row's small grey words (the "comment"
-    /// beside them), the moves read as part of the row's line on a decision's panel, and Daniel
-    /// found nothing there to accept a proposal with (2026-09-28).
-    pub fn class(self) -> &'static str {
-        if self.primary {
-            "btn primary"
-        } else {
-            "btn"
-        }
-    }
-}
-
-/// The moves the row of a decision in `status` offers, in the order its buttons show: Accept (the
-/// primary one) and Reject on a proposal, Supersede and Repeal on a ruling in force, and none on a
-/// decision that has closed or whose status cannot be read, or that is not known to be the page's
-/// project's (`is_this_projects`), since the page's writes go to that project and the core refuses
-/// them on another's.
-pub fn offers(status: Option<DecisionStatus>, is_this_projects: bool) -> Vec<Offer> {
-    if !is_this_projects {
-        return Vec::new();
-    }
-    [DecisionMove::Accept, DecisionMove::Reject, DecisionMove::Supersede, DecisionMove::Repeal]
-        .into_iter()
-        .filter(|mv| Some(mv.moves_from()) == status)
-        .map(|mv| Offer { mv, primary: mv == DecisionMove::Accept })
-        .collect()
-}
-
 /// How a ruling begins, for one line of its row: `named` puts each reference in words
 /// (`references::plain`) before the text is cut, so that no id is cut in half.
 fn opening(ruling: &str, named: impl Fn(&str) -> String) -> String {
@@ -194,123 +154,19 @@ pub fn DecisionRow(state: ThreadState, at: RowAt) -> impl IntoView {
     };
     let status = move || decision.get().and_then(|(d, _)| d.status().ok());
     let area = move || decision.get().and_then(|(d, _)| d.area().ok().flatten());
-    // The scope it governs, unless the panel the row heads shows it above with its picker.
-    let governs = (!at.joined_drawn_above()).then_some(move || match decision.get() {
+    let governs = move || match decision.get() {
         None => ().into_any(),
         Some((d, _)) => match ops::governs(&d).ok().flatten() {
             Some(scope) => modes::draw(Mode::Embedded, Mode::Lozenge, scope, &Models::one(Model::Scope)),
             None => view! { <span class="governs muted">"project-wide"</span> }.into_any(),
         },
-    });
+    };
     let prose = move |field: fn(&DecisionView) -> String| decision.get().map(|(d, _)| field(&d)).unwrap_or_default();
     let ruling = move || prose(|d| ops::text(d.decision()).unwrap_or_default());
     let begins = move || opening(&ruling(), references::plain);
-    let (edit, report, me) = (state.edit(&at), state.report(at.appearance), state.me);
-    // A move made from a card's own row deals with what the card is about, as a reply does.
-    let dealt_with = at.card_sent().filter(|_| card);
+    let edit = state.edit(&at);
     let strip = at.strip();
 
-    // A move waiting for its reason (and, for a supersession, for the ruling that replaces it).
-    // Both belong to one opening of the form: opening, cancelling or applying a move starts the
-    // next from nothing, so the form never keeps a choice it no longer shows.
-    let pending = RwSignal::new(None::<DecisionMove>);
-    let note = RwSignal::new(String::new());
-    let successor = RwSignal::new(None::<EntityId>);
-    let unsent = Apart::new();
-    let choose = move |mv: Option<DecisionMove>| {
-        pending.try_set(mv);
-        note.try_set(String::new());
-        successor.try_set(None);
-    };
-    let apply = move || {
-        let Some(mv) = pending.get_untracked() else { return };
-        let why = note.get_untracked();
-        if why.trim().is_empty() {
-            report.run("say why: the reason is kept as a comment on the decision".into());
-            return;
-        }
-        let new = successor.get_untracked();
-        spawn_local(async move {
-            let done = match (mv, new) {
-                (DecisionMove::Supersede, Some(new)) => {
-                    session::while_writing(ops::supersede_decision(&graph(), me, id, new, &why)).await
-                }
-                (DecisionMove::Supersede, None) => Err(anyhow::anyhow!("choose the ruling that replaces it")),
-                _ => session::while_writing(ops::move_decision(&graph(), me, id, mv, &why)).await.map(|_| ()),
-            };
-            match done {
-                Ok(()) => {
-                    session::wrote(me);
-                    choose(None);
-                    if let Some(dealt_with) = dealt_with {
-                        dealt_with.try_run(());
-                    }
-                }
-                Err(e) => {
-                    // The form cancelled meanwhile has dropped its note.
-                    let held = (pending.try_get_untracked().flatten() == Some(mv)).then_some(note);
-                    if let Some(reason) = unsent.put_back(held, why, e.to_string()) {
-                        report.try_run(reason);
-                    }
-                }
-            }
-        });
-    };
-    let moves = move || {
-        let is_this_projects = decision.get().is_some_and(|d| store::is_this_projects(&d));
-        let offered = offers(status(), is_this_projects);
-        (!offered.is_empty()).then(|| {
-            let buttons = offered
-                .into_iter()
-                .map(|o| view! { <button class=o.class() on:click=move |_| choose(Some(o.mv))>{move_label(o.mv)}</button> })
-                .collect::<Vec<_>>();
-            view! { <div class="actions decision-moves">{buttons}</div> }
-        })
-    };
-    let form = move || {
-        let mv = pending.get()?;
-        let others = move || {
-            store::decisions()
-                .into_iter()
-                .filter(|(d, _)| d.id() != id && d.status().ok() == Some(DecisionStatus::Accepted))
-                .map(|(d, title)| {
-                    let label = format!("D{} {}", d.number().unwrap_or(0), title.title().unwrap_or_default());
-                    let chosen = successor.get_untracked() == Some(d.id());
-                    view! { <option value=d.id().to_base64() selected=chosen>{label}</option> }
-                })
-                .collect::<Vec<_>>()
-        };
-        // The select shows the successor the move will use, and nothing else.
-        let pick = (mv == DecisionMove::Supersede).then(|| {
-            view! {
-                <select prop:value=move || successor.get().map(|d| d.to_base64()).unwrap_or_default()
-                    on:change=move |ev| successor.set(event_target_value(&ev).parse().ok())>
-                    <option value="" selected=move || successor.get().is_none()>"replaced by…"</option>
-                    {others}
-                </select>
-            }
-        });
-        Some(view! {
-            <div class="note-box">
-                {pick}
-                <input type="text" placeholder=format!("why it is {} (kept as a comment)", mv.participle())
-                    prop:value=move || note.get()
-                    on:input=move |ev| note.set(event_target_value(&ev))
-                    on:keydown=move |ev| {
-                        if keys::is_send(&ev) {
-                            ev.prevent_default();
-                            apply();
-                        } else if ev.key() == "Escape" {
-                            // Used here, so the panel leaves the key alone (`keys.rs`).
-                            ev.prevent_default();
-                            choose(None);
-                        }
-                    }/>
-                <button class="btn primary" on:click=move |_| apply()>{move_label(mv)}</button>
-                <button class="btn subtle" on:click=move |_| choose(None)>"Cancel"</button>
-            </div>
-        })
-    };
     let full = move || {
         let parts = [
             ("Context", prose(|d| ops::text(d.context()).unwrap_or_default())),
@@ -347,22 +203,12 @@ pub fn DecisionRow(state: ThreadState, at: RowAt) -> impl IntoView {
             <span class="row-actions">
                 <button class="btn subtle tiny" on:click=move |_| edit.run(())>"comment"</button>
             </span>
-            {card.then_some(moves)}
-            {card.then_some(form)}
-            {unsent.view()}
+            // A move made from a card's own row deals with what the card is about, as a reply does.
+            {card.then(|| moves::controls(id, state.me, state.report(at.appearance), at.card_sent()))}
         </div>
     }
     .into_any();
     thread::frame(state, at, line, Actions { editor: Some(COMMENT), activate: Some(open_decision) })
-}
-
-fn move_label(mv: DecisionMove) -> &'static str {
-    match mv {
-        DecisionMove::Accept => "Accept",
-        DecisionMove::Reject => "Reject",
-        DecisionMove::Supersede => "Supersede",
-        DecisionMove::Repeal => "Repeal",
-    }
 }
 
 /// A decision's comment box: what is written in it becomes a comment on the decision.
@@ -386,22 +232,6 @@ fn open_decision(id: EntityId) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_proposal_offers_accept_and_reject_as_buttons_and_a_ruling_in_force_supersede_and_repeal() {
-        use DecisionMove::*;
-        use DecisionStatus::*;
-        let buttons = |status| offers(Some(status), true).into_iter().map(|o| (o.mv, o.class())).collect::<Vec<_>>();
-        assert_eq!(buttons(Proposed), vec![(Accept, "btn primary"), (Reject, "btn")]);
-        assert_eq!(buttons(Accepted), vec![(Supersede, "btn"), (Repeal, "btn")]);
-        for closed in [Rejected, Superseded, Repealed] {
-            assert!(buttons(closed).is_empty(), "a {closed} decision offers no move");
-        }
-        assert!(offers(None, true).is_empty(), "nor does one whose status cannot be read");
-        for open in [Proposed, Accepted] {
-            assert!(offers(Some(open), false).is_empty(), "nor does an {open} decision not known to be the project's");
-        }
-    }
 
     /// A ruling as it is stored names a task by its whole id, which here stands across the place where the
     /// line is cut.

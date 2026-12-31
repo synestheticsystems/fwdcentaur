@@ -197,10 +197,11 @@ ul.batch-items > li > .list-item { margin-left: 4px; }
 .ask-waits { color: var(--muted); font-size: calc(13rem / 14); margin: 8px 0 0; }
 .field { display: flex; align-items: center; gap: 4px; color: var(--muted); }
 .field select { font: inherit; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
-/* The scope filter (scope_filter.rs) is never wider than its page: a long scope name is cut short
-   in the closed select, and the list it opens is whole. */
-.field.scope-filter { min-width: 0; max-width: 100%; }
-.field.scope-filter select { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
+/* The scope filter (scope_filter.rs) is never wider than its page, nor the choice of the scope a
+   ruling governs (decisions.rs) than its panel: a long scope name is cut short in the closed select,
+   and the list it opens is whole. */
+.field.scope-filter, .field.scope-choice { min-width: 0; max-width: 100%; }
+.field.scope-filter select, .field.scope-choice select { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
 
 /* The Inbox's sections, stacked one above another, each opening and closing on its own (D137;
    accordion.rs): Waiting on you, each of its groups as a box of its own, and the conversations. A
@@ -429,8 +430,6 @@ svg.dag .node .also { font: italic 10px var(--font); fill: var(--muted); }
 .decision-full[open] > summary { color: var(--ink); }
 .decision-full .prose { margin: 4px 0; }
 .decision-full .prose p { white-space: pre-wrap; }
-/* A decision's panel shows the whole record above its row, so the row's folded copy of it goes. */
-.decision-detail .decision-full { display: none; }
 .scope-name { font-weight: 600; }
 .pill.decision-accepted { color: var(--ok); border-color: var(--ok); }
 .pill.decision-proposed { border-style: dashed; }
@@ -499,6 +498,11 @@ a.loz:hover { text-decoration: none; border-color: var(--accent); }
 .copy-id .copied { margin-left: 4px; color: var(--ok); font-family: var(--font); }
 .copy-id .copy-failed { margin-left: 4px; color: var(--danger); font-family: var(--font); }
 .note-box select { font: inherit; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); max-width: 40%; }
+/* The form of a decision's move (decision_row/moves.rs) has up to four parts, which wrap whole where a
+   panel is too narrow for them in one line. */
+.move-form { flex-wrap: wrap; }
+.move-form input { flex: 1 1 8em; min-width: 0; }
+.move-form .btn { flex: none; white-space: nowrap; }
 
 /* A lozenge standing alone (modes.rs, the lozenge mode): a reference in a message's text, the
    assignee beside a task's scope. It sits in the line of text around it. A person's is the
