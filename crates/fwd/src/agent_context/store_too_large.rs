@@ -25,7 +25,7 @@ async fn start(graph: &ProjectGraph, format: Format) -> Result<String> {
     let held = Held::read(graph, Holder::Agent(LEAD), &[], Some(graph.record())).await?;
     let notices = Notices::to(graph, held.holdings[0].principal, None).await?;
     let whole = "fwd context --format text".to_string();
-    let contents = Contents::new(graph, format, held, None, None, None, 1, whole).await?;
+    let contents = Contents::new(graph, format, held, None, None, None, crate::daemon_page(1), whole).await?;
     Ok(match contents.answer(None, &notices.lines()) {
         Answer::Text(text) => text,
         Answer::Json(json, _) => json.to_string(),
