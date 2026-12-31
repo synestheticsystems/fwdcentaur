@@ -26,7 +26,7 @@ use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
 use fwd_core::question_priority;
 use fwd_core::rules::{self, DecisionMove, Verb};
 use fwd_core::session_key::{self, Key, Origin};
-use fwd_core::subject::{self, AgentIds, Session};
+use fwd_core::subject::{self, AgentIds, Session, SessionName};
 use fwd_core::task_move;
 use fwd_core::working_set::Holder;
 use serde::{Deserialize, Serialize};
@@ -470,9 +470,11 @@ enum Command {
     // The name it had before is read as it, and listed nowhere (`agent_context::old_name`).
     #[command(alias = agent_context::old_name::NAME)]
     Context {
-        /// A Claude Code session's id: read for the session's own thread, whoever runs the command,
-        /// stamped or not, for a command nothing stamps, such as one a skill runs as it loads. Only
-        /// this command takes it, and it only reads.
+        /// A session, by its key, by the id of any of its recorded conversations, or by its full id,
+        /// `<issuer>:<key>`, as `fwd session view` takes one: read for the session's own thread, whoever
+        /// runs the command, stamped or not, for a command nothing stamps, such as one a skill runs as it
+        /// loads. A key that several sessions have is refused, with each one's full id. Only this command
+        /// takes it, and it only reads.
         #[arg(long)]
         session: Option<String>,
         /// A budget of characters for the whole output, a guard for when the agent holds more than
@@ -2873,7 +2875,7 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     // An agent's working set is read in every project, from any directory (`fwd context`).
     if let Command::Context { session, .. } = &cli.command {
         let agent = match (session, &carried) {
-            (Some(named), _) => Some(agent_context::ContextOf::Session(named.clone())),
+            (Some(named), _) => Some(agent_context::ContextOf::Session(SessionName::parse(named)?)),
             (None, Some(ids)) => Some(agent_context::ContextOf::Agent(ids.clone())),
             (None, None) => None,
         };

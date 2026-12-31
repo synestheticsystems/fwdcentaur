@@ -342,7 +342,10 @@ fn an_engine_started_from_inside_the_session_is_not_the_session() -> Result<()> 
     assert_eq!(nested["principal"], Value::Null, "{nested}");
     assert_eq!(nested["subject"], format!("claude-code:{NESTED}/main"));
     let printed = s.text(&s.alpha, &[], &["context", "--session", NESTED, "--format", "text"])?;
-    assert!(printed.contains(&format!("claude-code:{NESTED}/main")) && !printed.contains("lead-sam"), "{printed}");
+    assert!(
+        printed.contains(&format!("the own thread of the session {NESTED} in any")) && !printed.contains("lead-sam"),
+        "{printed}"
+    );
     Ok(())
 }
 
@@ -369,18 +372,20 @@ fn an_unbound_agent_is_told_what_fwd_knows_of_its_session() -> Result<()> {
 }
 
 /// `fwd context --session` says the same of a session no principal is bound to whether it is named
-/// by its key or by one of its conversations: the key says where it comes from, which the strings
-/// named by do not.
+/// by its key or by one of its conversations, alone or with its issuer, and names it by its key.
 #[test]
 fn an_unbound_session_reads_the_same_by_its_key_and_by_its_conversation() -> Result<()> {
     let s = Scratch::new()?;
     s.app_lists(C1, &[])?;
     s.json(&s.alpha, &stamped(C1, "main"), &["whoami"])?;
-    for format in ["text", "json"] {
-        let by_key = s.text(&s.alpha, &[], &["context", "--session", X, "--format", format])?;
-        let by_conversation = s.text(&s.alpha, &[], &["context", "--session", C1, "--format", format])?;
-        assert_eq!(by_key, by_conversation, "{format}");
-        assert!(!by_key.contains("--succeeds"), "{by_key}");
+    for issuer in ["", "claude-code:"] {
+        let [by_key, by_conversation] = [X, C1].map(|id| format!("{issuer}{id}"));
+        let read = |name: &str, format| s.text(&s.alpha, &[], &["context", "--session", name, "--format", format]);
+        for format in ["text", "json"] {
+            assert_eq!(read(&by_key, format)?, read(&by_conversation, format)?, "{by_conversation} as {format}");
+        }
+        let text = read(&by_conversation, "text")?;
+        assert!(text.contains(&format!("the own thread of the session {by_key} in any project")), "{text}");
     }
     Ok(())
 }
@@ -589,6 +594,31 @@ async fn an_agents_own_way_out_is_said_whichever_read_refuses_it_for_its_two_pri
         assert!(refused.contains("2 principals of this project that are not retired"), "{refused}");
         assert!(refused.contains("`env fwd --as <its id> principal retire <the other's id>`"), "{refused}");
     }
+    Ok(())
+}
+
+/// An agent of another issuer that two principals which are not retired are bound to is refused in the
+/// same words, less the way out that Claude Code's agents alone have: a command starting with `env`,
+/// which their plugin does not stamp.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_of_another_issuer_is_not_told_claude_codes_way_out() -> Result<()> {
+    let s = Scratch::new()?;
+    let client = s.client().await?;
+    client
+        .while_writing(async {
+            for name in ["impl-one", "impl-two"] {
+                let subject = Some("codex:t1/t1");
+                ops::add_principal(&client.graph, name, Some(AgentRole::Implementer), None, None, None, subject)
+                    .await?;
+            }
+            anyhow::Ok(())
+        })
+        .await?;
+    let refused = s.refusal(&s.alpha, &[], &["context", "--session", "codex:t1"])?;
+    let two = "2 principals of this project that are not retired are bound to the agent codex:t1/t1";
+    assert!(refused.contains(two), "{refused}");
+    assert!(refused.contains("another agent retires the ones it is not (`fwd principal retire <id>`): "), "{refused}");
+    assert!(!refused.contains("stamp") && !refused.contains("env fwd"), "{refused}");
     Ok(())
 }
 

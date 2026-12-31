@@ -3,6 +3,8 @@
 //! its command. Each test runs the CLI against a scratch daemon of its own, which hosts two
 //! projects, alpha and beta, that the person `tester` made.
 
+mod own_thread;
+
 use ankurah::property::{Json, Ref};
 use ankurah::EntityId;
 use ankurah_commons::records::{AcceptanceCriteria, Description, Labels, Priority, Reason, Title};
@@ -248,46 +250,6 @@ fn one_read_covers_each_principal_bound_to_the_agent_in_every_project() -> Resul
     Ok(())
 }
 
-/// A skill names the session on the command, since nothing stamps a command it runs as it loads:
-/// `--session` reads what the session's own thread holds, whoever runs it, a subagent's stamp
-/// included, and writes nothing, and only `fwd context` takes it. A session no principal is bound
-/// to gets one line saying how its agent comes to hold work, exit 0, and in JSON a state that says
-/// so with the same commands.
-#[test]
-fn a_session_named_on_the_command_reads_as_its_own_thread_whoever_runs_it_and_writes_nothing() -> Result<()> {
-    let s = Scratch::new()?;
-    one_of_each(&s)?;
-    s.json(&s.alpha, Some("a1"), &["principal", "add", "impl-other", "--role", "implementer"])?;
-    let stamped = s.json(&s.alpha, Some("main"), &["context"])?;
-    let before =
-        (s.json(&s.alpha, None, &["principal", "list", "--all"])?, s.json(&s.alpha, Some("main"), &["inbox"])?);
-    assert_eq!(s.json(&s.alpha, None, &["context", "--session", SESSION])?, stamped);
-    assert_eq!(s.json(&s.alpha, Some("a1"), &["context", "--session", SESSION])?, stamped, "it wins over a stamp");
-    let after = (s.json(&s.alpha, None, &["principal", "list", "--all"])?, s.json(&s.alpha, Some("main"), &["inbox"])?);
-    assert_eq!(after, before, "nothing was written: no principal stamped, no notification read");
-
-    for refused in [&["task", "create", "Leak", "--session", SESSION][..], &["inbox", "--session", SESSION]] {
-        let out = s.command(&s.alpha, None, refused).output()?;
-        let said = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success() && said.contains("unexpected argument '--session'"), "{refused:?}: {said}");
-    }
-
-    let outside = s.dir.path();
-    let nobody = "0b5e55ed-1d1e-4c0a-9d2e-5ca1ab1e0002";
-    let line = s.text(outside, None, &["context", "--session", nobody, "--format", "text"])?;
-    assert_eq!(
-        line,
-        format!("fwd: nothing to show: no principal is bound to the agent claude-code:{nobody}/main in any project; name yourself with `fwd principal add <name> --role <role>`, or `fwd principal add <name> --succeeds <old name>` when this session carries on another's work\n")
-    );
-    let state = s.json(outside, None, &["context", "--session", nobody])?;
-    assert_eq!(state["state"], "unbound");
-    assert_eq!(
-        state["fix"],
-        "fwd principal add <name> --role <role>, or fwd principal add <name> --succeeds <old name> when this session carries on another's work"
-    );
-    Ok(())
-}
-
 /// The command still runs by the name it had before, `fwd prime`, which hooks, skills and scripts
 /// kept outside this repository call: given the same flags it prints on standard output what
 /// `fwd context` prints, byte for byte, and ends as it ends, and on standard error it says first,
@@ -333,7 +295,10 @@ fn the_old_name_prints_what_context_prints_and_says_that_the_command_is_context_
 
     let (printed, said, ended) = ran("main", &["context", "--session", "prime", "--format", "text"])?;
     assert_eq!(ended, Some(0), "{said:?}");
-    assert!(printed.contains("claude-code:prime/main") && !said.contains(&sentence), "{printed}{said:?}");
+    assert!(
+        printed.contains("the own thread of the session prime in any project") && !said.contains(&sentence),
+        "{printed}{said:?}"
+    );
 
     let help = s.text(s.dir.path(), None, &["--help"])?;
     let commands: Vec<&str> = help
