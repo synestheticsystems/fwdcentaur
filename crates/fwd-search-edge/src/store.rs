@@ -21,6 +21,8 @@ use fwd_core::search_contract::bounds::SearchedKind;
 use fwd_core::search_contract::vector::Vector;
 use fwd_core::search_contract::vector_index::{VectorFacts, VectorIndexError};
 use qdrant_edge::external::serde_json::Value;
+#[cfg(test)]
+use qdrant_edge::RetrieveRequestBuilder;
 use qdrant_edge::{
     EdgeShard, Payload, PayloadOps, PointId, PointInsertOperations, PointOperations, PointStruct, Record,
     ScrollRequestBuilder, SetPayloadOp, UpdateOperation, Vectors, WithPayloadInterface,
@@ -218,6 +220,15 @@ impl Store {
     /// How many vectors the graph was made of, and nothing where none stands.
     pub fn in_a_graph(&self) -> Result<usize, Fault> {
         Ok(self.call(Call::Read, EdgeShard::info)?.indexed_vectors_count)
+    }
+
+    /// What stands beside the vector of a point, as the database gives it back and unread.
+    #[cfg(test)]
+    pub fn beside(&self, number: u64) -> Result<Option<Payload>, Fault> {
+        let point = RetrieveRequestBuilder::new(vec![PointId::NumId(number)])
+            .with_payload(WithPayloadInterface::Bool(true))
+            .build();
+        Ok(self.call(Call::Read, |shard| shard.retrieve(point))?.pop().and_then(|point| point.payload))
     }
 
     /// Every record that stands in the store, read from the store itself.
