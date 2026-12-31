@@ -30,8 +30,8 @@ No tool takes an actor, and no argument names whom to act as. The transport supp
 
 ### The principal a person acts as
 
-- **When it is made.** A person acts in each project as the human principal whose `auth_subject` is their person record's id, made on their first write there with their email's local part as its handle, as the web app makes it (`fwd_core::signed_in`). First writes that arrive together at the endpoint make one.
-- **Until then.** A read never makes it. A person who has written nothing in a project acts as no one there: they read the project whole, and what would be theirs is empty: `inbox`, `task_list` with `mine`, and `context`, whose `state` is then `empty`. They are told nothing that a principal would be told. An inbox they name (`inbox` with `for`) is read as anyone reads it.
+- **When it is made.** A person acts in each project as the human principal whose `auth_subject` is their person record's id. A project made for a person has it from the first, written with the project (`ProjectGraph::create_owned`). In a project that has none for them, as an older one may, their first write there makes it, with their email's local part as its handle, as the web app makes it (`fwd_core::signed_in`). First writes that arrive together at the endpoint make one.
+- **Where there is none.** A read never makes it. A person who has no principal in a project acts as no one there until they write: they read the project whole, and what would be theirs is empty: `inbox`, `task_list` with `mine`, and `context`, whose `state` is then `empty`. They are told nothing that a principal would be told. An inbox they name (`inbox` with `for`) is read as anyone reads it.
 
 ### The principal a thread acts as
 

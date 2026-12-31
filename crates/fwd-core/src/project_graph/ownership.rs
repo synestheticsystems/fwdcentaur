@@ -30,7 +30,7 @@ impl ProjectGraph {
     ///
     /// The project and the principal are written in one transaction, so that no client finds the project
     /// without the principal and makes one too: a person with two is refused in the project
-    /// ([`signed_in::ensure_principal`]), also where only a request that was cut off lay between the writes.
+    /// ([`signed_in::ensure_principal`]). A request that is cut off part way leaves neither record.
     pub async fn create_owned(
         ctx: Context,
         uuid: Uuid,
