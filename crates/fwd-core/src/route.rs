@@ -125,6 +125,12 @@ impl SessionPage {
     pub fn closed(&self) -> SessionPage {
         SessionPage::new(self.session.clone())
     }
+
+    /// The page with each thing open by the id `current` gives it, opened again in the same order: one
+    /// that is open by two ids is one, and what shows is still what was opened last.
+    fn with_ids(&self, current: impl Fn(EntityId) -> EntityId) -> SessionPage {
+        self.open.iter().fold(self.closed(), |page, thing| page.opening(current(*thing)))
+    }
 }
 
 impl Route {
@@ -231,7 +237,7 @@ impl Route {
             Route::Scopes(Some(ScopePanel::Edit(id))) => Route::Scopes(Some(ScopePanel::Edit(current(*id)))),
             Route::Scopes(panel) => Route::Scopes(*panel),
             Route::Anchor(id) => Route::Anchor(current(*id)),
-            Route::Session(page) => Route::Session(page.holding(page.open.iter().map(|id| current(*id)))),
+            Route::Session(page) => Route::Session(page.with_ids(current)),
         }
     }
 
@@ -438,14 +444,27 @@ mod tests {
         );
         assert_eq!(Anchor(former).with_ids(current), Anchor(record));
         assert_eq!(Scopes(Some(ScopePanel::Edit(former))).with_ids(current), Scopes(Some(ScopePanel::Edit(record))));
-        let open_twice = session_page(&[1, 3, 2]);
-        assert_eq!(
-            Session(open_twice).with_ids(current),
-            Session(session_page(&[2, 3])),
-            "a thing open by its former id and by its present one is open once"
-        );
         let untouched = Questions { question: Some(other), whose: Some("claude".into()), scope: scope(other) };
         assert_eq!(untouched.with_ids(current), untouched, "a route naming current ids is left as it is");
+    }
+
+    /// Thing 2 had the id 1 before it was renumbered. It is open by that id alone; over another; over
+    /// itself with another between, which is then gone back to; and beneath itself, where what was opened
+    /// last still shows.
+    #[test]
+    fn a_thing_open_by_a_former_id_is_open_once_by_the_one_it_has_now_and_what_shows_still_shows() {
+        let current = |id: EntityId| if id == thing(1) { thing(2) } else { id };
+        for (opened, names) in [
+            (&[1][..], &[2][..]),
+            (&[3, 1], &[3, 2]),
+            (&[2, 3, 1], &[2]),
+            (&[1, 3, 2], &[2]),
+            (&[1, 2, 3], &[2, 3]),
+            (&[2, 3], &[2, 3]),
+        ] {
+            let now = Session(session_page(opened)).with_ids(current);
+            assert_eq!(now, Session(session_page(names)), "{opened:?}");
+        }
     }
 
     #[test]

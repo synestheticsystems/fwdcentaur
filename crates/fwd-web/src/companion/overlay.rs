@@ -75,12 +75,6 @@ fn go(step: fn(&SessionPage) -> SessionPage) {
     }
 }
 
-/// `page` with each thing open by the id `now` gives it, opened again in the same order: one that is open
-/// by two ids is one, and what shows is still what was opened last.
-fn with_ids_now(page: &SessionPage, now: impl Fn(EntityId) -> EntityId) -> SessionPage {
-    page.open().iter().fold(page.closed(), |page, thing| page.opening(now(*thing)))
-}
-
 /// The panel. `title` and `waiting` are what the page's title line says, which the panel has at its head
 /// where it fills the window, and `to_waiting` scrolls the page to what waits on the person.
 #[component]
@@ -109,9 +103,10 @@ pub fn Overlay(
     // is put in place of by the one that names it now: the app's views wait for that on their own pages.
     Effect::new(move |_| {
         let Some(page) = page.get() else { return };
-        let now = with_ids_now(&page, |thing| panel.thing(thing).map_or(thing, |now| now.id));
-        if now != page {
-            route::replace(Route::Session(now));
+        let here = Route::Session(page);
+        let now = here.with_ids(|thing| panel.thing(thing).map_or(thing, |now| now.id));
+        if now != here {
+            route::replace(now);
         }
     });
     let element = NodeRef::<leptos::html::Section>::new();
@@ -164,29 +159,5 @@ pub fn Overlay(
                 }/>
             </div>
         </section>
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn thing(n: u8) -> EntityId {
-        EntityId::from_bytes([n; 32])
-    }
-
-    fn page(open: &[u8]) -> SessionPage {
-        open.iter().fold(SessionPage::new("s"), |page, n| page.opening(thing(*n)))
-    }
-
-    /// Thing 2 had the id 1 before it was renumbered. It is opened by that id alone; over another; over
-    /// itself, which is then gone back to; and beneath itself, which leaves one of the two.
-    #[test]
-    fn a_thing_opened_by_a_former_id_is_open_by_the_one_it_has_now_and_still_shows() {
-        let now = |id: EntityId| if id == thing(1) { thing(2) } else { id };
-        for (open, names) in [(&[1][..], &[2][..]), (&[3, 1], &[3, 2]), (&[2, 3, 1], &[2]), (&[1, 2, 3], &[2, 3])] {
-            assert_eq!(with_ids_now(&page(open), now), page(names), "{open:?}");
-        }
-        assert_eq!(with_ids_now(&page(&[2, 3]), now), page(&[2, 3]));
     }
 }
