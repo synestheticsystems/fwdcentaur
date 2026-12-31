@@ -78,6 +78,11 @@ pub fn addressee(routing: &MessageRoutingView) -> Option<String> {
     Some(to.parse::<EntityId>().map(store::handle_of).unwrap_or_else(|_| to.to_string()))
 }
 
+/// Whether the message `id` asks someone, as its row says ([`addressee`]); not while the page does not hold it.
+pub fn is_question(id: EntityId) -> bool {
+    store::message(id).is_some_and(|(_, (_, _, routing))| addressee(&routing).is_some())
+}
+
 /// Who wrote the message and how it begins, to name it where it shows again, with its project's
 /// name after it when it is another project's, which its author's does not tell, and the author's
 /// own only when it is another still (`store::handle_beside`).

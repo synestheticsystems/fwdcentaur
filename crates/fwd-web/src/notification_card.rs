@@ -25,7 +25,7 @@ use crate::referents::{Mode, Models};
 use crate::thread::{self, Model};
 use crate::{fmt, message_row, modes, references, store, task_row, whose};
 use ankurah::EntityId;
-use fwd_core::model::{NotificationStatus, NotificationType, NotificationView};
+use fwd_core::model::{MessagePriority, NotificationStatus, NotificationType, NotificationView};
 use fwd_core::ops;
 use fwd_core::reason::{self, BatchEntry, DecisionFacts, Held, MessageFacts, Named, Names, Part, RelationFacts};
 use fwd_core::routing::Batch;
@@ -312,6 +312,18 @@ fn batch_view(batch: Batch) -> AnyView {
     view! { <li class="why-batch"><ul class="batch-items">{drawn}</ul></li> }.into_any()
 }
 
+/// How urgent a notification of `priority` is, as its line says it. One about a message that asks
+/// someone (`asks`) holds a copy of the question's own priority
+/// (`fwd_core::routing::bring_priority_to_notifications`), so its line says it in the word that the
+/// question's row says it in, beneath it on the card.
+fn urgency(priority: MessagePriority, asks: bool) -> String {
+    if asks {
+        fmt::question_priority_label(priority).to_string()
+    } else {
+        priority.to_string()
+    }
+}
+
 /// One notification's line at the head of its card: why it is in `me`'s inbox, and for a message
 /// that its recipient answers inside the message's thread how to answer it there, `fwd reply` and
 /// the notification's id (`reason::sentence`), when `reader`, the principal the page acts as, is
@@ -321,11 +333,10 @@ fn reason_line(me: EntityId, reader: EntityId, n: &NotificationView) -> AnyView 
     let reply = n.recipient().ok().and_then(|recipient| reason::reply_id(n.id(), recipient.id().ok()?, Some(reader)));
     let facts = NotificationFacts::of(n);
     let unread = n.status().ok() == Some(NotificationStatus::Unread);
-    let meta = format!(
-        "{} · {}",
-        fmt::ago(ops::notification_time(n)),
-        n.priority().map(|p| p.to_string()).unwrap_or_default()
-    );
+    let (ago, priority) = (fmt::ago(ops::notification_time(n)), n.priority().ok());
+    let message = about(n).filter(|(_, model)| *model == Model::Message).map(|(id, _)| id);
+    let asks = Memo::new(move |_| message.is_some_and(message_row::is_question));
+    let meta = move || format!("{ago} · {}", priority.map(|p| urgency(p, asks.get())).unwrap_or_default());
     let kind = facts.as_ref().map(|f| f.notification_type.to_string().replace('_', " ")).unwrap_or_default();
     // Worked out again as what it names arrives or changes, and drawn again only when its words do.
     let parts = Memo::new(move |_| facts.as_ref().map(|facts| facts.sentence(&NAMES, me, reply)));
@@ -429,6 +440,14 @@ mod tests {
     fn cards_made_at_the_same_time_list_alike_everywhere() {
         let cards = group(&[e(21, 5, 7), e(20, 4, 7), e(22, 4, 7)]);
         assert_eq!(cards, vec![(4, vec![20, 22]), (5, vec![21])]);
+    }
+
+    /// Someone is mentioned in a question that holds up its asker's work, and in a comment written at
+    /// the same priority.
+    #[test]
+    fn a_line_about_a_question_says_how_soon_it_wants_its_answer_and_another_line_its_own_priority() {
+        assert_eq!(urgency(MessagePriority::Now, true), "Blocker", "as the question's row beneath it says");
+        assert_eq!(urgency(MessagePriority::Now, false), "now");
     }
 
     fn id(n: u8) -> EntityId {

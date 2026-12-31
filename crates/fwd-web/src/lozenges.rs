@@ -719,10 +719,6 @@ pub fn link_to_task(id: EntityId, text: String) -> AnyView {
     view! { <a href=move || href(Target::Task(id))>{text}</a> }.into_any()
 }
 
-fn is_question(id: EntityId) -> bool {
-    store::message(id).is_some_and(|(_, (_, _, routing))| message_row::addressee(&routing).is_some())
-}
-
 /// Where a message shows best: its own card on the Questions page when it asks someone, its
 /// question's card when it answers one, else the panel of what it is on, else the inbox.
 fn message_route(id: EntityId) -> Route {
@@ -730,7 +726,7 @@ fn message_route(id: EntityId) -> Route {
     if message_row::addressee(&routing).is_some() {
         return Route::question(id);
     }
-    if let Some(root) = message_row::thread_root(&said).filter(|root| is_question(*root)) {
+    if let Some(root) = message_row::thread_root(&said).filter(|root| message_row::is_question(*root)) {
         return Route::question(root);
     }
     if let Some(task) = routing.task().ok().flatten().and_then(|r| r.id().ok()) {
