@@ -1,7 +1,7 @@
 //! When the vectors that are held get a graph, asked of the database itself.
 
 use super::*;
-use fwd_core::search_contract::vector_index::COMPARED_WHOLE_BELOW;
+use fwd_core::search_contract::vector_index::{NearestVectors, COMPARED_WHOLE_BELOW};
 
 /// How many vectors the database has in a graph, and why the index may not be asked.
 fn after_it_is_prepared(opened: &mut Opened) -> Result<(usize, Option<String>), Box<dyn Error>> {

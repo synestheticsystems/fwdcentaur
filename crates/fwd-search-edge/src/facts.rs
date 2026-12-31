@@ -11,7 +11,7 @@ use fwd_core::search_contract::bounds::SearchedKind;
 use fwd_core::search_contract::embedded_text::TextHash;
 use fwd_core::search_contract::vector_index::VectorFacts;
 use qdrant_edge::external::serde_json::{Map, Value};
-use qdrant_edge::Payload;
+use qdrant_edge::{JsonPath, OperationError, OperationResult, Payload};
 
 pub(crate) const PROJECT: &str = "project";
 pub(crate) const KIND: &str = "kind";
@@ -19,6 +19,11 @@ pub(crate) const PROJECT_AND_KIND: &str = "project_and_kind";
 const RECORD: &str = "record";
 const TEXT_HASH: &str = "text_hash";
 const HAS_VECTOR: &str = "has_vector";
+
+/// A fact's name as the database takes it.
+pub(crate) fn path(fact: &str) -> OperationResult<JsonPath> {
+    fact.parse().map_err(|()| OperationError::service_error_light(format!("{fact} names no fact")))
+}
 
 /// The project and the kind of a record as one value. No word for a kind holds a slash, so no two pairs share one.
 pub(crate) fn project_and_kind(project: &str, kind: SearchedKind) -> String {

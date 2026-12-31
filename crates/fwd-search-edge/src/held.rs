@@ -9,7 +9,7 @@
 //! call held (`vector_index.rs`), so that a count of the list is a count of what the database holds.
 
 use crate::store::{Building, Point, Stored};
-use fwd_core::search_contract::bounds::SearchedKind;
+use fwd_core::search_contract::bounds::{CandidateBounds, SearchedKind};
 use fwd_core::search_contract::vector_index::{RecordVector, VectorFacts, COMPARED_WHOLE_BELOW, MOST_BEFORE_PREPARING};
 use std::collections::HashMap;
 
@@ -21,6 +21,8 @@ const MOST_WAITING: usize = COMPARED_WHOLE_BELOW - 1 + MOST_BEFORE_PREPARING;
 #[derive(Debug, Default)]
 pub(crate) struct Held {
     records: HashMap<String, Stored>,
+    /// Whose number each is, for what the database finds.
+    ids: HashMap<u64, String>,
     /// One more than the highest number that was ever given.
     next_number: u64,
     with_a_vector: WithAVector,
@@ -35,9 +37,11 @@ pub(crate) struct Held {
 #[derive(Debug, Default)]
 struct WithAVector {
     in_all: usize,
-    /// For each project, by the kinds in the order of [`SearchedKind::ALL`].
-    by_project: HashMap<String, [usize; SearchedKind::ALL.len()]>,
+    by_project: HashMap<String, ByKind>,
 }
+
+/// A count for each kind, in the order of [`SearchedKind::ALL`].
+type ByKind = [usize; SearchedKind::ALL.len()];
 
 impl WithAVector {
     fn of(&mut self, facts: &VectorFacts) -> [&mut usize; 2] {
@@ -56,6 +60,17 @@ impl WithAVector {
             self.of(&record.facts).into_iter().for_each(|count| *count -= 1);
         }
     }
+
+    fn within(&self, bounds: &CandidateBounds<'_>) -> usize {
+        let of_the_kinds = |by_kind: &ByKind| -> usize {
+            let named = SearchedKind::ALL.into_iter().zip(by_kind).filter(|(kind, _)| bounds.kinds.contains(kind));
+            named.map(|(_, count)| count).sum()
+        };
+        match bounds.reach.only_project() {
+            Some(project) => self.by_project.get(project).map_or(0, of_the_kinds),
+            None => self.by_project.values().map(of_the_kinds).sum(),
+        }
+    }
 }
 
 impl Held {
@@ -65,6 +80,16 @@ impl Held {
 
     pub fn get(&self, record: &str) -> Option<&Stored> {
         self.records.get(record)
+    }
+
+    /// The record that the database holds by `number`.
+    pub fn of_number(&self, number: u64) -> Option<&str> {
+        self.ids.get(&number).map(String::as_str)
+    }
+
+    /// How many records with a vector are within the bounds.
+    pub fn with_a_vector_within(&self, bounds: &CandidateBounds<'_>) -> usize {
+        self.with_a_vector.within(bounds)
     }
 
     pub fn may_wait(&self) -> usize {
@@ -103,6 +128,7 @@ impl Held {
     pub fn take_out(&mut self, records: &[&str]) {
         for record in records {
             if let Some(gone) = self.records.remove(*record) {
+                self.ids.remove(&gone.number);
                 self.with_a_vector.uncount(&gone);
             }
         }
@@ -117,6 +143,7 @@ impl Held {
 
     fn hold(&mut self, record: Stored) {
         self.next_number = self.next_number.max(record.number + 1);
+        self.ids.insert(record.number, record.facts.record.clone());
         self.with_a_vector.count(&record);
         if let Some(before) = self.records.insert(record.facts.record.clone(), record) {
             self.with_a_vector.uncount(&before);
@@ -165,6 +192,7 @@ impl Held {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fwd_core::search_contract::bounds::SearchReach;
     use fwd_core::search_contract::embedded_text::TextHash;
     use fwd_core::search_contract::vector::Vector;
     use std::error::Error;
@@ -189,7 +217,7 @@ mod tests {
     }
 
     fn with_a_vector(held: &Held, project: &str, kind: SearchedKind) -> usize {
-        held.with_a_vector.by_project.get(project).map_or(0, |by_kind| by_kind[kind as usize])
+        held.with_a_vector_within(&CandidateBounds { kinds: &[kind], ..CandidateBounds::of(SearchReach::of(project)) })
     }
 
     #[test]
@@ -229,11 +257,14 @@ mod tests {
         let highest = held.get("4").ok_or("it is held")?.number;
         let numbers: std::collections::HashSet<u64> = held.records.values().map(|record| record.number).collect();
         assert_eq!(numbers.len(), 4);
+        assert_eq!(held.of_number(highest), Some("4"));
         held.take_out(&["4"]);
+        assert_eq!((held.of_number(highest), held.of_number(of_the_second)), (None, Some("2")));
         let everything = held.records.values().cloned().collect();
         held.read_again(everything, 0);
         put(&mut held, &[task("5")]);
         assert!(held.get("5").ok_or("it is held")?.number > highest, "not that of one that was taken out");
+        assert_eq!(held.of_number(of_the_second), Some("2"), "after what is held was read again too");
         Ok(())
     }
 

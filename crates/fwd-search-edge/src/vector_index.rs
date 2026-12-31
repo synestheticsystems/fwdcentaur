@@ -30,6 +30,25 @@ pub(crate) struct VectorIndex {
     folder: Folder,
 }
 
+/// Why an ask was not answered.
+pub(crate) enum Unanswered {
+    /// The contract has it refused, and nothing is wrong with the index.
+    Refused(VectorIndexError),
+    Fault(Fault),
+}
+
+impl From<VectorIndexError> for Unanswered {
+    fn from(refusal: VectorIndexError) -> Unanswered {
+        Unanswered::Refused(refusal)
+    }
+}
+
+impl From<Fault> for Unanswered {
+    fn from(fault: Fault) -> Unanswered {
+        Unanswered::Fault(fault)
+    }
+}
+
 /// What an index has.
 pub(crate) enum Kept {
     Open {
@@ -92,6 +111,28 @@ impl VectorIndex {
         write(store, held).map_err(|fault| self.after(fault, kept, may_wait))
     }
 
+    /// Runs one ask, which finds the store and its list on one level until it is answered. An error of the database
+    /// changes nothing, since an ask writes nothing. After a panic the store is let go, as after one in a write, and it
+    /// is closed when the asks beside this one have their answers.
+    pub fn ask<T>(&self, ask: impl FnOnce(&Store, &Held) -> Result<T, Unanswered>) -> Result<T, VectorIndexError> {
+        let answer = match &*self.read()? {
+            Kept::Open { store, held } => ask(store, held),
+            Kept::LetGo => return Err(VectorIndexError::NotReady(LET_GO.to_owned())),
+        };
+        answer.map_err(|unanswered| match unanswered {
+            Unanswered::Refused(refusal) => refusal,
+            Unanswered::Fault(fault) => {
+                if fault.is_panic {
+                    // A lock that a write poisoned makes every call an error already.
+                    if let Ok(kept) = self.kept.write() {
+                        self.let_go(kept, &fault);
+                    }
+                }
+                fault.into()
+            }
+        })
+    }
+
     /// Has the database build, where that is due, and takes note of what came of it.
     pub fn build(&self) -> Result<(), VectorIndexError> {
         let store = {
@@ -132,11 +173,16 @@ impl VectorIndex {
                 Err(again) => tracing::error!(%folder, said = %again, "{} after an error", again.what()),
             }
         }
+        self.let_go(kept, &fault);
+        fault.into()
+    }
+
+    /// Lets the store go for good, since after `fault` it is of no use.
+    fn let_go(&self, mut kept: RwLockWriteGuard<'_, Kept>, fault: &Fault) {
         let store = mem::replace(&mut *kept, Kept::LetGo);
         // Closing it writes to the disk, and whoever asks need not wait for that to hear that it is gone.
         drop(kept);
         drop(store);
-        tracing::error!(%folder, said = %fault, "the vector index {LET_GO}");
-        fault.into()
+        tracing::error!(folder = %self.folder.path().display(), said = %fault, "the vector index {LET_GO}");
     }
 }

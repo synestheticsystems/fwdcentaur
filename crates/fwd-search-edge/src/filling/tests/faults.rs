@@ -1,18 +1,10 @@
 //! What stands after a fault of the database, which a test stages.
 
 use super::*;
-use crate::made_up::{a_vector, made_by, NUMBERS};
-use crate::staged::{at_next, hold_at_next, Call, Happens, Place, SAID};
+use crate::made_up::{a_vector, made_by, says_the_staged_fault, LONG_ENOUGH, NUMBERS};
+use crate::staged::{at_next, hold_at_next, Call, Happens, Place};
 use crate::OpeningError;
-use std::time::Duration;
-
-/// For how long a thread may take to come to a place where it is held.
-const LONG_ENOUGH: Duration = Duration::from_secs(60);
-
-fn says_the_staged_fault(came_to: Result<(), VectorIndexError>) -> bool {
-    let Err(VectorIndexError::Failed { cause: Some(cause), .. }) = came_to else { return false };
-    cause.to_string().contains(SAID)
-}
+use fwd_core::search_contract::vector_index::NearestVectors;
 
 fn may_wait(filled: &FilledIndex) -> Result<usize, VectorIndexError> {
     Ok(filled.index.read()?.open()?.1.may_wait())

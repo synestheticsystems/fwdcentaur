@@ -2,14 +2,22 @@
 
 use crate::opening::{open_anew, Opened};
 use crate::OpeningError;
-use fwd_core::search_contract::bounds::SearchedKind;
+use fwd_core::search_contract::bounds::{CandidateBounds, SearchReach, SearchedKind};
 use fwd_core::search_contract::embedded_text::TextHash;
 use fwd_core::search_contract::embedder::Fingerprint;
 use fwd_core::search_contract::vector::Vector;
+#[cfg(debug_assertions)]
+use fwd_core::search_contract::vector_index::VectorIndexError;
 use fwd_core::search_contract::vector_index::{RecordVector, VectorFacts};
 use std::io;
 use std::path::{Path, PathBuf};
+#[cfg(debug_assertions)]
+use std::time::Duration;
 use tempfile::TempDir;
+
+/// For how long a thread may take to come to a place where it is held, or to give an answer.
+#[cfg(debug_assertions)]
+pub(crate) const LONG_ENOUGH: Duration = Duration::from_secs(60);
 
 /// How many numbers a made-up vector has.
 pub(crate) const NUMBERS: usize = 8;
@@ -40,6 +48,13 @@ impl MadeUpFolder {
     }
 }
 
+/// Whether a call came to the error that a test staged in the database.
+#[cfg(debug_assertions)]
+pub(crate) fn says_the_staged_fault<T>(came_to: Result<T, VectorIndexError>) -> bool {
+    let Err(VectorIndexError::Failed { cause: Some(cause), .. }) = came_to else { return false };
+    cause.to_string().contains(crate::staged::SAID)
+}
+
 /// A vector of `numbers` numbers, another one for each `place` under a thousand.
 pub(crate) fn a_vector(numbers: usize, place: usize) -> Option<Vector> {
     let (across, along) = (place as f32 * 0.002).sin_cos();
@@ -48,7 +63,12 @@ pub(crate) fn a_vector(numbers: usize, place: usize) -> Option<Vector> {
 
 /// A record as it is put, with a vector.
 pub(crate) fn a_row(record: &str, project: &str, kind: SearchedKind) -> RecordVector {
-    let place = record.bytes().fold(0, |place, byte| (place * 31 + usize::from(byte)) % 1_000);
+    a_row_at(record.bytes().fold(0, |place, byte| (place * 31 + usize::from(byte)) % 1_000), record, project, kind)
+}
+
+/// A record as it is put, with the vector of `place`. The higher that is, up to a thousand, the less alike is the
+/// vector to that of place 0.
+pub(crate) fn a_row_at(place: usize, record: &str, project: &str, kind: SearchedKind) -> RecordVector {
     RecordVector { vector: a_vector(NUMBERS, place), ..without_a_vector(record, project, kind) }
 }
 
@@ -60,4 +80,10 @@ pub(crate) fn without_a_vector(record: &str, project: &str, kind: SearchedKind) 
 /// The tasks of one project by the numbers of `which`, each with a vector.
 pub(crate) fn tasks(which: std::ops::Range<usize>) -> Vec<RecordVector> {
     which.map(|number| a_row(&format!("task-{number:04}"), "project-a", SearchedKind::Task)).collect()
+}
+
+/// The bounds of an ask in `project`, or in every project where it is none, for `kinds`.
+pub(crate) fn bounds<'a>(project: Option<&'a str>, kinds: &'a [SearchedKind]) -> CandidateBounds<'a> {
+    let reach = project.map_or(SearchReach::of("project-a").widened(), SearchReach::of);
+    CandidateBounds { kinds, ..CandidateBounds::of(reach) }
 }

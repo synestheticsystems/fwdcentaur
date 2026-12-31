@@ -14,6 +14,7 @@
 //!   error. So what it then holds is read from it again.
 
 use crate::facts::{self, Damaged};
+use crate::question::Question;
 use crate::settings;
 #[cfg(debug_assertions)]
 use crate::staged::{self, Place};
@@ -21,11 +22,10 @@ use fwd_core::search_contract::bounds::SearchedKind;
 use fwd_core::search_contract::vector::Vector;
 use fwd_core::search_contract::vector_index::{VectorFacts, VectorIndexError};
 use qdrant_edge::external::serde_json::Value;
-#[cfg(test)]
-use qdrant_edge::RetrieveRequestBuilder;
 use qdrant_edge::{
     EdgeShard, Payload, PayloadOps, PointId, PointInsertOperations, PointOperations, PointStruct, Record,
-    ScrollRequestBuilder, SetPayloadOp, UpdateOperation, Vectors, WithPayloadInterface,
+    RetrieveRequestBuilder, ScrollRequestBuilder, SetPayloadOp, UpdateOperation, VectorStructInternal, Vectors,
+    WithPayloadInterface, WithVector,
 };
 use std::fmt::Display;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -49,6 +49,8 @@ pub enum Call {
     Build,
     /// To write to the disk what was done in memory.
     Flush,
+    /// To find the vectors that are nearest to one.
+    Ask,
     /// To read what the store holds.
     Read,
     /// To close the store as it is dropped.
@@ -65,6 +67,7 @@ impl Call {
             Call::TakeOut => "could not take records out",
             Call::Build => "could not build what waits into its graph",
             Call::Flush => "could not be written to the disk",
+            Call::Ask => "could not be searched",
             Call::Read => "could not be read",
             Call::Close => "could not be closed",
         }
@@ -84,6 +87,12 @@ impl Fault {
     /// What it kept from being done, as a sentence.
     pub fn what(&self) -> String {
         format!("the vector index {}", self.during.failed())
+    }
+}
+
+impl From<Damaged> for Fault {
+    fn from(damaged: Damaged) -> Fault {
+        Fault { during: Call::Read, is_panic: false, said: damaged.to_string() }
     }
 }
 
@@ -222,6 +231,23 @@ impl Store {
         Ok(self.call(Call::Read, EdgeShard::info)?.indexed_vectors_count)
     }
 
+    /// The numbers of the points that `question` asks for whose vectors are nearest to `to`, the nearest first.
+    pub fn nearest(&self, to: &Vector, question: &Question<'_>) -> Result<Vec<u64>, Fault> {
+        let found = self.call(Call::Ask, |shard| shard.query(question.request(to)?))?;
+        Ok(found.into_iter().map(|point| number(point.id)).collect::<Result<_, _>>()?)
+    }
+
+    /// The vector of a point that has one.
+    pub fn vector_of(&self, number: u64) -> Result<Vector, Fault> {
+        let point =
+            RetrieveRequestBuilder::new(vec![PointId::NumId(number)]).with_vector(WithVector::Bool(true)).build();
+        let held = match self.call(Call::Read, |shard| shard.retrieve(point))?.pop().and_then(|point| point.vector) {
+            Some(VectorStructInternal::Single(numbers)) => Vector::of(numbers).ok().flatten(),
+            _ => None,
+        };
+        Ok(held.ok_or(Damaged("vector"))?)
+    }
+
     /// What stands beside the vector of a point, as the database gives it back and unread.
     #[cfg(test)]
     pub fn beside(&self, number: u64) -> Result<Option<Payload>, Fault> {
@@ -243,11 +269,7 @@ impl Store {
             }
             let (points, next) = self.call(Call::Read, |shard| shard.scroll(page.build()))?;
             for point in points {
-                all.push(stored(point).map_err(|damaged| Fault {
-                    during: Call::Read,
-                    is_panic: false,
-                    said: damaged.to_string(),
-                })?);
+                all.push(stored(point)?);
             }
             match next {
                 Some(next) => from = Some(next),
@@ -271,9 +293,16 @@ impl Drop for Store {
 }
 
 fn stored(point: Record) -> Result<Stored, Damaged> {
-    let PointId::NumId(number) = point.id else { return Err(Damaged("number")) };
     let (facts, has_vector) = facts::read(&point.payload.unwrap_or_default())?;
-    Ok(Stored { number, facts, has_vector })
+    Ok(Stored { number: number(point.id)?, facts, has_vector })
+}
+
+/// The number that this module gave a point.
+fn number(id: PointId) -> Result<u64, Damaged> {
+    match id {
+        PointId::NumId(number) => Ok(number),
+        PointId::Uuid(_) => Err(Damaged("number")),
+    }
 }
 
 #[cfg(test)]
