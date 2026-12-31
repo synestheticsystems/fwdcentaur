@@ -120,14 +120,16 @@ Start an implementer's session inside the project's checkout (or set `FWD_PROJEC
 
 In the agent's own checkout, once it has named itself ("Who is acting", above), so that its hooks act for it:
 
-1. `fwd context` shows what the agent holds in every project of the daemon, the project it runs in first: who it is there, the questions asked of it and those it asked, its active tasks (those assigned to it that are in progress or in review) with a count of those in its backlog and of those on hold, and its unread notifications, then the ready tasks of the project it runs in, each record on one line by its short id, and after them a line on keeping these lists true as it works (`design/cli.md`, "Sessions"). The session-start hook runs it as `fwd context --format hook --timeout 10`:
+1. `fwd context` shows what the agent holds in every project of the daemon, the project it runs in first: who it is there, the questions asked of it and those it asked, its active tasks (those assigned to it that are in progress or in review) with a count of those in its backlog and of those on hold, and its unread notifications, then the ready tasks of the project it runs in, each record on one line by its short id; then the memories attached to it, the last that came to it first, with a count of the others its session's subagents have; and after them a line on keeping these lists true as it works (`design/cli.md`, "Sessions"). The session-start hook runs it as `fwd context --format hook --timeout 10`:
    ```text
    fwdcentaur context for impl-alice (implementer) in widgets, in the scope Replication.
    Active tasks (1):
    gA3lqGfs Retry on disconnect [in_progress]
    Ready to start (1):
    x7PbN2Qe Cap the backoff
-   Keep these lists true as you work, not at the end: `fwd task hold <id> --reason <why>` when you stop working on a task, `fwd task start <id>` when you go on, `fwd task submit <id> --evidence <what shows it>` once it is merged or finished; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one; `fwd intention unassign <id>` when an intention no longer guides the work. The person reads them beside your chat as what is current.
+   Memories (1), each whole with `fwd memory show <id>`:
+   m7Kp2QxA On version 0.24 of its library the websocket client retries reads alone
+   Keep these lists true as you work, not at the end: `fwd task hold <id> --reason <why>` when you stop working on a task, `fwd task start <id>` when you go on, `fwd task submit <id> --evidence <what shows it>` once it is merged or finished; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one; `fwd intention unassign <id>` when an intention no longer guides the work; `fwd memory create '<one sentence>' --why <why>` for what the next reader would otherwise have to learn again, `fwd memory touch --for <what it bore on> <id>` for one that shaped what you did, and only for that, `fwd memory detach --reason <why> <id>` when one no longer bears on the work. The person reads them beside your chat as what is current.
    Use `fwd task next --claim` to take work, `fwd inbox pop` to read notifications.
    ```
    `fwd task show <task id>` prints one task with its checklist; `--include messages` adds its comments and questions, each thread under its first message, and `--include relations` what it points at and what points at it.
