@@ -1,0 +1,29 @@
+[package]
+name = "fwd-search-edge"
+description = "fwdcentaur: the vector index, kept by Qdrant Edge inside the process"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+# The database, and with it all of this crate. It is off by default, so that a build, a test or a lint of
+# the whole workspace compiles none of the more than 150 crates it brings. It also turns on features of
+# crates that fwd uses already: a map of serde_json keeps the order it was filled in, and a lock of
+# parking_lot keeps books on who waits for whom. Cargo joins features over all that one command builds, so
+# they reach whatever is built beside this crate with the feature, and nothing that is built without it.
+edge = ["dep:qdrant-edge"]
+
+[dependencies]
+# `native` brings the contract that a vector index keeps (`fwd_core::search_contract`), and fwd's lock on a
+# file.
+fwd-core = { path = "../fwd-core", features = ["native"] }
+qdrant-edge = { workspace = true, optional = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+# `test-support` brings the suite of tests that every vector index runs.
+fwd-core = { path = "../fwd-core", features = ["test-support"] }
+tempfile = { workspace = true }
