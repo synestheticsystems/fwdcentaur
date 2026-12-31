@@ -97,8 +97,8 @@ string_enum_property!(PrincipalKind);
 /// project; docs/design/agents-and-inbox.md, "Roles"). Of the principals that are not retired, a
 /// scope has at most one triage agent and a project one that serves it whole (docs/DECISIONS.md,
 /// D122; [`Principal::serves`]), and a project has as many leads as sessions coordinate its work,
-/// one per Claude Code session where fwd can tell the sessions apart (`ops::add_principal`,
-/// `ops::set_role`). A principal whose stored role is a word outside the set reads as having none.
+/// one per session where fwd can tell the sessions apart (`ops::add_principal`, `ops::set_role`). A
+/// principal whose stored role is a word outside the set reads as having none.
 #[cfg_attr(feature = "wasm", ::wasm_bindgen::prelude::wasm_bindgen)]
 #[cfg_attr(feature = "uniffi", derive(::uniffi::Enum))]
 #[derive(
@@ -159,13 +159,13 @@ pub struct Principal {
     /// before the field existed (2026-09-29), which belongs while it is active (`ops::belongs`).
     #[active_type(LWW)]
     pub member: Option<bool>,
-    /// The Claude Code agent whose commands act as this principal, `claude-code:<key>/<agent>`, the
-    /// key the agent's principal session's (`fwd_core::subject`), so that what an agent writes is
-    /// attributed to that agent (docs/design/agents-and-inbox.md, "An agent's identity"): set as an
-    /// agent names itself from a command the fwd plugin stamped (`fwd principal add`), or takes
-    /// over a principal from before the plugin, once (`fwd principal bind`). None for a person, for
-    /// an agent no agent is bound to, and on a principal recorded before the field existed
-    /// (2026-09-29).
+    /// The agent whose commands act as this principal, by its subject, `<issuer>:<key>/<agent>`:
+    /// its session's id, then its own id there (`fwd_core::subject`), so that what an agent writes
+    /// is attributed to that agent (docs/design/agents-and-inbox.md, "An agent's identity"): set as
+    /// an agent names itself (`fwd principal add`), or takes over a principal no agent is bound to,
+    /// once (`fwd principal bind`), or as the person binds a lead to one (`fwd admin bind`). None
+    /// for a person, for an agent principal no agent is bound to, and on a principal recorded
+    /// before the field existed (2026-09-29).
     #[active_type(LWW)]
     pub subject: Option<String>,
     /// The principal that took over this one's job when an agent was relaunched to carry it on

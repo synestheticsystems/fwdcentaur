@@ -481,7 +481,7 @@ pub async fn join(graph: &ProjectGraph, principal: EntityId) -> Result<bool> {
 /// one, the role it held and what it served, which count again once it is back. Another role given
 /// to a triage agent frees what it served.
 ///
-/// `subject` is the Claude Code agent that runs the command, when the fwd plugin stamped it
+/// `subject` is that of the agent that runs the command, where its harness's recognizer found it
 /// ([`subject`]; docs/design/agents-and-inbox.md, "An agent's identity"): the agent the command
 /// makes is bound to it, so that the agent's later commands act as it. A subject binds one
 /// principal, so an agent bound already, which `acting` then is, is refused a new name.
@@ -505,12 +505,12 @@ pub async fn add_principal(
         // an agent from before the plugin is taken over by binding it, not by naming it again.
         let (acts_as_itself, bind) = match (subject, acting, p.kind()?, p.subject().ok().flatten()) {
             (Some(_), None, PrincipalKind::Agent, None) => (
-                " (from the Claude Code agent bound to it)",
+                " (from the agent bound to it)",
                 format!(
                     "; if it is yours from before the fwd plugin, take it over, once: `fwd --as {handle} principal bind {handle}`"
                 ),
             ),
-            (Some(_), ..) => (" (from the Claude Code agent bound to it)", String::new()),
+            (Some(_), ..) => (" (from the agent bound to it)", String::new()),
             (None, ..) => (" (`--as` or FWD_AS naming it)", String::new()),
         };
         bail!(
@@ -610,9 +610,9 @@ pub async fn add_principal(
     Ok(id)
 }
 
-/// `fwd principal bind`: the Claude Code agent `subject` takes over the principal `name` names, a
-/// principal from before the fwd plugin that no agent is bound to (`claude`, a pilot's lead), so
-/// that the agent's commands act as it from then on (docs/design/agents-and-inbox.md, "An agent's
+/// `fwd principal bind`: the agent `subject` takes over the principal `name` names, a principal
+/// from before the fwd plugin that no agent is bound to (`claude`, a pilot's lead), so that the
+/// agent's commands act as it from then on (docs/design/agents-and-inbox.md, "An agent's
 /// identity"). It happens once and deliberately, the agent saying whom it takes over twice: only
 /// when the `--as` typed on the command line names the same principal (`named_by_as`). Refused for
 /// a name no principal has, and for a subject bound already, naming its principal; for a person,
@@ -643,12 +643,12 @@ pub async fn bind_principal(
     }
     if named_by_as != Some(p.id()) {
         bail!(
-            "binding makes this Claude Code agent act as @{handle} from now on, so it is said twice: `fwd --as {handle} principal bind {handle}`"
+            "binding makes this agent act as @{handle} from now on, so it is said twice: `fwd --as {handle} principal bind {handle}`"
         );
     }
     if p.kind()? == PrincipalKind::Human {
         bail!(
-            "`@{handle}` is a person, and a person acts from their own terminal, never as a Claude Code agent: an agent names itself, `fwd principal add <name> --role {ROLE_WORDS}`"
+            "`@{handle}` is a person, and a person acts from their own terminal, never as an agent: an agent names itself, `fwd principal add <name> --role {ROLE_WORDS}`"
         );
     }
     if let Some(successor) = p.succeeded_by()?.map(|r| r.id()).transpose()? {
@@ -660,7 +660,7 @@ pub async fn bind_principal(
     }
     if let Some(other) = p.subject().ok().flatten() {
         bail!(
-            "`@{handle}` is bound to another Claude Code agent ({other}), and a principal is bound to one: an agent relaunched to carry on its job names itself as its successor, `fwd principal add <name> --succeeds {handle}`"
+            "`@{handle}` is bound to another agent ({other}), and a principal is bound to one: an agent relaunched to carry on its job names itself as its successor, `fwd principal add <name> --succeeds {handle}`"
         );
     }
     // A lead bound here counts toward the one lead of the subject's session; a retired one counts
@@ -1001,8 +1001,8 @@ fn hand_over(trx: &ProjectTransaction, old: &PrincipalView, heir: EntityId, unre
 /// no principal of the project has (naming the command that adds it), for a name two or more
 /// principals share (listing them), for triage that would serve nothing, or a scope, or the whole
 /// project, that another principal that is not retired serves ([`one_triage_per_scope`]), and for
-/// lead while another that is not retired holds it bound to an agent of the principal's own Claude
-/// Code session ([`one_lead_per_session`]).
+/// lead while another that is not retired holds it bound to an agent of the principal's own session
+/// ([`one_lead_per_session`]).
 pub async fn set_role(graph: &ProjectGraph, name: &str, role: AgentRole, serves: Option<Serves>) -> Result<EntityId> {
     let name = naming::bare(name);
     let Some(p) = naming::principal_named(graph, name, None).await? else {
@@ -1168,7 +1168,7 @@ pub async fn retire_principal(graph: &ProjectGraph, name: &str) -> Result<Entity
 /// `fwd principal rename`: the agent `principal`, the one the command acts as, takes the name
 /// `name`, so that an agent whose name turned out to be shared is named by a name again rather than
 /// by its id alone. It keeps its id, which everything that refers to it stores (what it made and
-/// said, its inbox, its role, the Claude Code agent bound to it), so all of that stays its own and
+/// said, its inbox, its role, the agent bound to it), so all of that stays its own and
 /// everything that shows its name shows the new one (docs/design/agents-and-inbox.md, "A
 /// principal's name"). Its display name follows where it was the old name, as `fwd principal add`
 /// sets it when given none. Refused for a blank name; for a person, whose name is the handle `fwd
@@ -4550,7 +4550,7 @@ pub fn json_of_principal(p: &PrincipalView) -> Result<Value> {
         "active": p.active()?,
         "member": p.member()?,
         "belongs": belongs(p),
-        // The Claude Code agent whose commands act as it (`subject::claude_code`), when one is bound.
+        // The subject of the agent whose commands act as it, when one is bound (`subject::Agent`).
         "subject": p.subject().ok().flatten(),
         // The principal that took over its job (`fwd principal succeed`), whom what reaches it reaches.
         "succeeded_by": p.succeeded_by().ok().flatten().and_then(|r| r.id().ok()).map(|id| id.to_base64()),

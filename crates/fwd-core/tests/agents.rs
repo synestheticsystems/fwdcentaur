@@ -1,8 +1,8 @@
 //! Each agent a user of its own (docs/design/agents-and-inbox.md, "An agent's identity";
-//! docs/DECISIONS.md, D112 and D118): a command the fwd plugin stamped names the Claude Code agent
-//! that runs it, its subject, and acts as the principal bound to it; an agent binds its principal
-//! as it names itself, or takes over one from before the plugin, once; a typed `--as` names that
-//! principal or is refused; and an agent that has not named itself is told how to.
+//! docs/DECISIONS.md, D112 and D118): a command that carries an agent's subject acts as the
+//! principal bound to it; an agent binds its principal as it names itself, or takes over one from
+//! before the plugin, once; a typed `--as` names that principal or is refused; and an agent that
+//! has not named itself is told how to.
 
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
 use ankurah_commons::records::EditedView;
@@ -144,7 +144,7 @@ async fn bind_takes_over_a_principal_from_before_the_plugin_once_and_on_purpose(
     let once = refusal(ops::bind_principal(&graph, "claude", &main, None).await);
     assert_eq!(
         once,
-        "binding makes this Claude Code agent act as @claude from now on, so it is said twice: `fwd --as claude principal bind claude`"
+        "binding makes this agent act as @claude from now on, so it is said twice: `fwd --as claude principal bind claude`"
     );
     let elsewhere = refusal(ops::bind_principal(&graph, "claude", &main, Some(daniel)).await);
     assert_eq!(elsewhere, once, "`--as` naming someone else is no better");
@@ -156,7 +156,7 @@ async fn bind_takes_over_a_principal_from_before_the_plugin_once_and_on_purpose(
     assert_eq!(again, "this command runs as the agent claude-code:s1/main, which is @claude already, and a subject binds one principal");
     let taken = refusal(ops::bind_principal(&graph, "claude", &agent("a9"), Some(claude)).await);
     assert!(
-        taken.starts_with("`@claude` is bound to another Claude Code agent (claude-code:s1/main)")
+        taken.starts_with("`@claude` is bound to another agent (claude-code:s1/main)")
             && taken.contains("`fwd principal add <name> --succeeds claude`"),
         "{taken}"
     );
