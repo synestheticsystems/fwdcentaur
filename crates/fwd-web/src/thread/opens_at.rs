@@ -82,8 +82,9 @@ impl ThreadState {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Head, Hooks, Tree};
+    use super::super::{Head, Hooks, Tree, PAGE};
     use super::*;
+    use crate::referents::{Child, Models, Row};
     use any_spawner::Executor;
 
     fn id(n: u8) -> EntityId {
@@ -96,6 +97,26 @@ mod tests {
         state.open.with_untracked(|open| open.get(&row).copied().unwrap_or(false))
     }
 
+    /// The rows of a thread's first message, 1, and of message 3, which answers it.
+    fn first_and_beside(state: ThreadState) -> [Appearance; 2] {
+        let rows = state.appearances.try_update_value(|ap| {
+            let first = ap.root(id(1), id(1));
+            [first, ap.child(first, Link::Replies, id(3))]
+        });
+        rows.unwrap()
+    }
+
+    /// What shows beneath `row`: the rows of the messages `shown`, and "N more" for `hidden` others.
+    fn level_beneath(state: ThreadState, row: Appearance, shown: &[u8], hidden: usize) -> Level<EntityId, Model, Link> {
+        let rows = shown.iter().map(|n| {
+            let (id, link) = (id(*n), Link::Replies);
+            let appearance = state.appearances.try_update_value(|ap| ap.child(row, link, id)).unwrap();
+            let child = Child { id, models: Models::one(Model::Message), link, label: String::new(), created: 0 };
+            Row { appearance, child, cycle: None }
+        });
+        Level { rows: rows.collect(), hidden, ..Level::empty() }
+    }
+
     /// The thread is drawn from its first message, 1, before the page has read what message 9 hangs
     /// under. Once it has, the row of message 1 opens for it, and a row beside the way does not. Closed by
     /// the person, it stays closed as it comes back to the page.
@@ -106,13 +127,7 @@ mod tests {
         let owner = Owner::new();
         owner.set();
         let state = ThreadState::new(id(100));
-        let [first, beside] = state
-            .appearances
-            .try_update_value(|ap| {
-                let first = ap.root(id(1), id(1));
-                [first, ap.child(first, Link::Replies, id(3))]
-            })
-            .unwrap();
+        let [first, beside] = first_and_beside(state);
         let read = RwSignal::new(Vec::new());
         let opens_at = OpensAt { message: id(9), under: Memo::new(move |_| read.get()) };
         let nothing_beneath = Memo::new(|_| Level::empty());
@@ -125,6 +140,32 @@ mod tests {
         state.set_open(first, false, false);
         state.open_at(opens_at, first, id(1), nothing_beneath, false);
         assert!(!is_open(state, first), "the person closed it");
+    }
+
+    /// Message 9 hangs under message 2, which is among the answers to message 1 that "N more" stands for.
+    /// The row of message 1 shows more of them, and more again, until that of message 2 is there, and then
+    /// no more. The row of message 3, beside the way, has more beneath it too, and shows as many as it did.
+    #[test]
+    fn a_row_on_the_way_shows_more_until_the_way_is_among_its_rows_and_one_beside_it_does_not() {
+        let _ = Executor::init_futures_executor();
+        let owner = Owner::new();
+        owner.set();
+        let state = ThreadState::new(id(100));
+        let [first, beside] = first_and_beside(state);
+        let opens_at = OpensAt { message: id(9), under: Memo::new(|_| vec![id(2), id(1)]) };
+        let answers = RwSignal::new(level_beneath(state, first, &[3], 120));
+        let beside_the_way = level_beneath(state, beside, &[4], 120);
+        state.open_at(opens_at, first, id(1), Memo::new(move |_| answers.get()), true);
+        state.open_at(opens_at, beside, id(3), Memo::new(move |_| beside_the_way.clone()), true);
+        let limits = move || {
+            Executor::poll_local();
+            state.limits.get_untracked()
+        };
+        assert_eq!(limits(), [(first, 2 * PAGE)].into());
+        answers.set(level_beneath(state, first, &[3, 5], 70));
+        assert_eq!(limits(), [(first, 3 * PAGE)].into(), "it is not among those either");
+        answers.set(level_beneath(state, first, &[3, 5, 2], 20));
+        assert_eq!(limits(), [(first, 3 * PAGE)].into(), "it is there");
     }
 
     /// A message shown in full that is its thread's first: its own row arrives open, its reply box open and
