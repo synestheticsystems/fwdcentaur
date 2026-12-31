@@ -123,7 +123,7 @@ async fn a_memory_of_another_project_is_held_where_it_lives_and_read_back_with_i
     let in_relay = Actor::read(&w.relay, w.lead_in_relay, Holder::Agent(LEAD)).await?;
     let theirs = memory(&w.relay, &in_relay, "The relay drops a late ack").await?;
     let sam = w.sam().await?;
-    let made = memories::attach(&w.widgets, &sam, &theirs).await?;
+    let made = attach(&w.widgets, &sam, &theirs).await?;
     assert_eq!(made.project_id()?, w.relay.record(), "with the memory, in relay");
     match &memories::attached_to_any(&w.widgets, sam.principals()).await?.listed[..] {
         [Attached { memory, project: Whose::Other(p), .. }] => {

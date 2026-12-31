@@ -4,11 +4,13 @@
 //! before the memory itself. `unreadable`: what is said of memories that cannot be read, and which of
 //! them can be let go. `acts`: how a command names the memories and the principals it is for, what a
 //! touch that is not written answers, and that reading a memory touches nothing. `at_a_start`: what
-//! `fwd context` gives an agent of its memories.
+//! `fwd context` gives an agent of its memories. `nudge`: when an agent is asked to go through its
+//! session's.
 
 mod acts;
 mod at_a_start;
 mod lists;
+mod nudge;
 mod standing;
 mod unreadable;
 

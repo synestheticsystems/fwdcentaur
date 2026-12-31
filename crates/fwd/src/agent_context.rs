@@ -15,6 +15,7 @@ pub(crate) mod old_name;
 #[cfg(test)]
 mod store_too_large;
 
+use crate::nudges::Nudge;
 use crate::{
     autostart, bound_here, format_of, lead_guidance, project_here, runs_in, scope_for_checkout, subject_of,
     thread_hook_stand_in, unbound_notice, App, Cli, Command, Format, Output,
@@ -471,7 +472,8 @@ impl Contents {
     /// with records shown, one line each, a record of another project than its principal's naming
     /// that project, after its active tasks how many tasks it has in its backlog and how many on
     /// hold, when it has any, and what of each section could not be read; then the agent's memories
-    /// ([`Memories::lines`]); then what it is told of keeping these lists true
+    /// ([`Memories::lines`]); then what asks it to go through what its session holds, where that is many
+    /// ([`Contents::nudges`]), which no budget leaves out; then what it is told of keeping these lists true
     /// ([`Contents::upkeep`]), `notices`, how to go on, and the last line ([`Contents::last_line`]):
     /// that `budget` left something out, or that a list was held to its limit, and, given `too_long`
     /// (the text's length), that it is longer than the budget.
@@ -523,6 +525,7 @@ impl Contents {
             }
         }
         lines.extend(self.memories.iter().flat_map(|m| m.lines(shown.memories)));
+        lines.extend(self.nudges().map(|nudge| nudge.says));
         lines.push(self.upkeep());
         lines.extend(notices.iter().cloned());
         lines.extend(self.next());
@@ -577,6 +580,11 @@ impl Contents {
         })
     }
 
+    /// What asks the agent to go through what its session holds, of each kind it holds many of.
+    fn nudges(&self) -> impl Iterator<Item = Nudge> + '_ {
+        self.memories.iter().filter_map(Memories::nudge)
+    }
+
     /// Whether the section `kind` is among those read for any holding.
     fn includes(&self, kind: SectionKind) -> bool {
         self.holdings.iter().any(|h| h.sections.iter().any(|s| s.kind == kind))
@@ -622,7 +630,8 @@ impl Contents {
 
     /// The JSON a panel draws: the page's address; the section of the active intentions, the first
     /// `words` of them with their words, and that of the memories, where they are included
-    /// ([`Memories::json`]); and for each principal its project, its name, its role and its
+    /// ([`Memories::json`]); what asks the agent to go through what its session holds
+    /// ([`Contents::nudges`]); and for each principal its project, its name, its role and its
     /// sections, each with how many records it shows of how many, the command that prints
     /// the rest when some are left out, how many could not be read and the first of them, and its
     /// records shown, in the text's order, each with its path on the page and, when it is another
@@ -676,7 +685,8 @@ impl Contents {
             .collect();
         let mut sections = vec![self.intentions_json(words)];
         sections.extend(self.memories.iter().map(|m| m.json(shown.memories, &self.whole_command)));
-        json!({"state": "bound", "page": self.page, "sections": sections, "principals": principals})
+        let nudges: Vec<Value> = self.nudges().map(|nudge| nudge.json()).collect();
+        json!({"state": "bound", "page": self.page, "sections": sections, "nudges": nudges, "principals": principals})
     }
 
     /// The one line for an agent no principal is bound to, which says how it comes to hold work.

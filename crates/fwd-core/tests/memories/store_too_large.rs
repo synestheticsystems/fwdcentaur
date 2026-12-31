@@ -1,6 +1,7 @@
 use super::*;
 use fwd_core::intentions;
 use fwd_core::ops::{CreateDecision, CreateScope, CreateTask, Kind};
+use fwd_core::project_graph::RELATIONS_PER_READ;
 
 /// Every read of a memory, on `w`, as an agent of the session s1 and through a command and a message:
 /// what each finds of `expected`, the memories the store holds, all of them impl-sam's and each touched
@@ -79,7 +80,8 @@ async fn before_the_first_memory(w: &World) -> Result<()> {
 }
 
 /// A store in use, which holds more records than SQLite takes values in one statement. Before its
-/// first memory, before the first touch of it and after, every read answers, where one that named a
+/// first memory, before the first touch of it and after, every read answers, those that compare a new
+/// memory with what the project holds and that attach one among them, where one that named a
 /// property no record carries yet would load the whole store in one statement and fail.
 #[tokio::test]
 async fn every_read_of_a_memory_answers_on_a_store_too_large_to_read_whole_before_and_after_the_first_one() -> Result<()>
@@ -92,8 +94,41 @@ async fn every_read_of_a_memory_answers_on_a_store_too_large_to_read_whole_befor
     every_read_finds(&w, &[], 0).await?;
     let first = memory(&w.widgets, &w.sam().await?, RETRY).await?;
     every_read_finds(&w, &[&first], 0).await?;
+    let refused = refusal(memory(&w.widgets, &w.tide().await?, RETRY).await);
+    assert!(refused.contains(&fwd_core::rules::short_id(&id(&first))), "{refused}");
+    attach(&w.widgets, &w.sam().await?, &first).await?;
     let occasion = memories::Occasion { words: "the reconnect", scope: None, at: fwd_core::now_ms() };
     memories::touch(&w.widgets, &w.sam().await?, std::slice::from_ref(&first), occasion).await?;
     every_read_finds(&w, &[&first], 1).await?;
+    Ok(())
+}
+
+/// A project that holds more attachments of memories than SQLite takes values in one statement, so that
+/// one read of them all fails: a sentence is compared with every memory, and a new one is written down.
+#[tokio::test]
+async fn a_new_memory_is_compared_with_every_one_of_a_project_that_holds_too_many_to_read_at_once() -> Result<()> {
+    let (store, cap) = common::store_to_cap().await?;
+    let w = world_over(store).await?;
+    let sam = w.sam().await?;
+    let first = memory(&w.widgets, &sam, RETRY).await?;
+    let trx = w.widgets.begin();
+    for at in 0..RELATIONS_PER_READ as i64 + 200 {
+        trx.create(&accepted(&w.widgets, RelationKind::AttachedTo, id(&first), w.tide, at)).await?;
+    }
+    trx.commit().await?;
+    let last = memory(&w.widgets, &sam, "The backoff has a cap").await?;
+    cap.lower_to(RELATIONS_PER_READ as i32 + 50).await?;
+    assert!(w.widgets.fetch::<RelationView>("kind = 'attached_to'").await.is_err(), "too many for one read");
+
+    let read = w.widgets.relations_of_kind(RelationKind::AttachedTo).await?;
+    assert_eq!(read.len(), RELATIONS_PER_READ + 202);
+    assert_eq!(read.iter().map(|r| r.id()).collect::<BTreeSet<_>>().len(), read.len(), "each once");
+    for held in [&first, &last] {
+        let refused = refusal(memory(&w.widgets, &sam, &held.1 .1.title()?).await);
+        assert!(refused.contains(&fwd_core::rules::short_id(&id(held))), "{refused}");
+    }
+    let made =
+        memories::create(&w.widgets, &sam, NewMemory { title: "It is read once", why: RETRY_WHY, description: "" });
+    assert!(made.await?.not_compared.is_empty());
     Ok(())
 }
