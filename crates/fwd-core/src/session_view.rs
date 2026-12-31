@@ -22,8 +22,9 @@
 //! Last stand the memories attached to any principal of the session, once for the whole session
 //! (`memory`). Of a retired principal the view shows two things: the tasks it left on hold, so that
 //! work an agent parked before its job ended stays in view until someone finishes it, and the
-//! memories attached to it, since what an agent learned outlives its job. No string of the document
-//! holds an id: a text's references are named (`text`), and a principal is named by its name.
+//! memories attached to it, since what an agent learned outlives its job. No visible text of the
+//! document holds a record's id: a text's references are named (`text`), and a principal is named by
+//! its name.
 
 mod action;
 mod freshness;
@@ -152,8 +153,10 @@ pub struct Held {
 
 /// Reads what the view of the session `named` names is drawn from, for the person `reader` names,
 /// through `graph`, any project's graph of the node: `named` is the session's key or the id of any
-/// of its conversations, either with the session's issuer in front or alone ([`SessionName`]), so
-/// that the view is the same whichever it is given. A key alone that is several sessions' names none
+/// of its conversations, either with the session's issuer in front or alone ([`SessionName`]). The
+/// view is the same whichever it is given, but for a name with an issuer under whose own id somebody
+/// is bound while nobody is under the key the records lead it to: that one is taken as given, as an
+/// id alone never is ([`SessionName::find`]). A key alone that is several sessions' names none
 /// of them, and the view then holds nothing of any and says each one's full id. The projects and
 /// their principals are read once.
 pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Result<Held> {

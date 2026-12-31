@@ -1665,13 +1665,14 @@ enum SessionCommand {
     ///
     /// It reads for the person this machine's identity file names (`fwd init --handle`), or the
     /// person --as or FWD_AS names by a name or a principal's id, from any directory, and writes no
-    /// record of the project's work. No visible text holds an id, and an action acts as the
+    /// record of the project's work. No visible text holds a record's id, and an action acts as the
     /// person's principal it names by its id.
     View {
-        /// The session: its key, which is the id its harness shows for it, or its full id,
-        /// `<issuer>:<key>`, as `fwd principal list` shows it before the slash of an agent's subject;
-        /// the id of any of its recorded conversations stands in for the key. A key that several
-        /// sessions have names none of them, and the view then says each one's full id.
+        /// The session: its key, or the id of any of its recorded conversations, which a harness may
+        /// show as the session's; or its full id, `<issuer>:<key>`, the part before the slash of the
+        /// `subject` that `fwd principal list --all --format json` gives, in which a conversation's
+        /// id stands in for the key as well. A key that several sessions have names none of them, and
+        /// the view then says each one's full id.
         session: String,
         /// Print the document again whenever it differs from the last one printed, as the daemon's
         /// live queries tell of a change, never on a timer, until the process is stopped; an empty

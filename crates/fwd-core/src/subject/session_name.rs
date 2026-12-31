@@ -14,9 +14,10 @@ use anyhow::{bail, Result};
 use std::collections::BTreeSet;
 use std::fmt;
 
-/// The name of a session: its full id, `<issuer>:<key>`, or its key alone, which is what a person
-/// copies from a harness; in place of the key, the id of any of its recorded conversations.
-/// Displayed, it is the name as it is typed.
+/// The name of a session: its key, or the id of any of its recorded conversations, which a harness
+/// may show as the session's; or its full id, `<issuer>:<key>`, the part before the slash of its
+/// agents' subjects, in which a conversation's id stands in for the key as well. Displayed, it is
+/// the name as it is typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionName {
     issuer: Option<Issuer>,
