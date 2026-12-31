@@ -45,6 +45,21 @@ pub fn way_up<I: Copy + Eq>(target: I, top: I, above: impl Fn(I) -> Option<I>) -
     way
 }
 
+/// The entity whose row heads the card that shows the row of `target`, in the thread that begins with
+/// `top`, by `way`, its way up as far as that is read ([`way_up`]): `top`, with the row of `target` somewhere
+/// beneath it; and `target` itself where the way ends for good before `top`, since no row beneath `top`
+/// would lead to it. `waits` says whether the entity the way ends at is still being read, and so whether the
+/// way may go on. `headed` is what heads the card already. Where that is `target` it stays so, whatever is
+/// read later: another card in its place would draw away what the person has written in this one.
+pub fn heads<I: Copy + Eq>(headed: Option<I>, target: I, top: I, way: &[I], waits: impl Fn(I) -> bool) -> I {
+    let end = way.last().copied().unwrap_or(target);
+    if headed != Some(target) && (end == top || waits(end)) {
+        top
+    } else {
+        target
+    }
+}
+
 /// Whether the next row on the way down to a row is among the `hidden` ones that "N more" stands for, by
 /// whether each of the rows `shown` is `on_the_way`.
 pub fn way_is_hidden(mut shown: impl Iterator<Item = bool>, hidden: usize) -> bool {
@@ -528,6 +543,27 @@ mod tests {
         // Answers that arrived looping back on themselves have no way up.
         assert_eq!(way_up(4, 1, |m| Some(if m == 2 { 4 } else { m - 1 })), [3, 2]);
         assert_eq!(way_up(4, 1, |m| Some(if m == 2 { 3 } else { m - 1 })), [3, 2]);
+    }
+
+    /// Message 10 is asked for, in the thread that begins with message 1.
+    #[test]
+    fn a_message_heads_its_card_itself_only_once_its_way_up_ends_for_good_before_the_threads_first() {
+        let read = |_| false;
+        let head = |target, above: &dyn Fn(u32) -> Option<u32>, waits: &dyn Fn(u32) -> bool| {
+            heads(None, target, 1, &way_up(target, 1, above), waits)
+        };
+        assert_eq!(head(10, &answered, &read), 1, "the way is whole");
+        assert_eq!(head(1, &answered, &read), 1, "the thread's first message, asked for itself");
+        let without_7 = |m| answered(m).filter(|_| m != 7);
+        assert_eq!(head(10, &without_7, &|m| m == 7), 1, "message 7 may still arrive");
+        assert_eq!(head(10, &without_7, &read), 10, "message 7 cannot be read");
+        let looping = |m| Some(if m == 2 { 4 } else { m - 1 });
+        assert_eq!(head(10, &looping, &read), 10, "message 2 answers message 4, which leads back to it");
+        assert_eq!(head(10, &|_| None, &read), 10, "nothing says what the message itself answers");
+
+        let whole = way_up(10, 1, answered);
+        assert_eq!(heads(Some(1), 10, 1, &whole, read), 1);
+        assert_eq!(heads(Some(10), 10, 1, &whole, read), 10, "message 7 arrived after all");
     }
 
     #[test]

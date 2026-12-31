@@ -15,6 +15,7 @@ mod author;
 
 pub use author::{author, author_beside};
 
+use crate::followed::Answer;
 use crate::lozenges::{self, Target};
 use crate::referents::{Child, Listing, Models};
 use crate::session::{self, graph};
@@ -129,26 +130,39 @@ pub fn thread_root(said: &MessageView) -> Option<EntityId> {
     said.thread().ok().flatten().or(said.reply_to().ok().flatten()).and_then(|r| r.id().ok())
 }
 
+/// What a message in full says above it where it is drawn by itself, out of its thread.
+const UNREACHED: &str = "The messages this answers could not be read.";
+
 /// The full mode: the thread the message is in, from its first message, open at the message, whose
 /// reply box stands open, since an answer to the thread's first message would leave a question forwarded in it
-/// waiting; then what the message is joined to, among them the messages that mention it.
+/// waiting; then what the message is joined to, among them the messages that mention it. A message that the
+/// thread's rows cannot lead to, since one it answers cannot be read or the answers go round in a loop, is
+/// drawn by itself with its replies and its box, and a line says why.
 pub fn full(id: EntityId) -> AnyView {
     // The page may still be reading the message. Once it has, this changes no more, so that what the
     // person writes in the thread is not drawn away.
     let first = Memo::new(move |_| store::message(id).map(|(_, (said, ..))| thread_root(&said).unwrap_or(id)));
     let answered = |id| store::message(id).and_then(|(_, (said, ..))| said.reply_to().ok().flatten()?.id().ok());
     let under = Memo::new(move |_| first.get().map(|top| navigation::way_up(id, top, answered)).unwrap_or_default());
+    let waits = |id| store::message(id).is_none() && store::answer(id, Some(Model::Message)) == Answer::Waiting;
+    // While the way up is still being read, the thread is drawn from its first message.
+    let head = Memo::new(move |headed: Option<&Option<EntityId>>| {
+        let headed = headed.copied().flatten();
+        first.get().map(|top| under.with(|way| navigation::heads(headed, id, top, way, waits)))
+    });
     let thread = move || {
         let me = session::acting().get()?.id();
-        let Some(first) = first.get() else {
+        let Some(head) = head.get() else {
             return Some(view! { <p class="empty">{empty::absent(id, Some(Model::Message))}</p> }.into_any());
         };
         let opens_at = Some(OpensAt { message: id, under });
         let hooks = Hooks { strip_above: true, opens_at, ..Hooks::default() };
-        Some(thread::card_row(ThreadState::new(me), first, first, Models::one(Model::Message), hooks))
+        Some(thread::card_row(ThreadState::new(me), head, head, Models::one(Model::Message), hooks))
     };
+    let by_itself = move || (head.get()? == id && first.get()? != id).then_some(UNREACHED);
     view! {
         <div class="detail">
+            {move || by_itself().map(|why| view! { <p class="empty">{why}</p> })}
             {thread}
             {lozenges::section(id, "References", &[])}
         </div>
