@@ -8,3 +8,8 @@
 #![cfg(feature = "edge")]
 // A fault here ends a search or a write with an error, and never the thread that asked.
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+// What stands here is used by the handles that fill the index and ask it, which are still to come.
+#![allow(dead_code)]
+
+mod facts;
+mod settings;
