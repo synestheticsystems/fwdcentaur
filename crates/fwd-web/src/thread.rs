@@ -45,6 +45,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
 pub mod opens_at;
+mod shown_beneath;
 pub mod unsent;
 use opens_at::OpensAt;
 use unsent::{put_back, Unsent};
@@ -1173,22 +1174,7 @@ pub fn frame(state: ThreadState, at: RowAt, line: AnyView, actions: Actions) -> 
     }
     let open = Memo::new(move |_| state.open.with(|open| open.get(&row).copied().unwrap_or(false)));
     let openable = Memo::new(move |_| level.with(Level::may_have_children));
-    // An open row shows its children; a closed one only those with a box open beneath them: a
-    // reply box, or the box that edits a row's own text.
-    let shown = Memo::new(move |_| {
-        let is_open = open.get();
-        level.with(|level| {
-            if is_open {
-                return level.rows.clone();
-            }
-            let boxes: HashSet<Appearance> = state
-                .editors
-                .with(|editors| state.edits.with(|edits| editors.iter().chain(edits.keys()).copied().collect()));
-            state.appearances.with_value(|ap| {
-                level.rows.iter().filter(|r| navigation::pinned(r.appearance, &boxes, ap)).cloned().collect()
-            })
-        })
-    });
+    let shown = Memo::new(move |_| level.with(|level| state.shown_beneath(open.get(), level)));
     let card_box = tree.hooks.reply_box.filter(|_| listed_in.is_none());
     let editing = Memo::new(move |_| {
         state.editors.with(|editors| editors.contains(&row)) || card_box.is_some_and(|shown| shown.get())

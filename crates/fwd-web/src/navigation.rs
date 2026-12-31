@@ -252,15 +252,16 @@ pub fn refocus(
     before[at + 1..].iter().find(stayed).or_else(|| before[..at].iter().rev().find(stayed)).copied().or(parent)
 }
 
-/// Whether `row` stays in sight beneath a closed parent: while it, or a row beneath it, has a box
-/// open that someone writes in (its reply box, or the box that edits its own text), so nothing a
-/// person is writing disappears when a branch above it closes.
-pub fn pinned<I, L>(row: Appearance, open_editors: &HashSet<Appearance>, appearances: &Appearances<I, L>) -> bool
+/// Whether `row` stays in sight beneath a closed parent: while it, or a row beneath it, is among
+/// `written_in`, the rows with a box open that someone writes in (its reply box, or the box that edits its
+/// own text) and those with a text whose write failed standing apart in them, so nothing a person wrote
+/// disappears when a branch above it closes.
+pub fn pinned<I, L>(row: Appearance, written_in: &HashSet<Appearance>, appearances: &Appearances<I, L>) -> bool
 where
     I: Copy + Eq + Hash,
     L: Copy + Eq + Hash,
 {
-    open_editors.iter().any(|editor| appearances.is_within(*editor, row))
+    written_in.iter().any(|written| appearances.is_within(*written, row))
 }
 
 /// The row that should take the focus once it appears: the reply just sent, whose id the page
