@@ -26,7 +26,7 @@
 mod answer;
 mod follow;
 mod intention;
-mod mark;
+pub mod mark;
 mod markdown;
 mod overlay;
 mod record;

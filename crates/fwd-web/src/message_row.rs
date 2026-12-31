@@ -15,6 +15,7 @@ mod author;
 
 pub use author::{author, author_beside};
 
+use crate::companion::mark::decorative_mark;
 use crate::followed::Answer;
 use crate::lozenges::{self, Target};
 use crate::referents::{Child, Listing, Models};
@@ -207,35 +208,34 @@ fn last_edit(message: &PlacementView) -> Result<Option<LastEdit>, PropertyAccess
     messages::last_edit_found(message.cast())
 }
 
-/// `ago`, when a message was written, and after it how soon it wants its answer, `wanted`, for a question.
-fn with_priority(ago: String, wanted: Option<MessagePriority>) -> String {
-    match wanted {
-        Some(priority) => format!("{ago} · {}", fmt::question_priority_label(priority)),
-        None => ago,
+/// How soon a question wants its answer, as its row says it after when it was asked: the flag that a
+/// companion view has before the question, and the word.
+fn wanted(priority: MessagePriority) -> impl IntoView {
+    view! {
+        <span class="before-flag">" · "</span>
+        <span class="question-priority">{decorative_mark(priority)}{fmt::question_priority_label(priority)}</span>
     }
 }
 
-/// `said`, what a message's row says beside its author, `author`, and after it the message's last edit.
-/// Its text changed after it was sent, so a reader who saw it before knows to look again; and when an
-/// agent that succeeded its author changed it, the row names that agent (`name`), since the words are no
-/// longer all the author's. Where the edit could not be read it says that, so that nobody takes the words
-/// for the author's own, unchanged. `when` words the time.
-fn with_edit(
-    said: String,
+/// The last edit of a message by `author`, as its row says it after when the message was written; none
+/// for one never edited. Its text changed after it was sent, so a reader who saw it before knows to
+/// look again; and when an agent that succeeded its author changed it, the row names that agent
+/// (`name`), since the words are no longer all the author's. Where the edit could not be read it says
+/// that, so that nobody takes the words for the author's own, unchanged. `when` words the time.
+fn edited(
     author: Option<EntityId>,
     edit: Result<Option<LastEdit>, PropertyAccessError>,
     name: impl FnOnce(EntityId) -> String,
     when: impl FnOnce(i64) -> String,
-) -> String {
+) -> Option<String> {
     let (edited, by) = match edit {
-        Ok(Some(edit)) => edit,
-        Ok(None) => return said,
-        Err(_) => return format!("{said} · its edit could not be read"),
+        Ok(edit) => edit?,
+        Err(_) => return Some(" · its edit could not be read".into()),
     };
-    match by.filter(|by| Some(*by) != author) {
-        Some(by) => format!("{said} · edited by {}, {}", name(by), when(edited)),
-        None => format!("{said} · edited, {}", when(edited)),
-    }
+    Some(match by.filter(|by| Some(*by) != author) {
+        Some(by) => format!(" · edited by {}, {}", name(by), when(edited)),
+        None => format!(" · edited, {}", when(edited)),
+    })
 }
 
 #[component]
@@ -251,10 +251,10 @@ pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
         message.get().map(|(placement, (_, written, routing))| {
             let ago = fmt::ago(messages::written_at(&written).unwrap_or(0));
             // A question's priority says how soon it wants an answer; a reply only repeats it.
-            let wanted = addressee(&routing).and_then(|_| routing.priority().ok());
-            let said = with_priority(ago, wanted);
+            let priority = addressee(&routing).and_then(|_| routing.priority().ok());
             let author = written.by().ok().and_then(|r| r.id().ok());
-            with_edit(said, author, last_edit(&placement), store::handle_of, fmt::clock)
+            let edited = edited(author, last_edit(&placement), store::handle_of, fmt::clock);
+            view! { {ago} {priority.map(wanted)} {edited} }
         })
     };
     let status = move || message.get().and_then(|(_, (_, _, routing))| routing.status().ok());
@@ -428,25 +428,27 @@ mod tests {
     }
 
     #[test]
-    fn a_questions_row_says_how_soon_it_wants_its_answer_and_another_messages_only_its_age() {
-        let row = |wanted| with_priority("5m ago".into(), wanted);
-        assert_eq!(row(Some(MessagePriority::Now)), "5m ago · Blocker");
-        assert_eq!(row(Some(MessagePriority::Next)), "5m ago · Soon");
-        assert_eq!(row(Some(MessagePriority::Later)), "5m ago · Someday");
-        assert_eq!(row(None), "5m ago");
+    fn a_questions_row_has_the_flag_of_its_priority_and_the_word_beside_it() {
+        for (priority, flag, word) in [
+            (MessagePriority::Now, "priority-mark blocker", "Blocker"),
+            (MessagePriority::Next, "priority-mark soon", "Soon"),
+            (MessagePriority::Later, "priority-mark someday", "Someday"),
+        ] {
+            let html = wanted(priority).to_html();
+            let mark = html.find(&format!("class=\"{flag}\"")).expect("the flag of its priority");
+            assert!(html[mark..].contains(&format!("></span>{word}<")), "the word right after it: {html}");
+        }
     }
 
     #[test]
     fn a_row_says_when_and_by_whom_its_message_was_edited_and_that_an_edit_could_not_be_read() {
         let [me, you] = [1, 2].map(|b| EntityId::from_bytes([b; 32]));
-        let row = |edit| {
-            with_edit("5m ago".into(), Some(me), edit, |by| format!("@{}", by.to_bytes()[0]), |at| format!("at {at}"))
-        };
-        assert_eq!(row(Ok(None)), "5m ago");
-        assert_eq!(row(Ok(Some((7, Some(me))))), "5m ago · edited, at 7", "by its author");
-        assert_eq!(row(Ok(Some((7, None)))), "5m ago · edited, at 7", "by no one it names");
-        assert_eq!(row(Ok(Some((7, Some(you))))), "5m ago · edited by @2, at 7");
+        let said = |edit| edited(Some(me), edit, |by| format!("@{}", by.to_bytes()[0]), |at| format!("at {at}"));
+        assert_eq!(said(Ok(None)), None);
+        assert_eq!(said(Ok(Some((7, Some(me))))).as_deref(), Some(" · edited, at 7"), "by its author");
+        assert_eq!(said(Ok(Some((7, None)))).as_deref(), Some(" · edited, at 7"), "by no one it names");
+        assert_eq!(said(Ok(Some((7, Some(you))))).as_deref(), Some(" · edited by @2, at 7"));
         let unread = Err(PropertyAccessError::Property(PropertyError::Missing));
-        assert_eq!(row(unread), "5m ago · its edit could not be read");
+        assert_eq!(said(unread).as_deref(), Some(" · its edit could not be read"));
     }
 }

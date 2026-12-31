@@ -55,7 +55,13 @@ pub(super) fn row_mark(kind: RowKind, priority: Option<MessagePriority>) -> impl
 /// A blocker's mark before words that say what it is, as the count of blockers beside a heading
 /// does: decoration to a screen reader.
 pub(super) fn decorative_blocker_mark() -> impl IntoView {
-    view! { <span class=Mark::of_priority(MessagePriority::Now).class aria-hidden="true"></span> }
+    decorative_mark(MessagePriority::Now)
+}
+
+/// The mark of `priority` before the word for it, as a question's row in a thread has it: decoration to
+/// a screen reader.
+pub fn decorative_mark(priority: MessagePriority) -> impl IntoView {
+    view! { <span class=Mark::of_priority(priority).class aria-hidden="true"></span> }
 }
 
 #[cfg(test)]

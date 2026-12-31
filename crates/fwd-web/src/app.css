@@ -886,6 +886,12 @@ details[open] > summary .chevron { margin-top: 5px; transform: rotate(45deg); }
 .priority-mark.soon::before { border-left-width: 6px; }
 .priority-mark.blocker::before { border-left-width: 10px; }
 .record-head > .priority-mark { padding: 5px 0 4px; }
+/* In a thread (message_row.rs) the mark stands before its word and on one line with it. The space after
+   the dot and the dot's margin make the room that a mark has before it in a row of the view, and stay
+   behind where the two begin a line. */
+.before-flag { margin-right: 4px; }
+.question-priority { white-space: nowrap; }
+.question-priority > .priority-mark { display: inline-block; margin-right: 4px; vertical-align: -1px; }
 /* How many of a section's questions are blockers, beside its heading (companion/section.rs): the
    header's filled badge, whose margins are for its place after a link, with a blocker's mark in the
    colour of its words. */
