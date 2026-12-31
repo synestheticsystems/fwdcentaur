@@ -5,7 +5,7 @@
 //! not collapsed behind a count: a page that spills over is in debt, and past a threshold the asker
 //! re-evaluates its questions or stops for answers").
 
-use super::{noun, Contents, HOOK_CHARS};
+use super::{noun, Contents};
 use crate::runs_in;
 use fwd_core::model::MessagePriority;
 use fwd_core::working_set::{Holding, Section, SectionKind};
@@ -71,21 +71,37 @@ impl DownTo {
     }
 }
 
-/// The most characters an answer may take, its last newline with it.
+/// The UTF-16 code units a start's text may take. Claude Code counts a SessionStart hook's output in
+/// these, so that a character beyond the basic plane takes two, and keeps only the beginning of a longer
+/// text, which would lose its end, where the line saying what was left out stands. It calls them
+/// characters, and so does the last line ([`Contents::last_line`]).
+const START_UNITS: usize = 10_000;
+
+/// The most an answer may take, its last newline with it.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Budget {
-    /// What Claude Code takes of a hook's text ([`HOOK_CHARS`]).
+    /// What Claude Code takes of a hook's text, in UTF-16 code units ([`START_UNITS`]).
     Start,
-    /// What `--max-chars` gives.
+    /// What `--max-chars` gives, in characters.
     MaxChars(usize),
 }
 
 impl Budget {
-    pub(super) fn chars(self) -> usize {
+    /// How long an answer may be, as [`Budget::size`] counts.
+    pub(super) fn room(self) -> usize {
         match self {
-            Budget::Start => HOOK_CHARS,
+            Budget::Start => START_UNITS,
             Budget::MaxChars(chars) => chars,
         }
+    }
+
+    /// How long `out` is as printed, its last newline with it, as the budget counts.
+    pub(super) fn size(self, out: &str) -> usize {
+        let length = match self {
+            Budget::Start => out.encode_utf16().count(),
+            Budget::MaxChars(_) => out.chars().count(),
+        };
+        length + 1
     }
 }
 
@@ -246,7 +262,7 @@ impl Contents {
             None => limits_line(&cuts),
         };
         let too_long = budget.zip(too_long).map(|(budget, length)| {
-            let budget = budget.chars();
+            let budget = budget.room();
             format!("at {length} characters this is longer than the budget of {budget}, which leaves out records alone")
         });
         match (cut, too_long) {
@@ -379,8 +395,8 @@ fn and_list(items: &[String]) -> String {
 mod tests {
     use super::super::memories::tests::{memories, of_a_session_with};
     use super::super::tests::{contents, holding, of_sections};
-    use super::super::{pretty, Answer, Contents, Format, Printed, PrintedIntention, ReadFor, HOOK_CHARS};
-    use super::{Budget, Section, Shown};
+    use super::super::{pretty, Answer, Contents, Format, Printed, PrintedIntention, ReadFor};
+    use super::{Budget, Section, Shown, START_UNITS};
     use ankurah::EntityId;
     use fwd_core::memories::ATTACHED_TO_SESSION_THRESHOLD;
     use fwd_core::model::MessagePriority;
@@ -392,6 +408,11 @@ mod tests {
     /// A measure that counts the records shown, so that a budget of n keeps n of them.
     fn records(shown: &Shown) -> usize {
         shown.sections.iter().flatten().sum::<usize>() + shown.memories
+    }
+
+    /// The UTF-16 code units of `text`, of which a character beyond the basic plane takes two.
+    fn units(text: &str) -> usize {
+        text.encode_utf16().count()
     }
 
     /// Over its budget, `fwd context` leaves out one record at a time: the ready tasks first, then
@@ -509,10 +530,10 @@ mod tests {
         let held = holding(0, &[(AskedOfYou, 0, 0), (YouAsked, 131, 131), (Assigned, 2, 2)]);
         let mut p = Contents { format: Format::Hook, ..contents(vec![held]) };
         for question in &mut p.holdings[0].sections[1].records {
-            question.title = format!("{}: should the retry wait for the next release?", question.title);
+            question.title = format!("{}: should the retry wait for the next release? 🦀", question.title);
         }
         let Answer::Text(text) = p.answer(None, &[]) else { panic!("text") };
-        assert!(text.chars().count() < HOOK_CHARS, "{} characters", text.chars().count());
+        assert!(units(&text) < START_UNITS, "{} units", units(&text));
         assert!(text.contains("Active tasks (2):\n"), "{text}");
         for task in ["assigned 0 [in_progress]", "assigned 1 [in_progress]"] {
             assert_eq!(text.lines().filter(|line| line.ends_with(task)).count(), 1, "{task}: {text}");
@@ -600,17 +621,81 @@ mod tests {
         }
     }
 
-    /// At the hook's budget the text, counted in characters as Claude Code keeps them, fits in
-    /// 10,000, its last line saying that some of it was left out; where leaving out every record is not
-    /// enough, the last line says by how much, the length it states being the text's own.
+    /// What a start holds with 100 active tasks, `tail` at the end of each one's title, and all of it
+    /// as text.
+    fn a_start_of_tasks_with(tail: &str) -> (Contents, String) {
+        let mut p = Contents { format: Format::Hook, ..contents(vec![holding(0, &[(Assigned, 100, 100)])]) };
+        for r in &mut p.holdings[0].sections[0].records {
+            r.title = format!("{} {tail}", r.title);
+        }
+        let whole = p.text(&of_sections([vec![100]]), 0, &[], None, None);
+        (p, whole)
+    }
+
+    /// A character beyond the basic plane counts two to a start's budget and one to `--max-chars`: of
+    /// the same contents, longer than 10,000 UTF-16 code units at fewer characters, a start leaves some
+    /// out, says so and fits, and a bound of just their characters leaves out nothing, as text and as
+    /// JSON.
+    #[test]
+    fn a_character_beyond_the_basic_plane_counts_two_to_a_start_and_one_to_max_chars() {
+        let (mut p, whole) = a_start_of_tasks_with(&"🦀".repeat(40));
+        let chars = whole.chars().count() + 1;
+        assert!(chars < 10_000 && units(&whole) > 10_000, "{chars} characters, {} units", units(&whole));
+
+        let Answer::Text(start) = p.answer(None, &[]) else { panic!("text") };
+        assert!(units(&start) < 10_000, "{} units", units(&start));
+        assert_eq!(
+            start.lines().last(),
+            Some("fwd: this session holds more than a start can give, so some of it is left out: `fwd context --format text` prints every active task")
+        );
+        let Answer::Text(text) = p.answer(Some(chars), &[]) else { panic!("text") };
+        assert_eq!(text, whole);
+
+        p.format = Format::Json;
+        let whole = p.json(&of_sections([vec![100]]), 0);
+        let Answer::Json(json, said) = p.answer(Some(pretty(&whole).chars().count() + 1), &[]) else { panic!("JSON") };
+        assert_eq!((json, said), (whole, None));
+    }
+
+    /// A start's budget does not count bytes: contents of three-byte characters of the basic plane,
+    /// longer than 10,000 bytes and within 10,000 UTF-16 code units, are given whole.
+    #[test]
+    fn a_start_longer_than_its_budget_in_bytes_alone_is_given_whole() {
+        let (p, whole) = a_start_of_tasks_with(&"…".repeat(30));
+        assert!(whole.len() > 10_000 && units(&whole) < 10_000, "{} bytes, {} units", whole.len(), units(&whole));
+        let Answer::Text(start) = p.answer(None, &[]) else { panic!("text") };
+        assert_eq!(start, whole);
+    }
+
+    /// A start that is too long with every record left out, here for the title of an intention, states
+    /// its own length as its budget counts it, in UTF-16 code units.
+    #[test]
+    fn a_start_too_long_without_its_records_states_its_length_as_its_budget_counts_it() {
+        let title = Printed::Text { lines: "🦀".repeat(5_100), words: String::new() };
+        let intentions = vec![PrintedIntention { active: true, printed: title }];
+        let p = Contents { format: Format::Hook, intentions, ..contents(vec![holding(0, &[(Assigned, 1, 1)])]) };
+        let Answer::Text(text) = p.answer(None, &[]) else { panic!("text") };
+        let length = units(&text) + 1;
+        let last = text.lines().last().unwrap_or_default();
+        assert!(
+            last.ends_with(&format!(
+                "; at {length} characters this is longer than the budget of 10000, which leaves out records alone"
+            )),
+            "{last}"
+        );
+    }
+
+    /// A start's text fits in its budget, its last line saying that some of it was left out; where
+    /// leaving out every record is not enough, the last line says by how much, the length it states
+    /// being the text's own.
     #[test]
     fn the_hook_fits_its_budget_and_says_when_leaving_out_records_is_not_enough() {
         let mut p = Contents { format: Format::Hook, ..contents(vec![holding(0, &[(Assigned, 400, 400)])]) };
         for r in &mut p.holdings[0].sections[0].records {
-            r.title = format!("{} {}", r.title, "é".repeat(40));
+            r.title = format!("{} {}", r.title, "🦀".repeat(40));
         }
         let Answer::Text(text) = p.answer(None, &[]) else { panic!("text") };
-        assert!(text.chars().count() < HOOK_CHARS, "{} characters", text.chars().count());
+        assert!(units(&text) < START_UNITS, "{} units", units(&text));
         assert_eq!(
             text.lines().last(),
             Some("fwd: this session holds more than a start can give, so some of it is left out: `fwd context --format text` prints every active task")
