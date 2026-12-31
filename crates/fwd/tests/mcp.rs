@@ -226,7 +226,8 @@ async fn a_client_initializes_lists_the_tools_and_finds_the_project_without_bein
     let info = client.peer_info().ok_or_else(|| anyhow!("no server info"))?;
     assert_eq!(info.server_info.as_ref().map(|i| i.name.as_str()), Some("fwd"));
     // No instructions: Codex charges a plugin server's instructions to each of its tools against
-    // the budget every installed plugin shares, which hid most of fwd's tools (crates/fwd/src/mcp.rs).
+    // the budget every installed plugin shares, which hid many of fwd's tools
+    // (crates/fwd/src/mcp/transport.rs, `get_info`).
     assert_eq!(info.instructions, None);
     let tools = client.list_all_tools().await?;
     let names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
@@ -248,7 +249,7 @@ async fn a_client_initializes_lists_the_tools_and_finds_the_project_without_bein
     let context = tools.iter().find(|t| t.name == "context").ok_or_else(|| anyhow!("no context"))?;
     assert!(context.annotations.is_none(), "{:?}", context.annotations);
     // The catalog as served stays compact: each tool is its command's short help, abridged, with the
-    // full help one `help` call away (crates/fwd/src/mcp.rs, the size guard in its tests).
+    // full help one `help` call away (crates/fwd/src/mcp/catalog.rs, the size guard in its tests).
     let served: usize = tools.iter().map(|t| serde_json::to_string(t).map(|j| j.len()).unwrap_or(0)).sum();
     assert!(served <= 36_000, "the served catalog is {served} bytes");
     // `prime` is the name `fwd context` had before, which the command line alone still reads.

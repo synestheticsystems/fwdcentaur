@@ -344,7 +344,7 @@ impl Spec {
 
 /// The most a tool's description takes of its command's help, and a property's of its argument's,
 /// in characters: whole sentences up to it, and always the first, or the first's leading clauses, so that the catalog fits the
-/// catalog compact (the size guard in mcp.rs's tests) while each tool and property still says what it is.
+/// catalog compact (the size guard in catalog.rs's tests) while each tool and property still says what it is.
 const TOOL_CHARS: usize = 240;
 const PROPERTY_CHARS: usize = 180;
 

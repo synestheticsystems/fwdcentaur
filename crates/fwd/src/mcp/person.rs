@@ -1,0 +1,215 @@
+//! A person signed in to a hosted endpoint: what a call of theirs works in, read through the
+//! person's own context on the hosted node, so that the node's policy, not the endpoint, decides
+//! which records the person reaches. Their principal in each project is `fwd_core::signed_in`'s.
+
+use super::Hosting;
+use ankurah::Context;
+use anyhow::Result;
+use fwd_core::project::{NamedProject, Paths};
+use fwd_core::project_graph::{NodeGraph, ProjectGraph};
+use uuid::Uuid;
+
+/// The projects one call of a signed-in person works in: those the person's context reads on the
+/// hosted node, which its policy keeps to the projects the person owns, each by its graph over that
+/// context. A hosted endpoint's [`Admission`](super::Admission) makes one for each call, from the
+/// token that call carries, so that nothing one call reads through is reachable from another's.
+pub struct PersonHosting {
+    paths: Paths,
+    page: String,
+    projects: Vec<(NamedProject, ProjectGraph)>,
+}
+
+impl PersonHosting {
+    /// The projects that `ctx` reads, a context on the hosted node that acts as the person alone;
+    /// `paths` are the server's own folders, whose runtime folder holds the node's move lock
+    /// (`task_move::MoveLock`), and `page` is the address of the web app where the person sees their
+    /// projects.
+    pub async fn open(ctx: Context, paths: Paths, page: String) -> Result<PersonHosting> {
+        // Every project's record is read once to make a graph and once more for its UUID and name,
+        // since fwd-core lists the records only through a graph it already has.
+        let projects = match NodeGraph::new(ctx).projects().await?.first() {
+            Some(any) => any
+                .projects()
+                .await?
+                .into_iter()
+                .map(|record| {
+                    let graph = any.graph_of_project(&record);
+                    (NamedProject { id: record.uuid, name: record.name }, graph)
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        Ok(PersonHosting { paths, page, projects })
+    }
+}
+
+impl Hosting for PersonHosting {
+    fn paths(&self) -> &Paths {
+        &self.paths
+    }
+
+    fn page(&self) -> String {
+        self.page.clone()
+    }
+
+    fn projects(&self) -> Vec<(Uuid, String, Option<String>)> {
+        let mut list: Vec<(Uuid, String, Option<String>)> =
+            self.projects.iter().map(|(project, _)| (project.id, project.name.clone(), None)).collect();
+        list.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+        list
+    }
+
+    fn open(&self, id: Uuid) -> Option<(NamedProject, ProjectGraph)> {
+        self.projects.iter().find(|(project, _)| project.id == id).cloned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mcp::caller::{Caller, Person};
+    use crate::mcp::{Endpoint, NoWake, Operations, Outcome};
+    use ankurah::policy::DEFAULT_CONTEXT;
+    use ankurah_storage_sqlite::SqliteStorageEngine;
+    use fwd_core::{ops, signed_in};
+    use serde_json::{json, Value};
+    use std::sync::Arc;
+
+    const PAGE: &str = "https://web.example.com/";
+
+    /// A hosted endpoint over a node with one project, `garden`, whose store lets everyone read and
+    /// write it: which principal a call acts as is tested here, and not what a policy lets through.
+    struct Garden {
+        _folder: tempfile::TempDir,
+        graph: ProjectGraph,
+        hosting: PersonHosting,
+        operations: Operations,
+    }
+
+    impl Garden {
+        async fn new() -> Result<Garden> {
+            let folder = tempfile::tempdir()?;
+            let node = fwd_core::durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+            let ctx = node.context_async(DEFAULT_CONTEXT).await?;
+            let graph = ProjectGraph::ensure(ctx.clone(), Uuid::new_v4(), "garden").await?;
+            let paths = Paths { runtime_dir: folder.path().join("run"), data_dir: folder.path().join("data") };
+            let hosting = PersonHosting::open(ctx, paths, PAGE.into()).await?;
+            let operations = Operations::new(Endpoint::Hosted, Arc::new(NoWake));
+            Ok(Garden { _folder: folder, graph, hosting, operations })
+        }
+
+        async fn call(&self, caller: &Caller, tool: &str, mut args: Value) -> Outcome {
+            args["project"] = json!("garden");
+            self.operations.call(&self.hosting, caller, tool, args.as_object().expect("an object")).await
+        }
+
+        /// What the call answered, for one that is to succeed.
+        async fn answer(&self, caller: &Caller, tool: &str, args: Value) -> Value {
+            self.call(caller, tool, args).await.result.unwrap_or_else(|why| panic!("{tool}: {why}"))
+        }
+    }
+
+    fn person(id: &str, email: &str, name: Option<&str>) -> Caller {
+        Caller::Person(Person { id: id.into(), email: email.into(), name: name.map(str::to_string) })
+    }
+
+    #[tokio::test]
+    async fn a_person_acts_as_their_own_principal_made_once_and_another_person_as_theirs() -> Result<()> {
+        let garden = Garden::new().await?;
+        let ada = person("ada-record", "Ada.L@example.com", Some("Ada"));
+        let bo = person("bo-record", "bo@example.com", None);
+
+        let before = garden.answer(&ada, "whoami", json!({})).await;
+        assert_eq!(before["principal"], Value::Null, "whoami makes no one");
+        assert_eq!(before["first_write_makes"], json!({"handle": "ada-l", "display_name": "Ada"}));
+
+        let beans = garden.answer(&ada, "task_create", json!({"title": "Plant beans"})).await;
+        let as_ada = signed_in::principal(&garden.graph, "ada-record").await?.expect("made by the first write");
+        assert_eq!((as_ada.handle()?, as_ada.display_name()?), ("ada-l".to_string(), "Ada".to_string()));
+        assert_eq!(as_ada.member()?, Some(true), "a write makes the person belong");
+
+        garden.answer(&ada, "task_start", json!({"id": beans["id"]})).await;
+        let again = signed_in::principal(&garden.graph, "ada-record").await?.expect("still one");
+        assert_eq!(again.id(), as_ada.id(), "a later call acts as the same principal");
+        let hers = garden.answer(&ada, "task_list", json!({"mine": true})).await;
+        assert_eq!(hers[0]["id"], beans["id"], "the task she started is hers: {hers}");
+
+        garden.answer(&bo, "task_create", json!({"title": "Water"})).await;
+        let as_bo = signed_in::principal(&garden.graph, "bo-record").await?.expect("made for the second person");
+        assert_ne!(as_bo.id(), as_ada.id());
+        assert_eq!((as_bo.handle()?, as_bo.display_name()?), ("bo".to_string(), "bo".to_string()));
+        assert_eq!(garden.answer(&bo, "task_list", json!({"mine": true})).await, json!([]), "none is his");
+        assert_eq!(garden.answer(&ada, "whoami", json!({})).await["principal"]["handle"], "ada-l");
+        assert_eq!(ops::principals(&garden.graph).await?.len(), 2);
+        Ok(())
+    }
+
+    /// Two first writes of one person at once, as a chat app that calls two tools together makes them.
+    #[tokio::test]
+    async fn a_persons_first_writes_at_once_make_one_principal() -> Result<()> {
+        let garden = Garden::new().await?;
+        let ada = person("ada-record", "ada@example.com", None);
+        tokio::join!(
+            garden.answer(&ada, "task_create", json!({"title": "Plant beans"})),
+            garden.answer(&ada, "task_create", json!({"title": "Water"})),
+        );
+        assert_eq!(ops::principals(&garden.graph).await?.len(), 1);
+        Ok(())
+    }
+
+    /// Each read answers a person who has written nothing here: what is the project's, whole; of what
+    /// would be theirs, nothing, with no word on a principal they lack; and it makes them none.
+    #[tokio::test]
+    async fn a_person_with_no_principal_reads_and_still_has_none() -> Result<()> {
+        let garden = Garden::new().await?;
+        let (ada, bo) = (person("ada-record", "ada@example.com", None), person("bo-record", "bo@example.com", None));
+        let beans = garden.answer(&bo, "task_create", json!({"title": "Plant beans"})).await;
+        garden.answer(&bo, "comment", json!({"first": beans["id"], "text": "In rows"})).await;
+
+        for (tool, args, expected) in [
+            ("context", json!({}), json!({"state": "empty", "page": PAGE})),
+            ("inbox", json!({}), json!([])),
+            ("inbox", json!({"for": "me"}), json!([])),
+            ("task_list", json!({"mine": true}), json!([])),
+        ] {
+            let read = garden.call(&ada, tool, args).await;
+            assert_eq!(read.result, Ok(expected), "{tool}");
+            assert_eq!(read.notes, Vec::<String>::new(), "{tool}");
+        }
+        for (tool, shows) in [("task_next", "Plant beans"), ("graph", "Plant beans"), ("message_list", "In rows")] {
+            let read = garden.call(&ada, tool, json!({})).await;
+            let answer = read.result.unwrap_or_else(|why| panic!("{tool}: {why}"));
+            assert!(answer.to_string().contains(shows), "{tool} shows what is the project's: {answer}");
+            assert_eq!(read.notes, Vec::<String>::new(), "{tool}");
+        }
+        assert_eq!(garden.answer(&ada, "graph", json!({})).await["me"], Value::Null);
+        assert!(signed_in::principal(&garden.graph, "ada-record").await?.is_none(), "no read made one");
+        assert_eq!(ops::principals(&garden.graph).await?.len(), 1);
+        Ok(())
+    }
+
+    /// An inbox asked for by a principal's name is that principal's, for a person who has none too.
+    #[tokio::test]
+    async fn a_person_with_no_principal_reads_the_inbox_they_name() -> Result<()> {
+        let garden = Garden::new().await?;
+        let (ada, bo) = (person("ada-record", "ada@example.com", None), person("bo-record", "bo@example.com", None));
+        garden.answer(&bo, "principal_add", json!({"handle": "gardener", "role": "lead"})).await;
+        let named = garden.call(&ada, "inbox", json!({"for": "gardener"})).await;
+        assert_eq!(named.result, Ok(json!([])));
+        assert!(named.notes.iter().any(|note| note.contains("triage")), "what a lead is told: {:?}", named.notes);
+        let nobody = garden.call(&ada, "inbox", json!({"for": "nobody"})).await;
+        assert!(nobody.result.is_err_and(|why| why.contains("nobody")));
+        assert!(signed_in::principal(&garden.graph, "ada-record").await?.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_person_claims_no_task_with_task_next() -> Result<()> {
+        let garden = Garden::new().await?;
+        let ada = person("ada-record", "ada@example.com", None);
+        let claim = garden.call(&ada, "task_next", json!({"claim": true})).await;
+        assert!(claim.result.is_err_and(|why| why.contains("claim a task with task_start")));
+        assert!(signed_in::principal(&garden.graph, "ada-record").await?.is_none(), "what was refused made no one");
+        Ok(())
+    }
+}

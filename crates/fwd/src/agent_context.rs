@@ -17,8 +17,8 @@ mod store_too_large;
 
 use crate::nudges::Nudge;
 use crate::{
-    autostart, bound_here, format_of, lead_guidance, project_here, runs_in, scope_for_checkout, subject_of,
-    thread_hook_stand_in, unbound_notice, App, Cli, Command, Format, Output,
+    autostart, bound_here, daemon_page, format_of, lead_guidance, project_here, runs_in, scope_for_checkout,
+    subject_of, thread_hook_stand_in, unbound_notice, App, Cli, Command, Format, Output,
 };
 use ankurah::EntityId;
 use ankurah_commons::records::{ClosedView, TitleView};
@@ -170,7 +170,8 @@ pub(crate) async fn for_agent(
         let project = resolved.as_ref().map(|r| (r.project.id, r.project.name.as_str()));
         let whole = whole_command(project, directory, typed_as, session);
         let contents =
-            Contents::new(graph, format, held, Some(&read_for), directory, scope, client.port, whole).await?;
+            Contents::new(graph, format, held, Some(&read_for), directory, scope, daemon_page(client.port), whole)
+                .await?;
         anyhow::Ok((contents, notices))
     };
     let (contents, notices) = client.while_connected(read).await?;
@@ -192,18 +193,22 @@ pub(crate) async fn for_agent(
 }
 
 /// `fwd context` run as the principal `app` acts as: the person, the principal `--as` names, or the
-/// thread an MCP call comes from, which is an agent and is read as one.
+/// thread an MCP call comes from, which is an agent and is read as one. For a caller that acts as no
+/// one ([`App::about`]) it says that nothing is held, and where the page is.
 pub(crate) async fn for_app(app: &App, max_chars: Option<usize>, include: &[Section]) -> Result<()> {
+    let Some(caller) = app.about(None).await? else {
+        return app.print(json!({"state": "empty", "page": app.page}));
+    };
     let graph = app.graph();
     let held = Held::read(graph, app.holder(), include, Some(graph.record())).await?;
-    let notices = Notices::to(graph, app.me, app.scope).await?;
+    let notices = Notices::to(graph, caller, app.scope).await?;
     // An MCP call runs in the daemon, whose directory is no caller's.
     let directory = match app.out {
         Output::Captured(_) => None,
         Output::Stdout => directory_project(&app.paths),
     };
     let whole = whole_command(Some((app.project.id, &app.project.name)), directory, app.typed_as.as_deref(), None);
-    let contents = Contents::new(graph, app.format, held, None, directory, app.scope, app.daemon_port, whole).await?;
+    let contents = Contents::new(graph, app.format, held, None, directory, app.scope, app.page.clone(), whole).await?;
     match (contents.answer(max_chars, &notices.lines()), &app.out) {
         (Answer::Text(text), _) => write_answer(&text)?,
         (Answer::Json(value, cut), Output::Captured(_)) => {
@@ -341,8 +346,8 @@ struct Contents {
     directory: Option<Uuid>,
     /// The scope the command works in: the record of its project, and its title.
     scope: Option<(EntityId, String)>,
-    /// The page's address, as `fwd ui --no-open` prints it without a project, for a panel that
-    /// links to what it draws.
+    /// The page's address, for a panel that links to what it draws: the daemon's
+    /// ([`daemon_page`]), or the one the MCP endpoint that runs the command gives.
     page: String,
     /// The command that prints the questions, the assigned tasks and the memories whole
     /// ([`whole_command`]).
@@ -366,7 +371,7 @@ impl Contents {
         agent: Option<&ReadFor>,
         directory: Option<Uuid>,
         scope: Option<EntityId>,
-        port: u16,
+        page: String,
         whole_command: String,
     ) -> Result<Contents> {
         let scope = match scope {
@@ -388,7 +393,7 @@ impl Contents {
             agent: agent.cloned(),
             directory,
             scope,
-            page: format!("http://127.0.0.1:{port}/"),
+            page,
             whole_command,
         })
     }
