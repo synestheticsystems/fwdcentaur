@@ -82,10 +82,7 @@ impl PanelLevels {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::name_box::NameBox;
-    use crate::thread::unsent::UNSENT;
     use fwd_core::route::SessionPage;
-    use leptos::prelude::*;
 
     fn thing(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
@@ -222,22 +219,5 @@ mod tests {
         assert_ne!(moves.levels.of(thing(1)), Some(failed));
         moves.levels.mount_anew(failed, false, |_| false);
         assert_eq!(moves.levels.count, 3, "a level that has gone is not mounted again");
-    }
-
-    /// A name typed for an assignee could not be written, and stands apart with the reason: its level is
-    /// not taken down with it. The same level without one is.
-    #[test]
-    fn a_name_that_could_not_be_written_holds_its_level() {
-        let owner = Owner::new();
-        owner.set();
-        for (written, stays) in [(Err("the daemon is away".into()), true), (Ok(()), false)] {
-            let assignee = NameBox::new();
-            assignee.moved(Some("docs".into()), written);
-            let drawn = view! { <div>{assignee.unsent_names()}</div> }.to_html();
-            let mut levels = PanelLevels::default();
-            levels.follow(&[thing(1)], false, |_| false);
-            levels.follow(&[thing(2)], false, |_| drawn.contains(UNSENT));
-            assert_eq!(levels.of(thing(1)).is_some(), stays);
-        }
     }
 }

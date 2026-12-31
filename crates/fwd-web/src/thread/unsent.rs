@@ -122,4 +122,17 @@ mod tests {
         }
         assert_eq!(apart.iter().map(|unsent| unsent.text.as_str()).collect::<Vec<_>>(), ["one", "two"]);
     }
+
+    /// What would take a text away with what holds it asks the page for the class first: it is there
+    /// while a text stands apart, and not where none does.
+    #[test]
+    fn a_text_that_stands_apart_is_drawn_with_the_class_it_is_found_by() {
+        let owner = Owner::new();
+        owner.set();
+        let unsent = Unsent { text: "ship it".into(), why: "the daemon is away".into() };
+        for (apart, is_found) in [(vec![unsent], true), (vec![], false)] {
+            let drawn = view! { <div>{shown(Signal::stored(apart), |_| ())}</div> }.to_html();
+            assert_eq!(drawn.contains(&format!("class=\"msg {UNSENT}\"")), is_found, "{drawn}");
+        }
+    }
 }
