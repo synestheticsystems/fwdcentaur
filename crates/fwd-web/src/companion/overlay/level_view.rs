@@ -1,0 +1,118 @@
+//! One thing open in the panel over a companion view: its read, what is said where that failed, and its
+//! drawing.
+
+use super::levels::PanelLevel;
+use super::{thing, Panel};
+use crate::app::ReloadPage;
+use crate::companion::Connected;
+use crate::followed::Answer;
+use crate::thread::unsent::UNSENT;
+use crate::{empty, keys, session, store};
+use leptos::prelude::*;
+use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::spawn_local;
+
+/// One thing open in the panel: read as it is mounted, for its name and its present id, and drawn once it
+/// first shows, so that a page loaded with several things open draws the one it shows. A read that
+/// failed is made again once the connection to the daemon is back, by mounting the thing anew; where the
+/// level is held back, by words the person has not sent among others, it offers to reload the page
+/// instead, as it does wherever nothing else would read it again.
+#[component]
+pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
+    let Panel { levels, things, app_store, .. } = panel;
+    spawn_local(async move {
+        let thing = thing::read(level.thing).await;
+        if levels.try_with_untracked(|levels| levels.mounted().contains(&level)) == Some(true) {
+            things.try_update(|things| things.insert(level, thing));
+        }
+    });
+    let thing = Memo::new(move |_| things.with(|things| things.get(&level).cloned()));
+    let shows = Memo::new(move |_| panel.shown.get() == Some(level.thing));
+    let drawn = Memo::new(move |was: Option<&bool>| was == Some(&true) || shows.get());
+    // Drawn by the id it was opened by, which is the one it has once the address names it so.
+    let to_draw = move || {
+        let thing = thing.get()?.ok()?;
+        (drawn.get() && thing.id == level.thing).then_some(thing)
+    };
+    // Whether the app's store is open for what is drawn; none where nothing is drawn from it.
+    let store_opened = Memo::new(move |_| to_draw()?.model().map(|_| app_store.open()));
+    let is_store_open = move || matches!(store_opened.get(), Some(Ok(())));
+    let note = move || thing.get()?.ok()?.note();
+    let content = move || {
+        let Some(thing) = to_draw() else {
+            let answer = match thing.get() {
+                Some(Err(answer)) => answer,
+                _ => Answer::Waiting,
+            };
+            // Why a read failed is said above.
+            return (!matches!(answer, Answer::Failed(_)))
+                .then(|| view! { <p class="empty">{empty::says_absent(None, &answer)}</p> }.into_any());
+        };
+        Some(match store_opened.get() {
+            Some(Err(why)) => {
+                view! { <p class="error">{format!("What fwd holds could not be opened: {why}")}</p> }.into_any()
+            }
+            Some(Ok(())) | None => thing.view(),
+        })
+    };
+    let failure = Memo::new(move |_| match thing.get()? {
+        Err(Answer::Failed(why)) => Some(why),
+        Err(_) => None,
+        Ok(_) => {
+            let thing = to_draw()?;
+            let model = thing.model().filter(|_| is_store_open())?;
+            store::read_failure(thing.id, model)
+        }
+    });
+    let lists_failure = Memo::new(move |_| is_store_open().then(store::standing_failure).flatten());
+    let connected = expect_context::<Connected>().0;
+    Effect::new(move |was: Option<bool>| {
+        let now = connected.get();
+        if now && was == Some(false) && failure.with_untracked(Option::is_some) {
+            levels.update(|levels| levels.mount_anew(level, session::write_under_way(), holds_words));
+        }
+        now
+    });
+    let unread = move || {
+        let this = failure.get().map(|why| format!("This could not be read: {why}"));
+        let says = this.or_else(|| Some(format!("Not all of this could be read: {}", lists_failure.get()?)))?;
+        Some(view! {
+            <p class="reading-note" role="status">
+                {says}
+                {move || connected.get().then(|| view! { " " <ReloadPage/> })}
+            </p>
+        })
+    };
+    view! {
+        <div class="overlay-level" id=level.element_id() class:shown=move || shows.get()>
+            {note}
+            {unread}
+            {content}
+        </div>
+    }
+}
+
+/// Whether `level` holds words the person typed and has not sent: a text box in it is not empty, or a text
+/// whose write failed stands apart in it (`thread/unsent.rs`). The page is asked, so that a box of any
+/// of the app's views counts without telling anyone.
+pub fn holds_words(level: PanelLevel) -> bool {
+    let Some(element) =
+        web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id(&level.element_id()))
+    else {
+        return false;
+    };
+    if element.query_selector(&format!(".{UNSENT}")).ok().flatten().is_some() {
+        return true;
+    }
+    let Ok(boxes) = element.query_selector_all("textarea, input") else { return false };
+    (0..boxes.length()).filter_map(|at| boxes.item(at)).any(|text_box| {
+        let written = match text_box.dyn_into::<web_sys::HtmlTextAreaElement>() {
+            Ok(text_box) => text_box.value(),
+            Err(other) => match other.dyn_into::<web_sys::HtmlInputElement>() {
+                Ok(input) if keys::is_text_field(&input) => input.value(),
+                _ => return false,
+            },
+        };
+        !written.trim().is_empty()
+    })
+}

@@ -59,7 +59,7 @@ impl Apart {
 }
 
 /// The class of a text that stands apart, by which the page finds that there is one: what holds it must
-/// not go with the text unread (`companion/overlay.rs`).
+/// not go with the text unread (`companion/overlay/level_view.rs`).
 pub const UNSENT: &str = "unsent-text";
 
 /// The texts `apart`, each with why its write failed and a button that dismisses it, by its place.

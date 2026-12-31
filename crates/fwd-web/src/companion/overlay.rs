@@ -10,31 +10,31 @@
 //! live. The page beneath is never unmounted for it, so its opened rows, unsent words and place are as
 //! they were (`app.css`, `.overlay`).
 //!
-//! Each thing open has a level of its own; which levels stay mounted is `overlay/levels.rs`'s, and what a
-//! level shows `overlay/thing.rs`'s. The app's views read the app's store, which the companion view does
-//! without: it is opened for the first thing that is drawn from it (`overlay/app_store.rs`). Where the
-//! keyboard's focus goes as things open and close is `overlay/focus.rs`'s.
+//! Each thing open has a level of its own; which levels stay mounted is `overlay/levels.rs`'s, how one is
+//! read and drawn `overlay/level_view.rs`'s, and what its thing is `overlay/thing.rs`'s. The app's views
+//! read the app's store, which the companion view does without: it is opened for the first thing that is
+//! drawn from it (`overlay/app_store.rs`). Where the keyboard's focus goes as things open and close is
+//! `overlay/focus.rs`'s.
 
 mod app_store;
 mod focus;
+mod level_view;
 mod levels;
 mod thing;
 
-use super::{Connected, ConnectionNote, TitleLine};
-use crate::app::{NewerBuild, ReloadPage};
+use super::{ConnectionNote, TitleLine};
+use crate::app::NewerBuild;
 use crate::followed::Answer;
 use crate::route::{self, Route};
-use crate::thread::unsent::UNSENT;
-use crate::{empty, keys, session, store};
+use crate::{empty, keys, session};
 use ankurah::EntityId;
 use app_store::AppStore;
 use fwd_core::route::SessionPage;
 use leptos::prelude::*;
+use level_view::{holds_words, LevelView};
 use levels::{PanelLevel, PanelLevels};
 use std::collections::HashMap;
 use thing::Thing;
-use wasm_bindgen::JsCast;
-use wasm_bindgen_futures::spawn_local;
 
 /// What the parts of the panel share.
 #[derive(Clone, Copy)]
@@ -165,110 +165,6 @@ pub fn Overlay(
             </div>
         </section>
     }
-}
-
-/// One thing open in the panel: read as it is mounted, for its name and its present id, and drawn once it
-/// first shows, so that a page loaded with several things open draws the one it shows. A read that
-/// failed is made again once the connection to the daemon is back, by mounting the thing anew; where the
-/// level is held back, by words the person has not sent among others, it offers to reload the page
-/// instead, as it does wherever nothing else would read it again.
-#[component]
-fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
-    let Panel { levels, things, app_store, .. } = panel;
-    spawn_local(async move {
-        let thing = thing::read(level.thing).await;
-        if levels.try_with_untracked(|levels| levels.mounted().contains(&level)) == Some(true) {
-            things.try_update(|things| things.insert(level, thing));
-        }
-    });
-    let thing = Memo::new(move |_| things.with(|things| things.get(&level).cloned()));
-    let shows = Memo::new(move |_| panel.shown.get() == Some(level.thing));
-    let drawn = Memo::new(move |was: Option<&bool>| was == Some(&true) || shows.get());
-    // Drawn by the id it was opened by, which is the one it has once the address names it so.
-    let to_draw = move || {
-        let thing = thing.get()?.ok()?;
-        (drawn.get() && thing.id == level.thing).then_some(thing)
-    };
-    let note = move || thing.get()?.ok()?.note();
-    let content = move || {
-        let Some(thing) = to_draw() else {
-            let answer = match thing.get() {
-                Some(Err(answer)) => answer,
-                _ => Answer::Waiting,
-            };
-            // Why a read failed is said above.
-            return (!matches!(answer, Answer::Failed(_)))
-                .then(|| view! { <p class="empty">{empty::says_absent(None, &answer)}</p> }.into_any());
-        };
-        Some(match thing.model().map_or(Ok(()), |_| app_store.open()) {
-            Ok(()) => thing.view(),
-            Err(why) => {
-                view! { <p class="error">{format!("What fwd holds could not be opened: {why}")}</p> }.into_any()
-            }
-        })
-    };
-    let failure = Memo::new(move |_| match thing.get()? {
-        Err(Answer::Failed(why)) => Some(why),
-        Err(_) => None,
-        Ok(_) => {
-            let thing = to_draw()?;
-            let model = thing.model().filter(|_| app_store.open().is_ok())?;
-            store::read_failure(thing.id, model)
-        }
-    });
-    let lists_failure = Memo::new(move |_| {
-        to_draw()?.model().filter(|_| app_store.open().is_ok()).and_then(|_| store::standing_failure())
-    });
-    let connected = expect_context::<Connected>().0;
-    Effect::new(move |was: Option<bool>| {
-        let now = connected.get();
-        if now && was == Some(false) && failure.with_untracked(Option::is_some) {
-            levels.update(|levels| levels.mount_anew(level, session::write_under_way(), holds_words));
-        }
-        now
-    });
-    let unread = move || {
-        let this = failure.get().map(|why| format!("This could not be read: {why}"));
-        let says = this.or_else(|| Some(format!("Not all of this could be read: {}", lists_failure.get()?)))?;
-        Some(view! {
-            <p class="reading-note" role="status">
-                {says}
-                {move || connected.get().then(|| view! { " " <ReloadPage/> })}
-            </p>
-        })
-    };
-    view! {
-        <div class="overlay-level" id=level.element_id() class:shown=move || shows.get()>
-            {note}
-            {unread}
-            {content}
-        </div>
-    }
-}
-
-/// Whether `level` holds words the person typed and has not sent: a text box in it is not empty, or a text
-/// whose write failed stands apart in it (`thread/unsent.rs`). The page is asked, so that a box of any
-/// of the app's views counts without telling anyone.
-fn holds_words(level: PanelLevel) -> bool {
-    let Some(element) =
-        web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id(&level.element_id()))
-    else {
-        return false;
-    };
-    if element.query_selector(&format!(".{UNSENT}")).ok().flatten().is_some() {
-        return true;
-    }
-    let Ok(boxes) = element.query_selector_all("textarea, input") else { return false };
-    (0..boxes.length()).filter_map(|at| boxes.item(at)).any(|text_box| {
-        let written = match text_box.dyn_into::<web_sys::HtmlTextAreaElement>() {
-            Ok(text_box) => text_box.value(),
-            Err(other) => match other.dyn_into::<web_sys::HtmlInputElement>() {
-                Ok(input) if keys::is_text_field(&input) => input.value(),
-                _ => return false,
-            },
-        };
-        !written.trim().is_empty()
-    })
 }
 
 #[cfg(test)]
