@@ -33,7 +33,7 @@ fn preview() -> ArcRwSignal<Option<Open>> {
     OPEN.get_or_init(|| ArcRwSignal::new(None)).clone()
 }
 
-/// Whether the preview is open: Escape then closes it and means nothing else (`panel.rs`).
+/// Whether the preview is open: Escape then closes it and means nothing else (`keys.rs`).
 pub fn previewing() -> bool {
     preview().with_untracked(Option::is_some)
 }

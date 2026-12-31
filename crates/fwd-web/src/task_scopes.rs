@@ -218,7 +218,7 @@ fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyVi
                             ev.prevent_default();
                             take.run(());
                         } else if ev.key() == "Escape" {
-                            // Used here, so the panel leaves the key alone (`panel.rs`).
+                            // Used here, so the panel leaves the key alone (`keys.rs`).
                             ev.prevent_default();
                             name_box.dismiss();
                         }
