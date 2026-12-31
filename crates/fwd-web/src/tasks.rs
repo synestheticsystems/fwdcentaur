@@ -338,6 +338,9 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
     };
 
     let on_hold_for = hold::reason(id);
+    // Only a task of the page's project can be changed here, since the page's writes go to that project
+    // and the core refuses them on another's.
+    let may_change = Memo::new(move |_| store::task(id).is_some_and(|(t, _)| store::is_this_projects(&t)));
 
     // The task's title, id, status and who made it, redrawn whenever the task changes.
     let head = move || {
@@ -402,9 +405,7 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
         let start_view = (store::standing_loaded() && claim::shows(status, assignee, me))
             .then(|| claim::control(id, claim::offer(id), chosen_scope, error));
 
-        // Only a task of the page's project offers its moves, since the page's writes go to that project
-        // and the core refuses them on another's.
-        let actions = store::is_this_projects(&t).then(|| {
+        let actions = may_change.get().then(|| {
             view! {
                 <div class="actions">
                     {start_view}
@@ -451,10 +452,10 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
             // Outside the closures that redraw with every change to the task, so the picker and
             // the labels' box keep their state, the steps their focus and the groups opened here
             // stay open.
-            <Assignment task=id/>
-            <labels::TaskLabels task=id/>
+            <Assignment task=id may_change=may_change/>
+            <labels::TaskLabels task=id may_change=may_change/>
             {summary}
-            <Steps task=id/>
+            <Steps task=id may_change=may_change/>
             // The scope shows beside the assignee above, so its lozenge is left out here.
             {lozenges::section(id, "Relations", &[Facet::WorkedIn])}
             <section class="prose">
@@ -476,15 +477,16 @@ pub fn full(id: EntityId) -> AnyView {
 /// an optional field on the task, never an edge; the scope edge means where the work happens",
 /// 2026-09-28): the scopes it is worked in, any number since D136 ("A task may be worked in several
 /// scopes"), as tags a click takes off, with "+ scope" to add one (`task_scopes.rs`); then the
-/// assignee, as one control that unassigns the task or assigns it (`assignee.rs`).
+/// assignee, as one control that unassigns the task or assigns it (`assignee.rs`). Where the page may
+/// not change the task (`may_change`), what it has of the two stands alone.
 #[component]
-fn Assignment(task: EntityId) -> impl IntoView {
+fn Assignment(task: EntityId, may_change: Memo<bool>) -> impl IntoView {
     // Nothing to say about a task that has not arrived yet.
     let loaded = Memo::new(move |_| store::task(task).is_some());
     view! {
         <div class="assignment" hidden=move || !loaded.get()>
-            <task_scopes::TaskScopes task=task/>
-            <assignee::TaskAssignee task=task/>
+            <task_scopes::TaskScopes task=task may_change=may_change/>
+            <assignee::TaskAssignee task=task may_change=may_change/>
         </div>
     }
 }

@@ -50,15 +50,26 @@ enum Shows {
     /// The task's scopes, each a lozenge with the button that takes it off ("no scope" for none),
     /// and after them "+ scope", or the box that adds one while it is `open`.
     Scopes { scopes: Vec<EntityId>, open: bool },
+    /// The scopes of a task of another project, each its lozenge and no more: the core refuses to
+    /// change them from this page.
+    Alone(Vec<EntityId>),
+}
+
+impl Shows {
+    /// Whether there is no value to show and no way to add one, so that the label goes too.
+    fn leaves_the_field_out(&self) -> bool {
+        matches!(self, Shows::Alone(scopes) if scopes.is_empty())
+    }
 }
 
 /// What the control shows for a task worked in `scopes`, the page having its answer (`loaded`) or
-/// not, and the box being `open` or not.
-fn shows(loaded: bool, scopes: Vec<EntityId>, open: bool) -> Shows {
-    if loaded {
-        Shows::Scopes { scopes, open }
-    } else {
-        Shows::Loading
+/// not, the task being one that the page may change (`may_change`) or not, and the box being `open` or
+/// not.
+fn shows(loaded: bool, may_change: bool, scopes: Vec<EntityId>, open: bool) -> Shows {
+    match (loaded, may_change) {
+        (false, _) => Shows::Loading,
+        (true, true) => Shows::Scopes { scopes, open },
+        (true, false) => Shows::Alone(scopes),
     }
 }
 
@@ -150,11 +161,16 @@ fn scope_to_add(
     named(text).map(Some)
 }
 
-/// What the control shows, as a memo of the task's scopes, of whether the page has its answer and
-/// of whether the box is open, so that the control is drawn again only when what it shows changes
-/// ([`drawn`]).
-fn showing(loaded: Signal<bool>, scopes: Memo<Vec<EntityId>>, name_box: NameBox) -> Memo<Shows> {
-    Memo::new(move |_| shows(loaded.get(), scopes.get(), name_box.is_open()))
+/// What the control shows, as a memo of the task's scopes, of whether the page has its answer, of
+/// whether it may change the task and of whether the box is open, so that the control is drawn again
+/// only when what it shows changes ([`drawn`]).
+fn showing(
+    loaded: Signal<bool>,
+    may_change: Signal<bool>,
+    scopes: Memo<Vec<EntityId>>,
+    name_box: NameBox,
+) -> Memo<Shows> {
+    Memo::new(move |_| shows(loaded.get(), may_change.get(), scopes.get(), name_box.is_open()))
 }
 
 /// What the control's elements read and do, besides what it shows.
@@ -181,6 +197,7 @@ fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyVi
     move || {
         let (scopes, is_open) = match showing.get() {
             Shows::Loading => return view! { <span class="muted">{empty::LOADING}</span> }.into_any(),
+            Shows::Alone(scopes) => return scopes.into_iter().map(lozenge).collect_view().into_any(),
             Shows::Scopes { scopes, open } => (scopes, open),
         };
         let tags = if scopes.is_empty() {
@@ -191,7 +208,7 @@ fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyVi
                 .map(|scope| {
                     view! {
                         <span class="picked">
-                            {modes::draw(Mode::Full, Mode::Lozenge, scope, &Models::one(Model::Scope))}
+                            {lozenge(scope)}
                             <button class="btn subtle tiny" title="Take the task out of this scope"
                                 aria-label=move || format!("take the task out of {}", store::scope_label(scope))
                                 on:click=move |_| take_off.run(scope)>"×"</button>
@@ -237,10 +254,15 @@ fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyVi
     }
 }
 
+fn lozenge(scope: EntityId) -> AnyView {
+    modes::draw(Mode::Full, Mode::Lozenge, scope, &Models::one(Model::Scope))
+}
+
 /// The scopes control on `task`'s panel, beside the words "scope" (or "scopes"), and after it why
-/// a name was refused or a move failed, and each name whose move failed.
+/// a name was refused or a move failed, and each name whose move failed. Where the page may not change
+/// the task (`may_change`), its scopes alone, and nothing for a task in none.
 #[component]
-pub fn TaskScopes(task: EntityId) -> impl IntoView {
+pub fn TaskScopes(task: EntityId, #[prop(into)] may_change: Signal<bool>) -> impl IntoView {
     let name_box = NameBox::new();
     let scopes = Memo::new(move |_| store::scopes_of_task(task));
     let loaded = Signal::derive(store::standing_loaded);
@@ -292,9 +314,11 @@ pub fn TaskScopes(task: EntityId) -> impl IntoView {
     });
     let list = format!("scopes-for-{}", fmt::short(task));
     let moves = Moves { name_box, field, take_off, take };
-    let shown = drawn(showing(loaded, scopes, name_box), moves, list.clone());
+    let showing = showing(loaded, may_change, scopes, name_box);
+    let left_out = Signal::derive(move || showing.with(Shows::leaves_the_field_out));
+    let shown = drawn(showing, moves, list.clone());
     view! {
-        <FieldGroup label=Signal::derive(move || field_label(scopes.with(Vec::len)))>
+        <FieldGroup label=Signal::derive(move || field_label(scopes.with(Vec::len))) left_out=left_out>
             {shown}
             {labels::datalist(list, move || offers.get().into_iter().map(|(_, option)| option).collect())}
             {move || name_box.failures().into_iter().map(|why| view! { <span class="error">{why}</span> }).collect_view()}
@@ -324,9 +348,10 @@ mod tests {
 
     #[test]
     fn the_scopes_show_once_the_page_has_its_answer_each_with_a_way_off_and_a_way_to_add_one() {
-        assert_eq!(shows(false, vec![id(1)], false), Shows::Loading, "nothing to say before the answer");
-        assert_eq!(shows(true, vec![id(1), id(2)], false), Shows::Scopes { scopes: vec![id(1), id(2)], open: false });
-        assert_eq!(shows(true, vec![], true), Shows::Scopes { scopes: vec![], open: true }, "no scope, the box open");
+        let both = || vec![id(1), id(2)];
+        assert_eq!(shows(false, true, both(), false), Shows::Loading, "nothing to say before the answer");
+        assert_eq!(shows(true, true, both(), false), Shows::Scopes { scopes: both(), open: false });
+        assert_eq!(shows(true, true, vec![], true), Shows::Scopes { scopes: vec![], open: true }, "the box open");
         assert_eq!((field_label(0), field_label(1), field_label(2)), ("scope", "scope", "scopes"));
     }
 
@@ -461,6 +486,26 @@ mod tests {
             .starts_with("2 scopes have the title `docs`"));
     }
 
+    /// A task in no scope, of the page's project and of another: the one says so and offers to add one,
+    /// the other has neither words nor a button, and no label. Scopes of the other stand alone.
+    #[test]
+    fn a_task_of_another_project_shows_the_scopes_it_has_and_no_way_to_change_them() {
+        let owner = Owner::new();
+        owner.set();
+        let name_box = NameBox::new();
+        let moves =
+            Moves { name_box, field: NodeRef::new(), take_off: Callback::new(|_| {}), take: Callback::new(|()| {}) };
+        for (may_change, says_none, offers) in [(true, true, true), (false, false, false)] {
+            let showing = showing(Signal::stored(true), Signal::stored(may_change), Memo::new(|_| vec![]), name_box);
+            let html = view! { <div>{drawn(showing, moves, "scopes".into())}</div> }.to_html();
+            assert_eq!((html.contains("no scope"), html.contains("<button")), (says_none, offers), "{html}");
+            assert_eq!(showing.with(Shows::leaves_the_field_out), !may_change);
+        }
+        let alone = shows(true, false, vec![id(1)], false);
+        assert_eq!(alone, Shows::Alone(vec![id(1)]));
+        assert!(!alone.leaves_the_field_out(), "a scope is a value to show");
+    }
+
     /// Adding a scope, taking one off and taking off the last draw the control again, each once;
     /// a write that leaves the task's scopes as they are, and the box as it was, draws nothing.
     #[test]
@@ -474,7 +519,8 @@ mod tests {
         let name_box = NameBox::new();
         let moves =
             Moves { name_box, field: NodeRef::new(), take_off: Callback::new(|_| {}), take: Callback::new(|()| {}) };
-        let draw = drawn(showing(Signal::stored(true), scopes, name_box), moves, "scopes".into());
+        let yes = Signal::stored(true);
+        let draw = drawn(showing(yes, yes, scopes, name_box), moves, "scopes".into());
         let draws = Memo::new(move |before: Option<&usize>| {
             let _ = draw();
             before.map_or(1, |n| n + 1)

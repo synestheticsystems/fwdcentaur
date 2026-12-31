@@ -281,9 +281,11 @@ fn follow(entity: EntityId) {
     lozenges::follow(Target::by_models(entity, &modes::models_of(entity)));
 }
 
-/// The Steps section of a task's panel; nothing at all while the task has none.
+/// The Steps section of a task's panel; nothing at all while the task has none. Where the page may not
+/// change the task (`may_change`), a line says that its step is checked in the place of the box, and
+/// offers no removal.
 #[component]
-pub fn Steps(task: EntityId) -> impl IntoView {
+pub fn Steps(task: EntityId, #[prop(into)] may_change: Signal<bool>) -> impl IntoView {
     let steps = Memo::new(move |_| steps_of(task));
     let expanded = RwSignal::new(HashSet::<EntityId>::new());
     // The step the Tab key reaches: the one last focused, else the first.
@@ -318,6 +320,9 @@ pub fn Steps(task: EntityId) -> impl IntoView {
     // Whether the acting principal may take a step off this checklist: the task's creator and its
     // assignee, who alone see the "remove" control.
     let may_remove = Memo::new(move |_| {
+        if !may_change.get() {
+            return false;
+        }
         let me = session::acting().get().map(|p| p.id());
         store::task(task)
             .and_then(|(t, _)| {
@@ -401,7 +406,7 @@ pub fn Steps(task: EntityId) -> impl IntoView {
             "ArrowDown" => neighbour(1).into_iter().for_each(focus_step),
             "Home" => all.first().into_iter().for_each(|s| focus_step(s.edge)),
             "End" => all.last().into_iter().for_each(|s| focus_step(s.edge)),
-            " " => press(edge, step.checked),
+            " " if may_change.get_untracked() => press(edge, step.checked),
             "Enter" => follow(step.entity),
             "ArrowRight" => set_open(edge, true),
             "ArrowLeft" => set_open(edge, false),
@@ -429,16 +434,18 @@ pub fn Steps(task: EntityId) -> impl IntoView {
                         on:click=move |_| set_open(edge, !open.get_untracked())>
                         {move || if open.get() { "▾" } else { "▸" }}
                     </button>
-                    <input type="checkbox" tabindex="-1" title=pressing
-                        aria-label=move || format!("{} checked", modes::kind(&models.get()).map_or("step", |k| k.name))
-                        prop:checked=move || checked.get()
-                        on:change=move |ev| {
-                            // The box shows the edge's status: it changes once the edge does.
-                            if let Some(input) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()) {
-                                input.set_checked(checked.get_untracked());
-                            }
-                            press(edge, checked.get_untracked());
-                        }/>
+                    {move || may_change.get().then(|| view! {
+                        <input type="checkbox" tabindex="-1" title=pressing
+                            aria-label=move || format!("{} checked", modes::kind(&models.get()).map_or("step", |k| k.name))
+                            prop:checked=move || checked.get()
+                            on:change=move |ev| {
+                                // The box shows the edge's status: it changes once the edge does.
+                                if let Some(input) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()) {
+                                    input.set_checked(checked.get_untracked());
+                                }
+                                press(edge, checked.get_untracked());
+                            }/>
+                    })}
                     <span class="step-body"
                         on:click=move |ev| {
                             // A link or a button inside the line does its own thing.
@@ -458,6 +465,7 @@ pub fn Steps(task: EntityId) -> impl IntoView {
                             {words}
                         </span>
                     })}
+                    {move || (!may_change.get() && checked.get()).then(|| view! { <span class="pill">"checked"</span> })}
                     {move || may_remove.get().then(|| view! {
                         <button class="btn subtle tiny step-remove-open" tabindex="-1"
                             title="take the step off the checklist, saying why; what it is stays (Delete)"

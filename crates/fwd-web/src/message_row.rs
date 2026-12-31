@@ -178,9 +178,16 @@ pub fn full(id: EntityId) -> AnyView {
 /// Whether a message's row offers to edit it: to its author and to an agent that succeeded its
 /// author, as the acting principal, since they alone edit a message (`rules::can_edit_message`,
 /// given `successors`, the principals that took over the author's job in turn); not while its
-/// author cannot be read.
-pub fn offers_edit(author: Option<EntityId>, successors: &[EntityId], me: EntityId) -> bool {
-    author.is_some_and(|author| rules::can_edit_message(author, successors, me).is_ok())
+/// author cannot be read, and not for a message of another project, which the core lets this page change
+/// in nothing (`is_this_projects`).
+fn offers_edit(is_this_projects: bool, author: Option<EntityId>, successors: &[EntityId], me: EntityId) -> bool {
+    is_this_projects && author.is_some_and(|author| rules::can_edit_message(author, successors, me).is_ok())
+}
+
+/// Whether a message in `status` is offered to be resolved: an active one of the page's project, as
+/// [`offers_edit`] says.
+fn offers_resolve(is_this_projects: bool, status: Option<MessageStatus>) -> bool {
+    is_this_projects && status == Some(MessageStatus::Active)
 }
 
 /// The principals that took over `author`'s job in turn, as the page's principals record them
@@ -252,6 +259,8 @@ pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
     };
     let status = move || message.get().and_then(|(_, (_, _, routing))| routing.status().ok());
     let open = move || status() == Some(MessageStatus::Active);
+    let is_this_projects =
+        Memo::new(move |_| message.get().is_some_and(|(placement, _)| store::is_this_projects(&placement)));
     let content = move || {
         let text = message.get().map(|(_, (said, ..))| ops::text(said.content()).unwrap_or_default());
         references::content(&text.unwrap_or_default())
@@ -290,7 +299,7 @@ pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
             <span class="row-actions">
                 <button class="btn subtle tiny" on:click=move |_| reply.run(())>"reply"</button>
                 {move || {
-                    open().then(|| {
+                    offers_resolve(is_this_projects.get(), status()).then(|| {
                         let (label, title) = resolve_words(&steps::checked_by_resolving(id));
                         view! {
                             <button class="btn subtle tiny" title=title on:click=move |_| resolve(me, id, report)>{label}</button>
@@ -299,7 +308,8 @@ pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
                 }}
                 {move || {
                     let successors = author_id().map(successors_of).unwrap_or_default();
-                    (offers_edit(author_id(), &successors, me) && !editing.get()).then(|| {
+                    let offered = offers_edit(is_this_projects.get(), author_id(), &successors, me);
+                    (offered && !editing.get()).then(|| {
                         view! { <button class="btn subtle tiny" on:click=move |_| start_edit()>"edit"</button> }
                     })
                 }}
@@ -396,12 +406,25 @@ mod tests {
     #[test]
     fn its_author_and_the_agents_that_succeeded_its_author_are_offered_to_edit_a_message() {
         let [me, you, them] = [1, 2, 3].map(|b| EntityId::from_bytes([b; 32]));
+        let offers_edit = |author, successors: &[EntityId], me| offers_edit(true, author, successors, me);
         assert!(offers_edit(Some(me), &[], me), "one's own message");
         assert!(!offers_edit(Some(you), &[], me), "someone else's");
         assert!(offers_edit(Some(you), &[me], me), "one whose author one succeeded");
         assert!(offers_edit(Some(you), &[them, me], me), "one whose author one succeeded through another");
         assert!(!offers_edit(Some(you), &[them], me), "one whose author another agent succeeded");
         assert!(!offers_edit(None, &[me], me), "a message whose author cannot be read");
+    }
+
+    #[test]
+    fn a_message_of_another_project_is_offered_neither_to_be_resolved_nor_to_be_edited() {
+        use MessageStatus::*;
+        let me = EntityId::from_bytes([1; 32]);
+        for ours in [true, false] {
+            assert_eq!(offers_resolve(ours, Some(Active)), ours);
+            assert_eq!(super::offers_edit(ours, Some(me), &[], me), ours);
+        }
+        assert!(!offers_resolve(true, Some(Resolved)), "one resolved already");
+        assert!(!offers_resolve(true, None), "one whose status cannot be read");
     }
 
     #[test]

@@ -548,8 +548,9 @@ li.step:focus > .step-line { outline: 2px solid var(--accent); outline-offset: 1
 .step-line input[type=checkbox] { flex: none; margin: 0; position: relative; top: 2px; }
 .step-body { flex: 1; min-width: 0; cursor: pointer; }
 li.step.checked > .step-line .step-body { opacity: .6; }
-/* The state of a highlight's first thread, beside the box that moves it with the step. */
-.step-line .thread-state { flex: none; }
+/* The state of a highlight's first thread, beside the box that moves it with the step, and that a step
+   is checked where there is no box. */
+.step-line > .pill { flex: none; }
 .pill.thread-state.resolved { color: var(--ok); border-color: var(--ok); }
 .step-embedded { margin: 2px 0 8px 36px; padding-left: 10px; border-left: 2px solid var(--line); }
 /* Taking a step off its checklist (steps.rs), for the task's creator and its assignee: the control
@@ -582,18 +583,19 @@ a.attached-body:focus-visible { outline: 2px solid var(--accent); outline-offset
 /* A label in a record's head and what belongs to it (fmt.rs, `FieldGroup`). The values wrap beside the
    label and not with it, so that it never ends a line without the first of them. */
 .field-group { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.field-group[hidden] { display: none; }
 .field-group > .field-label { flex: none; font-size: calc(11rem / 14); text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .field-values { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; min-width: 0; }
 /* Where a task is worked and who is assigned, side by side on its panel while both fit. */
 .assignment { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin: 6px 0 2px; }
-.assignment[hidden] { display: none; }
+.assignment[hidden], .assignment:not(:has(> .field-group:not([hidden]))) { display: none; }
 /* A task's labels (labels.rs): small pills after its title wherever the task is drawn, filled
    rather than outlined, so a label never reads as a status. On the panel, beneath where the task is
    worked, each pill has a button that takes it off, and a box beside them adds one. */
 .pill.label { color: var(--ink); background: var(--bg); font-weight: 400; }
 .task-labels { margin: 6px 0 2px; }
 .task-labels .field-group, .task-labels .field-values { gap: 6px; }
-.task-labels .pill.label { padding-right: 3px; }
+.task-labels .pill.label:has(> .unlabel) { padding-right: 3px; }
 .unlabel { font: inherit; line-height: 1; margin-left: 2px; padding: 0 2px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
 .unlabel:hover { color: var(--danger); }
 .unlabel:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

@@ -50,11 +50,18 @@ enum Shows {
     Assign,
     /// The box that assigns the task.
     Box,
+    /// The assignee of a task of another project, the lozenge and no more, if it has one: the core
+    /// refuses to change it from this page.
+    Alone(Option<EntityId>),
 }
 
-/// What the control shows for a task assigned to `assignee`, the box being `open` or not: the
-/// assignee whenever there is one, since a new assignee closes the box.
-fn shows(assignee: Option<EntityId>, open: bool) -> Shows {
+/// What the control shows for a task assigned to `assignee`, which the page may change
+/// (`may_change`) or not, the box being `open` or not: the assignee whenever there is one, since a new
+/// assignee closes the box.
+fn shows(may_change: bool, assignee: Option<EntityId>, open: bool) -> Shows {
+    if !may_change {
+        return Shows::Alone(assignee);
+    }
     match (assignee, open) {
         (Some(assignee), _) => Shows::Assignee(assignee),
         (None, false) => Shows::Assign,
@@ -87,10 +94,11 @@ fn assign_to(
     }
 }
 
-/// What the control shows, as a memo of the task's assignee and of whether the box is open, so that
-/// the control is drawn again only when what it shows changes ([`drawn`]).
-fn showing(assignee: Memo<Option<EntityId>>, name_box: NameBox) -> Memo<Shows> {
-    Memo::new(move |_| shows(assignee.get(), name_box.is_open()))
+/// What the control shows, as a memo of whether the page may change the task, of the task's assignee
+/// and of whether the box is open, so that the control is drawn again only when what it shows changes
+/// ([`drawn`]).
+fn showing(may_change: Signal<bool>, assignee: Memo<Option<EntityId>>, name_box: NameBox) -> Memo<Shows> {
+    Memo::new(move |_| shows(may_change.get(), assignee.get(), name_box.is_open()))
 }
 
 /// What the control's elements read and do, besides what it shows.
@@ -114,10 +122,12 @@ struct Moves {
 /// button and an open preview of the lozenge stays open.
 fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyView + Send + Sync + 'static {
     let Moves { name_box, field, unassign, take } = moves;
+    let lozenge = |person| modes::draw(Mode::Full, Mode::Lozenge, person, &Models::one(Model::Principal));
     move || match showing.get() {
+        Shows::Alone(assignee) => assignee.map(lozenge).into_any(),
         Shows::Assignee(person) => view! {
             <span class="picked">
-                {modes::draw(Mode::Full, Mode::Lozenge, person, &Models::one(Model::Principal))}
+                {lozenge(person)}
                 <button class="btn subtle tiny" title="Unassign the task"
                     aria-label=move || format!("unassign {}", store::handle_of(person))
                     on:click=move |_| unassign.run(())>"×"</button>
@@ -321,9 +331,10 @@ impl Assigning {
 }
 
 /// The assignee control on `task`'s panel, beside the words "assignee", and after it why a name was
-/// refused or a move failed, and each name whose move failed.
+/// refused or a move failed, and each name whose move failed. Where the page may not change the task
+/// (`may_change`), its assignee alone, and nothing for a task that has none.
 #[component]
-pub fn TaskAssignee(task: EntityId) -> impl IntoView {
+pub fn TaskAssignee(task: EntityId, #[prop(into)] may_change: Signal<bool>) -> impl IntoView {
     let assignee = Memo::new(move |_| assignee_of(task));
     let assigning = Assigning::of_task(task, &CHANGES, &OWN_ASSIGNMENTS);
     assigning.watches(assignee);
@@ -375,9 +386,11 @@ pub fn TaskAssignee(task: EntityId) -> impl IntoView {
     });
     let list = format!("assignees-for-{}", fmt::short(task));
     let moves = Moves { name_box, field, unassign, take };
-    let shown = drawn(showing(assignee, name_box), moves, list.clone());
+    let showing = showing(may_change, assignee, name_box);
+    let left_out = Signal::derive(move || showing.get() == Shows::Alone(None));
+    let shown = drawn(showing, moves, list.clone());
     view! {
-        <FieldGroup label="assignee">
+        <FieldGroup label="assignee" left_out=left_out>
             {shown}
             {labels::datalist(list, move || offered.get().into_iter().map(|(_, option)| option).collect())}
             {move || name_box.failures().into_iter().map(|why| view! { <span class="error">{why}</span> }).collect_view()}
@@ -416,11 +429,11 @@ mod tests {
     fn the_assignee_shows_once_as_a_lozenge_that_unassigns_else_assign_opens_the_box() {
         let person = id(1);
         // Assigned: the lozenge and the button that unassigns, whatever the box was.
-        assert_eq!(shows(Some(person), false), Shows::Assignee(person));
-        assert_eq!(shows(Some(person), true), Shows::Assignee(person));
+        assert_eq!(shows(true, Some(person), false), Shows::Assignee(person));
+        assert_eq!(shows(true, Some(person), true), Shows::Assignee(person));
         // Nobody assigned: "+ assign", which opens the box.
-        assert_eq!(shows(None, false), Shows::Assign);
-        assert_eq!(shows(None, true), Shows::Box);
+        assert_eq!(shows(true, None, false), Shows::Assign);
+        assert_eq!(shows(true, None, true), Shows::Box);
     }
 
     /// A person types the start of an id and leaves the panel, and before the daemon has answered
@@ -761,6 +774,25 @@ mod tests {
         assert_eq!(assigning.assignment(taken, Ok(Some(bob)), Some(alice)), None);
     }
 
+    /// A task that nobody is assigned, of the page's project and of another: only the one offers to
+    /// assign it. An assignee of the other stands alone, whatever its box was.
+    #[test]
+    fn a_task_of_another_project_shows_the_assignee_it_has_and_no_way_to_change_it() {
+        let owner = Owner::new();
+        owner.set();
+        let name_box = NameBox::new();
+        let moves =
+            Moves { name_box, field: NodeRef::new(), unassign: Callback::new(|()| {}), take: Callback::new(|()| {}) };
+        for may_change in [true, false] {
+            let showing = showing(Signal::stored(may_change), Memo::new(|_| None), name_box);
+            let html = view! { <div>{drawn(showing, moves, "assignees".into())}</div> }.to_html();
+            assert_eq!(html.contains("+ assign"), may_change, "{html}");
+        }
+        for open in [true, false] {
+            assert_eq!(shows(false, Some(id(1)), open), Shows::Alone(Some(id(1))));
+        }
+    }
+
     #[test]
     fn a_write_that_leaves_the_assignee_as_it_is_draws_the_control_not_again() {
         let owner = Owner::new();
@@ -772,7 +804,7 @@ mod tests {
         let name_box = NameBox::new();
         let moves =
             Moves { name_box, field: NodeRef::new(), unassign: Callback::new(|()| {}), take: Callback::new(|()| {}) };
-        let draw = drawn(showing(assignee, name_box), moves, "assignees".into());
+        let draw = drawn(showing(Signal::stored(true), assignee, name_box), moves, "assignees".into());
         // How many times the control has been drawn, counted as the page draws it: again whenever
         // something that drawing it read has changed. No standing query is open here, so a drawing
         // that read one, which the page would draw again at every write, such as the stamp each

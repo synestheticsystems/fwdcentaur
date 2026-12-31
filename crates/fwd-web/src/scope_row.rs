@@ -59,18 +59,22 @@ pub fn embedded(state: ThreadState, at: RowAt) -> AnyView {
 
 /// What heads the Tasks page filtered to the scope, and what the panel over a companion view shows of
 /// one, since its full mode is a form: its line, its intention, what it is joined to
-/// (the tasks worked in it, counted, and the messages naming it), and a link to its panel.
+/// (the tasks worked in it, counted, and the messages naming it), and a link to its panel, which only a
+/// scope of the page's project has, since the core refuses to change another's.
 pub fn heading(id: EntityId) -> AnyView {
     let intention =
         move || store::scope(id).map(|(s, _)| ops::text(s.intention()).unwrap_or_default()).unwrap_or_default();
+    let is_this_projects = Memo::new(move |_| store::scope(id).is_some_and(|(s, _)| store::is_this_projects(&s)));
     view! {
         <div class="scope-full">
             {list_item(id)}
             " "
             <CopyId id=id/>
             " "
-            <a class="scope-edit" href=Route::Scopes(Some(ScopePanel::Edit(id))).hash()
-                title="its name, intention, repository, branches and status, on the Scopes page">"edit"</a>
+            {move || is_this_projects.get().then(|| view! {
+                <a class="scope-edit" href=Route::Scopes(Some(ScopePanel::Edit(id))).hash()
+                    title="its name, intention, repository, branches and status, on the Scopes page">"edit"</a>
+            })}
             {lozenges::strip(id, None)}
             {move || {
                 let text = intention();
