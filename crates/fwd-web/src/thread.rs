@@ -15,13 +15,13 @@
 //!
 //! Which links each model follows is declared by the row modules (`FOLLOWS`) and gathered into
 //! [`RULES`]; the order, the states and the cycle checks come from `referents.rs`; where the keys
-//! take the focus comes from `navigation.rs`; the live queries are shared and counted by
-//! `query_cache.rs`. Rows are keyed by their appearance with a keyed `<For>` and read what can
-//! change about their entity inside closures, so a row keeps its focus, its reply box and its
-//! queries while rows around it arrive, move and leave. What must outlive a row (the focus, which
-//! rows are open, drafts, errors, the texts whose write failed (`thread/unsent.rs`), the row to
-//! focus once it arrives) lives in [`ThreadState`], keyed by appearance, so a live update never
-//! resets it.
+//! take the focus comes from `navigation.rs`; how a card opens at one message of its thread comes
+//! from `thread/opens_at.rs`; the live queries are shared and counted by `query_cache.rs`. Rows
+//! are keyed by their appearance with a keyed `<For>` and read what can change about their entity
+//! inside closures, so a row keeps its focus, its reply box and its queries while rows around it
+//! arrive, move and leave. What must outlive a row (the focus, which rows are open, drafts,
+//! errors, the texts whose write failed (`thread/unsent.rs`), the row to focus once it arrives)
+//! lives in [`ThreadState`], keyed by appearance, so a live update never resets it.
 
 use crate::empty::LOADING;
 use crate::mentions::{MentionList, Mentions};
@@ -44,7 +44,9 @@ use std::sync::OnceLock;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
+pub mod opens_at;
 pub mod unsent;
+use opens_at::OpensAt;
 use unsent::{put_back, Unsent};
 
 /// How many children a row shows before "N more", and how many more each click shows.
@@ -285,25 +287,6 @@ pub struct Hooks {
     /// beneath its task: the row leaves that entity's lozenge out, as a row does the entity of
     /// the row it hangs under.
     pub beneath: Option<EntityId>,
-}
-
-/// The message a card opens its thread at, wherever beneath the card's own row it is. The rows it hangs
-/// under open, however deep, and show as many rows as it takes to reach it; its own row opens and scrolls
-/// into sight; the keyboard's focus stays where it was. A row is opened so once, as it first arrives: what
-/// the person closes stays closed. The message's reply box stands open for good, as a highlight's page has
-/// its box, since the message is shown in full to be answered.
-#[derive(Clone, Copy)]
-pub struct OpensAt {
-    pub message: EntityId,
-    /// The messages it hangs under, as far as the page has read them ([`navigation::way_up`]).
-    pub under: Memo<Vec<EntityId>>,
-}
-
-impl OpensAt {
-    /// Whether the row of `id` is the message's or one it hangs under.
-    fn is_on_the_way(self, id: EntityId) -> bool {
-        id == self.message || self.under.with(|under| under.contains(&id))
-    }
 }
 
 /// A reply box's text, sent: the id of the entity it became, or why it could not be sent.
@@ -678,57 +661,6 @@ impl ThreadState {
         }
         self.open.update(|rows| {
             rows.insert(row, open);
-        });
-    }
-
-    /// Does for `row`, the row of `id` with the rows of `level` beneath it, what a card that opens at a
-    /// message asks of it ([`OpensAt`]); `arrives` says that the row is on the page for the first time.
-    fn open_at(
-        self,
-        opens_at: OpensAt,
-        row: Appearance,
-        id: EntityId,
-        level: Memo<Level<EntityId, Model, Link>>,
-        arrives: bool,
-    ) {
-        if id == opens_at.message {
-            if arrives {
-                self.set_open(row, true, true);
-                self.editors.update(|editors| {
-                    editors.insert(row);
-                });
-                self.scroll_into_sight(row);
-            }
-            return;
-        }
-        let on_the_way = Memo::new(move |_| opens_at.is_on_the_way(id));
-        Effect::new(move |_| {
-            if arrives && on_the_way.get() {
-                self.set_open(row, true, false);
-            }
-        });
-        Effect::new(move |_| {
-            let hidden = |level: &Level<EntityId, Model, Link>| {
-                navigation::way_is_hidden(level.rows.iter().map(|r| opens_at.is_on_the_way(r.child.id)), level.hidden)
-            };
-            if on_the_way.get() && level.with(hidden) {
-                self.show_more(row);
-            }
-        });
-    }
-
-    /// Scrolls `row` into sight, once it is drawn. A card's own row stays where the page shows the card.
-    fn scroll_into_sight(self, row: Appearance) {
-        if self.appearances.with_value(|ap| ap.parent(row)).is_none() {
-            return;
-        }
-        let id = self.element_id(row);
-        request_animation_frame(move || {
-            if let Some(element) = document().and_then(|d| d.get_element_by_id(&id)) {
-                let options = web_sys::ScrollIntoViewOptions::new();
-                options.set_block(web_sys::ScrollLogicalPosition::Nearest);
-                element.scroll_into_view_with_scroll_into_view_options(&options);
-            }
         });
     }
 
@@ -1510,91 +1442,4 @@ fn reply_box(state: ThreadState, tree: Tree, row: Appearance, editor: Editor, ca
         </div>
     }
     .into_any()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use any_spawner::Executor;
-
-    fn id(n: u8) -> EntityId {
-        EntityId::from_bytes([n; 32])
-    }
-
-    /// Whether `row` is open, once the page's effects have run.
-    fn is_open(state: ThreadState, row: Appearance) -> bool {
-        Executor::poll_local();
-        state.open.with_untracked(|open| open.get(&row).copied().unwrap_or(false))
-    }
-
-    /// The thread is drawn from its first message, 1, before the page has read what message 9 hangs
-    /// under. Once it has, the row of message 1 opens for it, and a row beside the way does not. Closed by
-    /// the person, it stays closed as it comes back to the page.
-    #[test]
-    fn a_row_opens_once_for_the_message_the_card_opens_at_and_only_where_the_message_hangs_under_it() {
-        // One executor serves all the tests of the process, so another may have set it already.
-        let _ = Executor::init_futures_executor();
-        let owner = Owner::new();
-        owner.set();
-        let state = ThreadState::new(id(100));
-        let [first, beside] = state
-            .appearances
-            .try_update_value(|ap| {
-                let first = ap.root(id(1), id(1));
-                [first, ap.child(first, Link::Replies, id(3))]
-            })
-            .unwrap();
-        let read = RwSignal::new(Vec::new());
-        let opens_at = OpensAt { message: id(9), under: Memo::new(move |_| read.get()) };
-        let nothing_beneath = Memo::new(|_| Level::empty());
-        state.open_at(opens_at, first, id(1), nothing_beneath, true);
-        state.open_at(opens_at, beside, id(3), nothing_beneath, true);
-        assert!(!is_open(state, first), "nothing says yet that the message hangs under it");
-        read.set(vec![id(2), id(1)]);
-        assert!(is_open(state, first));
-        assert!(!is_open(state, beside));
-        state.set_open(first, false, false);
-        state.open_at(opens_at, first, id(1), nothing_beneath, false);
-        assert!(!is_open(state, first), "the person closed it");
-    }
-
-    /// A message shown in full that is its thread's first: its own row arrives open, its reply box open and
-    /// the focus where it was. The box is there for the next reply once one is sent from it, while one the
-    /// person opened on the row beneath closes.
-    #[test]
-    fn the_reply_box_of_the_message_a_card_opens_at_stays_open_once_a_reply_is_sent() {
-        let owner = Owner::new();
-        owner.set();
-        let state = ThreadState::new(id(100));
-        let [message, beneath] = state
-            .appearances
-            .try_update_value(|ap| {
-                let message = ap.root(id(1), id(1));
-                [message, ap.child(message, Link::Replies, id(2))]
-            })
-            .unwrap();
-        let opens_at = OpensAt { message: id(1), under: Memo::new(|_| Vec::new()) };
-        let hooks = Hooks { opens_at: Some(opens_at), ..Hooks::default() };
-        let tabbable = Memo::new(move |_| message);
-        let tree = Tree { root: message, head: Head::OwnRow, tabbable, hooks, first: RwSignal::new(None) };
-        let boxes = move || state.editors.get_untracked();
-
-        state.open_at(opens_at, message, id(1), Memo::new(|_| Level::empty()), true);
-        assert!(state.open.with_untracked(|open| open.get(&message) == Some(&true)));
-        assert_eq!(boxes(), [message].into());
-        assert_eq!(state.focused.get_untracked(), None, "the focus stays where it was");
-
-        assert_eq!(state.take_written(tree, message), None, "nothing is written in it");
-        state.editors.update(|editors| {
-            editors.insert(beneath);
-        });
-        for row in [beneath, message] {
-            state.drafts.update(|drafts| {
-                drafts.insert(row, " yes, do that ".into());
-            });
-            assert_eq!(state.take_written(tree, row).as_deref(), Some("yes, do that"));
-        }
-        assert_eq!(boxes(), [message].into());
-        assert!(state.drafts.with_untracked(|drafts| drafts.is_empty()), "the box is empty for the next reply");
-    }
 }
