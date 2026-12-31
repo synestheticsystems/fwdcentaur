@@ -12,4 +12,10 @@
 #![allow(dead_code)]
 
 mod facts;
+mod folder;
 mod settings;
+#[cfg(debug_assertions)]
+pub mod staged;
+mod store;
+
+pub use folder::OpeningError;
