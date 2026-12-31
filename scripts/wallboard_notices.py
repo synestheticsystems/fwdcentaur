@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """What the wallboard's bundle says of who made it and of what others made in it: the notice
-scripts/build-wallboard.sh writes into the bundle as dist/NOTICE.txt. It names fwd's copyright and
+scripts/build-wallboard.sh writes into the launcher's bundle as dist/NOTICE.txt, and
+scripts/build-wallboard-cloud.sh into the hosted one. It names fwd's copyright and
 license and where the bundle's source is, then every third-party work in the bundle, SunCalc and each
 crate compiled into its WebAssembly, with the license texts each ships. For a crate whose package
 ships none, it takes the crate under Apache-2.0 when its license offers that, and otherwise carries
@@ -14,6 +15,11 @@ import subprocess
 import sys
 
 SOURCE = 'https://github.com/synestheticsystems/fwdcentaur'
+# A bundle of the wallboard: the features fwd-web is built with for it, and where someone who has the
+# bundle finds fwd's license and the commit it was built from.
+Bundle = namedtuple('Bundle', 'features license revision')
+LAUNCHER = Bundle('wallboard', 'LICENSE, beside the launcher', 'build-info.json')
+HOSTED = Bundle('cloud,wallboard', 'LICENSE.txt, beside this notice', 'wallboard-build.mjs, beside the runtime,')
 # The files a package ships its license or notice in.
 LICENSE_FILE = re.compile(r'^(licen[cs]e|copying|notice|unlicense)', re.IGNORECASE)
 # A license text kept in crates/fwd-web/licenses for crates whose packages ship none and whose license
@@ -42,6 +48,12 @@ VENDORED = (
              'https://github.com/spdx/license-list-data/blob/v3.29.0/text/MIT.txt, the MIT License as SPDX '
              'publishes it, since erased\'s repository holds no license text; its manifest names its authors, '
              'Jonathan Brouwer and Jonathan Dönszelmann', ('erased 0.1.2',)),
+    # The hosted bundle's alone. The package's manifest says MIT and names its author; this is not a text
+    # taken from its repository, as the first three are.
+    Vendored('LICENSE-MIT-spdx.txt',
+             'https://github.com/spdx/license-list-data/blob/v3.29.0/text/MIT.txt, the MIT License as SPDX '
+             'publishes it, since blake2b_simd\'s package ships no license text; its manifest names its author, '
+             'Jack O\'Connor', ('blake2b_simd 1.0.5',)),
 )
 
 
@@ -50,11 +62,11 @@ class Uncovered(Exception):
     choice, and for which no text is vendored."""
 
 
-def metadata(repo):
-    """Cargo's account of the wallboard's build in the checkout at `repo`: wasm32, with the feature."""
+def metadata(repo, bundle=LAUNCHER):
+    """Cargo's account of the build of `bundle` in the checkout at `repo`: wasm32, with its features."""
     return json.loads(subprocess.run(
         ['cargo', 'metadata', '--format-version', '1', '--locked', '--filter-platform', 'wasm32-unknown-unknown',
-         '--features', 'wallboard', '--manifest-path', str(repo / 'crates/fwd-web/Cargo.toml')],
+         '--features', bundle.features, '--manifest-path', str(repo / 'crates/fwd-web/Cargo.toml')],
         cwd=repo, check=True, capture_output=True, text=True).stdout)
 
 
@@ -93,8 +105,8 @@ def apache_choice(crate):
     return 'Apache-2.0' in re.split(r'\s+OR\s+|/', crate['license'] or '')
 
 
-def notice(repo, found):
-    """The bundle's NOTICE.txt, for the build Cargo describes in `found`."""
+def notice(repo, found, bundle=LAUNCHER):
+    """The NOTICE.txt of `bundle`, for the build Cargo describes in `found`."""
     crates = compiled(found)
     files = {crate['id']: license_files(crate) for crate in crates}
     # The Apache-2.0 text a crate taken under Apache-2.0 points at: the first a package ships.
@@ -103,8 +115,8 @@ def notice(repo, found):
     vendored = {name: entry for entry in VENDORED for name in entry.crates}
     lines = ['fwd wallboard', '',
              'Copyright (c) 2026 Synesthetic Systems LLC. Licensed under the GNU Affero General Public License,',
-             'version 3 only: LICENSE, beside the launcher. Its source is at',
-             f'{SOURCE}, at the commit build-info.json names as source_revision.', '',
+             f'version 3 only: {bundle.license}. Its source is at',
+             f'{SOURCE}, at the commit {bundle.revision} names as source_revision.', '',
              'It contains these works of others, each under its own license, whose texts follow.', '',
              'SunCalc 2.1.1 (suncalc.mjs, beside the runtime), BSD-2-Clause: https://github.com/mourner/suncalc', '']
     lines.append(f'The {len(crates)} crates compiled into its WebAssembly:')
@@ -139,8 +151,9 @@ def notice(repo, found):
 
 def main():
     repo, out = Path(sys.argv[1]), Path(sys.argv[2])
+    bundle = {'launcher': LAUNCHER, 'hosted': HOSTED}[sys.argv[3] if len(sys.argv) > 3 else 'launcher']
     try:
-        out.write_text(notice(repo, metadata(repo)))
+        out.write_text(notice(repo, metadata(repo, bundle), bundle))
     except Uncovered as error:
         sys.exit(f'wallboard_notices.py: {error}')
 

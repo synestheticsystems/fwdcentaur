@@ -26,8 +26,9 @@ pub(crate) enum MemoryCommand {
     /// attached to your session.
     ///
     /// What a person ruled is a decision, what is wanted is an intention, what concerns one task is a
-    /// comment on it, and where work stands is its tasks. A memory is what is left. Where one
-    /// with the same sentence is attached to your session already, that one is named and none is made.
+    /// comment on it, and where work stands is its tasks. A memory is what is left. Where one of this
+    /// project says the same sentence already, whoever wrote it down, that one is named, for you to
+    /// attach, and none is made.
     ///
     /// Example:
     ///   fwd memory create 'On version 0.24 of its library the websocket client retries reads alone'
@@ -65,11 +66,14 @@ pub(crate) enum MemoryCommand {
         #[arg(allow_hyphen_values = true)]
         id: String,
     },
-    /// Attach a memory of any project to yourself, so that your session keeps it at hand. Check first
-    /// that it fits your work: it holds where it was learned.
+    /// Attach one or more memories, of any project, to yourself, so that your session keeps them at
+    /// hand. Check first that each fits your work: it holds where it was learned. One attached to you
+    /// already stays as it is. All of them are attached or none, within one project.
     Attach {
-        #[arg(allow_hyphen_values = true)]
-        id: String,
+        /// The memories, by id or its first characters. An id may start with `-`, so every word after
+        /// the first id is read as another id.
+        #[arg(allow_hyphen_values = true, required = true)]
+        ids: Vec<String>,
     },
     /// Say that one or more memories bore on your work just now, attached to you or not. Touch what
     /// was relevant to what you did, and not everything that is attached to you: a touch says that a
@@ -142,12 +146,12 @@ pub(crate) async fn memory(app: &App, command: MemoryCommand) -> Result<()> {
             let memory = followed(app, &id).await?;
             printer.shown(&memory).await
         }
-        MemoryCommand::Attach { id } => {
-            let memory = followed(app, &id).await?;
+        MemoryCommand::Attach { ids } => {
+            let memories = all_followed(app, &ids).await?;
             // What an act answers with is read before the act writes, so that no read that fails afterwards
             // has an act that was done answer that it was not.
-            let titles = Titles::read(std::slice::from_ref(&memory))?;
-            printer.attached_now(&titles, &memories::attach(graph, &actor, &memory).await?)
+            let titles = Titles::read(&memories)?;
+            printer.attached_now(&titles, &memories::attach(graph, &actor, &memories).await?)
         }
         MemoryCommand::Touch { occasion, ids } => {
             let occasion = given_text(app, occasion)?;

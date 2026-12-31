@@ -5,11 +5,11 @@
 //! 2026-11-12). This module holds the rule for which reads carry the project, so that no operation
 //! decides it for itself:
 //!
-//! - Every list and every live query is one project's: [`ProjectGraph::fetch`], `all`, `query` and
-//!   `query_all` add the project to what they select, so a screen or a list shows one project's
-//!   records. A record read by its id ([`ProjectGraph::get`]) is the project's, and a transaction
-//!   ([`ProjectTransaction`]) makes and changes only the project's records, but for the two writes
-//!   named below.
+//! - Every list and every live query is one project's: [`ProjectGraph::fetch`], `all`,
+//!   `relations_of_kind`, `query` and `query_all` add the project to what they select, so a screen or a
+//!   list shows one project's records. A record read by its id ([`ProjectGraph::get`]) is the
+//!   project's, and a transaction ([`ProjectTransaction`]) makes and changes only the project's
+//!   records, but for the two writes named below.
 //! - What connects records is read wherever in the node it is. The relations that touch a record
 //!   are read by that record's id ([`ProjectGraph::relations_from`], `relations_to`, `relation`),
 //!   and so are the messages about it ([`ProjectGraph::messages_about`], and
@@ -65,11 +65,25 @@
 //!   list reads the others with its `Placement` in one selection that carries the project, and one read
 //!   by its id is the project's or followed into its own.
 //!
+//! - On a node that a server shares among people, a project made for one of them names its owner,
+//!   and every record made in it names the same one (`ownership`). A project of a daemon's has none,
+//!   and gives its records none.
+//!
 //! - A record changes project in one write alone, [`ProjectTransaction::take_in`], which a task's
 //!   move to another project makes (`task_move`), and a record of another project is changed
 //!   where it is in one other, [`ProjectTransaction::rebind_of_any_project`], which the move of a
 //!   principal session's principals to its key makes (`session_key`); every other write of a
-//!   project's graph makes and changes that project's records alone.
+//!   project's graph makes and changes that project's records alone. The first leaves the record its
+//!   owner, and is refused where the project it goes to has another; the second changes a principal's
+//!   subject alone.
+//!
+//! - A transaction looks at each record it writes again as it is committed, since the borrows it gives
+//!   out are the engine's own and can change any of a record's components
+//!   ([`ProjectTransaction::commit`]).
+//!
+//! - A graph on a page whose node keeps nothing durable of its own can hold its writes to the page's
+//!   connection to the node that keeps the records ([`ProjectGraph::with_write_gate`],
+//!   `write_gate`).
 //!
 //! The Ankurah context the graph wraps never leaves this module, so an operation that left the
 //! project out of a list would not compile. A record's project is read each time and never
@@ -94,21 +108,29 @@ use uuid::Uuid;
 
 mod conversations;
 mod held;
+mod in_parts;
 mod live;
 mod node;
+mod ownership;
 mod record;
 mod selections;
 mod transaction;
+mod write_gate;
 
+pub use in_parts::RELATIONS_PER_READ;
 pub use live::LiveFollow;
 pub use node::NodeGraph;
+#[cfg(all(test, feature = "native"))]
+pub(crate) use record::components_of_parts;
 pub use record::{NewRecord, Parts, RecordViews};
 pub use transaction::ProjectTransaction;
 
+use ownership::Owner;
 use selections::{
     among, answers_to, equals, named_by_start, open_questions_by, open_questions_to, relations_to_any, touching,
     unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
 };
+use write_gate::WriteGate;
 
 /// The most ids one read of [`ProjectGraph::messages_about_any`] selects by. SQLite binds 32,766 values at
 /// most in one statement, and Ankurah's engine binds one for each id a read selects by and then, in a
@@ -119,10 +141,13 @@ pub const IDS_PER_READ: usize = 100;
 
 /// A component whose records each name their project: seven of fwd's own of a project's work,
 /// [`FormerId`], [`SessionConversation`], and [`Placement`], which places a record none of whose other
-/// components names one.
-pub trait InProject: Component {
+/// components names one. It is `Clone` as every [`NewRecord`] is.
+pub trait InProject: Component + Clone {
     /// The project the record names.
     fn project_ref(&self) -> Ref<Project>;
+
+    /// The project that the record `view` shows names.
+    fn project_of(view: &Self::View) -> Result<EntityId, PropertyAccessError>;
 }
 
 /// The view of a record that names its project: what a [`ProjectGraph`] reads a record through,
@@ -147,10 +172,14 @@ macro_rules! in_project {
             fn project_ref(&self) -> Ref<Project> {
                 self.project
             }
+
+            fn project_of(view: &$view) -> Result<EntityId, PropertyAccessError> {
+                Ok(view.project()?.id().map_err(PropertyError::from)?)
+            }
         }
         impl InProjectView for $view {
             fn project_id(&self) -> Result<EntityId, PropertyAccessError> {
-                Ok(self.project()?.id().map_err(PropertyError::from)?)
+                <$component>::project_of(self)
             }
 
             fn name_project(
@@ -194,9 +223,30 @@ pub enum ProjectGraphError {
     /// of them the project's records name cannot be guessed.
     #[error("the daemon's store holds {} records of project {uuid}: {}", .records.len(), ids(.records))]
     Duplicated { uuid: Uuid, records: Vec<EntityId> },
-    /// A record naming one project was to be made in another project's graph.
-    #[error("a record of project {named} was to be made in the graph of project {bound}")]
+    /// A record that names one project was to be made in another project's graph, or was given that name
+    /// after it was made, taken in or changed in a transaction there. Nothing of the transaction is written.
+    #[error("a record of project {named} was to be written in the graph of project {bound}")]
     OtherProject { named: EntityId, bound: EntityId },
+    /// A record was to be written in a project's graph, or taken into the project from another, that would not
+    /// belong to whom its project belongs to, or would belong to someone where the project belongs to no one,
+    /// or whose owner was changed there.
+    /// Nothing of the transaction is written.
+    #[error("{} would be written with another owner than its project gives it", .record.to_base64())]
+    NotItsProjectsOwner { record: EntityId },
+    /// The `Ownership` of a record was to be changed, which no write of a project's graph does: a record
+    /// belongs to whom its project belongs to, from its first event ([`ProjectTransaction::edit_part`]).
+    #[error("{} belongs to whom its project belongs to, which no command changes", .record.to_base64())]
+    OwnershipIsTheProjects { record: EntityId },
+    /// This build has no id of its own for the Commons' `Ownership`, so whether a project carries it
+    /// cannot be told: a fault of the build, never taken for a project without an owner.
+    #[error("this build of fwd has no id for the component Ownership, by which a project names its owner")]
+    OwnershipWithoutId,
+    /// A transaction was to be committed in which creations of records in an owned project were begun
+    /// and not finished ([`ProjectTransaction::create`]), as many as it names. Each may have left its
+    /// record half made, and one refused at its first step, which left nothing, counts as well.
+    /// Nothing of the transaction is written.
+    #[error("{0} of the creations in the transaction did not finish, so none of it was written")]
+    HalfMade(usize),
     /// A record of another project, such as a relation another project made that points at one of
     /// this project's records, was to be changed in this project's graph, which changes only its
     /// own project's records, so that what a command writes is attributed to its caller in the
@@ -217,6 +267,15 @@ pub enum ProjectGraphError {
     /// ends with this, and runs there when it is run again.
     #[error("{} is a record of project `{project}`, not of `{here}`, whose graph read it by its id", .record.to_base64())]
     InAnotherProject { record: EntityId, project: String, here: String },
+    /// A write through a graph held to a connection ([`ProjectGraph::with_write_gate`]) began while no
+    /// connection was up. Nothing of it was sent.
+    #[error("not connected to the node that keeps the records, so nothing was sent")]
+    NotConnected,
+    /// The connection that a graph's writes are held to ([`ProjectGraph::with_write_gate`]) was lost
+    /// while a write was committed, whose own error this holds where it ended with one. The node that
+    /// keeps the records may have the write or not, so that sending it again may make a record twice.
+    #[error("the connection was lost while this was being saved, so it may or may not have been saved: look before sending it again")]
+    MayNotHaveReached(#[source] Option<Box<MutationError>>),
     #[error(transparent)]
     Retrieval(Box<RetrievalError>),
     #[error(transparent)]
@@ -294,17 +353,29 @@ pub struct ProjectGraph {
     conversations_held: held::KnownHeld,
     /// Whether it is known that the node keeps a former id ([`ProjectGraph::holds_former_ids`]).
     former_ids_held: held::KnownHeld,
+    /// Whom the project belongs to, once it is known.
+    owner: Owner,
+    /// The connection the graph's writes are held to, where they are held to one.
+    gate: Option<WriteGate>,
 }
 
 impl ProjectGraph {
-    fn bound(ctx: Context, project: EntityId) -> ProjectGraph {
-        ProjectGraph { ctx, project, conversations_held: Default::default(), former_ids_held: Default::default() }
+    fn bound(ctx: Context, project: EntityId, owner: Owner) -> ProjectGraph {
+        ProjectGraph {
+            ctx,
+            project,
+            conversations_held: Default::default(),
+            former_ids_held: Default::default(),
+            owner,
+            gate: None,
+        }
     }
 
     /// The graph of the project `project` is the record of, made from this one: it shares what
-    /// this one knows of the node ([`held::KnownHeld`]).
+    /// this one knows of the node ([`held::KnownHeld`]) and the connection its writes are held to
+    /// (`write_gate`), and nothing of whom this one's project belongs to.
     fn sibling(&self, project: EntityId) -> ProjectGraph {
-        ProjectGraph { project, ..self.clone() }
+        ProjectGraph { project, owner: Owner::not_known(), ..self.clone() }
     }
 
     /// The records of the project `uuid` names, of which there is one once the daemon hosts it.
@@ -312,40 +383,50 @@ impl ProjectGraph {
         ctx.fetch::<Project>(equals("uuid", Value::String(uuid.to_string()))).await
     }
 
-    /// The graph of the project `uuid` names, for a client of the daemon that hosts it.
+    /// The graph of the project `uuid` names, for a client of the daemon that hosts it, and for a
+    /// person signed in to a server that shares its node among people. It opens also where whom the
+    /// project belongs to cannot be read: the first creation in it then asks again and gives the
+    /// error ([`ProjectTransaction::create`]).
     pub async fn open(ctx: Context, uuid: Uuid) -> Result<ProjectGraph, ProjectGraphError> {
         let found = Self::records_of(&ctx, uuid).await?;
         match found.as_slice() {
-            [one] => Ok(Self::bound(ctx, one.id())),
+            [one] => {
+                let owner = Owner::of_record(&ctx, one).await;
+                Ok(Self::bound(ctx, one.id(), owner))
+            }
             [] => Err(ProjectGraphError::NotHosted(uuid)),
             several => Err(ProjectGraphError::Duplicated { uuid, records: several.iter().map(View::id).collect() }),
         }
     }
 
     /// The graph of the project `uuid` names, for the daemon as it hosts the project: its record
-    /// made when the store has none, and given `name`, the name the index has for it now.
+    /// made when the store has none, and given `name`, the name the index has for it now. A project
+    /// that it makes belongs to no one, so on a node shared among people a person's project is made
+    /// by [`ProjectGraph::create_owned`]. Where whom a project found belongs to cannot be read, it
+    /// gives the graph as [`ProjectGraph::open`] does, and the first creation gives the error.
     pub async fn ensure(ctx: Context, uuid: Uuid, name: &str) -> Result<ProjectGraph, ProjectGraphError> {
         let found = Self::records_of(&ctx, uuid).await?;
-        let project = match found.as_slice() {
+        let (project, owner) = match found.as_slice() {
             [] => {
                 let trx = ctx.begin();
                 let made = trx.create(&Project { uuid: uuid.to_string(), name: name.to_string() }).await?.id();
                 trx.commit().await?;
-                made
+                (made, Owner::no_one())
             }
             [one] => {
+                let owner = Owner::of_record(&ctx, one).await;
                 if one.name()? != name {
                     let trx = ctx.begin();
                     one.edit(&trx)?.name()?.set(&name.to_string())?;
                     trx.commit().await?;
                 }
-                one.id()
+                (one.id(), owner)
             }
             several => {
                 return Err(ProjectGraphError::Duplicated { uuid, records: several.iter().map(View::id).collect() })
             }
         };
-        Ok(Self::bound(ctx, project))
+        Ok(Self::bound(ctx, project, owner))
     }
 
     /// The project's record, for the `project` field of a record being made.
@@ -360,7 +441,7 @@ impl ProjectGraph {
         let record = self.ctx.get::<Project>(self.project).await?;
         let trx = self.ctx.begin();
         record.edit(&trx)?.name()?.set(&name.to_string())?;
-        Ok(trx.commit().await?)
+        write_gate::commit(self.gate.as_ref(), trx).await
     }
 
     /// `args` narrowed to the project's records.

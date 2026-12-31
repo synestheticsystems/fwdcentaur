@@ -25,3 +25,5 @@ deploy/wallboard/.build-info.json.partial
 deploy/wallboard/LICENSE
 deploy/wallboard/wallboard.json
 deploy/wallboard/runtime
+# What scripts/build-wallboard-cloud.sh writes
+deploy/wallboard-cloud/dist

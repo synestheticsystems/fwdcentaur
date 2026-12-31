@@ -11,7 +11,8 @@ fn ended_unknown() -> Closed {
 }
 
 /// A memory a later build ended with a word this build does not know is on no list, and each says so; and
-/// so does writing another down, which it does not stop, though it may say the same.
+/// so does writing down another that says the same, which it does not stop, by an agent of another session
+/// too.
 #[tokio::test]
 async fn memories_that_could_not_be_read_are_said_where_none_is_listed() -> Result<()> {
     let s = Scratch::new()?;
@@ -32,10 +33,10 @@ async fn memories_that_could_not_be_read_are_said_where_none_is_listed() -> Resu
     }
 
     let create = ["--format", "json", "memory", "create", RETRY, "--why", WHY];
-    let out = s.run(&s.widgets, SAM, &create)?;
+    let out = s.run(&s.widgets, TIDE, &create)?;
     let said = String::from_utf8_lossy(&out.stderr);
     let not_compared = format!(
-        "fwd: 1 memory attached to your session could not be read, {}, and was not compared with this one\n",
+        "fwd: 1 memory of this project could not be read, {}, and was not compared with this one\n",
         short(&leads)
     );
     assert!(out.status.success() && said.contains(&not_compared), "{said}");

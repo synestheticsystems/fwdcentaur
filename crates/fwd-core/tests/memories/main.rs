@@ -125,6 +125,13 @@ async fn memory(graph: &ProjectGraph, actor: &Actor, title: &str) -> Result<Plac
     Ok(memories::create(graph, actor, NewMemory { title, why: RETRY_WHY, description: "" }).await?.memory)
 }
 
+/// The attachment of `memory` to `actor` that stands once it is attached.
+async fn attach(graph: &ProjectGraph, actor: &Actor, memory: &PlacedMemory) -> Result<RelationView> {
+    let attached = memories::attach(graph, actor, std::slice::from_ref(memory)).await?;
+    let [attachment] = &attached[..] else { panic!("one attachment: {attached:?}") };
+    Ok(attachment.clone())
+}
+
 fn id(memory: &PlacedMemory) -> EntityId {
     memory.0.id()
 }

@@ -90,10 +90,11 @@ fn mistype<T: Property>(property: LWWMut<T>) {
 const FIELDS: [PrincipalField; 4] =
     [PrincipalField::Active, PrincipalField::SucceededBy, PrincipalField::Subject, PrincipalField::Project];
 
-/// Makes `field` of the record of `principal`, one of `graph`'s project, one that does not read.
-async fn spoil(graph: &ProjectGraph, principal: EntityId, field: PrincipalField) -> Result<()> {
-    let trx = graph.begin();
-    let record = trx.edit(&graph.get::<PrincipalView>(principal).await?)?;
+/// Makes `field` of the record of `principal` one that does not read. It writes through the context of the
+/// node, since a project's graph writes no record that does not name its project.
+async fn spoil(node: &Context, principal: EntityId, field: PrincipalField) -> Result<()> {
+    let trx = node.begin();
+    let record = node.get::<Principal>(principal).await?.edit(&trx)?;
     match field {
         PrincipalField::Active => mistype(record.active()?),
         PrincipalField::SucceededBy => mistype(record.succeeded_by()?),
@@ -248,7 +249,7 @@ async fn an_own_thread_at_work_elsewhere_is_not_taken_where_the_one_in_the_asker
         assert_eq!(p.answerer(asker).await?, Answerer::OwnThread(elsewhere));
 
         let principal = [own_thread, successor][whose];
-        spoil(&p.widgets, principal, field).await?;
+        spoil(&p.node, principal, field).await?;
         let principals = p.principals().await?;
         let not_read = AnswererNotKnown::FieldNotRead { principal, field };
         assert_eq!(Answering::among(&principals).answers_for(asker), Err(not_read), "{whose}: {field}");
@@ -350,7 +351,7 @@ async fn a_step_that_does_not_read_is_never_taken_for_no_one_answering() -> Resu
         }
         assert_eq!(p.answerer(chain[ASKER]).await?, Answerer::NoOne);
 
-        spoil(&p.widgets, chain[whose], field).await?;
+        spoil(&p.node, chain[whose], field).await?;
         // By id, since a principal whose project does not read is in no project's list.
         let mut principals = Vec::new();
         for id in chain {
@@ -380,7 +381,7 @@ async fn a_record_that_does_not_read_is_met_by_no_question_that_does_not_hang_on
             ops::retire_principal(&p.widgets, name).await?;
         }
         let outsider = agent(&p.widgets, "lead-2", Some(&claude("s2", "main")?)).await?;
-        spoil(&p.widgets, outsider, field).await?;
+        spoil(&p.node, outsider, field).await?;
         let mut principals = Vec::new();
         for id in [own_thread, at_work, succeeded, successor, finished, unbound, outsider] {
             principals.push(p.node.get::<Principal>(id).await?);

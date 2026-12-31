@@ -125,7 +125,7 @@ async fn a_second_touch_in_the_same_clock_hour_is_written_only_if_it_names_somet
 async fn a_touch_by_a_subagent_is_the_last_touch_for_its_whole_session_and_for_no_other() -> Result<()> {
     let w = world().await?;
     let it = memory(&w.widgets, &w.tide().await?, RETRY).await?;
-    memories::attach(&w.widgets, &w.sam().await?, &it).await?;
+    attach(&w.widgets, &w.sam().await?, &it).await?;
     memories::detach(&w.widgets, &w.sam().await?, std::slice::from_ref(&it), &[], "the lead's").await?;
     for principal in [w.lead, w.lead_in_relay] {
         related_at(&w.widgets, RelationKind::AttachedTo, id(&it), principal, 10).await?;
@@ -145,7 +145,7 @@ async fn the_time_of_the_last_use_never_goes_back() -> Result<()> {
     let w = world().await?;
     let it = memory(&w.widgets, &w.lead().await?, RETRY).await?;
     touch(&w, &w.lead().await?, &it, "the reconnect", TEN + HOUR).await?;
-    memories::attach(&w.widgets, &w.sam().await?, &it).await?;
+    attach(&w.widgets, &w.sam().await?, &it).await?;
     assert!(touch(&w, &w.sam().await?, &it, "the reconnect", TEN).await?.1);
     assert_eq!(last_uses(&w, &it).await?, BTreeMap::from([(w.lead, Some(TEN + HOUR)), (w.sam, Some(TEN))]));
     Ok(())

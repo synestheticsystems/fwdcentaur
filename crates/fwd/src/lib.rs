@@ -39,10 +39,11 @@ mod agent_context;
 mod claude_code;
 mod dev_runner;
 mod intentions;
-mod mcp;
+pub mod mcp;
 mod mcp_stdio;
 mod memories;
 mod moved;
+mod nudges;
 mod relations;
 mod runs_in;
 mod serve;
@@ -1707,14 +1708,20 @@ struct App {
     /// The CLI's connection to the daemon; none where the daemon runs the command itself, which has
     /// no daemon to ask for the checkouts it has seen ([`App::client`]).
     client: Option<Client>,
-    /// The port the daemon listens on, which `fwd whoami` prints.
-    daemon_port: u16,
+    /// The port of the daemon the CLI joined, which `fwd whoami` prints; none where an MCP endpoint
+    /// runs the command, which reaches its records through no port.
+    daemon_port: Option<u16>,
+    /// The address of the web page that shows the project, which `fwd context` names: the daemon's
+    /// ([`daemon_page`]), or the one an MCP endpoint gives (`mcp::Hosting::page`).
+    page: String,
     /// Where the command's answer goes ([`Output`]).
     out: Output,
     /// The principal the command's writes are attributed to and its reads are about: the one it acts
     /// as ([`App::acting`]) where it acts as one; otherwise the person, whom nothing reads then, since
     /// a command that acts as no one is refused whatever would ([`refuse_by_identity`]), and a
-    /// principal command attributes nothing to whoever runs it.
+    /// principal command attributes nothing to whoever runs it. An MCP endpoint puts an id no
+    /// principal has there instead, and lets a signed-in person who has no principal yet read about
+    /// themselves, so such a read asks [`App::about`].
     me: EntityId,
     me_handle: String,
     /// Whom the caller acts as, which for the principal commands is not `me`: the principal bound to
@@ -1799,6 +1806,17 @@ impl App {
         match &self.subject {
             Some(agent) => Holder::Agent(agent),
             None => Holder::Principal(self.me),
+        }
+    }
+
+    /// Whom a read that may name a principal (`--for`) is about: the one `named` names, as for any
+    /// caller ([`principal_for`]); for `me` or no name the caller, by the principal the command acts
+    /// as. None where it acts as no one, as a signed-in person does until their first write in the
+    /// project: whoever acts as no one holds nothing and is told nothing.
+    async fn about(&self, named: Option<&str>) -> Result<Option<EntityId>> {
+        match named.filter(|name| *name != "me") {
+            Some(name) => principal_for(self, Some(name)).await.map(Some),
+            None => Ok(self.acting),
         }
     }
 
@@ -2386,6 +2404,12 @@ fn joins(matches: &ArgMatches) -> bool {
     }
 }
 
+/// The process's own entry, which the binary `fwd` calls once: it reads the process's arguments,
+/// starts a runtime of its own, which panics inside another, and runs the command they name. It may
+/// end the process rather than return, after an answer as after an error: `--help`, an argument the
+/// grammar refuses, a deadline (`fwd context --timeout`) and a watch that is over all end it, among
+/// others. A program that links the library to serve commands uses the MCP endpoint's interface
+/// (`mcp`), never this.
 #[tokio::main]
 pub async fn main() -> Result<()> {
     let parsed = Cli::try_parse().ok();
@@ -3214,7 +3238,8 @@ async fn connect(
         checkout,
         root,
         graph: client.graph.clone(),
-        daemon_port: client.port,
+        daemon_port: Some(client.port),
+        page: daemon_page(client.port),
         client: Some(client),
         out: Output::Stdout,
         me,
@@ -3231,6 +3256,12 @@ async fn connect(
         typed,
         moving: None,
     })
+}
+
+/// The address of the page the daemon on `port` serves, as `fwd ui --no-open` prints it without a
+/// project.
+pub(crate) fn daemon_page(port: u16) -> String {
+    format!("http://127.0.0.1:{port}/")
 }
 
 /// Whom a command acts as, and the scope it works in: the part of [`App`] read from the daemon.
@@ -6229,7 +6260,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             }
         },
         Command::Inbox { command, unread, for_handle } => {
-            let who = principal_for(app, for_handle.as_deref()).await?;
+            let Some(who) = app.about(for_handle.as_deref()).await? else { return app.print(json!([])) };
             let guidance = lead_guidance(graph, who, app.scope).await?;
             match command {
                 None => {
@@ -6621,7 +6652,7 @@ mod tests {
                 vec![("title", id("- in short")), ("why", id("- seen twice")), ("description", id("- the rest"))],
             ),
             ("memory show".into(), vec![A], vec![("id", id(A))]),
-            ("memory attach".into(), vec![A], vec![("id", id(A))]),
+            ("memory attach".into(), vec![A, B], vec![("ids", format!("{:?}", [A, B]))]),
             (
                 "memory touch".into(),
                 vec!["--for", "- the reconnect", A, B],

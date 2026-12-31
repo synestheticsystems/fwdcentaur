@@ -1343,7 +1343,7 @@ suite('fwdcentaur against a scratch daemon', () => {
 
   test("the page's Reload window, on the bar it shows once the daemon runs a newer build, has VS Code reload the window", async () => {
     // The scratch daemon always comes back on the same build, so the page never shows the bar
-    // here; the probe sends the event the bar's button sends (crates/fwd-web/src/session.rs,
+    // here; the probe sends the event the bar's button sends (crates/fwd-web/src/session/restarts.rs,
     // `reload`), and VS Code's command is recorded instead of run, since it would reload this
     // window and end the test.
     const execute = vscode.commands.executeCommand;
