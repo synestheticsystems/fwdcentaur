@@ -4,13 +4,16 @@
 //! writes these words: raw HTML shows as the text it is, an image as its description, and a link
 //! stays a link only to an address on the web, as written or once its escapes are read. One that names
 //! a thing of fwd's, as each reference in a text does, is a lozenge that opens it over the page; any
-//! other opens in a new tab, so that the view stays beside the chat. Every other character is escaped
-//! as HTML escapes text, and a line break the writer typed stays a line break, as the page's paragraphs
-//! keep their lines.
+//! other shows its address in a card (`guard.rs`), and has an arrow after its words where it leads out of
+//! fwd. Every other character is escaped as HTML escapes text, and a line break the writer typed stays a
+//! line break, as the page's paragraphs keep their lines.
 
-use super::this_page::ThisPage;
+use super::this_page::{is_on_the_web, ThisPage};
 use crate::route::Route;
 use pulldown_cmark::{html, Event, Options, Parser, Tag, TagEnd};
+
+/// What ends a link that leads out of fwd: an arrow that stays with the last of its words.
+const OUT_OF_FWD: &str = "<span aria-hidden=\"true\">\u{a0}↗</span></a>";
 
 /// `block` as HTML, on `page`.
 pub fn html(block: &str, page: &ThisPage) -> String {
@@ -21,15 +24,19 @@ pub fn html(block: &str, page: &ThisPage) -> String {
         // The image's description, which the events between these two give as text, stays.
         Event::Start(Tag::Image { .. }) | Event::End(TagEnd::Image) => None,
         Event::Start(Tag::Link { link_type, dest_url, title, id }) => {
-            if !on_the_web(&dest_url) {
+            if !is_on_the_web(&dest_url) {
                 links.push(None);
                 return None;
             }
-            if let Some(lozenge) = page.route_at(&dest_url).and_then(|route| lozenge(&route, page)) {
+            let route = page.route_at(&dest_url);
+            if let Some(lozenge) = route.as_ref().and_then(|route| lozenge(route, page)) {
                 links.push(Some(Event::InlineHtml("</span></a>".into())));
                 return Some(Event::InlineHtml(lozenge.into()));
             }
-            links.push(Some(Event::End(TagEnd::Link)));
+            links.push(Some(match route {
+                Some(_) => Event::End(TagEnd::Link),
+                None => Event::InlineHtml(OUT_OF_FWD.into()),
+            }));
             Some(Event::Start(Tag::Link { link_type, dest_url, title, id }))
         }
         Event::End(TagEnd::Link) => links.pop().flatten(),
@@ -37,8 +44,7 @@ pub fn html(block: &str, page: &ThisPage) -> String {
     });
     let mut out = String::new();
     html::push_html(&mut out, events);
-    // Every other `<` the text holds is escaped, so this begins a link to the web and nothing else.
-    out.replace("<a href=\"", "<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"")
+    out
 }
 
 /// What begins the lozenge that opens the thing `route` names over `page`, in the look of its kind, as
@@ -53,12 +59,6 @@ fn lozenge(route: &Route, page: &ThisPage) -> Option<String> {
     };
     // An id of a session and one of a record hold no character that HTML gives a meaning.
     Some(format!("<a class=\"loz alone {tone}\" href=\"{}\"><span class=\"loz-name\">", page.link_to(thing)))
-}
-
-/// Whether `address` is on the web: it starts with `http://` or `https://`, in any letter case.
-fn on_the_web(address: &str) -> bool {
-    let scheme = address.get(..8).unwrap_or(address).to_ascii_lowercase();
-    scheme.starts_with("http://") || scheme.starts_with("https://")
 }
 
 #[cfg(test)]
@@ -101,13 +101,18 @@ mod tests {
         }
     }
 
-    /// A link to the web opens in a new tab; a link anywhere else, spelled out or behind escapes,
-    /// and an image, show as their words; raw HTML shows as the text it is.
+    /// A link out of fwd has an arrow after its words, and one to a page of fwd's that shows no one thing
+    /// has none; neither opens a tab. A link anywhere but to the web, spelled out or behind escapes, and an
+    /// image, show as their words; raw HTML shows as the text it is.
     #[test]
     fn only_a_link_to_the_web_is_a_link_and_nothing_else_acts() {
         assert_eq!(
             html("See [the chart](http://example.com/a?b=1#c)."),
-            "<p>See <a target=\"_blank\" rel=\"noopener noreferrer\" href=\"http://example.com/a?b=1#c\">the chart</a>.</p>\n"
+            "<p>See <a href=\"http://example.com/a?b=1#c\">the chart<span aria-hidden=\"true\">\u{a0}↗</span></a>.</p>\n"
+        );
+        assert_eq!(
+            html("See [the list](http://127.0.0.1:4242/#/tasks)."),
+            "<p>See <a href=\"http://127.0.0.1:4242/#/tasks\">the list</a>.</p>\n"
         );
         assert_eq!(html("[HTTPS](HTTPS://example.com/)").matches("<a ").count(), 1, "in any letter case");
         for elsewhere in ["[run](javascript:alert(1))", "[run](&#106;avascript:alert(1))", "[read](file:///etc/passwd)"]

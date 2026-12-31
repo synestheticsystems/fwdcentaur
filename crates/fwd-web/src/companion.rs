@@ -25,6 +25,7 @@
 
 mod answer;
 mod follow;
+mod guard;
 mod intention;
 pub mod mark;
 mod markdown;
@@ -75,7 +76,8 @@ pub struct Minute(pub ArcTrigger);
 /// The companion view of the Claude Code session `session`.
 #[component]
 pub fn Companion(session: String) -> impl IntoView {
-    provide_context(ThisPage::new(session.clone(), session::page_address()));
+    let this_page = ThisPage::new(session.clone(), session::page_address());
+    provide_context(this_page.clone());
     let follow = Follow::start(session);
     let doc: Signal<Option<Document>> = follow.shown().into();
     // Which read gave what the page shows, for a removal to know when a read since shows its row.
@@ -120,25 +122,27 @@ pub fn Companion(session: String) -> impl IntoView {
     let is_open =
         Memo::new(move |_| route.with(|route| matches!(route, Route::Session(page) if !page.open().is_empty())));
     view! {
-        <div class="companion-column" class:beneath=move || is_open.get()>
-            <div class="companion">
-                <NewerBuild/>
-                <TitleLine title=title waiting=waiting to_waiting=Callback::new(|()| show_waiting_on_you())/>
-                <ConnectionNote/>
-                <RepliesApart doc=doc/>
-                <main class="companion-content">
-                    {move || doc.with(Option::is_none).then(|| view! { <p class="muted">{empty::LOADING}</p> })}
-                    <Lines class="document-lines" lines=lines.into()/>
-                    <For each=move || sections.get() key=|section| *section children=move |section| {
-                        view! { <Section doc=doc section=section first=first/> }
-                    }/>
-                </main>
+        <div class="companion-root" on:click=move |ev| guard::hold(&ev, &this_page)>
+            <div class="companion-column" class:beneath=move || is_open.get()>
+                <div class="companion">
+                    <NewerBuild/>
+                    <TitleLine title=title waiting=waiting to_waiting=Callback::new(|()| show_waiting_on_you())/>
+                    <ConnectionNote/>
+                    <RepliesApart doc=doc/>
+                    <main class="companion-content">
+                        {move || doc.with(Option::is_none).then(|| view! { <p class="muted">{empty::LOADING}</p> })}
+                        <Lines class="document-lines" lines=lines.into()/>
+                        <For each=move || sections.get() key=|section| *section children=move |section| {
+                            view! { <Section doc=doc section=section first=first/> }
+                        }/>
+                    </main>
+                </div>
             </div>
+            <Overlay title=title waiting=waiting to_waiting=show_waiting_on_you is_open=is_open/>
+            // What a lozenge in the panel names, on hover, as on the app's own pages: beside the panel and not
+            // in it, since it may reach past the panel's edge.
+            <lozenges::LozengePreview/>
         </div>
-        <Overlay title=title waiting=waiting to_waiting=show_waiting_on_you is_open=is_open/>
-        // What a lozenge in the panel names, on hover, as on the app's own pages: beside the panel and not
-        // in it, since it may reach past the panel's edge.
-        <lozenges::LozengePreview/>
     }
 }
 
@@ -267,6 +271,16 @@ mod tests {
 
     fn document(sections: Vec<List>) -> Document {
         Document { title: TITLE.into(), page: None, companion: None, lines: Vec::new(), sections }
+    }
+
+    /// What stands around the page, the panel and the preview for the guard makes no box: one of its own
+    /// height would end the page where its text ends, and one that contains what is fixed to the window
+    /// would catch the panel.
+    #[test]
+    fn what_stands_around_the_page_for_the_guard_makes_no_box() {
+        let styles = include_str!("app.css");
+        let of_the_root: Vec<_> = styles.lines().filter(|line| line.contains(".companion-root")).collect();
+        assert_eq!(of_the_root, [".companion-root { display: contents; }"]);
     }
 
     /// The question opened is the first of what waits on the person, whatever stands before that

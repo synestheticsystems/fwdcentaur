@@ -1,6 +1,6 @@
 //! This page as its links have it: a link of one of its rows leads to this same page with what it names
-//! open over it, so that no click on a row leaves the page, and an address written in a text is told
-//! apart, one of fwd's from any other on the web.
+//! open over it, and an address written in a text is told apart, one of fwd's from any other on the web.
+//! What holds a link that would lead away all the same is `guard.rs`'s.
 
 use crate::route::Route;
 use ankurah::EntityId;
@@ -24,6 +24,11 @@ impl ThisPage {
         ThisPage { unopened: SessionPage::new(session), address }
     }
 
+    /// The page with nothing open over it.
+    pub fn unopened(&self) -> &SessionPage {
+        &self.unopened
+    }
+
     /// The link of a row, or of a word in one, that opens `thing`: over the page, and in place of
     /// whatever is open over it already.
     pub fn link_to(&self, thing: EntityId) -> String {
@@ -40,6 +45,12 @@ impl ThisPage {
         let is_own = self::origin(&self.address).is_some_and(|own| own.eq_ignore_ascii_case(origin));
         (is_own || (is_loopback(origin) && route.thing().is_some())).then_some(route)
     }
+}
+
+/// Whether `address` is on the web: it starts with `http://` or `https://`, in any letter case.
+pub fn is_on_the_web(address: &str) -> bool {
+    let scheme = address.get(..8).unwrap_or(address).to_ascii_lowercase();
+    scheme.starts_with("http://") || scheme.starts_with("https://")
 }
 
 /// What stands before the path of `address`, one on the web: its scheme, its host and its port.

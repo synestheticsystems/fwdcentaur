@@ -47,7 +47,7 @@ web-sys = { version = "0.3", features = [
     "ScrollLogicalPosition", "SpeechSynthesis", "SpeechSynthesisUtterance", "SpeechSynthesisVoice",
     "Navigator", "Clipboard", "HtmlDocument", "Event", "CustomEvent", "CustomEventInit", "HtmlSelectElement",
     "DomRect", "MouseEvent", "PointerEvent", "UiEvent", "FocusEvent", "MediaQueryList", "CssStyleDeclaration",
-    "Selection", "FocusOptions", "NodeList",
+    "Selection", "FocusOptions", "NodeList", "HtmlAnchorElement",
 ] }
 # The companion view draws the session view's lines, each a Markdown block (companion/markdown.rs).
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }

@@ -482,6 +482,10 @@ a.loz:hover { text-decoration: none; border-color: var(--accent); }
 .loz-preview[hidden] { display: none; }
 .loz-preview .pills { margin: 4px 0; }
 .loz-preview p { margin: 4px 0 0; }
+/* An address on the web (lozenges/address_card.rs): one longer than the card has room for scrolls in it, so
+   that its buttons stay in reach. */
+.loz-preview .web-address { margin: 0; max-height: 9em; overflow: auto; }
+.web-address-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .loz-preview .loz-open { display: inline-block; margin-top: 6px; }
 .loz-preview-head { font-size: calc(13rem / 14); }
 .clamp { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
@@ -749,6 +753,10 @@ table.list.decisions td.title { width: 34%; }
    at 380 to 720 px and the same column centred in a wider window, under the view's title and none
    of the app's navigation. */
 .companion { width: 100%; max-width: 760px; margin: 0 auto; background: var(--panel); }
+/* What stands around the view, the panel over it and the lozenges' preview, for the guard that hears every
+   click on them (companion/guard.rs), makes no box: the view is as tall as the window by the body's
+   height, and the panel and the preview are fixed to the window. */
+.companion-root { display: contents; }
 /* The room the view has, which its layout goes by and not by the window's width, since the panel over
    the view (below) takes a part of a wide window: an element of its own, since none can be asked for its
    own width. It is as tall as the window at the least, and the view as tall as it. */

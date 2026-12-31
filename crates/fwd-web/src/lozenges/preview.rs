@@ -1,8 +1,10 @@
 //! The one preview of whatever lozenge the pointer rests on or the keyboard is on, beside it: what
 //! it says of each kind of thing, when it opens and closes, and where it stands. On a touch screen
-//! the first tap on a lozenge opens it and it carries an "open" link.
+//! the first tap on a lozenge opens it and it carries an "open" link. On a session's page it is also the
+//! card of an address on the web, beside the link that was clicked (`lozenges/address_card.rs`).
 
-use super::{destination, href, revealed_instead, FileVersion, Target};
+use super::address_card::{address_card, WebAddress};
+use super::{destination, href, next_serial, revealed_instead, FileVersion, Target};
 use crate::thread::Model;
 use crate::{anchor_row, decision_row, empty, fmt, message_row, person, references, route, store};
 use ankurah::EntityId;
@@ -19,13 +21,25 @@ use wasm_bindgen::JsCast;
 /// The preview's element id.
 const PREVIEW: &str = "loz-preview";
 
-/// The lozenge the preview shows, by its element id.
+/// What the preview shows, and beside which lozenge or link, by its element id.
 #[derive(Clone, Debug, PartialEq)]
 struct Open {
-    target: Target,
+    shows: Shows,
     element: String,
-    /// Opened by a tap: it stays until a tap elsewhere, and carries an "open" link.
+    /// Opened by a tap, or by a click on an address: it stays until a press elsewhere, and what a lozenge
+    /// names carries an "open" link.
     pinned: bool,
+    /// Opened by the keyboard for what the person does in it: the keyboard's focus goes to its first
+    /// button, and back to the link once it closes.
+    takes_focus: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Shows {
+    /// What a lozenge names.
+    Named(Target),
+    /// An address a link leads to.
+    Address(WebAddress),
 }
 
 fn preview() -> ArcRwSignal<Option<Open>> {
@@ -67,19 +81,47 @@ fn restyle(pop: &web_sys::HtmlElement, properties: &[(&str, Option<&str>)]) {
     }
 }
 
+/// Shows what `target`, which the lozenge `element` names, is.
 pub(super) fn show(target: Target, element: &str, pinned: bool) {
+    open_beside(Open { shows: Shows::Named(target), element: element.into(), pinned, takes_focus: false });
+}
+
+/// Shows the card of `address` beside `link`, which leads there; `by_keyboard` where Enter opened it.
+pub fn show_address(link: &web_sys::Element, address: WebAddress, by_keyboard: bool) {
+    // A link in a text has no id of its own, by which the preview finds what it stands beside.
+    if link.id().is_empty() {
+        link.set_id(&format!("web-link-{}", next_serial()));
+    }
+    open_beside(Open { shows: Shows::Address(address), element: link.id(), pinned: true, takes_focus: by_keyboard });
+}
+
+fn open_beside(open: Open) {
     // Out of sight until it is placed beside its lozenge, and at the view's left edge, where it
     // takes its full width to be measured.
     if let Some(pop) = preview_element() {
         restyle(&pop, &[("visibility", Some("hidden")), ("left", Some("0")), ("top", Some("0"))]);
     }
-    preview().set(Some(Open { target, element: element.to_string(), pinned }));
+    preview().set(Some(open));
 }
 
 fn hide() {
     let open = preview();
-    if open.with_untracked(Option::is_some) {
-        open.set(None);
+    let Some(closing) = open.get_untracked() else { return };
+    if closing.takes_focus && has_focus() {
+        give_focus(document().and_then(|d| d.get_element_by_id(&closing.element)));
+    }
+    open.set(None);
+}
+
+/// Whether the keyboard's focus is in the preview.
+fn has_focus() -> bool {
+    let active = document().and_then(|d| d.active_element());
+    active.is_some_and(|active| preview_element().is_some_and(|pop| pop.contains(Some(&active))))
+}
+
+fn give_focus(element: Option<web_sys::Element>) {
+    if let Some(element) = element.and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok()) {
+        let _ = element.focus();
     }
 }
 
@@ -218,9 +260,13 @@ pub fn LozengePreview() -> impl IntoView {
     Effect::new({
         let open = open.clone();
         move |_| {
-            if open.with(Option::is_some) {
-                request_animation_frame(place);
-            }
+            let Some(takes_focus) = open.with(|o| o.as_ref().map(|o| o.takes_focus)) else { return };
+            request_animation_frame(move || {
+                place();
+                if takes_focus {
+                    give_focus(preview_element().and_then(|pop| pop.query_selector("button").ok().flatten()));
+                }
+            });
         }
     });
     // It closes whenever the page goes somewhere else.
@@ -232,9 +278,19 @@ pub fn LozengePreview() -> impl IntoView {
         }
     });
     let shown = open.clone();
+    // An address's card has buttons, which a tooltip has not.
+    let shows_address = Memo::new({
+        let open = open.clone();
+        move |_| open.with(|o| matches!(o, Some(Open { shows: Shows::Address(_), .. })))
+    });
     view! {
-        <div class="loz-preview" id=PREVIEW role="tooltip" hidden=move || shown.with(Option::is_none)>
-            {move || open.get().map(|o| content(o.target, o.pinned))}
+        <div class="loz-preview" id=PREVIEW hidden=move || shown.with(Option::is_none)
+            role=move || if shows_address.get() { "group" } else { "tooltip" }
+            aria-label=move || shows_address.get().then_some("the link's address")>
+            {move || open.get().map(|o| match o.shows {
+                Shows::Named(target) => content(target, o.pinned),
+                Shows::Address(address) => address_card(address, hide),
+            })}
         </div>
     }
 }

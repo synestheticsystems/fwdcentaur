@@ -45,8 +45,10 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicU32, Ordering};
 use wasm_bindgen::JsCast;
 
+mod address_card;
 mod preview;
-pub use preview::{previewing, LozengePreview};
+pub use address_card::WebAddress;
+pub use preview::{previewing, show_address, LozengePreview};
 
 /// Whether a ruling no longer stands, so what rests on it needs re-justifying. A rejected proposal
 /// was never a ruling to rest on.
