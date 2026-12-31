@@ -40,14 +40,15 @@ impl List {
 /// The order in which a budget leaves records out, each list from its end and the last holding's
 /// before the first's. First what the agent does not hold: the ready tasks, which nobody has taken,
 /// and the notifications, which are mail. Then its memories, the one that came to it longest ago
-/// first. Then the questions from their tail, the least urgent and of those the oldest, the ones the
-/// agent marked as blocking its work after every other. The active tasks last of all, so that however
+/// first. Then the questions from their tail, the least urgent and of those the oldest, those the
+/// agent asked whose priority is `now` after every other: the ones it marked as blocking its work, and
+/// the ones to an agent or to no one that it gave no priority. The active tasks last of all, so that however
 /// many questions it has open, an agent whose context starts over reads what it is working on.
 const LEFT_OUT: [(List, DownTo); 7] = [
     (List::Of(SectionKind::Ready), DownTo::Nothing),
     (List::Of(SectionKind::Unread), DownTo::Nothing),
     (List::Memories, DownTo::Nothing),
-    (List::Of(SectionKind::YouAsked), DownTo::Blockers),
+    (List::Of(SectionKind::YouAsked), DownTo::Now),
     (List::Of(SectionKind::AskedOfYou), DownTo::Nothing),
     (List::Of(SectionKind::YouAsked), DownTo::Nothing),
     (List::Of(SectionKind::Assigned), DownTo::Nothing),
@@ -56,16 +57,16 @@ const LEFT_OUT: [(List, DownTo); 7] = [
 /// How much of a list a step of [`LEFT_OUT`] leaves in.
 enum DownTo {
     Nothing,
-    /// The questions marked `now`, that they block their asker's work, as one that asks no
-    /// person is unless its asker says otherwise. They stand at the head of a list of questions.
-    Blockers,
+    /// The questions whose priority is `now`: those their asker marked as blocking its work, and those to
+    /// an agent, or to no one, that were given none. They stand at the head of a list of questions.
+    Now,
 }
 
 impl DownTo {
     fn kept_of(&self, section: &Section) -> usize {
         match self {
             DownTo::Nothing => 0,
-            DownTo::Blockers => section.records.iter().take_while(|r| r.priority == Some(MessagePriority::Now)).count(),
+            DownTo::Now => section.records.iter().take_while(|r| r.priority == Some(MessagePriority::Now)).count(),
         }
     }
 }
