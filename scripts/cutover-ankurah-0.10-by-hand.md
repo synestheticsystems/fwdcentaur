@@ -366,11 +366,22 @@ to do so. `<folder>` is the one of which the script said that it `was in place f
 diff "$data/projects.toml" "<folder>/projects.toml"
 ```
 
-Only the lines that begin with `>` are looked for: `<folder>` alone has them. Each `id` in them is of a project that was
-registered there meanwhile: register it again with `"$fwd" init`, in its checkout. Where they give no `id`, a repository
-joined a project that both folders have, and joins it again with `"$fwd" init --project <project id>`. The lines that
-begin with `<` are in `$data` alone, and nothing is done about them: after a `back` that undid itself they are what was
-registered since the switch.
+A line that begins with `>` is in `<folder>` alone, and one that begins with `<` in `$data` alone. Each `id` in such a
+line is of a project that the other folder does not have, and the lines of its entry come with it:
+
+- With `>`: the project was registered in `<folder>` meanwhile. Register it again with `"$fwd" init`, in its checkout.
+- With `<`: nothing is done. After a `back` that undid itself, it was registered since the switch.
+
+Any other line is of a project that both folders have. It was changed in `<folder>` meanwhile or in `$data` since, which
+the lines do not tell: ask those that ran a command of `fwd` while the script was at work. What was changed in `$data`
+since stays as it is. For what was changed in `<folder>` meanwhile, read the project's entry in both files, where its
+`id` is too:
+
+- An upstream that `<folder>` alone lists: a repository joined the project. It joins it again with
+  `"$fwd" init --project <project id>`, in its checkout.
+- An upstream that `$data` alone lists: its claim was withdrawn. Withdraw it again with
+  `"$fwd" project unclaim <project id> <upstream>`.
+- Another `name`: the project was renamed. Rename it again with `"$fwd" project rename <name>`, in its checkout.
 
 ### Move a converted folder aside
 
