@@ -28,7 +28,6 @@ use crate::thread::Model;
 use crate::{anchor_row, fmt, lozenges, modes, person, store, thread};
 use ankurah::EntityId;
 use fwd_core::file_mention::Version;
-use fwd_core::project_graph::Whose;
 use fwd_core::references::{find, Written};
 use leptos::prelude::*;
 
@@ -144,7 +143,7 @@ pub fn as_typed(id: EntityId) -> Option<Written> {
     match store::kind_of(id)? {
         Model::Principal => store::unique_handle(id).map(Written::Handle),
         Model::Decision => store::decision(id)
-            .filter(|(d, _)| store::whose(d) == Some(Whose::This))
+            .filter(|(d, _)| store::is_this_projects(d))
             .and_then(|(d, _)| d.number().ok())
             .map(|n| Written::Bracketed(format!("D{n}"))),
         _ => None,
