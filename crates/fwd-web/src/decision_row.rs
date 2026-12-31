@@ -108,7 +108,7 @@ pub fn why_it_closed(
 }
 
 /// The "Why it closed" section of the record of the decision `id`: [`why_it_closed`], its comments
-/// being the page's messages on it, drawn as a message's text is (`references::content`); nothing
+/// being the page's messages on it, drawn as its other texts are (`references::labelled`); nothing
 /// while there is nothing to say. A memo holds the note, so the section redraws when the note
 /// changes, not whenever any message of the project does.
 pub fn closing_section(id: EntityId) -> impl IntoView {
@@ -121,11 +121,7 @@ pub fn closing_section(id: EntityId) -> impl IntoView {
             .collect();
         why_it_closed(d.status().ok(), d.closed_reason().ok().flatten(), &comments)
     });
-    move || {
-        note.get().map(|note| {
-            view! { <section class="prose"><h4>"Why it closed"</h4><p>{references::content(&note)}</p></section> }
-        })
-    }
+    move || note.get().and_then(|note| references::labelled("Why it closed", note))
 }
 
 /// Who ruled on a decision and when, or who proposed it: "decided by dnorman, 2026-09-24".

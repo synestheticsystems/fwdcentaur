@@ -528,11 +528,7 @@ fn task_record(kind: Kind, subject: EntityId) -> AnyView {
 
 /// Labelled prose, each piece that says something.
 fn prose(parts: impl Iterator<Item = (&'static str, String)>) -> AnyView {
-    parts
-        .filter(|(_, text)| !text.trim().is_empty())
-        .map(|(label, text)| view! { <section class="prose"><h4>{label}</h4><p>{references::content(&text)}</p></section> })
-        .collect::<Vec<_>>()
-        .into_any()
+    parts.filter_map(|(label, text)| references::labelled(label, text)).collect::<Vec<_>>().into_any()
 }
 
 /// One row of Waiting on you, about `subject`, which asks a move of `kind`, as `sorted` holds it on
