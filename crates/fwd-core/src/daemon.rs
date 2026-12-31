@@ -21,15 +21,16 @@
 //! ([`Client::while_writing`]).
 //!
 //! A daemon that holds the lifetime lock but that no command reaches is named by the record it
-//! writes into the lock, with the line that ends it ([`find`]).
+//! writes into the lock, with the line that ends it; one that has not begun to listen, only once it
+//! has held the lock for longer than a start takes ([`find`]).
 
 mod find;
 mod holder;
 #[cfg(test)]
 mod tests;
 
-use find::{classify, not_answering, LockHeld};
-pub use find::{find, Busy, Found, NotAnswering, StoppedNothing, Unnamed, Unreached};
+use find::{classify, recorded, LockHeld, Recorded};
+pub use find::{find, Busy, Found, NotAnswering, Starting, StoppedNothing, Unnamed, Unreached};
 pub use holder::{lock_holder, LockHolder};
 
 use crate::daemon_socket;
@@ -528,6 +529,7 @@ pub async fn ensure_running(paths: &Paths, autostart: &Autostart) -> Result<Runn
     let Autostart::Spawn { daemon_bin } = autostart else {
         return match find(paths).await? {
             Found::Answering(running) => Ok(running),
+            Found::Starting => Err(Starting.into()),
             Found::Unreached(daemon) => Err(daemon.into()),
             Found::Unnamed => Err(Unnamed.into()),
             Found::Busy => Err(NotStarted::BusyAndAutostartOff.into()),
@@ -546,9 +548,9 @@ pub async fn ensure_running(paths: &Paths, autostart: &Autostart) -> Result<Runn
     // its process ends), or wedged; spawning another would only make the newcomer exit, so this
     // waits, and spawns once the lock comes free without an answer. It spawns at most once, so a
     // daemon that fails at start is reported rather than retried. At the deadline it reports who
-    // holds the lock ([`classify`]), but does not name the daemon it spawned itself while that one has
-    // not begun to listen: a large store takes longer than the deadline to open, and to name the daemon
-    // would hand the line that ends it to the command that asked for it. Pids are never killed on the
+    // holds the lock ([`classify`]), but does not name a daemon that is still starting, whoever
+    // spawned it: a large store takes longer than the deadline to open, and to name the daemon would
+    // hand the line that ends it to the command that waits for it. Pids are never killed on the
     // strength of a file.
     let mut spawned = false;
     let deadline = Instant::now() + START_DEADLINE;
@@ -567,11 +569,10 @@ pub async fn ensure_running(paths: &Paths, autostart: &Autostart) -> Result<Runn
         }
         if Instant::now() >= deadline {
             let log = paths.log_path();
-            return Err(match classify(paths, &bootstrap, &unanswered)? {
-                LockHeld::Named(daemon) if spawned && daemon.why == Unreached::NotListening => {
-                    NotStarted::StillStarting { log }.into()
-                }
-                LockHeld::Named(daemon) => daemon.into(),
+            return Err(match classify(paths, &bootstrap, &unanswered).await? {
+                LockHeld::Named(Recorded::Answering(running)) => return Ok(running),
+                LockHeld::Named(Recorded::Starting) => NotStarted::StillStarting { log }.into(),
+                LockHeld::Named(Recorded::Unreached(daemon)) => daemon.into(),
                 LockHeld::Unnamed => NotStarted::Unnamed { log }.into(),
                 LockHeld::Free if spawned => NotStarted::Ended { log }.into(),
                 LockHeld::Free => anyhow!(
@@ -590,15 +591,16 @@ pub async fn ensure_running(paths: &Paths, autostart: &Autostart) -> Result<Runn
 /// that has just failed; else that another command has held the bootstrap lock all along, which is said
 /// also of a daemon that has not begun to listen: whoever holds that lock is starting it, on a large
 /// store for longer than a command waits, and to name it would hand the line that ends it to every
-/// command that waits. One stuck there with nobody starting it is named by the command that then takes
-/// the lock.
+/// command that waits. One stuck there is named by a command that takes the lock once the daemon has
+/// held the lifetime lock for longer than a start takes.
 async fn gave_up_on_bootstrap(paths: &Paths) -> Result<Running> {
     let unanswered = match probe(paths).await? {
         Probe::Answering(running) => return Ok(running),
         Probe::Unanswered(unanswered) => unanswered,
     };
-    Err(match not_answering(paths, &unanswered)? {
-        Some(daemon) if daemon.why != Unreached::NotListening => daemon.into(),
+    Err(match recorded(paths, &unanswered).await? {
+        Some(Recorded::Answering(running)) => return Ok(running),
+        Some(Recorded::Unreached(daemon)) if daemon.why != Unreached::NotListening => daemon.into(),
         _ => NotStarted::BootstrapHeld { path: paths.bootstrap_lock() }.into(),
     })
 }
@@ -615,8 +617,9 @@ pub enum NotStarted {
     /// At the start deadline, a process that names no daemon holds the lifetime lock.
     #[error("{}; see {}", Unnamed, .log.display())]
     Unnamed { log: PathBuf },
-    /// At the start deadline, the daemon this command started has not begun to listen.
-    #[error("the daemon this command started is not answering yet: {}; ask again, or see {}", Unreached::NotListening, .log.display())]
+    /// At the start deadline, a daemon that this command or another started has not begun to listen, and
+    /// may still be opening its projects.
+    #[error("{}, or see {}", Starting, .log.display())]
     StillStarting { log: PathBuf },
     /// The daemon this command started ended before it answered.
     #[error("the daemon this command started ended before it answered; see {}", .log.display())]

@@ -1,6 +1,7 @@
-//! The launcher's reports when no daemon answers, `stop` on a daemon that stops answering after it
+//! The launcher's reports when no daemon answers, or one only as the launcher gives up, `stop` on a daemon that stops answering after it
 //! was found, the probe's one deadline, and the bound on a command's wait for its node.
 
+use super::find::tests::begins_to_listen_during_a_probe;
 use super::holder::tests::paths;
 use super::*;
 
@@ -49,6 +50,29 @@ async fn a_launcher_that_gives_up_on_the_bootstrap_lock_with_no_daemon_named_say
     let _bootstrap = try_lock(&paths.bootstrap_lock()).expect("the bootstrap lock").expect("free");
     let error = ensure_running(&paths, &a_launcher()).await.expect_err("no daemon answers");
     assert!(matches!(error.downcast_ref::<NotStarted>(), Some(NotStarted::BootstrapHeld { .. })), "{error:#}");
+}
+
+/// A launcher that gives up waiting for the bootstrap lock is given the daemon that begins to listen
+/// during the probe it makes then, which is its second.
+#[tokio::test]
+async fn a_launcher_that_gives_up_on_the_bootstrap_lock_is_given_a_daemon_that_begins_to_listen_then() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let paths = paths(dir.path());
+    let _bootstrap = try_lock(&paths.bootstrap_lock()).expect("the bootstrap lock").expect("free");
+    let pf = begins_to_listen_during_a_probe(&paths, |probes| (probes == 2).then_some(Duration::ZERO)).await;
+    assert_eq!(ensure_running(&paths, &a_launcher()).await.expect("it answers").pf, pf);
+}
+
+/// A launcher whose start deadline passes during a probe is given the daemon that began to listen during
+/// that probe. The probe is one made a second before the deadline, held for two.
+#[tokio::test]
+async fn a_launcher_at_its_deadline_is_given_a_daemon_that_begins_to_listen_during_its_last_probe() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let paths = paths(dir.path());
+    let a_second = Duration::from_secs(1);
+    let last = Instant::now() + START_DEADLINE - a_second;
+    let pf = begins_to_listen_during_a_probe(&paths, move |_| (Instant::now() >= last).then_some(2 * a_second)).await;
+    assert_eq!(ensure_running(&paths, &a_launcher()).await.expect("it answers").pf, pf);
 }
 
 /// A launcher whose daemon ends before it answers says so at its deadline: here the daemon it

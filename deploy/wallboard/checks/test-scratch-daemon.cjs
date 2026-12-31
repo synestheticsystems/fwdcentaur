@@ -17,6 +17,7 @@ const SCENARIOS = {
   membership: require('./scratch-daemon/scenarios/membership.cjs'),
   relations: require('./scratch-daemon/scenarios/relations.cjs'),
   'card-text': require('./scratch-daemon/scenarios/card-text.cjs'),
+  'on-hold': require('./scratch-daemon/scenarios/on-hold.cjs'),
 };
 
 (async () => {

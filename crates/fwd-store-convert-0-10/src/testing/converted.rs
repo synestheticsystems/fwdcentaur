@@ -25,7 +25,7 @@ use crate::fwd::commons::Minted;
 use crate::fwd::former::own::Own;
 use crate::fwd::Conversion;
 use crate::stop::Stop;
-use crate::testing::fixture;
+use crate::testing::fixture::{self, ToldHold};
 
 /// A store, what it becomes, and the store that was made of it.
 pub struct Converted {
@@ -39,6 +39,11 @@ pub struct Converted {
 pub static FIXTURE: LazyLock<Converted> = LazyLock::new(|| Converted::of(fixture::survey("migrated")));
 /// That of `unmarked`, whose catalog has no component for the mark of what a conversion wrote.
 pub static UNMARKED: LazyLock<Converted> = LazyLock::new(|| Converted::of(fixture::survey("unmarked")));
+
+/// Each of the two with the holds that the README tells of.
+pub fn with_told_holds() -> [(&'static Converted, Vec<ToldHold>); 2] {
+    [(&*FIXTURE, fixture::holds_told_of("migrated")), (&*UNMARKED, fixture::holds_told_of("unmarked"))]
+}
 
 impl Converted {
     pub fn of(old: Survey) -> Self {

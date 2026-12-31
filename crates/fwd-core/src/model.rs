@@ -658,7 +658,7 @@ string_enum_property!(MessageStatus);
 #[component(label = "message")]
 pub struct MessageRouting {
     /// How soon it wants an answer or a look, set by its author. A question's may be set again once
-    /// it is asked, by its asker, an agent that succeeded its asker, or the person it asks
+    /// it is asked, by whoever answers for it (`answering`) or the person it asks
     /// (`question_priority::set`).
     #[active_type(LWW)]
     pub priority: MessagePriority,

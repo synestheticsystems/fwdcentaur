@@ -10,7 +10,8 @@
 //! A memory is attached to the session whose agent wrote it down, and may be attached to others. fwd
 //! holds no record of a session, so it is attached to principals of the session's agents, by an
 //! `attached_to` relation for each, which lives with the memory in its project (`attachments`). What
-//! a session has attached is what any of its principals has (`actor`). A memory that is attached to
+//! a session has attached is what any of its principals has (`actor`). An agent is given its own as its
+//! context starts over, with how many others its session has (`at_a_start`). A memory that is attached to
 //! someone else, or was, says so to whoever finds it (`standing`), so that no one takes it to hold
 //! more broadly than where it was learned. What is done to several memories at once is done to all of
 //! a project's or to none (`several`). An attachment that does not read has the lists that read it count
@@ -23,17 +24,21 @@
 //! Nothing here acts by how old a memory is or by how long nobody used it.
 
 mod actor;
+mod at_a_start;
 mod attachments;
 mod several;
 mod standing;
 mod touches;
 mod unread;
 
-pub use actor::Actor;
+pub use actor::{Actor, Attachees};
+pub use at_a_start::{at_a_start, AtAStart};
+use attachments::followed;
 pub use attachments::{attach, attached_to_any, detach, Attached, Detached};
 pub use standing::{of_project, standing, Standing};
 pub(crate) use touches::touch_named;
 pub use touches::{bears_on, touch, touches, NotWork, Occasion, Touch, BEARS_ON_KEY};
+use unread::count;
 pub use unread::{RelationNotRead, Unreadable};
 
 use crate::lifecycle;
@@ -51,6 +56,7 @@ use ankurah_commons::records::{
 };
 use anyhow::{bail, Result};
 use serde_json::json;
+use std::collections::BTreeSet;
 
 /// The components every memory carries beside its placement, which a read takes it by: `Memory` tells
 /// it from the other kinds of record a placement is on.
@@ -61,6 +67,11 @@ pub type PlacedMemory = (PlacementView, MemoryParts);
 
 /// How many characters a memory's title has at most: a sentence, which every list shows whole.
 pub const TITLE_LIMIT: usize = 200;
+
+/// The most open memories attached to one session, its own thread's and its subagents' together, that
+/// its agents are not asked to go through. What an agent reads at its start is kept short by letting go
+/// what no longer bears on the work, and not by a cut.
+pub const ATTACHED_TO_SESSION_THRESHOLD: usize = 12;
 
 /// How a memory ended, as its `Closed.outcome` says. It has no status of its own: it is open until
 /// it carries `Closed` with a time.
@@ -126,16 +137,20 @@ pub struct NewMemory<'a> {
 #[derive(Debug)]
 pub struct Made {
     pub memory: PlacedMemory,
-    /// The memories attached to the writer's session that could not be read, so that whether one of
-    /// them says the same is not known.
+    /// The memories of the project that could not be read, so that whether one of them says the same and is
+    /// still open is not known.
     pub not_compared: Unreadable,
+    /// How many are attached to the writer's session with this one, of those that can be read; none for a
+    /// writer no session is known for.
+    pub of_session: Option<usize>,
 }
 
 /// Writes down a memory in the graph's project, attached to the principal `actor` acts as, in one
-/// transaction, so that none is ever made attached to no one. One whose title the actor's session has
-/// attached already in this project, but for case and spacing, is refused naming the one that stands,
-/// so that a command run twice makes one. A memory of the session that cannot be read stops no other
-/// from being written down, and is said instead ([`Made::not_compared`]).
+/// transaction, so that none is ever made attached to no one. One whose title an open memory of the
+/// project has already, but for case and spacing, is refused naming that one, whomever it is attached
+/// to, so that a command run twice makes one memory, and so do two agents that learned the same. A
+/// memory that cannot be compared stops no other from being written down, and is said instead
+/// ([`Made::not_compared`]).
 pub async fn create(graph: &ProjectGraph, actor: &Actor, new: NewMemory<'_>) -> Result<Made> {
     actor.refuse_person("a memory is attached to the session of the agent that writes it down, and a person's command is of none, so a person writes none down yet")?;
     let title = checked_title(new.title)?;
@@ -143,14 +158,18 @@ pub async fn create(graph: &ProjectGraph, actor: &Actor, new: NewMemory<'_>) -> 
     if why.is_empty() {
         bail!("a memory says why it is worth keeping and what it rests on: --why cannot be blank");
     }
-    let of_session = attached_to_any(graph, actor.session_or_self()).await?;
-    if let Some(same) = titled_alike(graph, &of_session.listed, &title)? {
-        bail!(
-            "refused: {} says the same and is attached to your session; `fwd memory show {}` shows it",
-            short_id(&same),
-            short_id(&same)
-        );
-    }
+    let not_compared = match titled_alike(graph, &title).await? {
+        Alike::Stands(same) => {
+            let same = short_id(&same);
+            bail!("refused: the memory {same} of this project says the same; `fwd memory show {same}` shows it, and `fwd memory attach {same}` attaches it to you")
+        }
+        Alike::NoneRead { not_compared } => not_compared,
+    };
+    // Read before the memory is made, so that a read that fails is not taken for one that was not made.
+    let of_session = match actor.session() {
+        Some(session) => Some(attached_to_any(graph, session).await?.listed.len() + 1),
+        None => None,
+    };
     let trx = graph.begin();
     let (placement, memory, title, why, description, created) = trx
         .create(&(
@@ -167,7 +186,7 @@ pub async fn create(graph: &ProjectGraph, actor: &Actor, new: NewMemory<'_>) -> 
     let memory = (placement.read()?, parts);
     trx.create(&relation_to_maker(&trx, actor.me, RelationKind::AttachedTo, placement.id())).await?;
     trx.commit().await?;
-    Ok(Made { memory, not_compared: of_session.unreadable })
+    Ok(Made { memory, not_compared, of_session })
 }
 
 /// `title` as a memory keeps it, on one line; refused where it is blank, is longer than
@@ -193,20 +212,51 @@ fn checked_title(title: &str) -> Result<String> {
     Ok(title)
 }
 
-/// The one of `memories` that is of the graph's project and titled `title` but for case and spacing,
-/// if there is one.
-fn titled_alike(
-    graph: &ProjectGraph,
-    memories: &[Attached],
-    title: &str,
-) -> Result<Option<EntityId>, PropertyAccessError> {
+/// Whether a memory of a project says what a new one would.
+enum Alike {
+    /// This one does, and is open.
+    Stands(EntityId),
+    /// None that could be read does; of these it could not be.
+    NoneRead { not_compared: Unreadable },
+}
+
+/// Whether an open memory of the graph's project is titled `title` but for case and spacing. A project's
+/// memories are found by the attachments made in it, whatever became of them, since each memory is made
+/// with one (`ProjectGraph::relations_of_kind`), and each is then read by its id and compared here: a read
+/// that selected by what only a memory carries would load every record of a store that holds none.
+async fn titled_alike(graph: &ProjectGraph, title: &str) -> Result<Alike> {
     let wanted = title.to_lowercase();
-    for Attached { memory: (placement, (_, title, ..)), .. } in memories {
-        if graph.owns(placement) && one_line(&title.title()?).to_lowercase() == wanted {
-            return Ok(Some(placement.id()));
+    let mut not_compared = Unreadable::new();
+    let mut memories = BTreeSet::new();
+    for r in graph.relations_of_kind(RelationKind::AttachedTo).await? {
+        match r.from_id() {
+            Ok(memory) => {
+                memories.insert(memory);
+            }
+            Err(unread) => count(&mut not_compared, RelationNotRead::new(&r, unread)),
         }
     }
-    Ok(None)
+    for id in memories {
+        // One that is not whole no one could attach in place of the new one.
+        let Some((memory, _)) = followed(graph, id).await? else {
+            not_compared.insert(id, None);
+            continue;
+        };
+        let (placement, (_, said, ..)) = &memory;
+        let alike = said.title().map(|said| one_line(&said).to_lowercase() == wanted);
+        if !graph.owns(placement) || matches!(alike, Ok(false)) {
+            continue;
+        }
+        let closed = graph.component_of::<ClosedView>(placement).await?;
+        match outcome_once_read(&memory, closed.as_ref()) {
+            Ok(None) => return Ok(Alike::Stands(placement.id())),
+            Ok(Some(_)) => {}
+            Err(_) => {
+                not_compared.insert(id, None);
+            }
+        }
+    }
+    Ok(Alike::NoneRead { not_compared })
 }
 
 /// Refuses an act on a memory that has ended, in the words `refused` ends with.

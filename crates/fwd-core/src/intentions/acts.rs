@@ -40,10 +40,10 @@ pub async fn respond(
 
 /// Gives the intention a new title, new words, or both, as `by` rewords it in its speaker's words
 /// (`in_speakers_words`): new words are quoted as theirs, beside the quotations of the words
-/// before. One fulfilled or withdrawn is not reworded. Its comment gives the old title and the new,
-/// and the new words, then `note`. Whatever is given as it stands changes nothing, and when nothing
-/// changes nothing is written: a note given then is refused rather than dropped. True when it
-/// changed.
+/// before. One found fulfilled or withdrawn, before its comment is prepared or once it is, is not
+/// reworded. Its comment gives the old title and the new, and the new words, then `note`. Whatever is
+/// given as it stands changes nothing, and when nothing changes nothing is written: a note given then
+/// is refused rather than dropped. True when it changed.
 pub async fn reword(
     graph: &ProjectGraph,
     by: EntityId,
@@ -53,9 +53,7 @@ pub async fn reword(
     said_by: Option<EntityId>,
     note: Option<&str>,
 ) -> Result<bool> {
-    if let Some(ended) = outcome(graph.component_of::<ClosedView>(placement).await?.as_ref())? {
-        bail!("the intention is {ended}, and is not reworded");
-    }
+    refuse_ended(graph, placement, ", and is not reworded").await?;
     let written_for = in_speakers_words(graph, placement, by, said_by).await?;
     let title = title.map(str::trim);
     if title.is_some_and(str::is_empty) {
@@ -80,17 +78,17 @@ pub async fn reword(
         said.push(words_now(w));
     }
     let comment = prepare_comment(graph, by, placement.id(), &said, note, &[]).await?;
+    let (there, placement) = read_again(graph, placement, ", and is not reworded").await?;
     let now = now_ms();
-    let there = graph.graph_of(placement)?;
     let trx = there.begin();
     if let Some(t) = new_title {
-        trx.edit_part::<Title>(placement).await?.title()?.set(&t.to_string())?;
+        trx.edit_part::<Title>(&placement).await?.title()?.set(&t.to_string())?;
     }
     if let Some(w) = new_words {
-        trx.edit_part::<Description>(placement).await?.description()?.replace(w)?;
+        trx.edit_part::<Description>(&placement).await?.description()?.replace(w)?;
         quotation::quote_given(&trx, placement.id(), w.to_string(), written_for, by, now).await?;
     }
-    lifecycle::record_edit(&there, &trx, placement, by, now).await?;
+    lifecycle::record_edit(&there, &trx, &placement, by, now).await?;
     comment.write(&trx).await?;
     trx.commit().await?;
     Ok(true)
@@ -136,9 +134,9 @@ pub async fn withdraw(
 }
 
 /// Ends the intention as `ending` says, with `reason`, trimmed, as its `Closed`'s reason when it
-/// says anything, and a comment saying how it ended and why, then `note`. One ended already is
-/// refused. One reopened carries its `Closed` still, every field cleared, as the Commons reopen a
-/// record, so closing it again fills that in.
+/// says anything, and a comment saying how it ended and why, then `note`. One found ended, before
+/// its comment is prepared or once it is, is refused. One reopened carries its `Closed` still, every
+/// field cleared, as the Commons reopen a record, so closing it again fills that in.
 async fn close(
     graph: &ProjectGraph,
     by: EntityId,
@@ -148,9 +146,7 @@ async fn close(
     said_by: Option<EntityId>,
     note: Option<&str>,
 ) -> Result<()> {
-    if let Some(ended) = outcome(graph.component_of::<ClosedView>(placement).await?.as_ref())? {
-        bail!("the intention is {ended} already");
-    }
+    refuse_ended(graph, placement, " already").await?;
     in_speakers_words(graph, placement, by, said_by).await?;
     let reason = given(reason).map(str::to_string);
     let ended = match ending {
@@ -162,10 +158,10 @@ async fn close(
         None => format!("{ended}."),
     };
     let comment = prepare_comment(graph, by, placement.id(), &[said], note, &[]).await?;
-    let there = graph.graph_of(placement)?;
+    let (there, placement) = read_again(graph, placement, " already").await?;
     let trx = there.begin();
     let closed = lifecycle::closed(by, now_ms(), ending.to_string(), reason);
-    lifecycle::record_ending(&there, &trx, placement, closed).await?;
+    lifecycle::record_ending(&there, &trx, &placement, closed).await?;
     comment.write(&trx).await?;
     Ok(trx.commit().await?)
 }
@@ -223,6 +219,31 @@ pub async fn unassign_from(
     comment.write(&trx).await?;
     trx.commit().await?;
     Ok(off)
+}
+
+/// Refuses an act on the intention `placement` is on once it is fulfilled or withdrawn, saying which;
+/// `so` ends the sentence.
+async fn refuse_ended(graph: &ProjectGraph, placement: &PlacementView, so: &str) -> Result<()> {
+    if let Some(ended) = outcome(graph.component_of::<ClosedView>(placement).await?.as_ref())? {
+        bail!("the intention is {ended}{so}");
+    }
+    Ok(())
+}
+
+/// The graph of the project the intention is in, and its placement read again there, for an act that has
+/// its comment and is to write; refused as [`refuse_ended`] says. What the note names is asked for one
+/// after another, and an ending someone made meanwhile would be written over, as one still is that is
+/// made after this look and before the act's own write. An act looks before its comment too, since
+/// reading a note that names a file makes a highlight.
+async fn read_again(
+    graph: &ProjectGraph,
+    placement: &PlacementView,
+    so: &str,
+) -> Result<(ProjectGraph, PlacementView)> {
+    let there = graph.graph_of(placement)?;
+    let placement: PlacementView = there.get(placement.id()).await?;
+    refuse_ended(&there, &placement, so).await?;
+    Ok((there, placement))
 }
 
 /// Refuses a change to the intention `placement` is on unless it is written in its speaker's words

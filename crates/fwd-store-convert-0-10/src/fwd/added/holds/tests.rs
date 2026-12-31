@@ -1,18 +1,16 @@
+mod by_fwd;
+
 use ankurah::proto::Membership;
 
 use super::*;
-use crate::carry::c8df01cc::shapes::{Id32, Value as Old};
+use crate::carry::c8df01cc::shapes::{Id32, PropertyId as OldProperty, Value as Old};
+use crate::carry::c8df01cc::survey::Record;
 use crate::carry::change::entries_of;
 use crate::carry::translation::Present;
-use crate::fwd::added::tests::form;
-use crate::testing::converted::{Converted, FIXTURE, UNMARKED};
-use crate::testing::fixture::{self, ToldHold};
+use crate::fwd::added::tests::{form, Form};
+use crate::fwd::former::own::Own;
+use crate::testing::converted::{with_told_holds, Converted, FIXTURE};
 use crate::testing::made_store::MadeStore;
-
-/// The two folders whose stores are converted, each with its conversion and what its README tells.
-fn told() -> [(&'static Converted, Vec<ToldHold>); 2] {
-    [(&*FIXTURE, fixture::holds_told_of("migrated")), (&*UNMARKED, fixture::holds_told_of("unmarked"))]
-}
 
 /// The component of the mark, and its property, wherever the definitions came from.
 fn mark(converted: &Converted) -> (ComponentId, PropertyId) {
@@ -27,15 +25,15 @@ fn mark(converted: &Converted) -> (ComponentId, PropertyId) {
 
 /// The project of `task` in the former store.
 fn project_of(converted: &Converted, task: &Id32) -> EntityId {
-    let own = crate::fwd::former::own::Own::of(&converted.old.catalog).unwrap();
-    let property = crate::carry::c8df01cc::shapes::PropertyId::EntityId(own.property("task", "project").unwrap());
+    let own = Own::of(&converted.old.catalog).unwrap();
+    let property = OldProperty::EntityId(own.property("task", "project").unwrap());
     let Some(Old::EntityId(project)) = converted.old.record(task).unwrap().value(&property) else { panic!("{task}") };
     converted.new_id(project)
 }
 
 #[test]
 fn the_comment_of_each_hold_says_what_the_readme_tells_and_nothing_else() {
-    for (converted, mut told) in told() {
+    for (converted, mut told) in with_told_holds() {
         // Those that ended have none: there is one for each that stands.
         told.sort_by_key(|hold| hold.time);
         let comments = &converted.conversion.added.in_order;
@@ -78,26 +76,32 @@ fn the_comment_of_each_hold_says_what_the_readme_tells_and_nothing_else() {
     }
 }
 
+/// The form of `comment`, the fixture's for a hold, without the mark, which a message has not that someone wrote.
+fn form_but_for_the_mark(comment: &Event) -> Form {
+    let (marked, migration) = mark(&FIXTURE);
+    let mut form = form(comment);
+    assert_eq!(form.operations.pop(), Some(None), "the last one is a membership, the mark's");
+    assert!(form.components.remove(&marked));
+    assert!(form.values.remove(&migration).is_some());
+    form
+}
+
 /// So that whatever reads a message reads the comment as well.
 #[test]
 fn the_comment_of_a_hold_has_the_form_of_a_message_that_was_never_edited_or_resolved_but_for_the_mark() {
     let of_a_message = FIXTURE.own("message");
     let messages = FIXTURE.conversion.translation.records.iter();
     let messages = messages.filter(|record| record.present().components.contains(&of_a_message));
-    let never_changed = messages.filter(|record| record.present().components.len() == 4);
-    let forms: Vec<_> = never_changed.map(|record| form(&record.events[0].new)).collect();
-    assert!(!forms.is_empty());
-    let (marked, migration) = mark(&FIXTURE);
+    let never_changed: Vec<_> = messages.filter(|record| record.present().components.len() == 4).collect();
+    assert!(!never_changed.is_empty());
     for comment in &FIXTURE.conversion.added.in_order {
-        let mut comment = form(comment);
-        assert_eq!(comment.operations.pop(), Some(None), "one membership more, the mark's");
-        assert!(comment.components.remove(&marked));
-        assert!(comment.values.remove(&migration).is_some());
-        for message in &forms {
+        let comment = form_but_for_the_mark(comment);
+        for message in &never_changed {
+            let message = form(&message.events[0].new);
             assert_eq!((&comment.operations, &comment.components), (&message.operations, &message.components));
             assert_eq!(comment.texts, message.texts);
             assert!(comment.values.keys().eq(message.values.keys()));
-            // One that is cleared in either is of no kind that shows.
+            // A message need not be about a task, and one that is cleared in either is of no kind that shows.
             let kinds = comment.values.values().zip(message.values.values());
             assert!(kinds.into_iter().all(|(one, other)| one.is_none() || other.is_none() || one == other));
         }
@@ -106,7 +110,7 @@ fn the_comment_of_a_hold_has_the_form_of_a_message_that_was_never_edited_or_reso
 
 #[test]
 fn a_task_that_was_open_or_in_progress_gets_the_status_on_hold_after_its_last_event_and_no_other_does() {
-    for (converted, told) in told() {
+    for (converted, told) in with_told_holds() {
         let status = converted.own_property("task", "status");
         let applies = told.iter().filter(|hold| ["open", "in_progress"].contains(&hold.status.as_str()));
         let applies: Vec<EntityId> = applies.map(|hold| converted.new_id(&hold.task)).collect();

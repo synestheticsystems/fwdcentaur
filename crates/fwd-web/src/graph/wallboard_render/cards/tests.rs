@@ -156,9 +156,8 @@ fn wallboard_draws_a_selected_task_only_once_it_is_due() {
             TaskStatus::InReview,
         ],
     };
-    // `comes_due` here is what `clock::comes_due` answers at `NOW`, from the status and date it reads.
     let draws = |status: TaskStatus, date: Option<i64>| {
-        let comes_due = date.filter(|_| fwd_core::rules::not_yet_due(status, date, NOW));
+        let comes_due = date.and_then(|date| clock::still_to_come(status, date, NOW));
         wallboard_draws(&selection, Some(status), comes_due)
     };
     assert!(!draws(TaskStatus::Open, Some(NOW + 1)), "open, its date still to come");
@@ -190,7 +189,7 @@ fn a_task_on_hold_is_drawn_as_on_hold_and_only_where_on_hold_is_chosen() {
     assert!(draws(&[TaskStatus::OnHold]) && !draws(&[TaskStatus::Open, TaskStatus::InProgress]));
     assert!(!draws(&crate::wallboard::Settings::default().selection.statuses));
 
-    let cards = card_of(TaskStatus::OnHold, &Availability::of(id(1), true, &[]));
+    let cards = card_of(TaskStatus::OnHold, &Availability::of(id(1), Some(TaskStatus::OnHold), &[]));
     let placing = super::super::Placing::of(&cards);
     assert_eq!(placing.tasks[0].status, fmt::status_rank(TaskStatus::OnHold));
     let frame = super::super::markup::frame(&cards, &placing.pack(), &HashMap::new());
@@ -234,11 +233,11 @@ fn a_card_on_hold_says_on_hold_once_as_its_status_and_fades_all_the_same() {
         shown + rest
     };
     let says_on_hold = |drawn: &str| drawn.to_lowercase().matches("on hold").count();
-    let card = drawn(&Availability::of(id(1), true, &[]));
+    let card = drawn(&Availability::of(id(1), Some(TaskStatus::OnHold), &[]));
     assert_eq!(says_on_hold(&card), 1, "{card}");
     assert!(card.contains(">on hold · teammate<") && !card.contains("wallboard-availability"), "{card}");
     assert!(card.contains("status-on_hold availability-waiting"), "it fades as a held card does: {card}");
-    let card = drawn(&Availability::of(id(1), true, &[Here(id(2), Some(TaskStatus::Open))]));
+    let card = drawn(&Availability::of(id(1), Some(TaskStatus::OnHold), &[Here(id(2), Some(TaskStatus::Open))]));
     assert_eq!(says_on_hold(&card), 1, "blocked too: {card}");
     assert!(card.contains(r#"<text x="9" y="15">Blocked</text>"#) && card.contains("availability-waiting"), "{card}");
 }
@@ -252,8 +251,11 @@ fn wallboard_task_waiting_for_one_not_yet_due_reads_as_blocked_with_no_arrow() {
     assert!(!wallboard_relation(&HashSet::from([waiting]), &waits(1, 2)));
     assert!(wallboard_relation(&HashSet::from([waiting, not_yet_due]), &waits(1, 2)), "drawn once both its tasks are");
     for status in [TaskStatus::Open, TaskStatus::Proposed] {
-        let availability =
-            Availability::of(waiting, false, &[fwd_core::rules::Dependency::Here(not_yet_due, Some(status))]);
+        let availability = Availability::of(
+            waiting,
+            Some(TaskStatus::Open),
+            &[fwd_core::rules::Dependency::Here(not_yet_due, Some(status))],
+        );
         assert_eq!(availability.labels(), ["Blocked"]);
         assert!(availability.quiet(), "faded with every other blocked card");
     }

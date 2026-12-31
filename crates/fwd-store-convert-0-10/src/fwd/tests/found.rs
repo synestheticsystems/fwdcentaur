@@ -10,6 +10,7 @@ use ankurah_commons::records::{
     AcceptanceCriteria, Closed, Created, Description, Edited, Labels, Priority, Reason, Title,
 };
 
+use super::members;
 use crate::carry::c8df01cc::shapes::{Id32, PropertyId as Old, Value};
 use crate::carry::c8df01cc::survey::Record;
 use crate::carry::translation::Present;
@@ -19,13 +20,6 @@ use crate::fwd::former::kinds::{Kind, PLACEMENT, PROJECT_OF};
 use crate::fwd::former::own::Own;
 use crate::testing::converted::{column, components, through_a_node, Converted, FIXTURE, UNMARKED};
 use crate::testing::made_store::MadeStore;
-
-/// The carried records of the fixture that are in the component labelled `label`.
-fn members(names: &MadeStore, label: &str) -> Vec<&'static Record> {
-    let component = names.component(label);
-    let carried = |record: &&Record| FIXTURE.conversion.translation.record_ids.contains_key(&record.id);
-    FIXTURE.old.records.iter().filter(carried).filter(|record| record.memberships.contains(&component)).collect()
-}
 
 /// The new ids of those of `records` whose value under `property` is the id `is`.
 fn having(names: &MadeStore, records: &[&Record], property: &str, is: Id32) -> BTreeSet<EntityId> {

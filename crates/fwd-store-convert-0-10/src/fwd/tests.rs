@@ -1,7 +1,7 @@
 //! What becomes of the fixture's records under fwd's plan.
 
+mod by_fwd;
 mod found;
-mod intentions;
 mod messages;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,11 +10,20 @@ use ankurah::{PropertyId, Value};
 
 use super::*;
 use crate::carry::c8df01cc::shapes::{Id32, PropertyId as Old, Value as OldValue};
+use crate::carry::c8df01cc::survey::Record;
 use crate::carry::change::entries_of;
 use crate::carry::translation::CarriedRecord;
 use crate::fwd::former::kinds::Kind;
+use crate::testing::converted::FIXTURE;
 use crate::testing::fixture;
 use crate::testing::made_store::MadeStore;
+
+/// The carried records of the fixture that are in the component labelled `label`.
+fn members(names: &MadeStore, label: &str) -> Vec<&'static Record> {
+    let component = names.component(label);
+    let carried = |record: &&Record| FIXTURE.conversion.translation.record_ids.contains_key(&record.id);
+    FIXTURE.old.records.iter().filter(carried).filter(|record| record.memberships.contains(&component)).collect()
+}
 
 /// A store with its conversion.
 struct MadeConversion {
@@ -60,17 +69,11 @@ fn every_entry_under_hold_stays_in_its_event_and_so_do_the_reasons_that_stand_no
         }
     }
     assert_eq!(entries, 41);
-    let readme = fixture::readme_of("migrated");
-    let over = readme.lines().filter(|line| line.contains("` | ended | ") || line.contains("` | replaced | "));
-    let mut told = 0;
-    for line in over {
-        let columns: Vec<&str> = line.split(" | ").collect();
-        let task = Id32::from_base64(columns[1].trim_matches('`')).unwrap();
-        let reason: String = serde_json::from_str(columns[3].trim_end_matches(" |").trim_matches('`')).unwrap();
-        assert!(reasons[&task].contains(&reason), "{line}");
-        told += 1;
+    let over = fixture::past_holds_told_of("migrated");
+    assert_eq!(over.len(), 3);
+    for hold in over {
+        assert!(reasons[&hold.task].contains(&hold.reason), "{}", hold.task);
     }
-    assert_eq!(told, 3);
 }
 
 #[test]

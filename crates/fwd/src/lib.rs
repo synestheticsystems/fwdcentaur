@@ -31,7 +31,6 @@ use fwd_core::task_move;
 use fwd_core::working_set::Holder;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, HashMap};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -44,6 +43,7 @@ pub mod mcp;
 mod mcp_stdio;
 mod memories;
 mod moved;
+mod nudges;
 mod relations;
 mod runs_in;
 mod serve;
@@ -460,12 +460,13 @@ enum Command {
     },
     /// What the agent that runs it holds, in one read: for each principal bound to it, in every
     /// project of the node, the questions that wait on it and those it asked, the tasks assigned to
-    /// it, its unread notifications and the ready tasks it could start.
+    /// it, its unread notifications and the ready tasks it could start; then the memories attached to
+    /// it.
     ///
     /// Without an agent (no stamp, no hook's JSON, no --session), it reads for the principal the
     /// command acts as, in its project. The text, and the JSON a panel draws, list each record on
-    /// one line by its id, the most important first, and end, when something was left out, with a
-    /// line naming what and the command that prints it.
+    /// one line by its id, and end, when they do not give a list whole, with a line that says so and
+    /// names the command that does.
     // The name it had before is read as it, and listed nowhere (`agent_context::old_name`).
     #[command(alias = agent_context::old_name::NAME)]
     Context {
@@ -474,15 +475,17 @@ enum Command {
         /// this command takes it, and it only reads.
         #[arg(long)]
         session: Option<String>,
-        /// A budget of characters for the whole output: past it the least important records are
-        /// left out, ready tasks first, and when leaving out every record is not enough, the last
-        /// line says by how much. 10000 with --format hook, the most Claude Code keeps of a
-        /// SessionStart hook's output; none otherwise.
+        /// A budget of characters for the whole output, a guard for when the agent holds more than
+        /// can be taken in: past it records are left out, ready tasks first and active tasks last,
+        /// and the last line says so, and by how much it is too long when leaving out every record
+        /// is not enough. 10000 with --format hook, the most Claude Code keeps of a SessionStart
+        /// hook's output; none otherwise.
         #[arg(long)]
         max_chars: Option<usize>,
         /// The sections to print, commas between several: `questions` (those asked of the agent and
-        /// those it asked), `assigned`, `unread` and `ready`; all of them unless given. Who the agent
-        /// is is always printed, and `questions,assigned` changes only when what the agent holds does.
+        /// those it asked), `assigned`, `unread`, `ready` and `memories`; all of them unless given. Who
+        /// the agent is is always printed, and `questions,assigned` changes only when what the agent
+        /// holds does.
         #[arg(long, value_delimiter = ',', value_enum)]
         include: Vec<agent_context::Section>,
         /// Seconds within which the process ends with exit 0, whatever it is doing then: when the
@@ -545,8 +548,9 @@ enum AdminCommand {
         #[arg(long, value_name = "FOLDER")]
         to: Option<PathBuf>,
         /// How many backups of this data folder, taken on this machine, the folder keeps, the new
-        /// one included; older ones are removed. Nothing else in the folder is removed, and neither
-        /// is a backup in another build's format, which is not counted.
+        /// one included; older ones are removed, but none that holds the store by a backup that
+        /// does not. Nothing else in the folder is removed, and neither is a backup in another
+        /// build's format, which is not counted.
         #[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u64).range(1..))]
         keep: u64,
     },
@@ -1475,11 +1479,13 @@ enum MessageCommand {
     /// On the page of the asker's session (`fwd session view`) their questions stand in that order,
     /// each question under Waiting On You with its priority's mark before its title, a blocker's
     /// filled and red, so that they answer first what holds up work: say `now` for a question that
-    /// blocks your work, and lower it once it no longer does. Whoever asked the question sets it,
-    /// or an agent that succeeded its asker (`fwd principal add --succeeds`), and so does the
-    /// person it asks; anyone else is refused, and so is a message that asks no one. Once the
-    /// question has moved to another project with its task, its asker cannot yet set it by the
-    /// question's id; the person it asks can.
+    /// blocks your work, and lower it once it no longer does. Whoever answers for the question sets
+    /// it: its asker, while the asker is at work; once it has retired, the last agent that
+    /// succeeded it (`fwd principal add --succeeds`); and where none at work did, the own thread of
+    /// the asker's session, or the last agent that succeeded that. So does the person it asks;
+    /// anyone else is refused, and so is a message that asks no one. Once the question has moved to
+    /// another project with its task, whoever answers for it cannot yet set it by the question's
+    /// id; the person it asks can.
     #[command(after_long_help = "fwd message priority NlBXRW2Z now")]
     Priority {
         /// The question's id, or a notification id for the question behind it.
@@ -2721,6 +2727,7 @@ async fn run_cli() -> Result<()> {
                             println!("{}", serde_json::to_string_pretty(&out)?);
                             return Ok(());
                         }
+                        daemon::Found::Starting => daemon::Starting.to_string(),
                         daemon::Found::Unreached(daemon) => daemon.to_string(),
                         daemon::Found::Unnamed => daemon::Unnamed.to_string(),
                         daemon::Found::Busy => daemon::Busy.to_string(),
@@ -4648,6 +4655,23 @@ async fn task_json(app: &App, id: EntityId) -> Result<Value> {
     task_json_of(app.graph(), &app.graph().get(id).await?).await
 }
 
+/// Prints the task `id`, which the command has changed, as changed, whatever fails as it is read back: a
+/// caller that took the command for a failure would run it again. A task that cannot be read back is
+/// answered by its id alone, and a note says that it was `done` ("put on hold", "amended"), why it is not
+/// shown, and what running the command `again` would do, where that is more than was done already.
+async fn print_changed_task(app: &App, id: EntityId, done: &str, again: Option<&str>) -> Result<()> {
+    let answer = task_json(app, id).await.unwrap_or_else(|why| {
+        let id = id.to_base64();
+        let again = again.map(|would| format!("; running this command again would {would}")).unwrap_or_default();
+        app.note(format!(
+            "NOTE: the task {} was {done}, but it could not be read back ({why:#}){again}",
+            short_id(&id)
+        ));
+        json!({ "id": id })
+    });
+    app.print(answer)
+}
+
 /// What every command prints of the task `read`: its JSON, with its readiness and, where it is on
 /// hold, the reason of its hold, each read here. `fwd graph` alone, which reads the comments on all its
 /// tasks on hold together, takes each reason from those.
@@ -5069,15 +5093,22 @@ fn backup_text(taken: &backup::Taken) -> String {
         lines
             .push(format!("The daemon does not host this data folder, whose files are copied as they are: {refusal}."));
     }
+    if !taken.beside_the_linked_store.is_empty() {
+        let files: Vec<String> = taken.beside_the_linked_store.iter().map(|path| path.display().to_string()).collect();
+        lines.push(format!(
+            "Not copied, since SQLite would play them into the copy of the store, which is a link: {}. They stay in the data folder, and may hold the last writes of a store that was moved away.",
+            files.join(", ")
+        ));
+    }
     let folder = taken.backup.parent().unwrap_or(&taken.backup);
     lines.push(format!(
-        "The backups of this data folder in {}, newest first, at most {}: {}",
+        "The backups of this data folder in {}, newest first, with --keep {}: {}",
         folder.display(),
         taken.keep,
         names(&taken.kept)
     ));
     if !taken.removed.is_empty() {
-        lines.push(format!("Removed as older than those: {}", names(&taken.removed)));
+        lines.push(format!("Removed, with --keep {}: {}", taken.keep, names(&taken.removed)));
     }
     if taken.other_format_left > 0 {
         lines.push(format!(
@@ -5603,6 +5634,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             TaskCommand::Rejustify { id, reason } => transition(app, &id, Verb::Rejustify, Some(&reason)).await,
             TaskCommand::Amend(a) => {
                 let id = app.id(&a.id, &[Kind::Task]).await?;
+                let appends = a.why_append.is_some() || a.done_when_append.is_some();
                 ops::amend(
                     graph,
                     id,
@@ -5620,12 +5652,12 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     },
                 )
                 .await?;
-                app.print(task_json(app, id).await?)
+                print_changed_task(app, id, "amended", appends.then_some("append its text twice")).await
             }
             TaskCommand::Hold { id, reason } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
                 ops::hold(graph, app.me, id, &reason).await?;
-                app.print(task_json(app, id).await?)
+                print_changed_task(app, id, "put on hold", Some("add a second comment of the hold")).await
             }
             TaskCommand::Release { id } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
@@ -6302,43 +6334,22 @@ async fn run(app: &App, command: Command) -> Result<()> {
             };
             // Oldest first, since the store gives them in no order.
             tasks.sort_by_key(|(t, _)| (t.created().unwrap_or(0), t.id()));
-            let mut listed = BTreeSet::new();
-            let mut on_hold = BTreeSet::new();
-            for (t, _) in &tasks {
-                listed.insert(t.id());
-                if t.status()? == TaskStatus::OnHold {
-                    on_hold.insert(t.id());
-                }
-            }
-            // To be counted, messages are read by what they are about alone, and whole only where they
-            // give the reason of a hold.
-            let mut message_counts: HashMap<EntityId, usize> = HashMap::new();
-            for (_, routing) in graph.messages_about_any::<(PlacementView, MessageRoutingView)>("task", &listed).await?
-            {
-                if let Some(task) = routing.task()? {
-                    *message_counts.entry(task.id()?).or_default() += 1;
-                }
-            }
-            let mut comments_on_hold: HashMap<EntityId, Vec<(PlacementView, MessageParts)>> = HashMap::new();
-            for comment in graph.messages_about_any::<(PlacementView, MessageParts)>("task", &on_hold).await? {
-                let (_, (_, _, routing)) = &comment;
-                if let Some(task) = routing.task()? {
-                    comments_on_hold.entry(task.id()?).or_default().push(comment);
-                }
-            }
+            let mut counts_and_reasons =
+                hold::message_counts_and_hold_reasons(graph, tasks.iter().map(|(t, _)| t)).await?;
             let mut nodes = Vec::new();
             for read in &tasks {
                 let (t, _) = read;
                 let r = ops::readiness(graph, t).await?;
-                let hold_reason = match comments_on_hold.get(&t.id()) {
-                    Some(comments) => hold::reason(comments).with_context(|| reason_not_read(t.id()))?,
-                    None => None,
+                let (message_count, hold_reason) = match counts_and_reasons.remove(&t.id()) {
+                    Some(of_it) => (of_it.message_count, of_it.hold_reason.with_context(|| reason_not_read(t.id()))?),
+                    None => (0, None),
                 };
                 let mut v = ops::json_of_task(read, Some(&r), hold_reason.as_deref())?;
                 with_scopes(graph, &mut v, t.id(), false).await?;
-                v["message_count"] = json!(message_counts.get(&t.id()).copied().unwrap_or(0));
+                v["message_count"] = json!(message_count);
                 nodes.push(v);
             }
+            let listed = tasks.iter().map(|(t, _)| t.id()).collect();
             let (edges, passed_over) = relations::touching(graph, &listed).await?;
             let scopes = ops::scopes_oldest_first(graph.fetch("status = 'active'").await?);
             let answer = json!({
@@ -6606,7 +6617,7 @@ mod tests {
                 vec![("title", id("- in short")), ("why", id("- seen twice")), ("description", id("- the rest"))],
             ),
             ("memory show".into(), vec![A], vec![("id", id(A))]),
-            ("memory attach".into(), vec![A], vec![("id", id(A))]),
+            ("memory attach".into(), vec![A, B], vec![("ids", format!("{:?}", [A, B]))]),
             (
                 "memory touch".into(),
                 vec!["--for", "- the reconnect", A, B],

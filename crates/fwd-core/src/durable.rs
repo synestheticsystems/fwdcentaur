@@ -342,26 +342,34 @@ mod tests {
     /// Every definition of the store at `path` by its id: each component, each property, and which
     /// component each property is of.
     fn catalogue(path: &Path) -> Result<Vec<String>> {
-        lines(
+        let mut catalogue = lines(
             path,
-            "SELECT 'component ' || id || ' ' || name AS line FROM _ankurah_model
+            "SELECT 'component ' || id || ' ' || name FROM _ankurah_model
              UNION ALL SELECT 'property ' || id || ' ' || name FROM _ankurah_property
-             UNION ALL SELECT 'property ' || property || ' of component ' || model FROM _ankurah_model_property
-             ORDER BY line",
-        )
+             UNION ALL SELECT 'property ' || property || ' of component ' || model FROM _ankurah_model_property",
+        )?;
+        catalogue.sort();
+        Ok(catalogue)
     }
 
     /// A line for each component the store at `path` defines: its name, then the names of its properties.
     /// Two definitions of one name are two lines.
     fn definitions(path: &Path) -> Result<Vec<String>> {
-        lines(
+        let mut definitions = lines(
             path,
-            "SELECT m.name || ':' || coalesce(' ' || group_concat(p.name, ' ' ORDER BY p.name), '') AS line
+            "SELECT m.name || ':' || coalesce(' ' || group_concat(p.name, ' '), '')
              FROM _ankurah_model AS m
              LEFT JOIN _ankurah_model_property AS declared ON declared.model = m.id
              LEFT JOIN _ankurah_property AS p ON p.id = declared.property
-             GROUP BY m.id ORDER BY line",
-        )
+             GROUP BY m.id",
+        )?;
+        for line in &mut definitions {
+            if let Some((component, properties)) = line.split_once(": ") {
+                *line = format!("{component}: {}", in_order(properties));
+            }
+        }
+        definitions.sort();
+        Ok(definitions)
     }
 
     /// The names of the components that a record of the store at `path` is in, a line for each set of them
@@ -369,14 +377,23 @@ mod tests {
     /// by a tag of four bytes, all of them 0 for a component that is defined in the store, and then the
     /// bytes of its id. Another tag is one of Ankurah's own, which hold the definitions.
     fn components_of_records(path: &Path) -> Result<Vec<String>> {
-        lines(
+        let of_each = lines(
             path,
-            "SELECT DISTINCT group_concat(coalesce(m.name, '(undefined)'), ' ' ORDER BY m.name) AS line
+            "SELECT group_concat(coalesce(m.name, '(undefined)'), ' ')
              FROM _ankurah_entity_model AS record
              LEFT JOIN _ankurah_model AS m ON ankurah_id_bytes(m.id) = substr(record.model_key, 5)
              WHERE substr(record.model_key, 1, 4) = x'00000000'
-             GROUP BY record.entity_id ORDER BY line",
-        )
+             GROUP BY record.entity_id",
+        )?;
+        let sets: BTreeSet<String> = of_each.iter().map(|names| in_order(names)).collect();
+        Ok(sets.into_iter().collect())
+    }
+
+    /// `names`, which spaces part, sorted.
+    fn in_order(names: &str) -> String {
+        let mut names: Vec<&str> = names.split(' ').collect();
+        names.sort_unstable();
+        names.join(" ")
     }
 
     /// The one column of what `select` reads from the store at `path`.

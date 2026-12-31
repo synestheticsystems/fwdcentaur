@@ -2,12 +2,13 @@
 //! `making`: what a memory is made of, what is refused, and that it comes with its attachment.
 //! `attaching`: who attaches and detaches one, off whom, and what stays of it. `reading`: what is
 //! attached to an agent and to its session, in what order, a project's memories with where each
-//! stands, and a memory named in a message. `touching`: what a touch keeps, when one is written, whose
-//! attachment it dates, and, in a module of its own, the work its words name. `whole`: a memory found
-//! whole by each read of a record of several components. `unreadable`: what is said of memories that
-//! cannot be read. `store_too_large`: every read on a store that holds more records than SQLite takes
-//! values in one statement.
+//! stands, and a memory named in a message. `at_a_start`: what an agent is given of them as its context
+//! starts over. `touching`: what a touch keeps, when one is written, whose attachment it dates, and, in
+//! a module of its own, the work its words name. `whole`: a memory found whole by each read of a record
+//! of several components. `unreadable`: what is said of memories that cannot be read. `store_too_large`:
+//! every read on a store that holds more records than SQLite takes values in one statement.
 
+mod at_a_start;
 mod attaching;
 mod making;
 mod reading;
@@ -122,6 +123,13 @@ impl World {
 /// A memory `actor` writes down in `graph`'s project, whose title is `title`.
 async fn memory(graph: &ProjectGraph, actor: &Actor, title: &str) -> Result<PlacedMemory> {
     Ok(memories::create(graph, actor, NewMemory { title, why: RETRY_WHY, description: "" }).await?.memory)
+}
+
+/// The attachment of `memory` to `actor` that stands once it is attached.
+async fn attach(graph: &ProjectGraph, actor: &Actor, memory: &PlacedMemory) -> Result<RelationView> {
+    let attached = memories::attach(graph, actor, std::slice::from_ref(memory)).await?;
+    let [attachment] = &attached[..] else { panic!("one attachment: {attached:?}") };
+    Ok(attachment.clone())
 }
 
 fn id(memory: &PlacedMemory) -> EntityId {

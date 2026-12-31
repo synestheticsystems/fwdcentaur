@@ -389,9 +389,12 @@ pub struct Successors(HashMap<EntityId, EntityId>);
 
 impl Successors {
     /// Each principal of `principals` that a successor took over, with that successor.
-    pub fn of(principals: &[PrincipalView]) -> Successors {
+    pub fn of<'a>(principals: impl IntoIterator<Item = &'a PrincipalView>) -> Successors {
         Successors(
-            principals.iter().filter_map(|p| Some((p.id(), p.succeeded_by().ok().flatten()?.id().ok()?))).collect(),
+            principals
+                .into_iter()
+                .filter_map(|p| Some((p.id(), p.succeeded_by().ok().flatten()?.id().ok()?)))
+                .collect(),
         )
     }
 

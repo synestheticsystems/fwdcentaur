@@ -15,6 +15,7 @@ uniffi::setup_scaffolding!();
 pub mod anchor_name;
 #[cfg(feature = "native")]
 pub mod anchoring;
+pub mod answering;
 #[cfg(feature = "native")]
 pub mod backup;
 mod calendar;
