@@ -43,6 +43,7 @@ mod mcp;
 mod mcp_stdio;
 mod memories;
 mod moved;
+mod nudges;
 mod relations;
 mod runs_in;
 mod serve;

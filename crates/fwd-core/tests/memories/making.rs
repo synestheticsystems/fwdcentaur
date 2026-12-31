@@ -130,3 +130,23 @@ async fn a_memory_that_says_what_one_of_the_project_says_is_refused_naming_that_
     memory(&w.widgets, &lead, RETRY).await?;
     Ok(())
 }
+
+#[test]
+fn the_threshold_of_memories_is_twelve() {
+    assert_eq!(memories::ATTACHED_TO_SESSION_THRESHOLD, 12);
+}
+
+/// A new memory comes with how many its writer's session has with it, whichever of the session's agents
+/// has each; and with no count for a writer that is of no session.
+#[tokio::test]
+async fn a_new_memory_comes_with_how_many_its_writers_session_has() -> Result<()> {
+    let w = world().await?;
+    let bot = ops::add_principal(&w.widgets, "docs-bot", Some(AgentRole::Implementer), None, None, None, None).await?;
+    let bot = Actor::read(&w.widgets, bot, Holder::Principal(bot)).await?;
+    let writers = [(w.sam().await?, Some(1)), (w.lead().await?, Some(2)), (w.tide().await?, Some(1)), (bot, None)];
+    for (n, (writer, of_session)) in writers.iter().enumerate() {
+        let new = NewMemory { title: &format!("Lesson {n}"), why: RETRY_WHY, description: "" };
+        assert_eq!(memories::create(&w.widgets, writer, new).await?.of_session, *of_session, "the writer {n}");
+    }
+    Ok(())
+}

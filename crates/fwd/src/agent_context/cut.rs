@@ -350,11 +350,12 @@ fn and_list(items: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::memories::tests::memories;
+    use super::super::memories::tests::{memories, of_a_session_with};
     use super::super::tests::{contents, holding, of_sections};
     use super::super::{pretty, Answer, Contents, Format, Printed, PrintedIntention, ReadFor, HOOK_CHARS};
     use super::{Budget, Shown};
     use ankurah::EntityId;
+    use fwd_core::memories::ATTACHED_TO_SESSION_THRESHOLD;
     use fwd_core::model::MessagePriority;
     use fwd_core::rules::short_id;
     use fwd_core::session_key::Origin;
@@ -424,6 +425,22 @@ mod tests {
                 Some(format!("{opens} {printed}, `fwd inbox --unread` every notification"))
             );
         }
+    }
+
+    /// A budget that leaves out every record leaves in the sentence that asks the agent to go through what
+    /// its session holds, as text and as JSON.
+    #[test]
+    fn the_guard_never_leaves_out_a_nudge() {
+        let sections = [(YouAsked, 1, 1), (Assigned, 1, 1)];
+        let held = ATTACHED_TO_SESSION_THRESHOLD + 1;
+        let many = of_a_session_with(2, held);
+        let asks = format!("\nThis session has {held} memories attached: ");
+        let p = Contents { memories: Some(many), format: Format::Hook, ..contents(vec![holding(0, &sections)]) };
+        let Answer::Text(text) = p.answer(Some(1), &[]) else { panic!("a text") };
+        assert!(!text.contains("Memories (") && text.contains(&asks), "{text}");
+        let p = Contents { format: Format::Json, ..p };
+        let Answer::Json(json, _) = p.answer(Some(1), &[]) else { panic!("a JSON") };
+        assert_eq!((&json["sections"][1]["shown"], &json["nudges"][0]["about"]), (&json!(0), &json!("memories")));
     }
 
     /// The questions the agent marked as blocking its work, which head the list of those it asked, are

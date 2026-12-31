@@ -68,6 +68,11 @@ pub type PlacedMemory = (PlacementView, MemoryParts);
 /// How many characters a memory's title has at most: a sentence, which every list shows whole.
 pub const TITLE_LIMIT: usize = 200;
 
+/// The most open memories attached to one session, its own thread's and its subagents' together, that
+/// its agents are not asked to go through. What an agent reads at its start is kept short by letting go
+/// what no longer bears on the work, and not by a cut.
+pub const ATTACHED_TO_SESSION_THRESHOLD: usize = 12;
+
 /// How a memory ended, as its `Closed.outcome` says. It has no status of its own: it is open until
 /// it carries `Closed` with a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display, strum::EnumString, strum::IntoStaticStr)]
@@ -135,6 +140,9 @@ pub struct Made {
     /// The memories of the project that could not be read, so that whether one of them says the same and is
     /// still open is not known.
     pub not_compared: Unreadable,
+    /// How many are attached to the writer's session with this one, of those that can be read; none for a
+    /// writer no session is known for.
+    pub of_session: Option<usize>,
 }
 
 /// Writes down a memory in the graph's project, attached to the principal `actor` acts as, in one
@@ -157,6 +165,11 @@ pub async fn create(graph: &ProjectGraph, actor: &Actor, new: NewMemory<'_>) -> 
         }
         Alike::NoneRead { not_compared } => not_compared,
     };
+    // Read before the memory is made, so that a read that fails is not taken for one that was not made.
+    let of_session = match actor.session() {
+        Some(session) => Some(attached_to_any(graph, session).await?.listed.len() + 1),
+        None => None,
+    };
     let trx = graph.begin();
     let (placement, memory, title, why, description, created) = trx
         .create(&(
@@ -173,7 +186,7 @@ pub async fn create(graph: &ProjectGraph, actor: &Actor, new: NewMemory<'_>) -> 
     let memory = (placement.read()?, parts);
     trx.create(&relation_to_maker(&trx, actor.me, RelationKind::AttachedTo, placement.id())).await?;
     trx.commit().await?;
-    Ok(Made { memory, not_compared })
+    Ok(Made { memory, not_compared, of_session })
 }
 
 /// `title` as a memory keeps it, on one line; refused where it is blank, is longer than

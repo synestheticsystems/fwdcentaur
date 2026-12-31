@@ -3,6 +3,7 @@
 //! and that it holds where it was learned.
 
 use super::{as_json, as_text};
+use crate::nudges::Nudge;
 use crate::{made_json, App, Format};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
@@ -125,8 +126,9 @@ impl Printer<'_> {
 
     /// What `create` answers: the memory it made, or, where that cannot be read back, its id alone and a
     /// note saying so, since it was made all the same; and how many memories of the project it was not
-    /// compared with.
-    pub(super) async fn made(&self, Made { memory, not_compared }: &Made) -> Result<()> {
+    /// compared with. Where the writer's session has many now, it is asked to go through them, in the words
+    /// it would read at a start.
+    pub(super) async fn made(&self, Made { memory, not_compared, of_session }: &Made) -> Result<()> {
         if let Some(unread) = could_not_be_read("of this project", not_compared) {
             let were = if not_compared.len() == 1 { "was" } else { "were" };
             self.app.note(format!("{unread}, and {were} not compared with this one"));
@@ -146,13 +148,17 @@ impl Printer<'_> {
                     id.to_base64()
                 })
             );
-            return Ok(());
+        } else {
+            let made = self.made_json(memory).await.unwrap_or_else(|why| {
+                unread(why);
+                json!({"id": id.to_base64()})
+            });
+            self.app.print(made_json(made))?;
         }
-        let made = self.made_json(memory).await.unwrap_or_else(|why| {
-            unread(why);
-            json!({"id": id.to_base64()})
-        });
-        self.app.print(made_json(made))
+        if let Some(nudge) = of_session.and_then(Nudge::of_memories) {
+            self.app.note(format!("fwd: {}", nudge.says));
+        }
+        Ok(())
     }
 
     async fn made_text(&self, memory: &PlacedMemory) -> Result<String> {

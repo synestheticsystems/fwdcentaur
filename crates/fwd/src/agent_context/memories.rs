@@ -5,6 +5,7 @@
 //! use, so this only reads.
 
 use super::unreadable_json;
+use crate::nudges::Nudge;
 use ankurah::EntityId;
 use anyhow::Result;
 use fwd_core::memories::{at_a_start, AtAStart, Attached, Attachees};
@@ -23,6 +24,9 @@ pub(super) struct Memories {
     pub(super) unreadable: Vec<EntityId>,
     /// How many others its session's subagents have; none for a reader that is no own thread.
     pub(super) of_subagents: Option<usize>,
+    /// How many its whole session has; none where the reader's session is not known, or where the
+    /// reader is a subagent that has none of its own, and so none that it can let go.
+    of_session: Option<usize>,
 }
 
 /// A memory as its line and its JSON give it.
@@ -38,9 +42,16 @@ pub(super) struct Memory {
 impl Memories {
     pub(super) async fn read(graph: &ProjectGraph, holder: Holder<'_>) -> Result<Memories> {
         let known = Known::read(graph).await?;
-        let AtAStart { own, of_subagents, .. } = at_a_start(graph, &Attachees::of(&known, holder)?).await?;
+        let whose = Attachees::of(&known, holder)?;
+        let AtAStart { own, of_subagents, of_session } = at_a_start(graph, &whose).await?;
         let listed = own.listed.iter().map(|attached| Memory::of(&known, attached)).collect::<Result<_>>()?;
-        Ok(Memories { listed, unreadable: own.unreadable.into_keys().collect(), of_subagents })
+        let of_session = whose.session().map(|_| of_session).filter(|n| *n > 0);
+        Ok(Memories { listed, unreadable: own.unreadable.into_keys().collect(), of_subagents, of_session })
+    }
+
+    /// What asks the agent to go through its session's memories, where they are many.
+    pub(super) fn nudge(&self) -> Option<Nudge> {
+        self.of_session.and_then(Nudge::of_memories)
     }
 
     /// The lines of the text: a heading that counts every one there is, and the first `shown` of
@@ -118,6 +129,7 @@ pub(super) mod tests {
     use super::super::{Contents, Format};
     use super::{Memories, Memory};
     use ankurah::EntityId;
+    use fwd_core::memories::ATTACHED_TO_SESSION_THRESHOLD;
     use fwd_core::rules::short_id;
     use fwd_core::working_set::SectionKind::*;
     use serde_json::json;
@@ -127,10 +139,15 @@ pub(super) mod tests {
     }
 
     /// The first `n` memories of an agent, by their number, each titled by it, all that reads, with no
-    /// count of its subagents'.
+    /// count of its subagents' or of its session's.
     pub(in super::super) fn memories(n: u8) -> Memories {
         let memory = |n: u8| Memory { id: id(n), title: format!("memory {n}"), elsewhere: None };
-        Memories { listed: (0..n).map(memory).collect(), unreadable: Vec::new(), of_subagents: None }
+        Memories { listed: (0..n).map(memory).collect(), unreadable: Vec::new(), of_subagents: None, of_session: None }
+    }
+
+    /// [`memories`], of an agent whose session has `of_session`.
+    pub(in super::super) fn of_a_session_with(n: u8, of_session: usize) -> Memories {
+        Memories { of_session: Some(of_session), ..memories(n) }
     }
 
     /// What the text gives between the last principal's lists and the line on keeping the lists true.
@@ -215,5 +232,25 @@ pub(super) mod tests {
 
         let p = Contents { memories: None, ..p };
         assert_eq!(p.json(&p.fit(None, |_| 0), 0)["sections"].as_array().map(Vec::len), Some(1));
+    }
+
+    /// Where the session has more memories than the threshold, one sentence after the memories asks the
+    /// agent to go through them, and the JSON gives it at its root; at the threshold nothing is asked.
+    #[test]
+    fn a_session_past_the_threshold_is_asked_after_the_memories_and_at_the_root_of_the_json() {
+        let p = holding_two(of_a_session_with(1, ATTACHED_TO_SESSION_THRESHOLD));
+        assert_eq!(between(&p, 1).len(), 2, "the heading and the memory alone");
+        let p = Contents { format: Format::Json, ..p };
+        assert_eq!(p.json(&p.fit(None, |_| 0), 0)["nudges"], json!([]));
+
+        let held = ATTACHED_TO_SESSION_THRESHOLD + 1;
+        let says = format!("This session has {held} memories attached: ask of each whether it is still valid and bears on the work, and let go of one that does not with `fwd memory detach --reason '<why>' <id>` (`fwd memory list --session` lists them all).");
+        let p = holding_two(of_a_session_with(1, held));
+        assert_eq!(between(&p, 1)[2..], [says.as_str()]);
+        let p = Contents { format: Format::Json, ..p };
+        let expected = json!([
+            {"about": "memories", "held": held, "threshold": ATTACHED_TO_SESSION_THRESHOLD, "says": says},
+        ]);
+        assert_eq!(p.json(&p.fit(None, |_| 0), 0)["nudges"], expected);
     }
 }
