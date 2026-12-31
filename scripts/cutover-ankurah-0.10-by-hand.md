@@ -353,14 +353,16 @@ since a daemon makes one by itself where its build has another name for a model.
 
 Two things that a command writes are not in the store, so the number says nothing of them. The binding of a checkout to a
 scope (`fwd scope attach-dir`) is in the folder's `projects/<project id>/checkouts.json`. A session that made one
-meanwhile looks with `"$fwd" checkouts`, in that checkout, whether it is there, and makes it again where it is not. And a
-project that was registered meanwhile is in the folder's own index:
-[look for a project that a command registered](#look-for-a-project-that-a-command-registered).
+meanwhile looks with `"$fwd" checkouts`, in that checkout, whether it is there, and makes it again where it is not. And
+what a command changed of the projects themselves (one was registered, joined by a repository or renamed, or a claim was
+withdrawn) is in the folder's own index:
+[look for a project that a command registered or changed](#look-for-a-project-that-a-command-registered-or-changed).
 
-### Look for a project that a command registered
+### Look for a project that a command registered or changed
 
-A command registers a project (`fwd init`) by a write to the index of the folder that is in place, and it takes no daemon
-to do so. `<folder>` is the one of which the script said that it `was in place for a time`, by the name that it has now.
+A command registers or changes a project (`fwd init`, `fwd project rename`, `fwd project unclaim`) by a write to the
+index of the folder that is in place, and it takes no daemon to do so. `<folder>` is the one of which the script said
+that it `was in place for a time`, by the name that it has now.
 
 ```sh
 diff "$data/projects.toml" "<folder>/projects.toml"

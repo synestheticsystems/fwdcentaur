@@ -90,7 +90,7 @@ class RunsThatFail(CutoverTest):
                 self.assertIn(ANOTHER_PROJECT, (machine.path(incoming) / "projects.toml").read_text())
                 self.assertNotIn(ANOTHER_PROJECT, (machine.data / "projects.toml").read_text())
                 self.assertIn(f"{machine.path(incoming)} was in place for a time, so a command can have written to it", ended.said)
-                looked = StepsByHand(self, machine).run("Look for a project that a command registered", folder=machine.path(incoming))
+                looked = StepsByHand(self, machine).run("Look for a project that a command registered or changed", folder=machine.path(incoming))
                 self.assertIn(f'> id = "{ANOTHER_PROJECT}"', looked.splitlines())
                 self.assertNotIn("<", looked)
 

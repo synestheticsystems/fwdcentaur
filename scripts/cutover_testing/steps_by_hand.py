@@ -8,7 +8,7 @@ from cutover_testing.machine import GIVES_UP_AFTER, PROJECT, SCRIPT
 from cutover_testing.states import DIRECTIONS
 
 # These end with the status of the last thing they looked for, which need not be there.
-LOOKS = ("2. End what still runs", "3. Look into each folder", "Look for a project that a command registered", "Look after the checkouts")
+LOOKS = ("2. End what still runs", "3. Look into each folder", "Look for a project that a command registered or changed", "Look after the checkouts")
 CHECK = "Check what the daemon hosts"
 
 
