@@ -1152,7 +1152,7 @@ pub fn and_list(items: &[String]) -> String {
 /// `fwd principal retire`: the principal `name` names ([`naming::principal_named`]) stops belonging
 /// to the project. It stays, so that what it did is still attributed to it and it can still be
 /// named, and no picker offers it; its later writes are refused, naming `fwd principal add`, which,
-/// run as it, brings it back (task Wbkkwpyq; `refuse_retired` in crates/fwd/src/main.rs). A retired
+/// run as it, brings it back (task Wbkkwpyq; `refuse_retired` in crates/fwd/src/lib.rs). A retired
 /// triage agent no longer counts toward the scopes it served, nor toward the one agent a project
 /// may have that serves it whole, nor a retired lead toward the one its session may have, so
 /// retiring a triage agent leaves its scopes to the agent that serves the whole project, or
@@ -2239,13 +2239,15 @@ pub async fn create_task(graph: &ProjectGraph, by: EntityId, spec: CreateTask) -
 /// for, which cannot be followed here. They come in the order the task came to depend on them (each
 /// relation's `created`, then its id), so that the reasons readiness gives are listed alike each time.
 pub async fn dependencies(graph: &ProjectGraph, task: EntityId) -> Result<Vec<rules::Dependency>> {
-    let mut relations = graph.relations_from(task, Some(RelationKind::DependsOn)).await?;
-    relations.sort_by_key(|r| (r.created().unwrap_or(0), r.id()));
-    let mut out = Vec::with_capacity(relations.len());
-    for r in relations {
-        if r.status()? != RelationStatus::Accepted {
-            continue;
+    let mut accepted = Vec::new();
+    for r in graph.relations_from(task, Some(RelationKind::DependsOn)).await? {
+        if r.status()? == RelationStatus::Accepted {
+            accepted.push((r.created()?, r));
         }
+    }
+    accepted.sort_by_key(|(created, r)| (*created, r.id()));
+    let mut out = Vec::with_capacity(accepted.len());
+    for (_, r) in accepted {
         let target: EntityId = r.to_id()?;
         out.push(match graph.follow::<TaskView>(target).await? {
             Followed::Held { record, project: Whose::This, found } => {
@@ -2437,12 +2439,57 @@ pub async fn claim(graph: &ProjectGraph, by: EntityId, task: EntityId, scope: En
 /// new assignee, unless it is `by` (agents-and-inbox.md, rule 7). Setting the assignee it already
 /// has changes nothing.
 pub async fn assign(graph: &ProjectGraph, by: EntityId, task: EntityId, assignee: Option<EntityId>) -> Result<()> {
+    set_assignee(graph, by, task, assignee, None).await
+}
+
+/// A change of a task's assignee by someone who goes by the assignee shown to them, which may lag behind
+/// the task, as the control on the page's task panel does ([`change_assignee`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AssigneeChange {
+    /// `assignee` is assigned a task that nobody is assigned. Someone assigned it meanwhile keeps it, so
+    /// that an assignment the maker of this one had not read yet is not written over. One of
+    /// `or_assigned_to` is no such surprise, and `assignee` takes their place.
+    AssignIfUnassigned { assignee: EntityId, or_assigned_to: Vec<EntityId> },
+    /// Whoever has the task is taken off it.
+    Unassign,
+}
+
+/// Makes an [`AssigneeChange`] to a task, as [`assign`] sets and clears an assignee, but refused, naming
+/// who has the task, where the change says that they keep it. Of two assignments written side by
+/// side, neither of which the other read, neither is refused.
+pub async fn change_assignee(graph: &ProjectGraph, by: EntityId, task: EntityId, change: AssigneeChange) -> Result<()> {
+    match change {
+        AssigneeChange::AssignIfUnassigned { assignee, or_assigned_to } => {
+            set_assignee(graph, by, task, Some(assignee), Some(&or_assigned_to)).await
+        }
+        AssigneeChange::Unassign => assign(graph, by, task, None).await,
+    }
+}
+
+/// Sets a task's assignee for [`assign`] and [`change_assignee`]: over whoever has the task, or, with
+/// `only_over`, over no one but one of those.
+async fn set_assignee(
+    graph: &ProjectGraph,
+    by: EntityId,
+    task: EntityId,
+    assignee: Option<EntityId>,
+    only_over: Option<&[EntityId]>,
+) -> Result<()> {
     let view: TaskView = graph.get(task).await.context("that task")?;
     if let Some(a) = assignee {
         graph.get::<PrincipalView>(a).await.map_err(|_| anyhow!("{a} is not a person or an agent of this project"))?;
     }
-    if assignee_of(&view)? == assignee {
+    let has_it = assignee_of(&view)?;
+    if has_it == assignee {
         return Ok(());
+    }
+    if let (Some(has_it), Some(only_over)) = (has_it, only_over) {
+        if !only_over.contains(&has_it) {
+            bail!(
+                "task is assigned to {} already; unassign it first to assign someone else",
+                at_handle(graph, has_it).await?
+            );
+        }
     }
     let trx = graph.begin();
     let m = trx.edit(&view)?;
@@ -2537,7 +2584,7 @@ pub async fn transition(
     }
     if let Some((opening, reason)) = reason {
         let content = format!("{opening}: {}", reason.text);
-        transition_comment(&trx, by, task, &opening.to_lowercase(), content, &reason.named).await?;
+        transition_comment(&trx, by, task, &opening.to_lowercase(), content, &reason.named, t).await?;
     }
     trx.commit().await?;
     Ok(next)
@@ -2561,9 +2608,9 @@ fn transition_opening(verb: Verb) -> Option<&'static str> {
     }
 }
 
-/// Records why a task moved, in the move's own transaction `trx`: the comment on `task` by `author`
-/// naming the move `mv` in its `context.move`, its text `content` (which holds the reason's: after the
-/// word the move opens it with, "Returned: <what should change>", and for a hold alone), with a
+/// Records why a task moved, in the move's own transaction `trx`: the comment on `task` by `author`,
+/// dated `at`, naming the move `mv` in its `context.move`, its text `content` (which holds the reason's:
+/// after the word the move opens it with, "Returned: <what should change>", and for a hold alone), with a
 /// `mention` relation to each thing the reason names (`named`), as a decision's move records its
 /// reason ([`decision_comment`]). It is a comment on the task like any other, so routing tells the
 /// task's assignee and its scope's triage agent of it (`agents-and-inbox.md`, rule 2), never its
@@ -2575,13 +2622,14 @@ pub(crate) async fn transition_comment(
     mv: &str,
     content: String,
     named: &[EntityId],
+    at: i64,
 ) -> Result<EntityId> {
     let comment = NewMessage {
         task: Some(task),
         context: json!({ MOVE_KEY: mv }),
         ..NewMessage::comment(author, content, named)
     };
-    messages::create(trx, comment, now()).await
+    messages::create(trx, comment, at).await
 }
 
 #[derive(Debug, Clone, Default)]
@@ -2602,8 +2650,11 @@ pub struct Amend {
 
 pub async fn amend(graph: &ProjectGraph, task: EntityId, amend: Amend) -> Result<()> {
     let (view, (_, _, why, done_when, _, labels)): (TaskView, TaskParts) = graph.get(task).await?;
-    // Worked out before the transaction, so that a label refused leaves the task as it was.
+    // Worked out before the transaction, so that a label refused, or a text that does not read, leaves the
+    // task as it was.
     let labels = relabelled(&labels, &amend.label, &amend.unlabel)?;
+    let why = rewritten(why.reason(), amend.why, amend.why_append)?;
+    let done_when = rewritten(done_when.criteria(), amend.done_when, amend.done_when_append)?;
     let trx = graph.begin();
     if let Some(v) = amend.title {
         trx.edit_part::<Title>(&view).await?.title()?.set(&v)?;
@@ -2611,19 +2662,11 @@ pub async fn amend(graph: &ProjectGraph, task: EntityId, amend: Amend) -> Result
     if let Some(v) = amend.what {
         trx.edit_part::<Description>(&view).await?.description()?.replace(&v)?;
     }
-    if let Some(v) = amend.why {
+    if let Some(v) = why {
         trx.edit_part::<Reason>(&view).await?.reason()?.replace(&v)?;
     }
-    if let Some(v) = amend.why_append {
-        let current = text(why.reason())?;
-        trx.edit_part::<Reason>(&view).await?.reason()?.replace(&append_paragraph(&current, &v))?;
-    }
-    if let Some(v) = amend.done_when {
+    if let Some(v) = done_when {
         trx.edit_part::<AcceptanceCriteria>(&view).await?.criteria()?.replace(&v)?;
-    }
-    if let Some(v) = amend.done_when_append {
-        let current = text(done_when.criteria())?;
-        trx.edit_part::<AcceptanceCriteria>(&view).await?.criteria()?.replace(&append_paragraph(&current, &v))?;
     }
     if let Some(v) = amend.priority {
         trx.edit_part::<Priority>(&view).await?.priority()?.set(&v)?;
@@ -2638,6 +2681,20 @@ pub async fn amend(graph: &ProjectGraph, task: EntityId, amend: Amend) -> Result
     m.updated()?.set(&now())?;
     trx.commit().await?;
     Ok(())
+}
+
+/// What a change leaves of a text that reads as `stored`: `new` in its place, where one is given, and
+/// `addition` as a paragraph after whichever of the two stands. None where the change gives neither.
+fn rewritten(
+    stored: Result<String, PropertyAccessError>,
+    new: Option<String>,
+    addition: Option<String>,
+) -> Result<Option<String>, PropertyAccessError> {
+    Ok(match (new, addition) {
+        (Some(new), Some(addition)) => Some(append_paragraph(&new, &addition)),
+        (None, Some(addition)) => Some(append_paragraph(&text(stored)?, &addition)),
+        (new, None) => new,
+    })
 }
 
 fn append_paragraph(current: &str, addition: &str) -> String {
@@ -2805,11 +2862,7 @@ pub async fn edit_scope(graph: &ProjectGraph, scope: EntityId, edit: EditScope) 
             map.remove("branch");
         }
     }
-    let intention = match (edit.intention, edit.intention_append) {
-        (Some(set), Some(more)) => Some(append_paragraph(&set, &more)),
-        (None, Some(more)) => Some(append_paragraph(&text(view.intention())?, &more)),
-        (set, None) => set,
-    };
+    let intention = rewritten(view.intention(), edit.intention, edit.intention_append)?;
     let t = now();
     let trx = graph.begin();
     if let Some(v) = edit.title {
@@ -3330,9 +3383,11 @@ impl Post {
 /// the reference's new place among the references; a reference to anything else gets a relation
 /// that `via` marks as written by the edit (`messages::EDITED_KEY`), which routing turns into
 /// `Mentioned` for a person or an agent the message did not name before; and a relation to what the
-/// text no longer names is retracted with the reason, which tells no one. A blank text is refused,
-/// and a text that stores as the message's own changes nothing, not even its `Edited`, also where the
-/// message's own was written before the records it names were renumbered ([`with_present_ids`]).
+/// text no longer names is retracted with the reason, which tells no one. Where another edit was made at
+/// the same moment, the relations are then brought to what the text the two came to names. A blank
+/// text is refused, and a text that stores as the message's own changes nothing, not even its `Edited`,
+/// also where the message's own was written before the records it names were renumbered
+/// ([`with_present_ids`]).
 pub async fn edit_message(graph: &ProjectGraph, by: EntityId, message: EntityId, content: &str) -> Result<()> {
     let (placement, (said, written, _)): (PlacementView, MessageParts) =
         graph.get(message).await.context("the message to edit")?;
@@ -3524,7 +3579,7 @@ pub async fn current_record(graph: &ProjectGraph, id: EntityId) -> Result<Option
 /// `content`, a stored text, as it would be stored now: each reference that names a record by an id
 /// it had before it was renumbered names it by the id it has now ([`current_record`]). A reference to
 /// what the node does not hold stays as it is.
-async fn with_present_ids(graph: &ProjectGraph, content: &str) -> Result<String> {
+pub(crate) async fn with_present_ids(graph: &ProjectGraph, content: &str) -> Result<String> {
     let mut present = std::collections::HashMap::new();
     for (_, id) in crate::references::stored(content) {
         if let Some((record, _)) = current_record(graph, id).await? {

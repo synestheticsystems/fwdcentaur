@@ -20,7 +20,8 @@ use std::collections::HashMap;
 /// holds it, whom its row's "Not for this session" takes it off: read, as the first of them to hold
 /// it reads it, in `there`, the graph of that one's project, `read_in`.
 pub(super) struct HeldIntention {
-    /// The id `intentions::assigned_to` gives for it, which its assignment holds.
+    /// The id `intentions::assigned_to` gives for it: the one its assignment holds, or, for an
+    /// assignment that cannot be read, the assignment's own.
     id: EntityId,
     there: ProjectGraph,
     read_in: ProjectRecord,

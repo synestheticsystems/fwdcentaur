@@ -2,7 +2,8 @@
 //! (`fwd_core::file_mention`; task nVE7KTeSqiX0): read in the checkout the command runs in, on
 //! disk, in the index or at a commit; refused when it is not there, or where no checkout is read;
 //! stored as its whole-file highlight's id and the version it names, the highlight found when it
-//! exists; and read again with no checkout, as a forward and an edit read a stored text.
+//! exists; read again with no checkout, as a forward and an edit read a stored text; and not read
+//! where the act whose words name it is refused for what it is on.
 
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
 use ankurah_commons::messaging::MessageView;
@@ -12,11 +13,13 @@ use anyhow::Result;
 use fwd_core::anchoring::{self, git};
 use fwd_core::durable;
 use fwd_core::file_mention::reading_files_in;
+use fwd_core::intentions;
 use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
-use fwd_core::ops::{self, MessageContext};
+use fwd_core::ops::{self, CreateTask, MessageContext};
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::references::{self, Named};
+use fwd_core::rules::Verb;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 
@@ -70,6 +73,7 @@ async fn highlight(graph: &ProjectGraph, id: EntityId) -> Result<CodeAnchorView>
     Ok(graph.get(id).await?)
 }
 
+/// How many highlights of whole files the project holds.
 async fn whole_files(graph: &ProjectGraph) -> Result<usize> {
     Ok(graph.fetch::<CodeAnchorView>("end_line = 0").await?.len())
 }
@@ -298,5 +302,36 @@ async fn a_stored_file_mention_reads_again_with_no_checkout_keeping_its_version(
     .unwrap_err()
     .to_string();
     assert!(err.contains("a version goes with a whole file"), "{err}");
+    Ok(())
+}
+
+/// An act refused for what it is on, a hold of a finished task and each act on an intention that is
+/// withdrawn, is refused before its words are read: the file they name is given no highlight.
+#[tokio::test]
+async fn an_act_refused_for_what_it_is_on_makes_no_highlight_of_the_file_its_words_name() -> Result<()> {
+    let graph = project().await?;
+    let me = ops::ensure_principal(&graph, "ines", "Ines", PrincipalKind::Human, None).await?;
+    let dir = tempfile::tempdir()?;
+    let (root, _) = checkout(dir.path())?;
+    let finished = ops::create_task(&graph, me, CreateTask { title: "Write it".into(), ..Default::default() }).await?;
+    ops::transition(&graph, me, finished, Verb::Done, None).await?;
+    let withdrawn = intentions::create(&graph, me, "A primer", "One page.".into(), None).await?;
+    intentions::withdraw(&graph, me, &withdrawn, "not wanted", None, None).await?;
+
+    let naming = "See [[docs/using-fwd.md]].";
+    let acts = in_checkout(&root, async {
+        [
+            ops::hold(&graph, me, finished, naming).await.map(drop),
+            intentions::fulfil(&graph, me, &withdrawn, None, None, Some(naming)).await,
+            intentions::reword(&graph, me, &withdrawn, Some("Another"), None, None, Some(naming)).await.map(drop),
+        ]
+    })
+    .await;
+    let refusals = acts.map(|act| act.expect_err("refused").to_string());
+    assert!(refusals[0].contains("done"), "{refusals:?}");
+    assert!(refusals[1..].iter().all(|refusal| refusal.starts_with("the intention is withdrawn")), "{refusals:?}");
+    assert_eq!(whole_files(&graph).await?, 0);
+    post_in(&graph, &root, me, naming).await?;
+    assert_eq!(whole_files(&graph).await?, 1, "which reading those words makes");
     Ok(())
 }

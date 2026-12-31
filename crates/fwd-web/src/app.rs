@@ -6,12 +6,23 @@
 //! newer build, the page the route selects, and the one preview every lozenge on the page shows
 //! (`lozenges.rs`).
 
+// What the page shows differently by who serves it: its start, who acts, the way to a new project and
+// the way out of a page that did not start. Each of the two modules has the same pieces.
+#[cfg(feature = "cloud")]
+pub mod cloud;
+#[cfg(feature = "cloud")]
+pub use cloud as host;
+#[cfg(not(feature = "cloud"))]
+pub mod daemon;
+#[cfg(not(feature = "cloud"))]
+pub use daemon as host;
+
 use crate::cards::Notifications;
 use crate::route::{self, Route};
 use crate::scope_filter::{self, HeaderScope, PageScope};
 use crate::session::{self, graph};
 use crate::{anchors, back, companion, decisions, graph, inbox, lozenges, questions, scopes, tasks};
-use crate::{clock, fmt, speech, store, waiting};
+use crate::{clock, speech, store, waiting};
 use ankurah::signals::Get as AnkurahGet;
 use ankurah::EntityId;
 use fwd_core::model::NotificationView;
@@ -129,7 +140,7 @@ fn Shell() -> impl IntoView {
                     "scopes" => view! { <scopes::Scopes panel=scope_panel/> }.into_any(),
                     "questions" => view! { <questions::Questions routed=question whose=whose scope=scope/> }.into_any(),
                     "anchors" => view! { <anchors::AnchorPage id=anchor/> }.into_any(),
-                    _ => view! { <inbox::Inbox whose=whose scope=scope.listed/> }.into_any(),
+                    _ => view! { <inbox::Inbox whose=whose scope=scope/> }.into_any(),
                 }}
             </main>
             <lozenges::LozengePreview/>
@@ -148,6 +159,7 @@ fn Header(scope: PageScope) -> impl IntoView {
             <div class="brand">
                 <span class="mark">"fwd"</span>
                 <ProjectPicker/>
+                <host::NewProjectLink/>
                 <HeaderScope chosen=scope.listed/>
             </div>
             <nav class="nav">
@@ -160,7 +172,7 @@ fn Header(scope: PageScope) -> impl IntoView {
                 <NavLink to=Route::Scopes(None) label="Scopes" scope=scope/>
             </nav>
             <div class="topbar-right">
-                <ActingPicker/>
+                <host::Acting/>
                 <VoicePicker/>
                 <Connection/>
             </div>
@@ -282,6 +294,7 @@ pub fn BootError(reason: String) -> impl IntoView {
                         </p>
                     }
                 })}
+            <host::WayOut/>
         </div>
     }
 }
@@ -335,44 +348,6 @@ fn ProjectPicker() -> impl IntoView {
         </select>
     }
     .into_any()
-}
-
-/// Who the page acts as, as the CLI's `--as` says whom a command acts as: the person by default, or
-/// any principal of the project chosen here (those that belong to it: docs/DECISIONS.md, D106), to whom everything the page writes from then on is attributed
-/// and on whose own Inbox and Questions page the nav's links open (`session::acting`). Looking at
-/// another principal's inbox or questions needs no switch here: those pages' own selector shows one
-/// other principal's without acting as them (`whose.rs`; task jPQy9aQC, "Open the Questions and
-/// Inbox pages on your own, with a selector to look at another principal's"). Handles are free
-/// text, so the options are grouped under what each principal is (people, then agents by the role
-/// stored on them, the dormant agents last under a heading of their own), show the bare handle, with
-/// the scopes each one's work is in beside a handle two or more principals share
-/// (`store::principal_groups`), and carry the principal's id as their value.
-#[component]
-fn ActingPicker() -> impl IntoView {
-    let acting = session::acting();
-    let on_change = {
-        let acting = acting.clone();
-        move |ev: leptos::ev::Event| {
-            let Ok(id) = event_target_value(&ev).parse::<EntityId>() else { return };
-            if let Some(p) = store::principals().into_iter().find(|p| p.id() == id) {
-                acting.set(Some(p));
-            }
-        }
-    };
-    // The options are drawn again only when the groups change, and not at every write that stamps
-    // its writer's principal (`fwd_core::dormancy::wrote`).
-    let groups = Memo::new(move |_| store::principal_groups(session::acting().get().map(|p| p.id())));
-    view! {
-        <label class="acting" title="Act as this principal (the CLI's --as)">
-            <span class="acting-label">"as"</span>
-            <select on:change=on_change>
-                {move || {
-                    let current = acting.get().map(|p| p.id());
-                    fmt::principal_options(groups.get(), current)
-                }}
-            </select>
-        </label>
-    }
 }
 
 /// The voice the inbox reads a message aloud in (Shift twice), a setting of this browser. Hidden

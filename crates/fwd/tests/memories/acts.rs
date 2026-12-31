@@ -23,6 +23,24 @@ fn a_flag_given_after_the_first_memory_is_refused_with_the_order_to_give() -> Re
     Ok(())
 }
 
+/// A flag that every command has is read as an id after the first memory, one long enough to start an id
+/// and one that is not. A word that begins with one `-`, as an id may, is refused as any other.
+#[test]
+fn a_word_that_begins_as_a_flag_does_and_names_no_memory_is_refused_with_where_flags_stand() -> Result<()> {
+    let s = Scratch::new()?;
+    let leads = s.memory(LEAD, RETRY)?;
+    let order = "Flags stand before the ids, since every word after the first id is read as an id";
+    for command in [&["attach"][..], &["touch", "--for", "the reconnect"], &["detach", "--reason", "merged"]] {
+        for (word, said) in [("--format", true), ("--as", true), ("-zzzzzzz", false)] {
+            let refused = s.refused(LEAD, &[&["memory"], command, &[&leads, word]].concat())?;
+            assert!(refused.contains(&format!("`{word}`")), "{refused}");
+            assert_eq!(refused.contains(order), said, "{refused}");
+        }
+    }
+    assert_eq!(s.listed(LEAD, &[])?, [leads]);
+    Ok(())
+}
+
 /// The project's relations are the same after each way of reading a memory as before, and a touch on
 /// purpose is one more, which a second within the hour answers with.
 #[test]
@@ -70,7 +88,6 @@ fn a_touch_that_is_not_written_says_which_stands_and_what_for() -> Result<()> {
     assert_eq!(touch(&[&leads])?, format!("{} touched: {RETRY}\n", short(&leads)));
     let said = touch(&[&leads, &sams])?;
     let [stands, touched] = said.lines().collect::<Vec<_>>()[..] else { panic!("two lines: {said}") };
-    // Between the two, how long ago that was.
     let (begins, ends) = (
         format!("{} not touched again: you touched it ", short(&leads)),
         format!(
@@ -78,8 +95,35 @@ fn a_touch_that_is_not_written_says_which_stands_and_what_for() -> Result<()> {
             short(task)
         ),
     );
-    assert!(stands.starts_with(&begins) && stands.ends_with(&ends), "{stands}");
+    let ago = stands.strip_prefix(&begins).and_then(|rest| rest.strip_suffix(&ends));
+    assert!(ago.is_some_and(|ago| ago == "just now" || ago.ends_with("m ago")), "{stands}");
     assert_eq!(touched, format!("{} touched: {BACKOFF}", short(&sams)));
+    Ok(())
+}
+
+/// A second memory with the sentence of one of the project is refused, to an agent of another session too,
+/// which attaches the one it is named, with another beside it: each is answered with its attachment.
+#[test]
+fn an_agent_attaches_the_memory_it_is_named_in_place_of_a_second_and_several_at_once() -> Result<()> {
+    let s = Scratch::new()?;
+    let (leads, sams) = (s.memory(LEAD, RETRY)?, s.memory(SAM, BACKOFF)?);
+    let refused = s.refused(TIDE, &["memory", "create", RETRY, "--why", WHY])?;
+    let named = short(&leads);
+    assert!(
+        refused.contains(&format!(
+            "refused: the memory {named} of this project says the same; `fwd memory show {named}` shows it, and `fwd memory attach {named}` attaches it to you"
+        )),
+        "{refused}"
+    );
+
+    let attached = s.json(&s.widgets, TIDE, &["memory", "attach", named, &sams])?;
+    for (place, id) in [&leads, &sams].into_iter().enumerate() {
+        let relation = &attached[place]["record"];
+        assert_eq!((&relation["kind"], &relation["from"]), (&json!("attached_to"), &json!(id)), "{attached}");
+    }
+    let said = s.text(TIDE, &["memory", "attach", &sams, &leads])?;
+    let line = |id: &str, title: &str| format!("{} attached to you since {}: {title}\n", short(id), today());
+    assert_eq!(said, line(&sams, BACKOFF) + &line(&leads, RETRY));
     Ok(())
 }
 
@@ -100,6 +144,17 @@ async fn a_memory_is_detached_from_neither_of_two_that_share_the_name_given() ->
     let by_id = ["memory", "detach", "--reason", "merged", "--from", short(sam), &sams];
     let detached = s.json(&s.widgets, None, &by_id)?;
     assert_eq!(detached[0]["detached_from"], json!([{"id": sam, "handle": "impl-sam"}]));
+    Ok(())
+}
+
+/// `me` in `--from` is the person who runs the command, to whom nothing is attached: refused for that, and
+/// not as a name no one has.
+#[test]
+fn me_in_from_is_whoever_runs_the_command() -> Result<()> {
+    let s = Scratch::new()?;
+    let leads = s.memory(LEAD, RETRY)?;
+    let refused = s.refused(None, &["memory", "detach", "--reason", "merged", "--from", "me", &leads])?;
+    assert!(refused.contains("not attached to anyone --from names"), "{refused}");
     Ok(())
 }
 

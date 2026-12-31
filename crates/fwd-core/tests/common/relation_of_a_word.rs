@@ -4,7 +4,7 @@
 //! component here is known to a store by the same label with the same properties, which it is held to, so
 //! every read of relations finds what it makes.
 
-use ankurah::property::{Json, PropertyError, Ref};
+use ankurah::property::{Json, PropertyAccessError, PropertyError, Ref};
 use ankurah::{BaseComponent, Component, EntityId, Property, Value};
 use anyhow::Result;
 use fwd_core::model::{self, Principal, Project, RelationStatus};
@@ -58,6 +58,10 @@ pub struct Relation {
 impl InProject for Relation {
     fn project_ref(&self) -> Ref<Project> {
         self.project
+    }
+
+    fn project_of(view: &RelationView) -> Result<EntityId, PropertyAccessError> {
+        Ok(view.project()?.id().map_err(PropertyError::from)?)
     }
 }
 

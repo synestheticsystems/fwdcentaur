@@ -3,6 +3,7 @@
 //! and that it holds where it was learned.
 
 use super::{as_json, as_text};
+use crate::nudges::Nudge;
 use crate::{made_json, App, Format};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
@@ -80,14 +81,18 @@ impl Names {
 }
 
 /// How many of the memories `which` names (`attached to you`) could not be read, with the first of their
-/// ids and the relation of it that cannot be, where that is why; none where each could.
+/// ids and the relation of it that cannot be, where that is why, or with that relation alone where it does
+/// not say which memory it is of; none where each could.
 fn could_not_be_read(which: &str, unreadable: &Unreadable) -> Option<String> {
     let (first, why) = unreadable.first_key_value()?;
     let first = match why {
         Some(RelationNotRead::Of { relation, .. }) => {
             format!("{} (its relation {} cannot be)", short_id(first), short_id(relation))
         }
-        Some(RelationNotRead::OfNoMemory { .. }) | None => short_id(first),
+        Some(RelationNotRead::OfNoMemory { relation, .. }) => {
+            format!("known by its relation {} alone, which does not say which memory it is of", short_id(relation))
+        }
+        None => short_id(first),
     };
     Some(match unreadable.len() {
         1 => format!("fwd: 1 memory {which} could not be read, {first}"),
@@ -120,10 +125,11 @@ impl Printer<'_> {
     }
 
     /// What `create` answers: the memory it made, or, where that cannot be read back, its id alone and a
-    /// note saying so, since it was made all the same; and how many memories of the session it was not
-    /// compared with.
-    pub(super) async fn made(&self, Made { memory, not_compared }: &Made) -> Result<()> {
-        if let Some(unread) = could_not_be_read("attached to your session", not_compared) {
+    /// note saying so, since it was made all the same; and how many memories of the project it was not
+    /// compared with. Where the writer's session has many now, it is asked to go through them, in the words
+    /// it would read at a start.
+    pub(super) async fn made(&self, Made { memory, not_compared, of_session }: &Made) -> Result<()> {
+        if let Some(unread) = could_not_be_read("of this project", not_compared) {
             let were = if not_compared.len() == 1 { "was" } else { "were" };
             self.app.note(format!("{unread}, and {were} not compared with this one"));
         }
@@ -142,13 +148,17 @@ impl Printer<'_> {
                     id.to_base64()
                 })
             );
-            return Ok(());
+        } else {
+            let made = self.made_json(memory).await.unwrap_or_else(|why| {
+                unread(why);
+                json!({"id": id.to_base64()})
+            });
+            self.app.print(made_json(made))?;
         }
-        let made = self.made_json(memory).await.unwrap_or_else(|why| {
-            unread(why);
-            json!({"id": id.to_base64()})
-        });
-        self.app.print(made_json(made))
+        if let Some(nudge) = of_session.and_then(Nudge::of_memories) {
+            self.app.note(format!("fwd: {}", nudge.says));
+        }
+        Ok(())
     }
 
     async fn made_text(&self, memory: &PlacedMemory) -> Result<String> {
@@ -238,17 +248,18 @@ impl Printer<'_> {
         self.app.print(Value::Array(listed))
     }
 
-    /// What `attach` answers: the attachment that stands.
-    pub(super) fn attached_now(&self, titles: &Titles, attachment: &RelationView) -> Result<()> {
-        if self.for_people() {
-            let (memory, since) = (attachment.from_id()?, date(attachment.created()?));
-            println!("{} attached to you since {since}: {}", short_id(&memory), titles.of(memory)?);
-            return Ok(());
+    /// What `attach` answers: for each memory, the attachment that stands.
+    pub(super) fn attached_now(&self, titles: &Titles, attachments: &[RelationView]) -> Result<()> {
+        let mut said = Vec::with_capacity(attachments.len());
+        for r in attachments {
+            let (memory, since) = (r.from_id()?, date(r.created()?));
+            let line = format!("{} attached to you since {since}: {}", short_id(&memory), titles.of(memory)?);
+            said.push((line, made_json(ops::json_of_relation(r)?)));
         }
-        self.app.print(made_json(ops::json_of_relation(attachment)?))
+        self.each(said)
     }
 
-    /// What `touch` answers: for each memory, the touch written, or the one that stands for it, when
+    /// What `touch` answers: for each memory, the touch written, or the one that covers it, when
     /// it was made and what for, and that this occasion was not written.
     pub(super) fn touched(&self, titles: &Titles, names: &Names, touches: &[Touch]) -> Result<()> {
         let mut said = Vec::with_capacity(touches.len());
@@ -330,5 +341,23 @@ mod tests {
             ))
         );
         assert_eq!(could_not_be_read("attached to you", &Unreadable::new()), None);
+    }
+
+    #[test]
+    fn a_relation_that_does_not_say_which_memory_it_is_of_is_not_given_as_a_memorys_id() {
+        let [relation, last] = [1, 2].map(|n| EntityId::from_bytes([n; 32]));
+        let source = Box::new(PropertyError::Missing.into());
+        let mut unreadable = Unreadable::from([(relation, Some(RelationNotRead::OfNoMemory { relation, source }))]);
+        let known =
+            format!("known by its relation {} alone, which does not say which memory it is of", short_id(&relation));
+        assert_eq!(
+            could_not_be_read("attached to you", &unreadable),
+            Some(format!("fwd: 1 memory attached to you could not be read, {known}"))
+        );
+        unreadable.insert(last, None);
+        assert_eq!(
+            could_not_be_read("attached to you", &unreadable),
+            Some(format!("fwd: 2 memories attached to you could not be read, the first {known}"))
+        );
     }
 }

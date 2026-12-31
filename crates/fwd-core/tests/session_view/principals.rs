@@ -96,7 +96,7 @@ async fn the_view_of_a_session_whose_agents_had_all_retired_hears_one_name_itsel
     }
     // What a view says of the whole session, and the principals it is read from.
     let shown = |held: &Held| {
-        (held.document(PAGE).lines, held.holdings.iter().map(|holding| holding.principal).collect::<Vec<_>>())
+        (held.document(PAGE).lines, held.records.holdings.iter().map(|holding| holding.principal).collect::<Vec<_>>())
     };
     let all_retired = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?;
     let line = "Every fwd principal bound to this session has retired.".to_string();

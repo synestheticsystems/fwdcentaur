@@ -2,11 +2,14 @@
 //! acts), on one store in memory holding two projects, alpha and beta: a response is a comment on
 //! the intention, made where it is placed, that names what the project it is written from names;
 //! each change is written with a comment that says what it was, the note its writer adds after it;
-//! a refused act writes neither; and routing tells the intention's holders, those an act took it
-//! off and whoever's words it is in, never its writer.
+//! a refused act writes neither, one that finds the intention ended meanwhile among them; and
+//! routing tells the intention's holders, those an act took it off and whoever's words it is in,
+//! never its writer.
 
 #[path = "common/message.rs"]
 mod message;
+#[path = "common/peers.rs"]
+mod peers;
 
 use ankurah::property::Json;
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
@@ -20,6 +23,7 @@ use fwd_core::model::*;
 use fwd_core::ops::{self, MessageContext};
 use fwd_core::project_graph::{InProjectView, ProjectGraph};
 use fwd_core::routing;
+use peers::SqliteNode;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 
@@ -27,6 +31,9 @@ use std::cell::RefCell;
 /// impl-tide wrote down as the intention `it`, in alpha, which is assigned to impl-tide and
 /// impl-reef. `seen` holds the comments on it a test has read ([`latest`]).
 struct World {
+    daemon: SqliteNode,
+    /// alpha's, by which a client opens it.
+    uuid: uuid::Uuid,
     alpha: ProjectGraph,
     beta: ProjectGraph,
     ines: EntityId,
@@ -38,9 +45,10 @@ struct World {
 }
 
 async fn world() -> Result<World> {
-    let node = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
-    let ctx = node.context_async(DEFAULT_CONTEXT).await?;
-    let alpha = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "alpha").await?;
+    let daemon = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+    let ctx = daemon.context_async(DEFAULT_CONTEXT).await?;
+    let uuid = uuid::Uuid::new_v4();
+    let alpha = ProjectGraph::ensure(ctx.clone(), uuid, "alpha").await?;
     let beta = ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "beta").await?;
     let person = |graph, handle: &'static str| ops::ensure_principal(graph, handle, handle, PrincipalKind::Human, None);
     let agent = |graph, handle: &'static str| ops::ensure_principal(graph, handle, handle, PrincipalKind::Agent, None);
@@ -50,7 +58,7 @@ async fn world() -> Result<World> {
     let it = intentions::create(&alpha, tide, "Readers keep their place", words, Some(ines)).await?;
     intentions::assign(&alpha, tide, &it, tide).await?;
     intentions::assign(&beta, reef, &it, reef).await?;
-    Ok(World { alpha, beta, ines, omar, tide, reef, it, seen: RefCell::new(Vec::new()) })
+    Ok(World { daemon, uuid, alpha, beta, ines, omar, tide, reef, it, seen: RefCell::new(Vec::new()) })
 }
 
 /// The comments on the intention `intention`, in alpha, where it is placed: the messages its
@@ -291,6 +299,47 @@ async fn a_refused_act_writes_neither_its_change_nor_its_comment() -> Result<()>
     let mut both = vec![w.tide, w.reef];
     both.sort();
     assert_eq!(holders, both);
+    Ok(())
+}
+
+/// An intention withdrawn by someone else while the note of an act is read, here as the act asks for the
+/// task the note names, stays withdrawn as it was: a fulfilment and a rewording are each refused as one of
+/// a withdrawn intention is, and neither leaves a comment beside the withdrawal's.
+#[tokio::test]
+async fn an_intention_ended_while_the_note_of_an_act_is_read_stays_as_it_ended() -> Result<()> {
+    for (rewords, refused) in
+        [(false, "the intention is withdrawn already"), (true, "the intention is withdrawn, and is not reworded")]
+    {
+        let w = world().await?;
+        let filed = ops::CreateTask { title: "Name the page".into(), ..Default::default() };
+        let named = ops::create_task(&w.alpha, w.ines, filed).await?.to_base64();
+        let (asked_for, there, it, ines) = (named.clone(), w.alpha.clone(), w.it.clone(), w.ines);
+        let withdraw = async move { intentions::withdraw(&there, ines, &it, "not wanted", None, None).await };
+        let (client, mut withdrawn) = peers::client_with_a_moment(
+            &w.daemon,
+            move |request| format!("{request:?}").contains(&asked_for),
+            withdraw,
+        )
+        .await?;
+        let graph = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, w.uuid).await?;
+        let read: (PlacementView, IntentionParts) = graph.get(w.it.0.id()).await?;
+        let note = format!("See [[{named}]].");
+        let act = if rewords {
+            intentions::reword(&graph, ines, &read, Some("A new title"), None, None, Some(&note)).await.map(drop)
+        } else {
+            intentions::fulfil(&graph, ines, &read, None, None, Some(&note)).await
+        };
+        withdrawn.try_recv()??;
+        let (now, (_, title, ..)): (PlacementView, IntentionParts) = w.alpha.get(w.it.0.id()).await?;
+        let closed = w.alpha.component_of::<ClosedView>(&now).await?.expect("ended");
+        assert_eq!(
+            (closed.outcome()?.as_deref(), closed.reason()?.as_deref()),
+            (Some("withdrawn"), Some("not wanted"))
+        );
+        assert_eq!(title.title()?, "Readers keep their place");
+        assert_eq!(said(&latest(&w).await?)?.0, "Withdrawn: not wanted");
+        assert_eq!(refusal(act), refused);
+    }
     Ok(())
 }
 

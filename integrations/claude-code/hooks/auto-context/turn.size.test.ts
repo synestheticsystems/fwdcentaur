@@ -56,6 +56,20 @@ test('a running turn that passes the threshold is told to end, once, and runs on
   expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
 })
 
+test('a review the person raises while a running turn is being told to end stays theirs: its hand-over is followed by no compaction', OPTIONS, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 512_000 }
+  const { seen, end, batch, beginReview, reviewCommand, loadSkill, stored } = await session($, on, engine)
+  await end('ok')
+  await beginReview()
+  await end('', 'aborted')
+  engine.beforeNextReadIsAnswered = () => reviewCommand({ kind: 'sdk' })
+  expect((await batch(612_000)).additionalContext?.length).toBe(1)
+  expect(stored()).toEqual(expect.objectContaining({ review: 'raised', told: true }))
+  await loadSkill()
+  await end(HAND_OVER)
+  expect(seen.compactions).toEqual([])
+})
+
 test('a running turn 50,000 tokens past the threshold is ended, told to end before or not, and its review follows; after the reset the next turn that runs as far is ended too', OPTIONS, async ($, on) => {
   const { seen, end, batch } = await session($, on, { tokens: 400_000 })
   await batch(503_000)

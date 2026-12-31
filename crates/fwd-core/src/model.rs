@@ -140,7 +140,8 @@ pub struct Principal {
     pub handle: String,
     #[active_type(LWW)]
     pub display_name: String,
-    /// "github:<numeric id>", captured at `fwd init`; a JWT subject later.
+    /// The person's account elsewhere (docs/DECISIONS.md, D59): on a server that people sign in to, the
+    /// id of their person record there (`crate::signed_in`). None on every other principal.
     #[active_type(LWW)]
     pub auth_subject: Option<String>,
     /// The role an agent selected; none for a person, and for an agent made before the roles were
@@ -657,7 +658,7 @@ string_enum_property!(MessageStatus);
 #[component(label = "message")]
 pub struct MessageRouting {
     /// How soon it wants an answer or a look, set by its author. A question's may be set again once
-    /// it is asked, by its asker, an agent that succeeded its asker, or the person it asks
+    /// it is asked, by whoever answers for it (`answering`) or the person it asks
     /// (`question_priority::set`).
     #[active_type(LWW)]
     pub priority: MessagePriority,

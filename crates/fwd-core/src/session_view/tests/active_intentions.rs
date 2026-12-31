@@ -14,7 +14,8 @@ fn the_sessions_active_intentions_stand_first_and_say_so_when_there_are_none() {
         none["sections"],
         json!([{
             "section": "active_intentions", "prominence": "primary", "title": "Active Intentions",
-            "lines": ["No active intentions recorded for this session yet."], "shown": 0, "of": 0, "more": null,
+            "lines": ["No active intentions recorded for this session yet."], "shown": 0, "of": 0,
+            "over": false, "threshold": WAITING_THRESHOLD, "more": null,
             "records": [], "agents": [],
         }])
     );

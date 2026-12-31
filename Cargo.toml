@@ -16,8 +16,9 @@ license = "AGPL-3.0-only"
 repository = "https://github.com/synestheticsystems/fwdcentaur"
 
 [workspace.dependencies]
-# The published Ankurah, without its default feature `stream`, of which fwd uses nothing. The page
-# takes the same version (crates/fwd-web/Cargo.toml). A store written by a build of fwd from before it
+# The published Ankurah, without its default feature `stream`, of which fwd uses nothing; a build that
+# takes in fwd-core's tests has it, through their policy agent, ankurah-jwt-auth. The page takes the
+# same version (crates/fwd-web/Cargo.toml). A store written by a build of fwd from before it
 # is in an earlier stored format, which this version does not read. crates/fwd-host stays on f8e85d2
 # until a published Ankurah carries a SQLite engine for Node.js.
 ankurah                = { version = "0.10.2", default-features = false, features = ["core", "derive"] }
@@ -82,3 +83,10 @@ rmcp                   = { version = "3.5", default-features = false, features =
 qdrant-edge            = "=0.9.0"
 wasm-bindgen           = "0.2"
 js-sys                 = "0.3"
+
+# The policy agent that fwd-core's tests take signs a person's sign-in with an RSA key, which is slow to
+# make unoptimized.
+[profile.dev.package.num-bigint-dig]
+opt-level = 3
+[profile.dev.package.rsa]
+opt-level = 3

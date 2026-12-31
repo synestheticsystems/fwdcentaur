@@ -1,24 +1,25 @@
 //! Backups of this machine's data folder, taken while the daemon runs, and restores of them.
 //!
 //! The data folder holds the only copy of every project's graph on this machine, in the daemon's
-//! one store (`Paths` in `project.rs`). `take` copies it into a new dated folder: each SQLite database through SQLite's
-//! online backup (`copy_database` says why never as a file), every other file as it is, leaving
-//! out logs, locks and files still being written. It checks each copied database with SQLite's
-//! integrity check, writes a manifest naming every file with its size and SHA-256 last, and then
-//! removes the oldest backups of the same data folder, in this build's format, beyond the number to
-//! keep. `restore` checks a backup against its manifest and copies it into a data folder that is
-//! empty or does not exist yet, so it never overwrites a graph, and never into the data folder while
-//! this environment's daemon serves it. Both say when the daemon would refuse the folder they read or
-//! wrote (`store_signpost`). See docs/design/daemon.md, "Backups".
+//! one store (`Paths` in `project.rs`). `take` copies it into a new dated folder: each SQLite
+//! database through SQLite's online backup (`copy_database` says why never as a file), every other
+//! file as it is, leaving out logs, locks and files still being written. It checks each copied
+//! database with SQLite's integrity check, writes a manifest naming every file with its size and
+//! SHA-256 last, and then removes the oldest backups of the same data folder, in this build's format,
+//! beyond the number to keep (`prune` says which it never removes). `restore` checks a backup against
+//! its manifest and copies it into a data folder that is empty or does not exist yet, so it never
+//! overwrites a graph, and never into the data folder while this environment's daemon serves it. Both
+//! say when the daemon would refuse the folder they read or wrote (`store_signpost`). See
+//! docs/design/daemon.md, "Backups".
 
 mod files;
 mod prune;
 
 use crate::daemon::{read_port_file, try_lock};
-use crate::project::{fsync_dir, Index, NamedProject, Paths};
+use crate::project::{fsync_dir, Index, NamedProject, Paths, STORE_FILE};
 use crate::store_signpost::{is_database, FolderState, RefusedFolder};
 use anyhow::{anyhow, bail, Context as _, Result};
-use files::files_under;
+use files::{files_under, FilesUnder};
 use prune::{prune, Pruned};
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags};
@@ -79,17 +80,22 @@ pub struct Taken {
     pub backup: PathBuf,
     #[serde(flatten)]
     pub manifest: Manifest,
-    /// How many backups of this data folder the backups folder keeps.
+    /// How many backups of this data folder the backups folder is to keep.
     pub keep: usize,
-    /// The backups of this data folder taken on this machine that remain, newest first: the new
-    /// one, then the older ones kept.
+    /// The backups of this data folder taken on this machine that remain, newest first, the new one
+    /// among them. They are more than `keep` where the new one does not hold the store, since it
+    /// removes none that does, and where other runs have taken as many since.
     pub kept: Vec<PathBuf>,
-    /// The older ones removed so that no more than `keep` remain.
+    /// The older ones removed as more than `keep`.
     pub removed: Vec<PathBuf>,
     /// How many backups of this data folder taken on this machine are in another format than this
     /// build's: they are neither counted nor removed, since this build could not take one again.
     #[serde(skip_serializing_if = "is_zero")]
     pub other_format_left: usize,
+    /// The files in the data folder that the backup leaves out because they stand beside a store that is
+    /// a link, though they may hold what nothing else does (`files_under` says why).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub beside_the_linked_store: Vec<PathBuf>,
     /// Why the daemon would refuse the data folder, when it would: the backup holds what is there
     /// all the same.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -110,7 +116,7 @@ pub struct Restored {
     #[serde(flatten)]
     pub manifest: Manifest,
     /// Why the daemon would refuse the folder written, when it would.
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub folder_refused: Option<RefusedFolder>,
 }
 
@@ -123,16 +129,17 @@ pub fn default_dir(paths: &Paths) -> PathBuf {
 }
 
 /// Backs up the data folder into a new dated folder in `to`, then removes the oldest backups of
-/// this data folder taken on this machine there, so that `keep` remain, the new one among them.
-/// The backup is built in a partial folder and named only once every database in it has passed
-/// the integrity check and its manifest is written; on any failure the partial folder goes and no
-/// older backup is removed, so a run that fails never costs a good backup.
+/// this data folder taken on this machine there, so that `keep` remain, the new one among them; a
+/// backup that does not hold the store removes none that does. The backup is built in a partial
+/// folder and named only once every database in it has passed the integrity check and its manifest
+/// is written; on any failure the partial folder goes and no older backup is removed, so a run that
+/// fails never costs a good backup.
 ///
 /// A folder whose store is of the format before Ankurah 0.10 is refused, since this build opens no
-/// such store and a backup copies a database through SQLite. Any other folder the daemon would refuse
-/// is copied, so that nothing in it is lost, and the answer says why it would: one whose every project
-/// still has a store of its own among them, though those stores are of that former format too and are
-/// copied through SQLite as any database is.
+/// such store and a backup copies a database through SQLite. So is one that got such a store while it
+/// was copied. Any other folder the daemon would refuse is copied, so that nothing in it is lost, and
+/// the answer says why it would: one whose every project still has a store of its own among them, though
+/// those stores are of that former format too and are copied through SQLite as any database is.
 pub fn take(paths: &Paths, to: &Path, keep: usize) -> Result<Taken> {
     let data_dir = resolved(&paths.data_dir)?;
     let to = resolved(to)?;
@@ -151,20 +158,30 @@ pub fn take(paths: &Paths, to: &Path, keep: usize) -> Result<Taken> {
             data_dir.display()
         );
     }
-    let folder_refused = refusal_of(paths, &data_dir)?;
-    if let Some(refusal @ (RefusedFolder::FormerStore { .. } | RefusedFolder::TwoStores { .. })) = folder_refused {
-        return Err(refusal.into());
-    }
+    let folder_refused = match refusal_of(paths, &data_dir)? {
+        Some(refusal) if refusal.holds_the_former_store() => return Err(refusal.into()),
+        refused => refused,
+    };
     create_private_dir(&to)?;
     let taken = crate::now_ms();
     let name = LocalTime::at(taken).folder_name();
     let partial = to.join(format!("{name}.{}.partial", std::process::id()));
     create_new_private_dir(&partial)?;
-    let finished = copy_out(&data_dir, &partial, taken).and_then(|manifest| {
+    let finished = files_under(&data_dir).and_then(|FilesUnder { copied, beside_the_linked_store }| {
+        let manifest = copy_out(&data_dir, &partial, copied, taken)?;
+        // The files are opened one after another by their paths, and the folder may have been exchanged
+        // for another since it was looked at.
+        if refusal_of(paths, &partial)?.is_some_and(|refusal| refusal.holds_the_former_store()) {
+            bail!(
+                "{} was changed while it was copied: a store of the format before Ankurah 0.10 is among the files copied, and the folder held none before; take the backup again once nothing else moves files there",
+                data_dir.display()
+            );
+        }
         let backup = settle(&to, &partial, &name)?;
-        Ok((manifest, backup))
+        let left_out = beside_the_linked_store.iter().map(|file| data_dir.join(file)).collect();
+        Ok((manifest, backup, left_out))
     });
-    let (manifest, backup) = match finished {
+    let (manifest, backup, beside_the_linked_store) = match finished {
         Ok(done) => done,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&partial);
@@ -173,7 +190,7 @@ pub fn take(paths: &Paths, to: &Path, keep: usize) -> Result<Taken> {
     };
     let Pruned { kept, removed, other_format_left } = prune(&to, &backup, &manifest, keep)
         .with_context(|| format!("the backup {} is written, but removing the older ones failed", backup.display()))?;
-    Ok(Taken { backup, manifest, keep, kept, removed, other_format_left, folder_refused })
+    Ok(Taken { backup, manifest, keep, kept, removed, other_format_left, beside_the_linked_store, folder_refused })
 }
 
 /// Why the daemon would refuse `data_dir` as the data folder of `paths`, when it would.
@@ -182,11 +199,11 @@ fn refusal_of(paths: &Paths, data_dir: &Path) -> Result<Option<RefusedFolder>> {
     Ok(FolderState::read(&there)?.refusal())
 }
 
-/// Copies every file of the data folder into `partial`, checks each database copied, and writes
-/// the manifest last.
-fn copy_out(data_dir: &Path, partial: &Path, taken: i64) -> Result<Manifest> {
+/// Copies the files `copied` of the data folder into `partial`, checks each database among them, and
+/// writes the manifest last.
+fn copy_out(data_dir: &Path, partial: &Path, copied: Vec<PathBuf>, taken: i64) -> Result<Manifest> {
     let mut files = Vec::new();
-    for relative in files_under(data_dir)? {
+    for relative in copied {
         let (from, to) = (data_dir.join(&relative), partial.join(&relative));
         if let Some(folder) = to.parent() {
             std::fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
@@ -553,6 +570,11 @@ fn host_name() -> String {
 }
 
 impl Manifest {
+    /// Whether the daemon's store is among the files, and not only something else at its name.
+    fn holds_the_store(&self) -> bool {
+        self.files.iter().any(|file| file.database && file.path == STORE_FILE)
+    }
+
     /// What the backup holds, for people: a line per project naming its local files with their
     /// sizes, then a line for the files beside the projects, the store that holds every project's
     /// records among them.
@@ -697,6 +719,40 @@ mod tests {
             .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
             .collect::<Result<_>>()?;
         assert!(!files.iter().any(|f| f.ends_with("-wal") || f.ends_with("-shm")), "the copy is one file: {files:?}");
+        Ok(())
+    }
+
+    /// The folder's store becomes one of the former format after the backup has looked at the folder and
+    /// before it copies the store, as where another folder is put in this one's place. The anchors' cache
+    /// is copied before the store, and holds the copying up for as long as it is locked here.
+    #[test]
+    fn a_backup_that_copies_a_former_store_put_there_meanwhile_fails_and_removes_no_older_one() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let (paths, _daemon) = data_folder(root.path())?;
+        std::fs::write(paths.former_store_path(), "fwd store: store-0.10.sqlite\n")?;
+        let project = NamedProject::from(&Index::load(&paths)?.projects[0]);
+        let anchors = Connection::open(paths.storage_dir(&project).join("anchors.sqlite"))?;
+        anchors.execute_batch("CREATE TABLE anchor (id TEXT)")?;
+        let backups = root.path().canonicalize()?.join("backups");
+        let older = take(&paths, &backups, 1)?.backup;
+        let backups_there =
+            || -> Result<Vec<PathBuf>> { std::fs::read_dir(&backups)?.map(|entry| Ok(entry?.path())).collect() };
+
+        anchors.execute_batch("BEGIN EXCLUSIVE")?;
+        let failed = std::thread::scope(|scope| {
+            let backup = scope.spawn(|| take(&paths, &backups, 1));
+            while !backup.is_finished()
+                && !backups_there()?.iter().any(|folder| *folder != older && folder.join("projects").is_dir())
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::fs::remove_file(paths.former_store_path())?;
+            Connection::open(paths.former_store_path())?.execute_batch("CREATE TABLE kept (text TEXT)")?;
+            anchors.execute_batch("COMMIT")?;
+            anyhow::Ok(backup.join().expect("the backup's thread").expect_err("the copy holds a former store"))
+        })?;
+        assert!(format!("{failed:#}").contains("was changed while it was copied"), "{failed:#}");
+        assert_eq!(backups_there()?, [older], "no part of the copy is left, and the older backup is there");
         Ok(())
     }
 

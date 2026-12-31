@@ -350,7 +350,7 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--impl);outline-offse
   <li><span class="pill direct">direct</span> link a comment to tasks (<code>concerns</code>), add <code>relates_to</code>, <code>motivated_by</code>, <code>discovered_from</code>.</li>
   <li><span class="pill direct">direct</span> append to a task’s why, what and done-when; never rewrite them wholesale.</li>
   <li><span class="pill direct">direct</span> create tasks in Proposed status; create subtasks under an existing task.</li>
-  <li><span class="pill direct">direct</span> approve or reject Proposed tasks and relations within its policy; re-triage a message’s priority.</li>
+  <li><span class="pill direct">direct</span> approve or reject Proposed tasks and relations within its policy; set how soon a question it asked, or one it answers for once its asker is no longer at work, wants its answer.</li>
   <li><span class="pill direct">direct</span> answer, reply, forward.</li>
   <li><span class="pill propose">ask, in a message</span> cancelling a task, retracting an accepted relation, reassigning work, replacing a task’s text.</li>
   <li><span class="pill no">never</span> accept a submission (that is review, and review is a person’s), start tasks, edit code, dismiss someone else’s notifications.</li>
@@ -371,7 +371,7 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--impl);outline-offse
 </div>
 
 <h2>The person</h2>
-<p>Comments on code or on tasks are the normal way to talk to either agent; a message addressed to someone is the way to talk about anything else. Approvals, review acceptance and re-triage are single verbs in the panel or the CLI. A person’s inbox holds questions from agents, replies, forwards, review requests and “a task was created from your comment” pointers, with the same three statuses, and it never fills with the fine-grained churn of proposed subtasks unless they are mentioned.</p>
+<p>Comments on code or on tasks are the normal way to talk to either agent; a message addressed to someone is the way to talk about anything else. Approvals and review acceptance are single verbs in the panel or the CLI, and setting again how soon a question wants its answer is one in the CLI (<code>fwd message priority</code>). A person’s inbox holds questions from agents, replies, forwards, review requests and “a task was created from your comment” pointers, with the same three statuses, and it never fills with the fine-grained churn of proposed subtasks unless they are mentioned.</p>
 
 <h2>Who may do what</h2>
 <div class="scroll"><table>
@@ -388,7 +388,7 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--impl);outline-offse
 <tr><td>cancel a task</td><td><span class="pill human">direct</span></td><td><span class="pill propose">ask in a message</span></td><td><span class="pill propose">ask in a message</span></td></tr>
 <tr><td>reassign a task</td><td><span class="pill human">direct</span></td><td><span class="pill propose">ask in a message</span></td><td><span class="pill propose">ask in a message</span></td></tr>
 <tr><td>comment, ask, reply, forward</td><td><span class="pill human">direct</span></td><td><span class="pill direct">direct</span></td><td><span class="pill direct">direct</span></td></tr>
-<tr><td>re-triage a message’s priority</td><td><span class="pill human">direct</span></td><td><span class="pill direct">direct</span></td><td><span class="pill direct">own questions</span></td></tr>
+<tr><td>set a question’s priority again</td><td><span class="pill human">questions they asked or are asked</span></td><td><span class="pill direct">questions it asked, and those it answers for once their asker is no longer at work</span></td><td><span class="pill direct">questions it asked, and those it answers for once their asker is no longer at work</span></td></tr>
 <tr><td>dismiss a notification</td><td><span class="pill human">own</span></td><td><span class="pill direct">own</span></td><td><span class="pill direct">own</span></td></tr>
 </table></div>
 <p class="note" style="margin-top:10px">“Proposed status” means the task or relation is created and drawn as a ghost until approved; the requester is notified it exists. “Ask in a message” means plain text to someone who may do it; there is no proposal object. Policy is configuration, not code; this table is the default.</p>
@@ -466,7 +466,7 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--impl);outline-offse
 <div class="two">
 <div>
 <h3>Message status</h3>
-<p>Free text with no type. <code>Active</code> until someone settles it; <code>Resolved</code> when the question is answered, the suggestion acted on or declined, or the comment addressed; <code>Deleted</code> only by its author. Priority (<code>now</code>, <code>next</code>, <code>later</code>) is set by the author and may be re-triaged.</p>
+<p>Free text with no type. <code>Active</code> until someone settles it; <code>Resolved</code> when the question is answered, the suggestion acted on or declined, or the comment addressed; <code>Deleted</code> only by its author. Priority (<code>now</code>, <code>next</code>, <code>later</code>) is set by the author; a question’s may be set again by whoever answers for it (its asker while that is at work, then the last agent that succeeded its asker, then the own thread of its asker’s session, or the last agent that succeeded that thread) and by the person it asks, and by no one else.</p>
 </div>
 <div>
 <h3>Notification status</h3>

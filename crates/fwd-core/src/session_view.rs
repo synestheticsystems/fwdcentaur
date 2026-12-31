@@ -27,6 +27,7 @@
 
 mod action;
 mod freshness;
+mod held_records;
 mod intention;
 mod memory;
 mod person;
@@ -35,23 +36,22 @@ mod text;
 
 pub use action::{Act, Action, Input};
 pub use freshness::Freshness;
+pub use held_records::HeldRecords;
 pub use person::{Person, Reader};
 pub use sections::{
-    status_words, About, AgentWork, Byline, List, ListKind, Prominence, Row, RowAgent, RowKind, Tag, Tone, TOUCHED,
+    status_words, About, AgentWork, Byline, List, ListKind, Prominence, Row, RowAgent, RowKind, Tag, Tone, Waiting,
+    TOUCHED, WAITING_THRESHOLD,
 };
 pub use text::one_line;
 
-use crate::former_ids::FormerIds;
 use crate::live_read::LiveRead;
-use crate::messages::MessageParts;
-use crate::model::PlacementView;
 use crate::project_graph::{ProjectGraph, ProjectGraphError, ProjectRecord};
 use crate::route::Route;
 use crate::session_key;
-use crate::working_set::{self, Extent, Holding, Known, SectionKind, SessionHoldings};
+use crate::working_set::{Holding, Known};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use memory::AttachedMemory;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
@@ -114,17 +114,8 @@ pub struct Held {
     pub conversation_records: Option<LiveRead>,
     /// The Claude Code session's key.
     pub session: String,
-    /// What each active principal of the session holds, those of its own thread first, then its
-    /// subagents' ([`working_set::read_session`]).
-    pub holdings: Vec<Holding>,
-    /// What each retired principal of the session left on hold, in the same order
-    /// ([`SessionHoldings::left_on_hold`]).
-    left_on_hold: Vec<Holding>,
-    /// Every retired principal of the session ([`SessionHoldings::retired`]): the view listens to
-    /// their tasks and to what is attached to them, and a session that has one has had agents,
-    /// whatever it has now.
-    retired: BTreeSet<EntityId>,
-    pub person: Person,
+    /// What the session's principals hold, and the person the view is for.
+    pub records: HeldRecords,
     /// Every project of the node.
     pub projects: Vec<ProjectRecord>,
     /// The name of every principal of every project, by id, which names the other party of a
@@ -145,19 +136,6 @@ pub struct Held {
     /// how many could not be read.
     memories: Vec<AttachedMemory>,
     unreadable_memories: usize,
-}
-
-/// What a working set is read for the view: the questions and the tasks assigned, those on hold with
-/// their reasons, with neither the ready tasks nor the unread notifications, which are the agent's to
-/// read and not the person's.
-fn extent() -> Extent {
-    Extent {
-        sections: vec![SectionKind::AskedOfYou, SectionKind::YouAsked, SectionKind::Assigned],
-        ready_in: None,
-        ready: 0,
-        unread: 0,
-        hold_reasons: true,
-    }
 }
 
 /// Reads what the view of the Claude Code session `named` names is drawn from, for the person
@@ -182,45 +160,22 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
     };
     let session = key.id;
     let known = Known::read(graph).await?;
-    // Every project's, as `known` holds every project's principals.
-    let former = match reader.former_id_start(&known) {
-        Some(start) => FormerIds::from_views(&graph.former_ids_starting(start).await?),
-        None => FormerIds::default(),
-    };
-    let mut person = Person::resolve(&known, reader, &former);
-    let SessionHoldings { active: holdings, left_on_hold, retired } =
-        working_set::read_session(graph, &known, &session, &extent()).await?;
-    let waiting: Vec<EntityId> =
-        holdings.iter().flat_map(Holding::asked_by).filter(|(r, to)| person.asked(r, to)).map(|(r, _)| r.id).collect();
-    for question in waiting {
-        let answers = graph.answers_to(question).await?;
-        // An answer whose author cannot be read is not known to be the person's.
-        let by_the_person = |(_, (_, written, _)): &(PlacementView, MessageParts)| {
-            written.by().ok().and_then(|r| r.id().ok()).is_some_and(|author| person.is(author))
-        };
-        if answers.iter().any(by_the_person) {
-            person.answered.insert(question);
-        }
-    }
-    let here = known
-        .projects
-        .iter()
-        .map(|(project, _)| project)
-        .find(|project| project.record == graph.record())
-        .ok_or_else(|| anyhow!("the node holds no record of the project the view joined through"))?;
+    let records = HeldRecords::read(graph, &known, &session, reader).await?;
+    let here = joined_project(graph, &known)?;
     let (memories, unreadable_memories) = memory::attached_to_session(graph, here, &known, &session).await?;
-    let records = || holdings.iter().chain(&left_on_hold).flat_map(|h| h.sections.iter().flat_map(|s| &s.records));
-    let texts = records().flat_map(|r| [Some(r.title.as_str()), r.text.as_deref(), r.hold_reason()]).flatten();
+    let holders = || records.holdings.iter().chain(&records.left_on_hold);
+    let every_record = || holders().flat_map(|h| h.sections.iter().flat_map(|s| &s.records));
+    let texts = every_record().flat_map(|r| [Some(r.title.as_str()), r.text.as_deref(), r.hold_reason()]).flatten();
     let texts = texts.chain(memories.iter().flat_map(AttachedMemory::texts));
-    let cited = Cited::read(graph, here.uuid, texts, records().filter_map(|r| r.about)).await?;
+    let cited = Cited::read(graph, here.uuid, texts, every_record().filter_map(|r| r.about)).await?;
     let names =
         known.projects.iter().flat_map(|(_, all)| all).filter_map(|p| Some((p.id(), p.handle().ok()?))).collect();
     let projects = known.projects.into_iter().map(|(project, _)| project).collect();
     let (mut intentions, mut unreadable_intentions) = (Vec::new(), 0);
     let (mut assigned, mut quoted) = (Vec::new(), Vec::new());
-    for held in intention::held_by_own_thread(graph, &holdings).await? {
+    for held in intention::held_by_own_thread(graph, &records.holdings).await? {
         assigned.push(held.record());
-        match held.row(&person, &names, &mut quoted).await {
+        match held.row(&records.person, &names, &mut quoted).await {
             Some(row) => intentions.push(row),
             // Said by count in the section, as a list says what of it could not be read.
             None => unreadable_intentions += 1,
@@ -229,10 +184,7 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
     Ok(Held {
         conversation_records,
         session,
-        holdings,
-        left_on_hold,
-        retired,
-        person,
+        records,
         projects,
         names,
         cited,
@@ -243,6 +195,34 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
         memories,
         unreadable_memories,
     })
+}
+
+/// How many questions of the session `named` names wait on the person `reader` names, and how many
+/// of its tasks nobody works on, without the view being made: the counts its sections give, each
+/// against the threshold. It takes what [`read`] takes, and fails as it does where the session's key
+/// or what its principals hold cannot be read, or where the node holds no record of the project of
+/// `graph` ([`JoinedProjectNotHeld`]); the cited records, the memories and the intentions, which bear
+/// on neither count, are not read. Where the view says in its lines that it could not count
+/// everything, the counts say so too ([`Waiting::whole`]).
+pub async fn waiting(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Result<Waiting> {
+    let session = session_key::named(graph, named).await?.id;
+    let known = Known::read(graph).await?;
+    let records = HeldRecords::read(graph, &known, &session, reader).await?;
+    joined_project(graph, &known)?;
+    Ok(records.waiting())
+}
+
+/// The node holds no record of the project whose graph a view, or its counts, are read through. A
+/// session's principals are found project by project among those the node holds, so what the
+/// principals of this project hold would be missing from either without a word.
+#[derive(Debug, thiserror::Error)]
+#[error("the node holds no record of the project the view joined through")]
+pub struct JoinedProjectNotHeld;
+
+/// The project of `graph`, among those `known` holds.
+fn joined_project<'a>(graph: &ProjectGraph, known: &'a Known) -> Result<&'a ProjectRecord, JoinedProjectNotHeld> {
+    let mut projects = known.projects.iter().map(|(project, _)| project);
+    projects.find(|project| project.record == graph.record()).ok_or(JoinedProjectNotHeld)
 }
 
 impl Held {
@@ -263,10 +243,10 @@ impl Held {
             session: self.session.clone(),
         };
         reads.extend(self.projects.iter().map(session));
-        for h in &self.holdings {
+        for h in &self.records.holdings {
             reads.extend(h.live_reads());
             reads.extend(
-                h.asked_by().filter(|(r, to)| self.person.asked(r, to)).map(|(r, _)| LiveRead::AnswersTo(r.id)),
+                h.asked_by().filter(|(r, to)| self.records.person.asked(r, to)).map(|(r, _)| LiveRead::AnswersTo(r.id)),
             );
             if h.is_own_thread() {
                 reads.insert(LiveRead::IntentionsAssignedTo(h.principal));
@@ -275,20 +255,26 @@ impl Held {
             reads.extend(about.filter_map(|task| self.cited.about_record(task)).map(LiveRead::AboutTask));
         }
         // Those with no task on hold too: a hold put on a task of one of them brings it into view.
-        if !self.retired.is_empty() {
-            reads.insert(LiveRead::TasksAssignedToAny(self.retired.clone()));
+        if !self.records.retired.is_empty() {
+            reads.insert(LiveRead::TasksAssignedToAny(self.records.retired.clone()));
         }
         let principals: BTreeSet<EntityId> =
-            self.holdings.iter().map(|h| h.principal).chain(self.retired.iter().copied()).collect();
+            self.records.holdings.iter().map(|h| h.principal).chain(self.records.retired.iter().copied()).collect();
         if !principals.is_empty() {
             reads.insert(LiveRead::MemoriesAttachedToAny(principals));
         }
-        reads.extend(self.left_on_hold.iter().flat_map(Holding::live_hold_reasons));
+        reads.extend(self.records.left_on_hold.iter().flat_map(Holding::live_hold_reasons));
         reads.extend(
             self.assigned.iter().flat_map(|id| [LiveRead::AssignedIntention(*id), LiveRead::QuotationsOf(*id)]),
         );
         reads.extend(self.quoted.iter().map(|id| LiveRead::Quotation(*id)));
         reads
+    }
+
+    /// Whether a principal of the session is active, and so an agent of it is there to act on what
+    /// the view says: none is where none was ever bound to the session, or where all have retired.
+    fn has_active_principal(&self) -> bool {
+        !self.records.holdings.is_empty()
     }
 
     /// The document, its rows' paths following `page`, the page's address: the session's active
@@ -299,9 +285,9 @@ impl Held {
     /// one whose principals have all retired, which has had agents and is told nothing of naming
     /// one.
     pub fn document(&self, page: &str) -> Document {
-        let mut lines = self.person.lines();
-        if self.holdings.is_empty() {
-            let which = if self.retired.is_empty() { NEVER_BOUND } else { ALL_RETIRED };
+        let mut lines = self.records.person.lines();
+        if !self.has_active_principal() {
+            let which = if self.records.retired.is_empty() { NEVER_BOUND } else { ALL_RETIRED };
             lines.insert(0, which.into());
         }
         let mut sections = vec![self.active_intentions()];

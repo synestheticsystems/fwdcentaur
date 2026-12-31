@@ -8,7 +8,7 @@ repository.workspace = true
 
 [[bin]]
 name = "fwd"
-path = "src/main.rs"
+path = "src/bin/fwd.rs"
 
 [dependencies]
 fwd-core = { path = "../fwd-core" }
@@ -38,8 +38,12 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
-# Reads the tables of a scratch daemon's store beside the daemon (tests/first_writer.rs).
-rusqlite = { workspace = true }
+# The pool of a store's connections, through which a test lowers SQLite's cap on the values one
+# statement takes (crates/fwd-core/tests/common/mod.rs, src/agent_context/store_too_large.rs).
+bb8 = { workspace = true }
+# Reads the tables of a scratch daemon's store beside the daemon (tests/first_writer.rs); `limits`
+# lowers that cap.
+rusqlite = { workspace = true, features = ["limits"] }
 # A real MCP client for the tests that call the daemon's `/mcp` (tests/mcp.rs).
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
 tempfile = { workspace = true }

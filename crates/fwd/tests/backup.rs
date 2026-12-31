@@ -1,9 +1,10 @@
 //! `fwd admin backup` and `fwd admin restore` on the real binary: a backup taken while the daemon
 //! runs and writes restores, into a new folder, every project with its graph as it was at one
 //! moment; `--keep` removes the oldest backups of this data folder in this build's format and nothing
-//! else in the folder; a restored folder holds the store with the signpost to it, and each kind of
-//! record with all it says; and a restore is refused into a folder that is not empty and into the data
-//! folder a daemon serves, which it leaves as it was.
+//! else in the folder, and a backup that does not hold the store removes none that does; a restored
+//! folder holds the store with the signpost to it, and each kind of record with all it says; and a
+//! restore is refused into a folder that is not empty and into the data folder a daemon serves, which
+//! it leaves as it was.
 
 #[path = "common/command.rs"]
 mod command;
@@ -137,6 +138,7 @@ async fn a_backup_taken_while_the_daemon_writes_restores_every_project_as_it_was
             .output()?,
     )?;
     assert_eq!(restored["into"], into.canonicalize()?.display().to_string());
+    assert!(restored.get("folder_refused").is_none(), "the daemon hosts what it wrote: {restored}");
 
     // A daemon of its own opens the restored folder; the one serving the original runs on.
     let there = root.paths("restored-run", "restored");
@@ -159,10 +161,12 @@ async fn a_backup_taken_while_the_daemon_writes_restores_every_project_as_it_was
     Ok(())
 }
 
-/// What `fwd <kind> show` prints of the record `id` of `project`, as its person reads it.
-fn shown(paths: &Paths, project: &NamedProject, kind: &str, id: EntityId) -> Result<Value> {
+/// What `fwd <kind> show`, run in `checkout`, the project's own, prints of the record `id` of
+/// `project`, as its person reads it.
+fn shown(paths: &Paths, checkout: &Path, project: &NamedProject, kind: &str, id: EntityId) -> Result<Value> {
     let (project, id) = (project.id.to_string(), id.to_base64());
-    printed(&fwd(paths, &["--project", &project, "--as", "ines", kind, "show", &id]).output()?)
+    let mut show = fwd(paths, &["--project", &project, "--as", "ines", kind, "show", &id]);
+    printed(&show.current_dir(checkout).output()?)
 }
 
 /// The upstreams of the project's repositories, with the name of each.
@@ -346,7 +350,7 @@ async fn a_restored_folder_holds_every_kind_of_record_with_all_it_says() -> Resu
         ("memory", memory),
     ];
     let each_shown = |paths: &Paths| -> Result<Vec<Value>> {
-        records.iter().map(|(kind, id)| shown(paths, widgets, kind, *id)).collect()
+        records.iter().map(|(kind, id)| shown(paths, &checkout, widgets, kind, *id)).collect()
     };
     let (before, upstreams) = (each_shown(&paths)?, repositories(&client).await?);
     let (messages_said, in_lists) = (whole_messages(&client).await?, listed(&client).await?);
@@ -438,6 +442,50 @@ async fn keep_removes_the_oldest_backups_of_this_data_folder_and_nothing_else() 
         .collect::<Result<_>>()?;
     left.sort();
     assert_eq!(left.len(), 4, "two backups of this data folder, the other one and notes: {left:?}");
+    Ok(())
+}
+
+/// The daemon refuses a folder whose store is gone and makes none, so every backup from then on is one
+/// without the store: a scheduled run would soon have none left that brings the records back.
+#[tokio::test]
+async fn backups_of_a_folder_whose_store_is_gone_remove_each_other_and_none_that_holds_the_store() -> Result<()> {
+    let root = Scratch::new()?;
+    let (paths, projects) = setup(&root, "data", &["widgets"])?;
+    let client = daemon::ensure_daemon(&paths, &projects[0], spawn()).await?;
+    let me = ops::ensure_principal(&client.graph, "ines", "Ines", PrincipalKind::Human, None).await?;
+    create(&client, me, "stays").await?;
+    drop(client);
+    assert!(daemon::stop(&paths).await?);
+    let take = || printed(&fwd(&paths, &["admin", "backup", "--keep", "1"]).output()?);
+    let an_earlier_one = take()?;
+    let with_the_store = take()?;
+    assert_eq!(with_the_store["removed"], json!([an_earlier_one["backup"]]), "both hold the store: {with_the_store}");
+    std::fs::remove_file(paths.store_path())?;
+
+    let first_without = take()?;
+    assert!(first_without["folder_refused"].is_string(), "{first_without}");
+    assert_eq!(first_without["removed"], json!([]), "{first_without}");
+    assert_eq!(first_without["kept"], json!([first_without["backup"], with_the_store["backup"]]), "newest first");
+    let second_without = take()?;
+    assert_eq!(second_without["removed"], json!([first_without["backup"]]), "{second_without}");
+    let text = fwd_in("text", &paths, &["admin", "backup", "--keep", "1"]).output()?;
+    let text = String::from_utf8_lossy(&text.stdout);
+    assert!(text.contains("newest first, with --keep 1: "), "two are named, so none says at most one: {text}");
+    let removed = PathBuf::from(second_without["backup"].as_str().expect("the backup's folder"));
+    let removed = removed.file_name().expect("a dated name").to_string_lossy();
+    assert!(
+        text.lines().any(|line| line == format!("Removed, with --keep 1: {removed}")),
+        "an older one stays, so it is not said to be older than those kept: {text}"
+    );
+
+    let into = root.path().join("restored");
+    let backup = with_the_store["backup"].as_str().expect("the backup's folder");
+    printed(&fwd(&paths, &["admin", "restore", backup, "--into", into.to_str().expect("utf-8")]).output()?)?;
+    let there = root.paths("restored-run", "restored");
+    let client = daemon::ensure_daemon(&there, &projects[0], spawn()).await?;
+    assert_eq!(titles(&client).await?, ["stays"]);
+    drop(client);
+    assert!(daemon::stop(&there).await?);
     Ok(())
 }
 

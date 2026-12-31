@@ -1,8 +1,8 @@
 //! The memories attached to the session: those of a subagent whose job has ended among them, the
-//! order they stand in and what dates them, what a row opens into, how the view hears of one attached, touched or
-//! detached, how each names its project whichever project the view is read through, and the view
-//! read and followed on a store too large to read whole, before the first memory is written and
-//! after.
+//! order they stand in and what dates them, what a row opens into, how the view hears of one
+//! attached, touched or detached, how each names its project whichever project the view is read
+//! through, and the view read and followed on a store too large to read whole, before the first
+//! memory is written and after.
 
 use super::*;
 use fwd_core::memories::{self, Actor, NewMemory, Occasion, PlacedMemory};
@@ -106,7 +106,7 @@ async fn a_memory_attached_to_several_subagents_gives_them_by_name() -> Result<(
         let subject = format!("claude-code:s1/{thread}");
         let role = Some(AgentRole::Implementer);
         let id = ops::add_principal(&t.alpha, name, role, None, None, None, Some(&subject)).await?;
-        memories::attach(&t.alpha, &agent(&t.alpha, id, &subject).await?, &written).await?;
+        memories::attach(&t.alpha, &agent(&t.alpha, id, &subject).await?, std::slice::from_ref(&written)).await?;
     }
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
     let whose = &rows(&json, "memories")[0]["agent"]["whose"];
@@ -126,7 +126,7 @@ async fn a_memorys_texts_name_what_they_cite_and_its_row_says_who_wrote_it_down(
         .map(|(words, task)| format!("{words} [[{}]].", task.to_base64()));
     let new = NewMemory { title: "Reads alone are retried", why: &why, description: &description };
     let written = memories::create(&t.alpha, &sam, new).await?.memory;
-    memories::attach(&t.alpha, &lead, &written).await?;
+    memories::attach(&t.alpha, &lead, std::slice::from_ref(&written)).await?;
     memories::detach(&t.alpha, &sam, std::slice::from_ref(&written), &[], "its job ended").await?;
 
     let json = view(&t.beta, Reader::Identity("tester")).await?;
@@ -234,7 +234,7 @@ async fn a_memory_says_its_project_by_the_same_rule_whichever_project_the_view_i
     memory(&t.alpha, &sam, "Of alpha").await?;
     let of_beta = memory(&t.beta, &there, "Of beta").await?;
     memories::detach(&t.beta, &there, std::slice::from_ref(&of_beta), &[], "only the subagent needs it").await?;
-    memories::attach(&t.alpha, &sam, &of_beta).await?;
+    memories::attach(&t.alpha, &sam, std::slice::from_ref(&of_beta)).await?;
     let projects = async || {
         let mut documents = Vec::new();
         for graph in [&t.alpha, &t.beta] {
@@ -249,7 +249,7 @@ async fn a_memory_says_its_project_by_the_same_rule_whichever_project_the_view_i
         BTreeMap::from([(json!("Of alpha").to_string(), alpha), (json!("Of beta").to_string(), beta)])
     };
     assert_eq!(projects().await?, titled(json!([]), tag("beta")));
-    memories::attach(&t.beta, &there, &of_beta).await?;
+    memories::attach(&t.beta, &there, std::slice::from_ref(&of_beta)).await?;
     assert_eq!(projects().await?, titled(tag("alpha"), tag("beta")));
     Ok(())
 }

@@ -123,7 +123,7 @@ async fn assert_found(projects: &[ProjectGraph], listed: &Listed, cited: &str, r
 
 /// The new id of every record that was carried over from the fixture's folder `migrated` to `converted`, by its old
 /// one, as the judge tells them, which works them out from the two stores.
-fn by_the_judge(report: &Path) -> BTreeMap<String, EntityId> {
+pub fn by_the_judge(report: &Path) -> BTreeMap<String, EntityId> {
     let mut judge = Command::new(program("fwd-store-judge-0-10"));
     judge.arg("--old").arg(fixture("migrated")).arg("--new").arg(fixture("converted")).arg("--report").arg(report);
     judge.arg("--definitions").arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/fwd/commons/definitions.tsv"));

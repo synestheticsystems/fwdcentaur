@@ -7,8 +7,9 @@ report and a signpost at the old store's name. STAND_IN_CONVERTER names what els
 stores while it works, for which the tool of a judged hop refuses the folder, and
 `edits-the-index-at-its-end`, one after its last look; `works`, which goes on until it is told to
 end or until STAND_IN_RECORD holds `finish`; and `never-ends`, which ignores that it is told to end.
-While a judged one works it has what only it can clear away: a copy of the old folder with a daemon
-of the old build on it, what it is making, and the judge."""
+Either says so on its error stream first, and while a judged one works it has what only it can clear
+away: a copy of the old folder with a daemon of the old build on it, what it is making, and the
+judge."""
 
 import fcntl
 import json
@@ -94,6 +95,7 @@ def make(old, new, signpost):
 
 
 def work(given, staging, record, judged, ends_when_told):
+    print("this conversion takes its time", file=sys.stderr)
     children, check = [], given["--to"].with_name(f"{given['--to'].name}.check-{os.getpid()}")
     if judged:
         shutil.copytree(given["--from"], check / "data")
@@ -112,7 +114,7 @@ def work(given, staging, record, judged, ends_when_told):
             subprocess.run([given["--old-fwd"], "daemon", "stop"], env=daemon_env, check=True)
             shutil.rmtree(check)
             shutil.rmtree(staging)
-            sys.exit("stopped by a signal")
+            sys.exit("the run was asked to end before it was done")
 
         signal.signal(signal.SIGTERM, clean_up_and_end if ends_when_told else signal.SIG_IGN)
     (record / "at-work.tmp").write_text(json.dumps({"pid": os.getpid(), "children": children}))

@@ -16,6 +16,7 @@ uniffi::setup_scaffolding!();
 pub mod anchor_name;
 #[cfg(feature = "native")]
 pub mod anchoring;
+pub mod answering;
 #[cfg(feature = "native")]
 pub mod backup;
 mod calendar;
@@ -46,6 +47,8 @@ pub mod position;
 #[cfg(feature = "native")]
 pub mod project;
 pub mod project_graph;
+#[cfg(all(test, feature = "native"))]
+mod project_work;
 pub mod query;
 pub mod question_priority;
 pub mod reason;
@@ -59,6 +62,7 @@ pub mod session_key;
 pub mod session_view;
 #[cfg(feature = "native")]
 pub mod sidecar;
+pub mod signed_in;
 #[cfg(feature = "native")]
 pub mod store_signpost;
 pub mod subject;

@@ -53,7 +53,7 @@ def processes():
     def listed():
         done = run(listing, READ_LIMIT, errors="replace")
         if done.returncode != 0:
-            raise NoAnswer(f"`{' '.join(listing)}` failed: {first_line(done.stderr)}")
+            raise NoAnswer(f"`{' '.join(listing)}` failed: {on_one_line(done.stderr)}")
         return done.stdout
 
     return {int(pid): command for pid, command in re.findall(r"^ *(\d+) (.*)$", answer_to(listed), re.MULTILINE)}
@@ -78,5 +78,7 @@ def exists(pid):
         return False
 
 
-def first_line(text):
-    return next((line for line in text.splitlines() if line.strip()), "")
+def on_one_line(text):
+    """All that a program printed, as one line. fwd gives the cause of an error on the lines below it, and what was
+    being done on the first, which alone does not say what is to be mended."""
+    return "; ".join(line.strip() for line in text.splitlines() if line.strip()).replace(":; ", ": ")
