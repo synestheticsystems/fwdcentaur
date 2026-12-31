@@ -7,8 +7,9 @@ report and a signpost at the old store's name. STAND_IN_CONVERTER names what els
 stores while it works, for which the tool of a judged hop refuses the folder, and
 `edits-the-index-at-its-end`, one after its last look; `works`, which goes on until it is told to
 end or until STAND_IN_RECORD holds `finish`; and `never-ends`, which ignores that it is told to end.
-Either says so on its error stream first, and while a judged one works it has what only it can clear away: a copy of the old folder with a daemon
-of the old build on it, what it is making, and the judge."""
+Either says so on its error stream first, and while a judged one works it has what only it can clear
+away: a copy of the old folder with a daemon of the old build on it, what it is making, and the
+judge."""
 
 import fcntl
 import json
