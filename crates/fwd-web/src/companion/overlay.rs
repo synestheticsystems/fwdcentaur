@@ -30,7 +30,7 @@ use ankurah::EntityId;
 use app_store::AppStore;
 use fwd_core::route::SessionPage;
 use leptos::prelude::*;
-use levels::{Level, Levels};
+use levels::{PanelLevel, PanelLevels};
 use std::collections::HashMap;
 use thing::Thing;
 use wasm_bindgen::JsCast;
@@ -39,9 +39,9 @@ use wasm_bindgen_futures::spawn_local;
 /// What the parts of the panel share.
 #[derive(Clone, Copy)]
 struct Panel {
-    levels: RwSignal<Levels>,
+    levels: RwSignal<PanelLevels>,
     /// What each level's thing is, once the daemon has answered.
-    things: RwSignal<HashMap<Level, Result<Thing, Answer>>>,
+    things: RwSignal<HashMap<PanelLevel, Result<Thing, Answer>>>,
     /// The thing that shows.
     shown: Memo<Option<EntityId>>,
     app_store: AppStore,
@@ -95,7 +95,7 @@ pub fn Overlay(
     let open = Memo::new(move |_| page.with(|page| page.as_ref().map(|page| page.open().to_vec())).unwrap_or_default());
     let shown = Memo::new(move |_| open.with(|open| open.last().copied()));
     let beneath = Memo::new(move |_| open.with(|open| open.iter().rev().nth(1).copied()));
-    let levels = RwSignal::new(Levels::default());
+    let levels = RwSignal::new(PanelLevels::default());
     let things = RwSignal::new(HashMap::new());
     let panel = Panel { levels, things, shown, app_store: AppStore::new() };
     Effect::new(move |_| {
@@ -173,7 +173,7 @@ pub fn Overlay(
 /// level is held back, by words the person has not sent among others, it offers to reload the page
 /// instead, as it does wherever nothing else would read it again.
 #[component]
-fn LevelView(panel: Panel, level: Level) -> impl IntoView {
+fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
     let Panel { levels, things, app_store, .. } = panel;
     spawn_local(async move {
         let thing = thing::read(level.thing).await;
@@ -249,7 +249,7 @@ fn LevelView(panel: Panel, level: Level) -> impl IntoView {
 /// Whether `level` holds words the person typed and has not sent: a text box in it is not empty, or a text
 /// whose write failed stands apart in it (`thread/unsent.rs`). The page is asked, so that a box of any
 /// of the app's views counts without telling anyone.
-fn holds_words(level: Level) -> bool {
+fn holds_words(level: PanelLevel) -> bool {
     let Some(element) =
         web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id(&level.element_id()))
     else {

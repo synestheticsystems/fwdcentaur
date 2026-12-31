@@ -17,13 +17,13 @@ use ankurah::EntityId;
 
 /// One thing mounted in the panel. The same thing mounted again is another level, drawn afresh.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct Level {
+pub struct PanelLevel {
     pub thing: EntityId,
     /// Which mounting of the panel's this is.
     number: usize,
 }
 
-impl Level {
+impl PanelLevel {
     /// The id of its element on the page.
     pub fn element_id(self) -> String {
         format!("overlay-level-{}", self.number)
@@ -32,26 +32,26 @@ impl Level {
 
 /// The levels the panel has mounted.
 #[derive(Default, Debug)]
-pub struct Levels {
-    mounted: Vec<Level>,
+pub struct PanelLevels {
+    mounted: Vec<PanelLevel>,
     /// How many have been mounted, which numbers the next.
     count: usize,
 }
 
-impl Levels {
-    pub fn mounted(&self) -> &[Level] {
+impl PanelLevels {
+    pub fn mounted(&self) -> &[PanelLevel] {
         &self.mounted
     }
 
     /// The level of `thing`, while it has one.
-    pub fn of(&self, thing: EntityId) -> Option<Level> {
+    pub fn of(&self, thing: EntityId) -> Option<PanelLevel> {
         self.mounted.iter().copied().find(|level| level.thing == thing)
     }
 
     /// Follows the address to `open`, the things open now, oldest first: each that has no level gets one,
     /// and each level that nothing holds back goes. `writing` says whether a write is under way on the
     /// page, and `holds_words` whether a level holds words typed and not sent.
-    pub fn follow(&mut self, open: &[EntityId], writing: bool, holds_words: impl Fn(Level) -> bool) {
+    pub fn follow(&mut self, open: &[EntityId], writing: bool, holds_words: impl Fn(PanelLevel) -> bool) {
         let closed = open.is_empty();
         if !closed && !writing {
             self.mounted.retain(|level| open.contains(&level.thing) || holds_words(*level));
@@ -66,16 +66,16 @@ impl Levels {
 
     /// Mounts the thing of `level` afresh in its place, which takes the level down: not one that is held
     /// back, `writing` and `holds_words` saying as in [`follow`](Self::follow) what holds one.
-    pub fn mount_anew(&mut self, level: Level, writing: bool, holds_words: impl Fn(Level) -> bool) {
+    pub fn mount_anew(&mut self, level: PanelLevel, writing: bool, holds_words: impl Fn(PanelLevel) -> bool) {
         let Some(at) = self.mounted.iter().position(|mounted| *mounted == level) else { return };
         if !writing && !holds_words(level) {
             self.mounted[at] = self.next(level.thing);
         }
     }
 
-    fn next(&mut self, thing: EntityId) -> Level {
+    fn next(&mut self, thing: EntityId) -> PanelLevel {
         self.count += 1;
-        Level { thing, number: self.count }
+        PanelLevel { thing, number: self.count }
     }
 }
 
@@ -94,7 +94,7 @@ mod tests {
     /// A page whose panel follows its address, as the person moves about.
     struct Moves {
         page: SessionPage,
-        levels: Levels,
+        levels: PanelLevels,
         writing: bool,
         /// The things whose levels hold words.
         words: Vec<u8>,
@@ -102,7 +102,7 @@ mod tests {
 
     impl Moves {
         fn new() -> Moves {
-            Moves { page: SessionPage::new("s"), levels: Levels::default(), writing: false, words: Vec::new() }
+            Moves { page: SessionPage::new("s"), levels: PanelLevels::default(), writing: false, words: Vec::new() }
         }
 
         fn to(&mut self, page: SessionPage) {
@@ -234,7 +234,7 @@ mod tests {
             let assignee = NameBox::new();
             assignee.moved(Some("docs".into()), written);
             let drawn = view! { <div>{assignee.unsent_names()}</div> }.to_html();
-            let mut levels = Levels::default();
+            let mut levels = PanelLevels::default();
             levels.follow(&[thing(1)], false, |_| false);
             levels.follow(&[thing(2)], false, |_| drawn.contains(UNSENT));
             assert_eq!(levels.of(thing(1)).is_some(), stays);
