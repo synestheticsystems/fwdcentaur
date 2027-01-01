@@ -34,8 +34,8 @@ async fn a_person_and_an_agent_of_no_session_open_no_hour() -> Result<()> {
 }
 
 /// Where the store takes no record of an hour, a command answers and writes as it does otherwise, a read,
-/// a write and an agent's `fwd context` alike, and says in one line beside its answer that the hour was not
-/// recorded. Once the store takes them again the session's next command opens the hour.
+/// a write and an agent's `fwd context` alike, and says in one line beside its answer, whatever breaks the
+/// reason into several, that the hour may not be recorded. Once the store takes them again the session's next command opens the hour.
 #[tokio::test]
 async fn an_hour_that_could_not_be_opened_fails_no_command() -> Result<()> {
     early_in_an_hour();
@@ -45,11 +45,11 @@ async fn an_hour_that_could_not_be_opened_fails_no_command() -> Result<()> {
     succeeded(stamped(project.command("json", &["task", "list"]), "s1", "main"))?;
     let store = Connection::open(project.paths().store_path())?;
     store.execute_batch(
-        r#"CREATE TRIGGER "refuse" BEFORE INSERT ON "activehour" BEGIN SELECT RAISE(ABORT, 'no more'); END"#,
+        r#"CREATE TRIGGER "refuse" BEFORE INSERT ON "activehour" BEGIN SELECT RAISE(ABORT, 'no
+ more'); END"#,
     )?;
 
-    let said =
-        "fwd: this hour could not be recorded as an active one of your session, which your next command tries again: ";
+    let said = "fwd: this hour may not be recorded as an active one of your session; a later command in the same hour tries again if it is not: ";
     let add = ["principal", "add", "impl-sam", "--role", "implementer"];
     for (args, answer) in [
         (&["task", "list"][..], "Retry on disconnect"),
@@ -59,7 +59,8 @@ async fn an_hour_that_could_not_be_opened_fails_no_command() -> Result<()> {
         let out = succeeded(stamped(project.command("text", args), "s2", "main"))?;
         let (printed, beside) = (String::from_utf8(out.stdout)?, String::from_utf8(out.stderr)?);
         assert!(printed.contains(answer), "{args:?}: {printed}");
-        assert!(beside.starts_with(said) && beside.lines().count() == 1, "{args:?}: {beside}");
+        assert!(beside.starts_with(said) && beside.contains("no more"), "{args:?}: {beside}");
+        assert_eq!(beside.lines().count(), 1, "{args:?}: {beside}");
     }
     let named = project.client().await?.graph.all::<PrincipalView>().await?;
     assert!(named.iter().any(|p| p.handle().is_ok_and(|handle| handle == "impl-sam")), "the write was lost");

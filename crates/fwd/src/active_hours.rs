@@ -14,14 +14,16 @@ use fwd_core::subject::Agent;
 use serde_json::{json, Value};
 
 /// Opens the present hour for the session of the agent that `subject`, the subject its command carries,
-/// names, whether or not a principal is bound to it. Where the hour could not be opened it gives the line
-/// that says so beside the command's answer: the record is none of the command's own work, so the command
-/// goes on, and the session's next one looks for the record again.
+/// names, whether or not a principal is bound to it. Where that ended with an error it gives the line that
+/// says so beside the command's answer: the record is none of the command's own work, so the command goes on.
+/// The line claims neither that the hour is not recorded, since a commit answered with an error may have been
+/// kept, nor anything of a command in another hour, which does not look for this one.
 pub(crate) async fn open(graph: &ProjectGraph, subject: &str) -> Option<String> {
     let agent = Agent::read(subject)?;
     let why = active_hours::open(graph, agent.session(), fwd_core::now_ms()).await.err()?;
+    let why = why.to_string().split_whitespace().collect::<Vec<_>>().join(" ");
     Some(format!(
-        "fwd: this hour could not be recorded as an active one of your session, which your next command tries again: {why}"
+        "fwd: this hour may not be recorded as an active one of your session; a later command in the same hour tries again if it is not: {why}"
     ))
 }
 
@@ -73,4 +75,31 @@ fn past_text(recorded: &Recorded) -> String {
         ));
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ankurah::policy::DEFAULT_CONTEXT;
+    use ankurah_storage_sqlite::SqliteStorageEngine;
+    use fwd_core::durable;
+    use fwd_core::model::ActiveHourView;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// Where the commit of the hour was answered with an error and the store kept the hour, the line does not
+    /// say that the hour is not recorded.
+    #[tokio::test]
+    async fn the_line_is_true_of_an_hour_that_the_store_kept() -> Result<()> {
+        let node = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+        let graph =
+            ProjectGraph::ensure(node.context_async(DEFAULT_CONTEXT).await?, uuid::Uuid::new_v4(), "alpha").await?;
+        // Another connection is up each time the gate asks, so that the commit ends with an error and is kept.
+        let connections = AtomicU64::new(0);
+        let gated = graph.clone().with_write_gate(move || Some(connections.fetch_add(1, Ordering::Relaxed)), || {});
+        let line = open(&gated, "kite7:s1/main").await.expect("the commit was answered with an error");
+        assert_eq!(graph.all::<ActiveHourView>().await?.len(), 1, "the store kept the hour");
+        let said = "fwd: this hour may not be recorded as an active one of your session; a later command in the same hour tries again if it is not: ";
+        assert!(line.starts_with(said), "{line}");
+        Ok(())
+    }
 }
