@@ -17,8 +17,8 @@ mod store_too_large;
 
 use crate::nudges::Nudge;
 use crate::{
-    autostart, bound_here, daemon_page, format_of, lead_guidance, project_here, runs_in, scope_for_checkout,
-    subject_of, thread_hook_stand_in, unbound_notice, App, Cli, Command, Format, Output,
+    active_hours, autostart, bound_here, daemon_page, format_of, lead_guidance, project_here, runs_in,
+    scope_for_checkout, subject_of, thread_hook_stand_in, unbound_notice, App, Cli, Command, Format, Output,
 };
 use ankurah::EntityId;
 use ankurah_commons::records::{ClosedView, TitleView};
@@ -144,6 +144,13 @@ pub(crate) async fn for_agent(
     let (agent, key, session) = (agent.as_str(), Some(&key), session.as_deref());
     let read = async {
         let graph = &client.graph;
+        // An agent at work opens the hour for its session, in the project this joined the daemon through
+        // where it runs in none; a command that names a session is none of that session's.
+        if session.is_none() {
+            if let Some(not_opened) = active_hours::open(graph, agent).await {
+                say(&not_opened);
+            }
+        }
         let here = resolved.as_ref().map(|_| graph.record());
         let mut held = Held::read(graph, Holder::Agent(agent), include, here).await?;
         if let (true, Some(_)) = (held.holdings.is_empty(), here) {
