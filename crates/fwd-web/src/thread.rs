@@ -436,8 +436,8 @@ pub struct ThreadState {
     limits: RwSignal<HashMap<Appearance, usize>>,
     editors: RwSignal<HashSet<Appearance>>,
     drafts: RwSignal<HashMap<Appearance, String>>,
-    /// The rows whose own text is being edited in place, with what their edit box holds.
-    edits: RwSignal<HashMap<Appearance, String>>,
+    /// The rows whose own text is being edited in place, with their edit box.
+    edits: RwSignal<HashMap<Appearance, Edit>>,
     errors: RwSignal<HashMap<Appearance, String>>,
     /// The texts sent from a row's boxes whose write failed and which their box could not take back.
     unsent: RwSignal<HashMap<Appearance, Vec<Unsent>>>,
@@ -448,6 +448,14 @@ pub struct ThreadState {
     /// Whether a change to `arrivals` is already on its way.
     announcing: StoredValue<bool>,
     facts: StoredValue<HashMap<Appearance, Facts>>,
+}
+
+/// The text of the box that edits a row's own text in place.
+#[derive(Clone)]
+struct Edit {
+    /// The row's text as the box was opened with it.
+    opened_with: String,
+    written: String,
 }
 
 fn document() -> Option<web_sys::Document> {
@@ -523,7 +531,7 @@ impl ThreadState {
     /// acting principal wrote, or whose author it succeeded.
     pub fn start_edit(self, row: Appearance, text: String) {
         self.edits.update(|edits| {
-            edits.entry(row).or_insert(text);
+            edits.entry(row).or_insert_with(|| Edit { opened_with: text.clone(), written: text });
         });
         self.focus_edit_box(row);
     }
@@ -552,7 +560,7 @@ impl ThreadState {
     /// shows under the row, and the box stays open with the text as written, to correct, or where
     /// the box closed or was written in meanwhile, the text shows under the row too.
     fn save_edit(self, row: Appearance, editor: Editor) {
-        let Some(text) = self.edits.with_untracked(|edits| edits.get(&row).cloned()) else { return };
+        let Some(text) = self.edits.with_untracked(|edits| Some(edits.get(&row)?.written.clone())) else { return };
         let (me, id) = (self.me, self.entity(row));
         self.errors.update(|errors| {
             errors.remove(&row);
@@ -561,7 +569,8 @@ impl ThreadState {
             match (editor.send)(me, id, text.clone()).await {
                 Ok(_) => {
                     session::wrote(me);
-                    let unchanged = self.edits.try_with_untracked(|edits| edits.get(&row) == Some(&text));
+                    let unchanged =
+                        self.edits.try_with_untracked(|edits| edits.get(&row).is_some_and(|edit| edit.written == text));
                     if unchanged == Some(true) {
                         self.edits.try_update(|edits| {
                             edits.remove(&row);
@@ -570,7 +579,10 @@ impl ThreadState {
                     }
                 }
                 Err(why) => {
-                    self.edits.try_update(|edits| self.put_back(row, edits.get_mut(&row), text, why.to_string()));
+                    self.edits.try_update(|edits| {
+                        let held = edits.get_mut(&row).map(|edit| &mut edit.written);
+                        self.put_back(row, held, text, why.to_string());
+                    });
                 }
             }
         });
@@ -1373,11 +1385,17 @@ pub fn frame(state: ThreadState, at: RowAt, line: AnyView, actions: Actions) -> 
 /// leaves the text as it was. Its keys are its own: the rows leave a text box's keys alone, and it
 /// marks the ones it uses as used, so the page's own do nothing with them either.
 pub fn edit_box(state: ThreadState, row: Appearance, editor: Editor) -> AnyView {
-    let text = Memo::new(move |_| state.edits.with(|edits| edits.get(&row).cloned().unwrap_or_default()));
+    let text = Memo::new(move |_| {
+        state.edits.with(|edits| edits.get(&row).map(|edit| edit.written.clone()).unwrap_or_default())
+    });
+    // The page's own word for what a box was opened with, by which the panel over a companion view tells
+    // whether anything was typed in it (`companion/overlay/level_view.rs`).
+    let opened_with =
+        state.edits.with_untracked(|edits| edits.get(&row).map(|edit| edit.opened_with.clone()).unwrap_or_default());
     let write = move |written: String| {
         state.edits.update(|edits| {
-            if let Some(text) = edits.get_mut(&row) {
-                *text = written;
+            if let Some(edit) = edits.get_mut(&row) {
+                edit.written = written;
             }
         })
     };
@@ -1399,6 +1417,7 @@ pub fn edit_box(state: ThreadState, row: Appearance, editor: Editor) -> AnyView 
         <div class="reply-box edit-box">
             <textarea id=state.edit_box_id(row) node_ref=field
                 placeholder=editor.placeholder
+                prop:defaultValue=opened_with
                 prop:value=move || text.get()
                 on:input=move |ev| {
                     write(event_target_value(&ev));

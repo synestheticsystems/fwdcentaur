@@ -108,6 +108,15 @@ impl Thing {
         ops::in_project(self.name.clone(), &self.project)
     }
 
+    /// Its name as a sentence has it, in quotation marks, which the name of a message has already.
+    pub fn name_in_a_sentence(&self) -> String {
+        let name = match self.kind {
+            Kind::Message => self.name.clone(),
+            _ => format!("“{}”", self.name),
+        };
+        ops::in_project(name, &self.project)
+    }
+
     /// The note above a record of another project ([`elsewhere`]).
     pub fn note(&self) -> Option<AnyView> {
         let Whose::Other(project) = &self.project else { return None };
@@ -234,5 +243,20 @@ mod tests {
         assert!(scope.contains(">This is in the project beta.<"), "{scope}");
         let own = thing(Kind::Task, Whose::This);
         assert_eq!((note(&own), own.name()), (String::new(), "Ship it".to_string()));
+    }
+
+    /// A sentence has a thing's name in quotation marks, once: a message is named by its words, which stand
+    /// in them already. The project of another's record stands outside them.
+    #[test]
+    fn a_sentence_has_a_things_name_in_quotation_marks_once() {
+        let beta = Whose::Other(ProjectRecord { record: id(9), uuid: Uuid::nil(), name: "beta".into() });
+        for (kind, name, project, says) in [
+            (Kind::Task, "Ship it", Whose::This, "“Ship it”"),
+            (Kind::Message, "“Which door?”", Whose::This, "“Which door?”"),
+            (Kind::Task, "Ship it", beta.clone(), "“Ship it” in beta"),
+            (Kind::Message, "“Which door?”", beta, "“Which door?” in beta"),
+        ] {
+            assert_eq!(Thing { id: id(1), kind, name: name.into(), project }.name_in_a_sentence(), says);
+        }
     }
 }

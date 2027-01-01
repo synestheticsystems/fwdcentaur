@@ -1,8 +1,11 @@
-//! What the page keeps of the person's answers whose box it does not have ([`Replies::apart`]), under the
-//! page's title.
+//! What the person wrote from this page that is out of sight and not with the daemon, under the page's
+//! title: what the page keeps of their answers whose box it does not have ([`Replies::apart`]), and a line
+//! for each thing closed over words that were typed in the panel and not sent, which stay in the panel
+//! ([`Panel::closed_over_words`]).
 
 use super::{KeptApart, Replies, SentReply};
 use crate::companion::answer::send;
+use crate::companion::overlay::{ClosedOverWords, Panel};
 use crate::companion::this_page::OpenLink;
 use crate::companion::Connected;
 use crate::{fmt, route};
@@ -11,22 +14,28 @@ use fwd_core::session_view::Document;
 use leptos::prelude::*;
 
 /// What is kept here whose box the page does not have, under its title, so that the person sees each, with
-/// its words, and decides what becomes of it.
+/// its words, and decides what becomes of it; then what was typed in the panel and not sent, which they
+/// would find only by opening the same thing again.
 #[component]
-pub fn RepliesApart(doc: Signal<Option<Document>>) -> impl IntoView {
+pub fn RepliesApart(doc: Signal<Option<Document>>, panel: Panel) -> impl IntoView {
     let replies = expect_context::<RwSignal<Replies>>();
     let apart = Memo::new(move |_| {
         let page = route::session_page();
         let open = page.as_ref().map_or(&[][..], |page| page.open());
         doc.with(|d| replies.with(|r| r.apart(d.as_ref(), open)))
     });
+    let closed = Memo::new(move |_| panel.closed_over_words());
+    let any = Memo::new(move |_| !apart.with(Vec::is_empty) || !closed.with(Vec::is_empty));
     move || {
-        (!apart.with(Vec::is_empty)).then(|| {
+        any.get().then(|| {
             view! {
                 <section class="replies-apart" role="status">
                     <For each=move || apart.get() key=|apart| *apart children=move |apart| match apart {
                         KeptApart::Typed(question) => view! { <TypedApart question=question/> }.into_any(),
                         KeptApart::Sent(reply) => view! { <ReplyApart reply=reply/> }.into_any(),
+                    }/>
+                    <For each=move || closed.get() key=|closed| closed.thing children=|closed| {
+                        view! { <TypedInPanel closed=closed/> }
                     }/>
                 </section>
             }
@@ -99,6 +108,23 @@ fn TypedApart(question: EntityId) -> impl IntoView {
     }
 }
 
+/// The line for a thing in the panel that is closed over words typed there and not sent, with "open", which
+/// shows them where they were left.
+#[component]
+fn TypedInPanel(closed: ClosedOverWords) -> impl IntoView {
+    view! {
+        <article class="reply-apart typed-in-panel">
+            <p>{typed_in_panel(&closed.name)}</p>
+            <OpenLink thing=closed.thing/>
+        </article>
+    }
+}
+
+/// What the page says of words typed in the thing that a sentence calls `name`, and not sent.
+fn typed_in_panel(name: &str) -> String {
+    format!("You typed in {name} and did not send it.")
+}
+
 /// The button that copies `words`, which stand apart.
 #[component]
 fn CopyWords(words: String) -> impl IntoView {
@@ -150,6 +176,20 @@ mod tests {
             assert!(html.contains(said), "no `{said}`: {html}");
         }
         assert!(!html.contains("Send"), "{html}");
+    }
+
+    /// A task closed over words that were not sent: the line says so and leads to the task, and says no more.
+    #[test]
+    fn a_thing_closed_over_words_has_one_line_that_says_so_and_opens_it() {
+        assert_eq!(typed_in_panel("“Ship it” in beta"), "You typed in “Ship it” in beta and did not send it.");
+        let html = Owner::new().with(|| {
+            provide_context(page());
+            let closed = ClosedOverWords { thing: id(1), name: "“Ship it”".into() };
+            view! { <TypedInPanel closed=closed/> }.to_html()
+        });
+        assert!(html.contains(">You typed in “Ship it” and did not send it.<"), "{html}");
+        let to = format!("href=\"{}\"", page().link_to(id(1)));
+        assert!(html.contains(&to) && html.contains(">open<") && !html.contains("<button"), "{html}");
     }
 
     /// A reply that the daemon has not confirmed offers, in this order, to send it again, to copy it and to

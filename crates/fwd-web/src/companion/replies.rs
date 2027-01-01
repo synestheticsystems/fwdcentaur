@@ -162,6 +162,17 @@ impl Replies {
         })
     }
 
+    /// The replies kept here that were sent from the panel.
+    pub fn kept_from_panel(&self) -> Vec<SentReply> {
+        self.sent.keys().copied().filter(|reply| matches!(reply.from, SentFrom::Panel { .. })).collect()
+    }
+
+    /// Whether `words` are those of a reply kept here that was sent from the thread of `opened` in the panel.
+    pub fn keeps_from_panel(&self, opened: EntityId, words: &str) -> bool {
+        let from = SentFrom::Panel { opened };
+        self.sent.iter().any(|(reply, kept)| reply.from == from && kept.words == words)
+    }
+
     /// What is kept here whose box the page does not have: that of a question whose Answer `document` does
     /// not draw, and that of a thing in the panel which is not among `open`, the things open there.
     pub fn apart(&self, document: Option<&Document>, open: &[EntityId]) -> Vec<KeptApart> {

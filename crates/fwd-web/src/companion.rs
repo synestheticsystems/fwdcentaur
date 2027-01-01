@@ -43,7 +43,7 @@ use ankurah::EntityId;
 use follow::{Follow, ReadCount};
 use fwd_core::session_view::{Document, ListKind, OUT_OF_REACH, TITLE};
 use leptos::prelude::*;
-use overlay::Overlay;
+use overlay::{Overlay, Panel};
 use replies::{Replies, RepliesApart};
 use section::{show_waiting_on_you, Expanded, Lines, Section};
 use send_wrapper::SendWrapper;
@@ -103,6 +103,7 @@ pub fn Companion(session: String) -> impl IntoView {
     provide_context(RwSignal::new(Replies::default()));
     provide_context(RwSignal::new(intention::Removals::default()));
     provide_context(RwSignal::new(Expanded::default()));
+    let panel = Panel::new();
     keep_ages();
     let title = Memo::new(move |_| doc.with(|d| d.as_ref().map_or_else(|| TITLE.to_string(), |d| d.title.clone())));
     // The tab says what the page shows, and the app's name again once the page shows the app.
@@ -128,7 +129,7 @@ pub fn Companion(session: String) -> impl IntoView {
                     <ReloadBar/>
                     <TitleLine title=title waiting=waiting to_waiting=Callback::new(|()| show_waiting_on_you())/>
                     <ConnectionNote/>
-                    <RepliesApart doc=doc/>
+                    <RepliesApart doc=doc panel=panel/>
                     <main class="companion-content">
                         {move || doc.with(Option::is_none).then(|| view! { <p class="muted">{empty::LOADING}</p> })}
                         <Lines class="document-lines" lines=lines.into()/>
@@ -138,7 +139,7 @@ pub fn Companion(session: String) -> impl IntoView {
                     </main>
                 </div>
             </div>
-            <Overlay title=title waiting=waiting to_waiting=show_waiting_on_you is_open=is_open/>
+            <Overlay panel=panel title=title waiting=waiting to_waiting=show_waiting_on_you is_open=is_open/>
             // What a lozenge in the panel names, on hover, as on the app's own pages: beside the panel and not
             // in it, since it may reach past the panel's edge.
             <lozenges::LozengePreview/>
