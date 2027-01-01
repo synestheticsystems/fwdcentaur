@@ -62,8 +62,15 @@ pub(crate) const ASKING: Saying = Saying { answers: None, on_task: None, asks: t
 
 impl Team {
     pub(crate) async fn make<R: NewRecord>(&self, record: R) -> Result<EntityId> {
-        let trx = self.graph.begin();
-        let made = R::record(&trx.create(&record).await?).id();
+        Ok(self.make_all([record]).await?[0])
+    }
+
+    /// Makes `records` in one transaction, and gives the id of each in their order.
+    pub(crate) async fn make_all<R: NewRecord>(&self, records: impl IntoIterator<Item = R>) -> Result<Vec<EntityId>> {
+        let (trx, mut made) = (self.graph.begin(), Vec::new());
+        for record in records {
+            made.push(R::record(&trx.create(&record).await?).id());
+        }
         trx.commit().await?;
         Ok(made)
     }
@@ -180,11 +187,14 @@ impl Team {
         Ok(())
     }
 
+    /// What `session` holds, as it is given.
+    pub(crate) async fn given(&self, session: &Session) -> Result<Vec<HeldThing>> {
+        last_uses::read(&self.graph, &Known::read(&self.graph).await?, session).await
+    }
+
     /// What `session` holds, by id.
     pub(crate) async fn held(&self, session: &Session) -> Result<BTreeMap<EntityId, HeldThing>> {
-        let known = Known::read(&self.graph).await?;
-        let held = last_uses::read(&self.graph, &known, session).await?;
-        Ok(held.into_iter().map(|thing| (thing.id, thing)).collect())
+        Ok(self.given(session).await?.into_iter().map(|thing| (thing.id, thing)).collect())
     }
 
     /// When `s1` last used `id`, which it holds.

@@ -78,6 +78,7 @@ async fn a_mention_is_of_the_session_or_a_person_and_stands_in_the_text() -> Res
     team.make((mention, migrated())).await?;
     assert_eq!(mentioned(&team, &held[..1]).await?, [None], "another session's, and one that a migration made");
     team.names(team.person, NAMED, &[held[0]]).await?;
+    assert_eq!(mentioned(&team, &held[..1]).await?, [Some(NAMED)], "a person's");
     team.names(team.sub, NAMED + HOUR, &[held[0]]).await?;
     assert_eq!(mentioned(&team, &held[..1]).await?, [Some(NAMED + HOUR)], "the last of them");
 

@@ -56,6 +56,10 @@ async fn work_on_a_question_is_its_asking_an_edit_of_it_and_a_reply_in_its_threa
     let said = Message { reply_to: Some(Ref::new(question_in_a_thread)), ..said };
     team.make((placement, said, made, routing)).await?;
     assert_eq!(team.worked_on(question_in_a_thread).await?, t(1), "a reply to one asked in another's thread");
+    let remark = team.says(team.other, t(0), answering()).await?;
+    let (placement, said, made, routing) = team.message(team.lead, t(4), answering());
+    team.make((placement, Message { reply_to: Some(Ref::new(remark)), ..said }, made, routing)).await?;
+    assert_eq!(team.worked_on(question).await?, t(4), "a reply in its thread to what another said there");
 
     for (by, used) in [(Some(team.person), t(5)), (Some(team.sub), t(5)), (Some(team.other), t(4)), (None, t(4))] {
         let question = team.says(team.lead, t(4), ASKING).await?;
@@ -71,22 +75,23 @@ async fn work_on_a_question_is_its_asking_an_edit_of_it_and_a_reply_in_its_threa
 }
 
 /// A task is used by whatever changes it, whoever does it, since it does not say who did, and by a comment on
-/// it and by the adding and the checking of a step of it, where an agent of the session or a person did them.
+/// it and by the adding, the checking and the taking off of a step of it, where an agent of the session or a
+/// person did them.
 #[tokio::test]
 async fn work_on_a_task_is_a_change_of_it_a_comment_on_it_and_a_step_of_it() -> Result<()> {
     let team = team().await?;
     let task = team.task(team.lead, TaskStatus::InProgress, t(0)).await?;
     let on_it = || Saying { on_task: Some(task), ..Default::default() };
-    let step = async |by, added, checked: Option<(EntityId, i64)>| {
+    let step = async |by, added, ended: Option<(RelationStatus, EntityId, i64)>| {
         let of = team.says(team.other, t(0), Saying::default()).await?;
         let step = team.relation(RelationKind::StepOf, (of, task), by, added);
-        let (closed_by, closed) = (checked.map(|(by, _)| Ref::new(by)), checked.map(|(_, at)| at));
-        let status = if checked.is_some() { RelationStatus::Resolved } else { RelationStatus::Accepted };
+        let (closed_by, closed) = (ended.map(|(_, by, _)| Ref::new(by)), ended.map(|(.., at)| at));
+        let status = ended.map_or(RelationStatus::Accepted, |(status, ..)| status);
         team.make(Relation { status, closed_by, closed, ..step }).await
     };
     assert_eq!(team.worked_on(task).await?, t(0));
     team.says(team.other, t(9), on_it()).await?;
-    step(team.other, t(9), Some((team.other, t(9)))).await?;
+    step(team.other, t(9), Some((RelationStatus::Resolved, team.other, t(9)))).await?;
     let (placement, said, made, routing) = team.message(team.lead, t(9), on_it());
     team.make((placement, said, made, routing, migrated())).await?;
     let step_of = (team.says(team.other, t(0), Saying::default()).await?, task);
@@ -101,8 +106,10 @@ async fn work_on_a_task_is_a_change_of_it_a_comment_on_it_and_a_step_of_it() -> 
     assert_eq!(team.worked_on(task).await?, t(2));
     step(team.lead, t(3), None).await?;
     assert_eq!(team.worked_on(task).await?, t(3));
-    step(team.other, t(3), Some((team.person, t(4)))).await?;
+    step(team.other, t(3), Some((RelationStatus::Resolved, team.person, t(4)))).await?;
     assert_eq!(team.worked_on(task).await?, t(4), "a step of another's that the person checked");
+    step(team.other, t(3), Some((RelationStatus::Retracted, team.sub, t(5)))).await?;
+    assert_eq!(team.worked_on(task).await?, t(5), "a step of another's that a subagent took off");
     Ok(())
 }
 
@@ -174,8 +181,8 @@ async fn a_touch_makes_a_forgotten_memory_stand_and_a_mention_only_keeps_it_from
     Ok(())
 }
 
-/// Two sessions that hold the same things work as many hours, and what an agent does with a thing in one is no
-/// use of it in the other. What a person does with it is one in both.
+/// Two sessions hold the same things and each works its own hours. What an agent does with a thing in one is no
+/// use of it in the other, and what a person does with it is one in both, as old in each as its own hours since.
 #[tokio::test]
 async fn a_thing_forgotten_in_one_session_stands_in_another_that_uses_it() -> Result<()> {
     let team = team().await?;
@@ -183,19 +190,20 @@ async fn a_thing_forgotten_in_one_session_stands_in_another_that_uses_it() -> Re
     let (placement, said, made, routing) = team.message(team.lead, t(0), ASKING);
     let to = Json::new(json!({"to": team.other.to_base64()}));
     let question = team.make((placement, said, made, MessageRouting { context: to, ..routing })).await?;
-    for session in [&team.s1, &team.s2] {
-        team.works(session, 0..=30).await?;
-    }
+    team.works(&team.s1, 0..=30).await?;
+    team.works(&team.s2, 0..=34).await?;
     touches(&team, (team.other, &team.s2), memory, t(30), "The retry was capped by it.").await?;
     let answering = || Saying { answers: Some(question), ..Default::default() };
     team.says(team.other, t(30), answering()).await?;
     assert_eq!(team.aged(&team.s1, memory).await?, (30, UseKind::Work, Fading::Forgotten));
-    assert_eq!(team.aged(&team.s2, memory).await?, (0, UseKind::Touch, Fading::Stands));
+    assert_eq!(team.aged(&team.s2, memory).await?, (4, UseKind::Touch, Fading::Stands));
     assert_eq!(team.aged(&team.s1, question).await?, (30, UseKind::Work, Fading::Fades));
-    assert_eq!(team.aged(&team.s2, question).await?, (0, UseKind::Work, Fading::Stands));
+    assert_eq!(team.aged(&team.s2, question).await?, (4, UseKind::Work, Fading::Stands));
 
-    team.says(team.person, t(29), answering()).await?;
+    team.works(&team.s1, [33]).await?;
+    team.says(team.person, t(32), answering()).await?;
     assert_eq!(team.aged(&team.s1, question).await?, (1, UseKind::Work, Fading::Stands), "the person answered");
+    assert_eq!(team.aged(&team.s2, question).await?, (2, UseKind::Work, Fading::Stands), "the person answered");
     Ok(())
 }
 
@@ -280,8 +288,9 @@ async fn what_a_session_holds_is_given_once_by_its_kind() -> Result<()> {
     team.intention(team.other, t(0)).await?;
     ops::retire_principal(&team.graph, "impl-sam").await?;
 
-    let held = team.held(&team.s1).await?;
-    let given = held.iter().map(|(id, thing)| (*id, (thing.kind, thing.title.as_deref().expect("a title")))).collect();
-    assert_eq!(expected, given);
+    let mut held = team.given(&team.s1).await?;
+    held.sort_by_key(|thing| thing.id);
+    let given: Vec<_> = held.iter().map(|thing| (thing.id, (thing.kind, thing.title.as_deref().unwrap()))).collect();
+    assert_eq!(given, expected.into_iter().collect::<Vec<_>>());
     Ok(())
 }

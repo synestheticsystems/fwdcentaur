@@ -55,6 +55,12 @@ async fn counted(team: &Team) -> Result<BTreeMap<(HeldKind, Fading), usize>> {
     Ok(last_uses::counts(&team.held(&team.s1).await?.into_values().collect::<Vec<_>>()))
 }
 
+/// Which of the things `s1` holds are not known to have faded.
+async fn not_known_of(team: &Team) -> Result<BTreeSet<EntityId>> {
+    let held = team.held(&team.s1).await?;
+    Ok(held.into_values().filter(|thing| thing.fading() == Fading::NotKnown).map(|thing| thing.id).collect())
+}
+
 /// A thing one of whose uses may have been made by the session and does not say by whom or when is not known
 /// to have faded, and is counted so, beside another of its kind that is known. An act of another session's
 /// that does not say when it was is none of this one's. Where the session's hours do not read, nothing it
@@ -79,6 +85,8 @@ async fn a_thing_whose_uses_or_hours_cannot_be_read_is_not_known_and_is_counted(
             _ => one_of_two(HeldKind::Question).into_iter().chain(one_of_two(HeldKind::ActiveTask)).collect(),
         };
         assert_eq!(counted(&team).await?, expected, "theirs: {theirs}, {value:?}");
+        let not_known = if expected.len() == 2 { BTreeSet::new() } else { BTreeSet::from([question, task]) };
+        assert_eq!(not_known_of(&team).await?, not_known, "theirs: {theirs}, {value:?}");
     }
 
     let team = team().await?;
@@ -160,12 +168,13 @@ async fn a_thing_whose_relation_cannot_be_read_is_not_known() -> Result<()> {
 }
 
 /// An intention is not known where its title, its rewording, its ending or a comment of the session's on it
-/// does not read, or where the node does not hold it.
+/// does not read, or where the node does not hold it, and another that the session holds is known.
 #[tokio::test]
 async fn an_intention_that_cannot_be_read_is_not_known() -> Result<()> {
     for value in ["its title", "its rewording", "its ending", "a comment", "the intention"] {
         let team = team().await?;
-        let intention = team.intention(team.lead, FRIDAY).await?;
+        let (intention, missing) = (team.intention(team.lead, FRIDAY).await?, EntityId::from_bytes([9; 32]));
+        team.intention(team.lead, FRIDAY).await?;
         let placement: PlacementView = team.graph.get(intention).await?;
         let trx = team.graph.begin();
         match value {
@@ -184,14 +193,15 @@ async fn an_intention_that_cannot_be_read_is_not_known() -> Result<()> {
                 team.relates(RelationKind::Concerns, (comment, intention), team.lead, LATER).await?;
             }
             _ => {
-                let ends = (EntityId::from_bytes([9; 32]), team.lead);
-                team.relates(RelationKind::AssignedTo, ends, team.lead, LATER).await?;
+                team.relates(RelationKind::AssignedTo, (missing, team.lead), team.lead, LATER).await?;
             }
         }
         trx.commit().await?;
-        let other = if value == "the intention" { vec![((HeldKind::Intention, Fading::Stands), 1)] } else { vec![] };
-        let expected = other.into_iter().chain([((HeldKind::Intention, Fading::NotKnown), 1)]).collect();
+        let (stand, not_known) = if value == "the intention" { (2, missing) } else { (1, intention) };
+        let expected = [(Fading::Stands, stand), (Fading::NotKnown, 1)];
+        let expected = expected.map(|(fading, count)| ((HeldKind::Intention, fading), count)).into();
         assert_eq!(counted(&team).await?, expected, "{value}");
+        assert_eq!(not_known_of(&team).await?, [not_known].into(), "{value}");
     }
     Ok(())
 }
