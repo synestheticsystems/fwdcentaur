@@ -314,3 +314,22 @@ async fn a_memory_that_cannot_be_compared_stops_no_other_from_being_written_down
     assert_eq!(ids(&made.not_compared), BTreeSet::from([partly, untitled]));
     Ok(())
 }
+
+/// A memory that says the same as a new one, with an attachment whose status does not read: to an agent it
+/// is not to, it is offered as any other, and the agent it is to is told of that relation, since whether the
+/// memory is attached to it is not known.
+#[tokio::test]
+async fn a_second_sentence_is_refused_by_an_attachment_that_cannot_be_read_only_to_the_agent_it_is_to() -> Result<()> {
+    let w = world().await?;
+    let first = memory(&w.widgets, &w.tide().await?, RETRY).await?;
+    let attached_to = RelationKind::AttachedTo.to_string();
+    let relation =
+        relation_of_a_word::make_relation(&w.widgets, w.sam, Some(&attached_to), (id(&first), w.sam), None).await?;
+
+    let refused = refusal(memory(&w.widgets, &w.lead().await?, RETRY).await);
+    assert!(refused.ends_with("attaches it to you"), "{refused}");
+    let refused = refusal(memory(&w.widgets, &w.sam().await?, RETRY).await);
+    let said = format!("the memory {} cannot be read, since its relation {relation} cannot be", id(&first));
+    assert!(refused.starts_with(&said), "{refused}");
+    Ok(())
+}

@@ -28,7 +28,7 @@ pub(crate) enum MemoryCommand {
     /// What a person ruled is a decision, what is wanted is an intention, what concerns one task is a
     /// comment on it, and where work stands is its tasks. A memory is what is left. Where one of this
     /// project says the same sentence already, whoever wrote it down, that one is named, for you to
-    /// attach, and none is made.
+    /// attach where it is not attached to you already, and none is made.
     ///
     /// Example:
     ///   fwd memory create 'On version 0.24 of its library the websocket client retries reads alone'

@@ -73,7 +73,8 @@ fn an_agent_with_no_memory_whose_subagents_have_some_is_given_the_count_alone() 
 }
 
 /// An agent that has no memory attached, nor its subagents, is told of none, whatever another session
-/// has or it let go; and it is told how to write one down, as any reader is.
+/// has or it let go, and neither is a person; and the agent is told how to write one down, which a person,
+/// whom the memory commands refuse, is not.
 #[test]
 fn an_agent_that_holds_no_memory_is_told_of_none() -> Result<()> {
     let s = Scratch::new()?;
@@ -83,7 +84,9 @@ fn an_agent_that_holds_no_memory_is_told_of_none() -> Result<()> {
     for agent in [LEAD, SAM, None] {
         let text = context(&s, agent, &[])?;
         assert_eq!(of_memories(&text), Vec::<&str>::new(), "{text}");
-        assert!(text.contains("; `fwd memory create '<one sentence>' --why <why>` for what"), "{text}");
+        let told = text.contains("; `fwd memory create '<one sentence>' --why <why>` for what");
+        assert_eq!((told, text.contains("fwd memory")), (agent.is_some(), agent.is_some()), "{text}");
+        assert!(text.contains("\nKeep these lists true as you work"), "{text}");
     }
     Ok(())
 }
