@@ -48,7 +48,7 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
     let is_sending = move |to, words: &str| replies.with(|r| r.is_sending(to, words));
     let is_open = Signal::derive(move || panel.open.with(|open| open.contains(&level.thing)));
     let out_of_box = OutOfBox::in_level(level.thing, is_open);
-    provide_context(ReplyKeeper::new(started, ended, is_sending, move |id| out_of_box.beside(id)));
+    provide_context(ReplyKeeper::new(started, ended, is_sending, move |id| out_of_box.beside_box(id)));
     let opened_in_place = OpenedInPlace::provide();
     let thing = Memo::new(move |_| things.with(|things| things.get(&level).cloned()));
     let shows = Memo::new(move |_| panel.shown.get() == Some(level.thing));

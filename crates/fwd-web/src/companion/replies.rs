@@ -26,7 +26,7 @@
 mod apart;
 mod out_of_box;
 
-pub use apart::{BesideAnswer, RepliesApart};
+pub use apart::{RepliesApart, RepliesBesideAnswer};
 pub use out_of_box::OutOfBox;
 
 use super::record::answer_of;
@@ -36,8 +36,8 @@ use ankurah::EntityId;
 use fwd_core::session_view::{Document, List};
 use std::collections::BTreeMap;
 
-/// What the person wrote from this page, in answer to questions and beneath what is in the panel, and the
-/// daemon has not confirmed.
+/// What the page keeps of the person's own words until the daemon has them, in answer to questions and beneath what
+/// is in the panel: so that none is lost with the box it was written in, and no reply goes twice.
 #[derive(Default)]
 pub struct Replies {
     /// What is typed in the Answer of each question's row, by the question.
@@ -58,8 +58,8 @@ struct Typed {
     words: String,
 }
 
-/// A reply sent from this page, by what it answers, the box it was sent from, and which one from there it is,
-/// since another may be sent from the box while one is being sent again.
+/// A reply sent from this page, by what it was written under, where it was sent from, and which one from there it
+/// is, since another may be sent from there while one is being sent again.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct SentReply {
     /// What it was written under: a question or another message, or the task, ruling or highlight open in the
@@ -73,7 +73,9 @@ pub struct SentReply {
 enum SentFrom {
     /// The Answer of the question's row.
     Row,
-    /// A box in the panel over the page, beneath `opened`, the thing open there.
+    /// A box in the panel over the page, beneath `opened`, the thing open there. Two boxes there can be under the
+    /// same thing, as where a highlight is opened in place beneath two messages: which of them it was sent from,
+    /// [`Reply::panel_box`] says.
     Panel { opened: EntityId },
 }
 
@@ -101,7 +103,7 @@ pub struct Reply {
     left_unconfirmed: bool,
     /// Whether it stands beside the Answer it was sent from, which held other words as its write failed, or sent
     /// others after it was left unconfirmed.
-    beside: bool,
+    beside_answer: bool,
     /// For one sent from the panel, its box there, which holds the words by itself; the box of a question's row
     /// shows what is kept here.
     panel_box: Option<ReplyBox>,
@@ -136,12 +138,12 @@ impl Replies {
 
     /// What is kept of the reply sent from the Answer of `question` which that shows itself, while anything is.
     pub fn reply_in_answer(&self, question: EntityId) -> Option<&Reply> {
-        self.row_replies(question).map(|(_, kept)| kept).find(|kept| !kept.beside)
+        self.row_replies(question).map(|(_, kept)| kept).find(|kept| !kept.beside_answer)
     }
 
     /// The replies that stand beside the Answer of `question`.
     pub fn beside_answer(&self, question: EntityId) -> Vec<SentReply> {
-        self.row_replies(question).filter(|(_, kept)| kept.beside).map(|(reply, _)| reply).collect()
+        self.row_replies(question).filter(|(_, kept)| kept.beside_answer).map(|(reply, _)| reply).collect()
     }
 
     /// Whether `words` are not sent from the Answer of `question` now: the last ones from it are being sent, or
@@ -184,14 +186,14 @@ impl Replies {
         }
         let left_unconfirmed = self.give_place(question, SentFrom::Row, &words);
         self.sent.retain(|reply, other| {
-            if reply.is_from(question, SentFrom::Row) && !other.beside {
-                other.beside = other.left_unconfirmed;
-                return other.beside;
+            if reply.is_from(question, SentFrom::Row) && !other.beside_answer {
+                other.beside_answer = other.left_unconfirmed;
+                return other.beside_answer;
             }
             true
         });
         let (named, send) = (NamedBy::Answered(title), message_row::send_followed_reply);
-        let reply = Reply { named, words, send, ended: None, left_unconfirmed, beside: false, panel_box: None };
+        let reply = Reply { named, words, send, ended: None, left_unconfirmed, beside_answer: false, panel_box: None };
         Some(self.keep(question, SentFrom::Row, reply))
     }
 
@@ -235,14 +237,14 @@ impl Replies {
                 log_cause(&why);
                 kept.left_unconfirmed |= session::left_unconfirmed(&why);
                 kept.ended = Some(why);
-                if reply.from != SentFrom::Row || kept.beside {
+                if reply.from != SentFrom::Row || kept.beside_answer {
                     return;
                 }
                 let Some(typed) = self.typed.get(&reply.to) else { return };
                 if typed.words.trim().is_empty() {
                     self.typed.remove(&reply.to);
                 } else {
-                    kept.beside = !kept.is_written_in(&typed.words);
+                    kept.beside_answer = !kept.is_written_in(&typed.words);
                 }
             }
         }
@@ -273,7 +275,7 @@ impl Replies {
                     send,
                     ended: Some(why),
                     left_unconfirmed: true,
-                    beside: false,
+                    beside_answer: false,
                     panel_box: Some(sent_from),
                 };
                 self.give_place(to, from, &kept.words);
@@ -301,7 +303,7 @@ impl Replies {
             KeptApart::Typed(question) => {
                 self.typed.remove(&question);
             }
-            KeptApart::Sent(reply) if self.get(reply).is_some_and(|kept| kept.beside) => {
+            KeptApart::Sent(reply) if self.get(reply).is_some_and(|kept| kept.beside_answer) => {
                 self.sent.remove(&reply);
             }
             KeptApart::Sent(reply) => self.let_go(reply),
@@ -420,8 +422,9 @@ impl Reply {
         (self.send)(me, to, self.words.clone())
     }
 
-    /// Why the daemon has not confirmed it, once it has ended, in the page's own sentence, as beside any box: what
-    /// the library says beneath that goes to the console ([`log_cause`]).
+    /// Why the daemon has not confirmed it, once it has ended, in the outermost sentence of the error, as beside any
+    /// box: the page's own, where it says one. What the library says beneath that goes to the console
+    /// ([`log_cause`]).
     pub fn why_unconfirmed(&self) -> Option<String> {
         self.ended.as_ref().map(ToString::to_string)
     }
@@ -437,8 +440,8 @@ impl Reply {
     }
 }
 
-/// Logs why a reply kept here was not confirmed, with the library's words, which the page does not show and the
-/// person may be asked for.
+/// Logs why a reply kept here was not confirmed, with every sentence of the error, of which the page shows the
+/// outermost alone and the person may be asked for the others.
 fn log_cause(why: &anyhow::Error) {
     tracing::warn!("a reply was not confirmed: {why:#}");
 }

@@ -8,11 +8,11 @@
 //! (`session::while_writing`), and the question then leaves Waiting On You as the view reads it
 //! again; until then the box keeps its words, and a reply that fails, or that a drop of the
 //! connection left unconfirmed, says so beside them, or stands beneath the box where that holds other
-//! words by then, or, left unconfirmed, where that has sent others since. The page, not the box, keeps what
-//! is typed in it and a reply from the moment it is sent (`replies.rs`), so that neither goes with the
-//! question's row before the daemon has it.
+//! words by then, or, left unconfirmed, where that has sent others since. The page, not the box, keeps
+//! what is typed in it and a reply from the moment it is sent (`replies.rs`), so that neither goes with
+//! the question's row before the daemon has it.
 
-use super::replies::{BesideAnswer, Replies, SentReply};
+use super::replies::{Replies, RepliesBesideAnswer, SentReply};
 use super::this_page::OpenLink;
 use super::Connected;
 use crate::fmt::CopyId;
@@ -125,7 +125,7 @@ pub fn Answer(question: EntityId, title: Signal<String>, label: String, input: I
                 }
                 .into_any()
             }}
-            <BesideAnswer question=question/>
+            <RepliesBesideAnswer question=question/>
         </div>
     }
 }
@@ -140,8 +140,8 @@ fn send(replies: RwSignal<Replies>, question: EntityId, title: String, words: St
     }
 }
 
-/// Sends the reply `sent`, which `replies` keeps as unconfirmed, again, as [`send`] sends one; refused while a
-/// write of the page is under way.
+/// Sends the reply `sent`, which `replies` keeps as unconfirmed, again, as [`send`] sends one, and as that sends
+/// nothing from a page that acts as no one; refused while a write of the page is under way.
 pub(super) fn send_again(replies: RwSignal<Replies>, sent: SentReply) -> Result<(), StillSending> {
     if session::write_under_way() {
         return Err(StillSending);

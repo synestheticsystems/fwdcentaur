@@ -4,7 +4,7 @@
 //! (`thread/unsent.rs`), or above what the thing shows where that box is not drawn. Once the thing is not open they
 //! stand under the page's title with the others ([`Replies::apart`]).
 
-use super::apart::{is_writing, ReplyBeside};
+use super::apart::{is_writing, ReplyBesideBox};
 use super::{Replies, SentReply};
 use ankurah::EntityId;
 use leptos::prelude::*;
@@ -31,15 +31,15 @@ impl OutOfBox {
             // A box that is taken down with the reply in it changes nothing of what it holds: that it is gone is heard
             // of here alone.
             boxes.with(|boxes| {
-                let beside = |(reply, sent_from): (SentReply, Option<&String>)| (reply, sent_from.cloned());
-                replies.with(|r| r.out_of_their_boxes(opened, |id| boxes.contains(id)).map(beside).collect())
+                let out = |(reply, sent_from): (SentReply, Option<&String>)| (reply, sent_from.cloned());
+                replies.with(|r| r.out_of_their_boxes(opened, |id| boxes.contains(id)).map(out).collect())
             })
         });
         OutOfBox { boxes, standing }
     }
 
     /// Those sent from the box `id`, which is being drawn and draws them beside it for as long as it stands.
-    pub fn beside(self, id: String) -> AnyView {
+    pub fn beside_box(self, id: String) -> AnyView {
         self.boxes.update(|boxes| boxes.push(id.clone()));
         on_cleanup({
             let id = id.clone();
@@ -61,15 +61,16 @@ impl OutOfBox {
         self.drawn(None)
     }
 
-    fn drawn(self, beside: Option<String>) -> AnyView {
+    /// Those that stand beside the box `sent_from`, or those whose box is not drawn.
+    fn drawn(self, sent_from: Option<String>) -> AnyView {
         let here = Memo::new(move |_| {
             self.standing.with(|standing| {
-                standing.iter().filter(|(_, at)| *at == beside).map(|(reply, _)| *reply).collect::<Vec<_>>()
+                standing.iter().filter(|(_, at)| *at == sent_from).map(|(reply, _)| *reply).collect::<Vec<_>>()
             })
         });
         view! {
             <For each=move || here.get() key=|reply| *reply children=|reply| {
-                view! { <ReplyBeside reply=reply writing=is_writing()/> }
+                view! { <ReplyBesideBox reply=reply writing=is_writing()/> }
             }/>
         }
         .into_any()
@@ -149,7 +150,7 @@ mod tests {
         owner.set();
         let held = RwSignal::new("The bottom one.");
         let (page, row) = (Page::new(held), owner.with(Owner::new));
-        let _ = row.with(|| page.level.beside("box".into()));
+        let _ = row.with(|| page.level.beside_box("box".into()));
         assert_eq!(page.stands(), [], "its box holds it");
         for other in ["The top one.", ""] {
             held.set(other);
@@ -169,7 +170,7 @@ mod tests {
         owner.set();
         let row = owner.with(Owner::new);
         let page = Page::new(row.with(|| RwSignal::new("The bottom one.")));
-        let _ = row.with(|| page.level.beside("box".into()));
+        let _ = row.with(|| page.level.beside_box("box".into()));
         assert_eq!(page.stands(), []);
         row.cleanup();
         assert_eq!(page.stands(), [Stands::AboveWhatTheLevelShows]);
@@ -184,12 +185,12 @@ mod tests {
         owner.set();
         let page = Page::new(RwSignal::new("The bottom one."));
         let row = owner.with(Owner::new);
-        let _ = row.with(|| page.level.beside("box".into()));
+        let _ = row.with(|| page.level.beside_box("box".into()));
         assert_eq!(page.stands(), []);
         row.cleanup();
         assert_eq!(page.stands(), [Stands::AboveWhatTheLevelShows]);
         let again = owner.with(Owner::new);
-        let _ = again.with(|| page.level.beside("box".into()));
+        let _ = again.with(|| page.level.beside_box("box".into()));
         assert_eq!(page.stands(), []);
     }
 
@@ -202,10 +203,10 @@ mod tests {
         owner.set();
         let first = owner.with(Owner::new);
         let page = Page::new(first.with(|| RwSignal::new("The bottom one.")));
-        let _ = first.with(|| page.level.beside("box".into()));
+        let _ = first.with(|| page.level.beside_box("box".into()));
         first.cleanup();
         let (anew, second) = (RwSignal::new("The bottom one."), owner.with(Owner::new));
-        let _ = second.with(|| page.level.beside("the box anew".into()));
+        let _ = second.with(|| page.level.beside_box("the box anew".into()));
         page.ended("the box anew", anew, ProjectGraphError::NotConnected);
         assert_eq!(page.stands(), [], "its box holds it");
         anew.set("The top one.");
@@ -220,7 +221,8 @@ mod tests {
         let owner = Owner::new();
         owner.set();
         let level = Page::new(RwSignal::new("The top one.")).level;
-        let (beside, another) = (level.beside("box".into()).to_html(), level.beside("another".into()).to_html());
+        let (beside, another) =
+            (level.beside_box("box".into()).to_html(), level.beside_box("another".into()).to_html());
         let at = |said: &str| beside.find(said).unwrap_or_else(|| panic!("no `{said}`: {beside}"));
         let why = ProjectGraphError::MayNotHaveReached(None).to_string();
         let order = [why.as_str(), "The bottom one.", ">Send again", ">Copy", ">Dismiss"].map(at);

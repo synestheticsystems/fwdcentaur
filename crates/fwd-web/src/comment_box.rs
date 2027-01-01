@@ -1,8 +1,8 @@
 //! The box beneath a panel's thread (a task's on the Tasks page, a decision's on the Decisions
 //! page) that comments on the thing the panel shows, so a comment needs no row chosen first.
 //! Enter sends, Shift+Enter starts a new line, as in every box on the page that sends something;
-//! an `@` opens the mention search (`mentions.rs`). A page that keeps the replies sent from a thread is told
-//! of these as well (`thread::ReplyKeeper`).
+//! an `@` opens the mention search (`mentions.rs`). A page that keeps the replies sent from a thread is
+//! told of these comments as well (`thread::ReplyKeeper`).
 
 use crate::mentions::{MentionList, Mentions};
 use crate::session::{self, graph};
@@ -91,13 +91,13 @@ impl Written {
         self.error.set(None);
         let page = keeper.map(|keeper| {
             keeper.starts(to, comment.clone());
-            (keeper, self.reply_box(id, comment.clone()))
+            (keeper, self.box_for_page(id, comment.clone()))
         });
         spawn_local(self.send(me, (to, send_comment), comment, page));
     }
 
     /// The box `id`, which sends `comment`, for the page that keeps it.
-    fn reply_box(self, id: String, comment: String) -> ReplyBox {
+    fn box_for_page(self, id: String, comment: String) -> ReplyBox {
         let Written { text, error, unsent } = self;
         let words = comment.clone();
         let holds = Arc::new(move || text.try_with(|held| held.trim() == words) == Some(true));
@@ -178,7 +178,7 @@ pub fn CommentBox(about: Subject) -> impl IntoView {
                 {move || why_failed.get().map(|why| view! { <span class="error">{why}</span> })}
             </div>
             {unsent.view()}
-            {keeper.map(|keeper| keeper.beside(box_id.get_value()))}
+            {keeper.map(|keeper| keeper.replies_beside_box(box_id.get_value()))}
         </div>
     }
 }
@@ -302,7 +302,7 @@ mod tests {
             let view = page.with(Owner::new);
             let sent = view.with(|| {
                 let written = Written::new();
-                let sent_from = written.reply_box("the box".into(), "Ship it.".into());
+                let sent_from = written.box_for_page("the box".into(), "Ship it.".into());
                 written.send(task, (task, send_comment), "Ship it.".into(), Some((keeper, sent_from)))
             });
             let mut sent = Box::pin(sent);

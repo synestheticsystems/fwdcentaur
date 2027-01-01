@@ -830,7 +830,7 @@ impl ThreadState {
                 }
             };
             if let Some(keeper) = reply_keeper {
-                let (words, sent_from) = (text.clone(), self.reply_box(row, text.clone()));
+                let (words, sent_from) = (text.clone(), self.box_for_page(row, text.clone()));
                 if keeper.tell(ReplyEnded { to: under, words, outcome, send: editor.send, sent_from }) {
                     self.leave_to_page(row, &text);
                 }
@@ -1366,7 +1366,7 @@ pub fn frame(state: ThreadState, at: RowAt, line: AnyView, actions: Actions) -> 
         }
         .into_any();
     }
-    let kept = tree.hooks.reply_keeper.map(|keeper| keeper.beside(state.editor_id(row)));
+    let kept = tree.hooks.reply_keeper.map(|keeper| keeper.replies_beside_box(state.editor_id(row)));
     // `aria-level` is set outside `view!`, which only accepts the ARIA attributes it knows.
     view! {
         <li role="treeitem" class="row" id=state.element_id(row) data-appearance=row.index().to_string()
@@ -1396,8 +1396,8 @@ pub fn edit_box(state: ThreadState, row: Appearance, editor: Editor) -> AnyView 
     let text = Memo::new(move |_| {
         state.edits.with(|edits| edits.get(&row).map(|edit| edit.written.clone()).unwrap_or_default())
     });
-    // The page's own word for what a box was opened with, by which the panel over a companion view tells
-    // whether anything was typed in it (`companion/overlay/level_view.rs`).
+    // The browser keeps what a box was opened with, its `defaultValue`, by which the panel over a companion view
+    // tells whether anything was typed in it (`companion/overlay/level_view.rs`).
     let opened_with =
         state.edits.with_untracked(|edits| edits.get(&row).map(|edit| edit.opened_with.clone()).unwrap_or_default());
     let write = move |written: String| {

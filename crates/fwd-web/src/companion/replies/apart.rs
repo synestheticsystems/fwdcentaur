@@ -46,12 +46,12 @@ pub fn RepliesApart(doc: Signal<Option<Document>>, panel: Panel) -> impl IntoVie
 
 /// The replies that stand beside the Answer of `question`.
 #[component]
-pub fn BesideAnswer(question: EntityId) -> impl IntoView {
+pub fn RepliesBesideAnswer(question: EntityId) -> impl IntoView {
     let replies = expect_context::<RwSignal<Replies>>();
     let beside = Memo::new(move |_| replies.with(|r| r.beside_answer(question)));
     view! {
         <For each=move || beside.get() key=|reply| *reply children=|reply| {
-            view! { <ReplyBeside reply=reply writing=is_writing()/> }
+            view! { <ReplyBesideBox reply=reply writing=is_writing()/> }
         }/>
     }
 }
@@ -70,9 +70,10 @@ fn ReplyApart(reply: SentReply, writing: Signal<bool>) -> impl IntoView {
 }
 
 /// The reply `reply`, beside the box it was sent from ([`kept_reply`]): the Answer of its question, whose row names
-/// that and has its "open", or a box in the panel, where that is open.
+/// that and has its "open", or a box of the thing open in the panel, or above what that shows where the box is not
+/// drawn.
 #[component]
-pub(super) fn ReplyBeside(reply: SentReply, writing: Signal<bool>) -> impl IntoView {
+pub(super) fn ReplyBesideBox(reply: SentReply, writing: Signal<bool>) -> impl IntoView {
     kept_reply(reply, writing, |_, became, words, choices| {
         view! {
             <article class="reply-apart reply-beside" role="status">
@@ -309,7 +310,7 @@ mod tests {
             replies.end(reply, Err(anyhow!("nothing was sent")));
             provide_context(RwSignal::new(replies));
             provide_context(Connected(Signal::stored(true)));
-            view! { <BesideAnswer question=id(1)/> }.to_html()
+            view! { <RepliesBesideAnswer question=id(1)/> }.to_html()
         });
         let at = |said: &str| html.find(said).unwrap_or_else(|| panic!("no `{said}`: {html}"));
         let order = ["nothing was sent", "The bottom one.", ">Send again", ">Copy", ">Dismiss"].map(at);
