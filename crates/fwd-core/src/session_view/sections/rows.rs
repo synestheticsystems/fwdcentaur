@@ -104,6 +104,10 @@ fn priority_word<S: Serializer>(priority: &Option<MessagePriority>, to: S) -> Re
 /// The task a row is about, as a reader draws its lozenge on the row's own line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct About {
+    /// The task's present id, for the page, whose lozenge opens the task by it; none for one fwd cannot
+    /// find. It is never printed.
+    #[serde(skip)]
+    pub id: Option<EntityId>,
     /// The task's title, plain text on one line.
     pub title: String,
     /// [`Tone::Ended`] once the task is done, cancelled or rejected.

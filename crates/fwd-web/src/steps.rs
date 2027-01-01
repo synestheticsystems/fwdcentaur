@@ -13,8 +13,8 @@
 //! the box, the two facts side by side, since a thread started after its step was checked is open
 //! while the step is checked.
 //!
-//! Each step is drawn by its own kind's list item (`modes.rs`) beside a check box bound to the
-//! edge. A click on the step's line goes where a click on its lozenge would (a highlight to its
+//! Each step's line is its own kind's line in a list, in its parts (`modes::LineParts`): a check box
+//! bound to the edge, what names the step, without its id, and its state at the right. A click on the step's line goes where a click on its lozenge would (a highlight to its
 //! page, or in the VS Code webview to the editor); its expander shows the step's embedded form in
 //! place, the conversation about it beneath. The keys, on a step's line: ArrowUp and ArrowDown
 //! move between the steps, Space checks or unchecks, Enter goes where the click goes, ArrowRight
@@ -36,8 +36,10 @@
 //! are worked out as data first and tested natively.
 
 use crate::lozenges::{self, Target};
+use crate::modes::LineParts;
 use crate::referents::Mode;
 use crate::session::{self, graph};
+use crate::thread::unsent::Apart;
 use crate::{anchor_row, keys, modes, store};
 use ankurah::EntityId;
 use fwd_core::model::{MessageStatus, RelationKind, RelationStatus, RelationView};
@@ -275,14 +277,80 @@ fn task_of_step(edge: EntityId) -> Option<String> {
     store::task(task).map(|(t, (title, ..))| store::named(title.title().unwrap_or_default(), &t))
 }
 
+/// What a step's line says of what the step is: what names it, on as many lines as it needs, and its own
+/// state at the right, level with the last of them.
+fn words(LineParts { name, state }: LineParts) -> impl IntoView {
+    view! {
+        <span class="step-name list-item">{name}</span>
+        {state.map(|state| view! { <span class="step-state">{state}</span> })}
+    }
+}
+
 /// Goes where a click on the step's lozenge would.
 fn follow(entity: EntityId) {
     lozenges::follow(Target::by_models(entity, &modes::models_of(entity)));
 }
 
-/// The Steps section of a task's panel; nothing at all while the task has none.
+/// The form beneath a step's line that takes the step off the checklist.
+#[derive(Clone, Copy)]
+struct RemovalForm {
+    /// The step the form is open for; none while it is closed.
+    step: RwSignal<Option<EntityId>>,
+    reason: RwSignal<String>,
+    /// Whether the step's highlight is to be retired too.
+    retire: RwSignal<bool>,
+    /// Why the last try was refused.
+    refusal: RwSignal<Option<String>>,
+}
+
+impl RemovalForm {
+    fn new() -> RemovalForm {
+        RemovalForm {
+            step: RwSignal::new(None),
+            reason: RwSignal::new(String::new()),
+            retire: RwSignal::new(false),
+            refusal: RwSignal::new(None),
+        }
+    }
+
+    /// Opens the form for `step`, from nothing: open for it already, it keeps what is written in it. Either way
+    /// `focus` gives its box the keyboard, which the button that was pressed has, or the step's line.
+    fn open(self, step: EntityId, focus: impl FnOnce()) {
+        if self.step.get_untracked() != Some(step) {
+            self.start(Some(step));
+        }
+        focus();
+    }
+
+    /// Closes the form, cancelled or the step removed.
+    fn close(self) {
+        self.start(None);
+    }
+
+    fn start(self, step: Option<EntityId>) {
+        self.step.try_set(step);
+        self.reason.try_set(String::new());
+        self.retire.try_set(false);
+        self.refusal.try_set(None);
+    }
+}
+
+/// The button that `opens` the form which takes a step off the checklist. It says nothing of whether that is open,
+/// as a button does that closes again what it opened: this one leaves it open.
+fn remove_button(opens: impl Fn() + 'static) -> impl IntoView {
+    view! {
+        <button class="btn subtle tiny step-remove-open" tabindex="-1"
+            title="take the step off the checklist, saying why; what it is stays (Delete)" on:click=move |_| opens()>
+            "remove"
+        </button>
+    }
+}
+
+/// The Steps section of a task's panel; nothing at all while the task has none. Where the page may not
+/// change the task (`may_change`), a line says that its step is checked in the place of the box, and
+/// offers no removal.
 #[component]
-pub fn Steps(task: EntityId) -> impl IntoView {
+pub fn Steps(task: EntityId, #[prop(into)] may_change: Signal<bool>) -> impl IntoView {
     let steps = Memo::new(move |_| steps_of(task));
     let expanded = RwSignal::new(HashSet::<EntityId>::new());
     // The step the Tab key reaches: the one last focused, else the first.
@@ -296,7 +364,7 @@ pub fn Steps(task: EntityId) -> impl IntoView {
     let press = move |edge: EntityId, was_checked: bool| {
         let Some(me) = session::me() else { return };
         spawn_local(async move {
-            match session::write(ops::check_step(&graph(), me, edge, !was_checked)).await {
+            match session::while_writing(ops::check_step(&graph(), me, edge, !was_checked)).await {
                 Ok(_) => {
                     session::wrote(me);
                     error.try_set(None)
@@ -317,6 +385,9 @@ pub fn Steps(task: EntityId) -> impl IntoView {
     // Whether the acting principal may take a step off this checklist: the task's creator and its
     // assignee, who alone see the "remove" control.
     let may_remove = Memo::new(move |_| {
+        if !may_change.get() {
+            return false;
+        }
         let me = session::acting().get().map(|p| p.id());
         store::task(task)
             .and_then(|(t, _)| {
@@ -324,24 +395,14 @@ pub fn Steps(task: EntityId) -> impl IntoView {
             })
             .unwrap_or(false)
     });
-    // The step whose removal is open beneath its line, the reason written for it, whether to retire
-    // its highlight, and why the last try was refused. Opening, cancelling or making a removal
-    // starts the next from nothing, so the form never keeps a choice it no longer shows.
-    let removing = RwSignal::new(None::<EntityId>);
-    let reason = RwSignal::new(String::new());
-    let retire = RwSignal::new(false);
-    let refusal = RwSignal::new(None::<String>);
-    let open_removal = move |edge: Option<EntityId>| {
-        removing.try_set(edge);
-        reason.try_set(String::new());
-        retire.try_set(false);
-        refusal.try_set(None);
-        if let Some(edge) = edge {
-            request_animation_frame(move || focus_element(&reason_element(edge)));
-        }
+    let removal = RemovalForm::new();
+    let RemovalForm { step: removing, reason, retire, refusal } = removal;
+    let unsent = Apart::new();
+    let open_removal = move |edge: EntityId| {
+        removal.open(edge, || request_animation_frame(move || focus_element(&reason_element(edge))));
     };
     let cancel_removal = move |edge: EntityId| {
-        open_removal(None);
+        removal.close();
         focus_step(edge);
     };
     // Takes the step off, retiring its highlight with `retiring`; the step after it, else the one
@@ -353,14 +414,18 @@ pub fn Steps(task: EntityId) -> impl IntoView {
         let at = all.iter().position(|s| s.edge == edge);
         let next = at.and_then(|i| all.get(i + 1).or(i.checked_sub(1).and_then(|j| all.get(j)))).map(|s| s.edge);
         spawn_local(async move {
-            match session::write(ops::remove_step(&graph(), me, task, edge, &why, retiring)).await {
+            match session::while_writing(ops::remove_step(&graph(), me, task, edge, &why, retiring)).await {
                 Ok(_) => {
                     session::wrote(me);
-                    open_removal(None);
+                    removal.close();
                     next.into_iter().for_each(focus_step);
                 }
                 Err(e) => {
-                    refusal.try_set(Some(e.to_string()));
+                    // The form cancelled meanwhile, or opened for another step, has dropped its reason.
+                    let held = (removing.try_get_untracked().flatten() == Some(edge)).then_some(reason);
+                    if let Some(why_not) = unsent.put_back(held, why, e.to_string()) {
+                        refusal.try_set(Some(why_not));
+                    }
                 }
             }
         });
@@ -395,11 +460,11 @@ pub fn Steps(task: EntityId) -> impl IntoView {
             "ArrowDown" => neighbour(1).into_iter().for_each(focus_step),
             "Home" => all.first().into_iter().for_each(|s| focus_step(s.edge)),
             "End" => all.last().into_iter().for_each(|s| focus_step(s.edge)),
-            " " => press(edge, step.checked),
+            " " if may_change.get_untracked() => press(edge, step.checked),
             "Enter" => follow(step.entity),
             "ArrowRight" => set_open(edge, true),
             "ArrowLeft" => set_open(edge, false),
-            "Delete" if may_remove.get_untracked() => open_removal(Some(edge)),
+            "Delete" if may_remove.get_untracked() => open_removal(edge),
             _ => return,
         }
         ev.prevent_default();
@@ -423,43 +488,41 @@ pub fn Steps(task: EntityId) -> impl IntoView {
                         on:click=move |_| set_open(edge, !open.get_untracked())>
                         {move || if open.get() { "▾" } else { "▸" }}
                     </button>
-                    <input type="checkbox" tabindex="-1" title=pressing
-                        aria-label=move || format!("{} checked", modes::kind(&models.get()).map_or("step", |k| k.name))
-                        prop:checked=move || checked.get()
-                        on:change=move |ev| {
-                            // The box shows the edge's status: it changes once the edge does.
-                            if let Some(input) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()) {
-                                input.set_checked(checked.get_untracked());
-                            }
-                            press(edge, checked.get_untracked());
-                        }/>
-                    <span class="step-body"
-                        on:click=move |ev| {
-                            // A link or a button inside the line does its own thing.
-                            let inner = ev
-                                .target()
-                                .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-                                .and_then(|t| t.closest("a, button").ok().flatten());
-                            if inner.is_none() {
-                                follow(entity);
-                            }
-                        }>
-                        {move || modes::draw(Mode::Full, Mode::ListItem, entity, &models.get())}
-                    </span>
-                    {move || thread_words(thread.get()).map(|words| view! {
-                        <span class="pill thread-state" class:resolved=move || thread.get() == Some(MessageStatus::Resolved)
-                            title="the state of the first thread on the highlight, which the box resolves and unresolves with the step">
-                            {words}
+                    {move || may_change.get().then(|| view! {
+                        <input type="checkbox" tabindex="-1" title=pressing
+                            aria-label=move || format!("{} checked", modes::kind(&models.get()).map_or("step", |k| k.name))
+                            prop:checked=move || checked.get()
+                            on:change=move |ev| {
+                                // The box shows the edge's status: it changes once the edge does.
+                                if let Some(input) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()) {
+                                    input.set_checked(checked.get_untracked());
+                                }
+                                press(edge, checked.get_untracked());
+                            }/>
+                    })}
+                    <span class="step-said">
+                        <span class="step-body"
+                            on:click=move |ev| {
+                                // A link or a button inside the line does its own thing.
+                                let inner = ev
+                                    .target()
+                                    .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+                                    .and_then(|t| t.closest("a, button").ok().flatten());
+                                if inner.is_none() {
+                                    follow(entity);
+                                }
+                            }>
+                            {move || words(modes::line_parts(entity, &models.get()))}
                         </span>
-                    })}
-                    {move || may_remove.get().then(|| view! {
-                        <button class="btn subtle tiny step-remove-open" tabindex="-1"
-                            title="take the step off the checklist, saying why; what it is stays (Delete)"
-                            aria-expanded=move || (removing.get() == Some(edge)).to_string()
-                            on:click=move |_| open_removal((removing.get_untracked() != Some(edge)).then_some(edge))>
-                            "remove"
-                        </button>
-                    })}
+                        {move || thread_words(thread.get()).map(|words| view! {
+                            <span class="pill thread-state" class:resolved=move || thread.get() == Some(MessageStatus::Resolved)
+                                title="the state of the first thread on the highlight, which the box resolves and unresolves with the step">
+                                {words}
+                            </span>
+                        })}
+                        {move || (!may_change.get() && checked.get()).then(|| view! { <span class="pill">"checked"</span> })}
+                        {move || may_remove.get().then(|| remove_button(move || open_removal(edge)))}
+                    </span>
                 </div>
                 {move || (removing.get() == Some(edge)).then(|| {
                     // What retiring the highlight would move, worked out again as its threads and
@@ -519,6 +582,7 @@ pub fn Steps(task: EntityId) -> impl IntoView {
         <section class="prose steps" class:empty=move || steps.with(Vec::is_empty)>
             <h4>"Steps " <span class="step-progress">{move || progress_words(steps.with(|s| progress(s)))}</span></h4>
             {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
+            {unsent.view()}
             <ul class="step-list" on:keydown=on_key>
                 <For each=move || steps.get() key=|step| step.edge children=item/>
             </ul>
@@ -529,6 +593,7 @@ pub fn Steps(task: EntityId) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     use RelationStatus::*;
 
     const TASK: u32 = 100;
@@ -589,6 +654,19 @@ mod tests {
         assert_eq!(thread_words(None), None, "no thread, no word");
     }
 
+    /// A step that is a task in progress, and one that is a highlight, which has no state of its own: the
+    /// state stands after the name and apart from it, and without one nothing does.
+    #[test]
+    fn a_steps_line_says_its_name_and_then_its_own_state() {
+        let part = |words: &'static str| view! { <b>{words}</b> }.into_any();
+        let task = words(LineParts { name: part("Ask the harbor office"), state: Some(part("in progress")) }).to_html();
+        let at = |words: &str| task.find(words).unwrap_or_else(|| panic!("{words}: {task}"));
+        let order = ["step-name", "Ask the harbor office", "step-state", "in progress"].map(at);
+        assert!(order.is_sorted(), "{task}");
+        let highlight = words(LineParts { name: part("berths.txt:2"), state: None }).to_html();
+        assert!(highlight.contains("berths.txt:2") && !highlight.contains("step-state"), "{highlight}");
+    }
+
     #[test]
     fn resolving_a_highlights_first_thread_checks_each_step_it_is_and_nothing_else_does() {
         const HIGHLIGHT: u32 = 11;
@@ -647,5 +725,45 @@ mod tests {
         assert_eq!(checked(checked_now), Some(true));
         let unchecked_now = rules::check_step(RelationKind::StepOf, Resolved, false).unwrap().unwrap();
         assert_eq!(checked(unchecked_now), Some(false));
+    }
+
+    /// A reason is written, the highlight is to be retired and the last try was refused, and "remove" is
+    /// pressed again: all of it stays, and its box gets the keyboard back. Another step's "remove", or Cancel and
+    /// the same one, starts from nothing.
+    #[test]
+    fn a_second_press_on_a_steps_remove_keeps_what_is_in_its_form_and_leads_back_to_it() {
+        let owner = Owner::new();
+        owner.set();
+        let (step, other) = (EntityId::from_bytes([1; 32]), EntityId::from_bytes([2; 32]));
+        let form = RemovalForm::new();
+        let held = || (form.step.get(), form.reason.get(), form.retire.get(), form.refusal.get());
+        let focused = Cell::new(0);
+        let open = |step| {
+            let before = focused.get();
+            form.open(step, || focused.set(before + 1));
+            assert_eq!(focused.get(), before + 1, "the keyboard is not in the form");
+        };
+        let write = || {
+            open(step);
+            form.reason.set("The survey covers it.".into());
+            form.retire.set(true);
+            form.refusal.set(Some("the daemon is away".into()));
+        };
+        write();
+        open(step);
+        assert_eq!(held(), (Some(step), "The survey covers it.".into(), true, Some("the daemon is away".into())));
+        open(other);
+        assert_eq!(held(), (Some(other), String::new(), false, None));
+        write();
+        form.close();
+        open(step);
+        assert_eq!(held(), (Some(step), String::new(), false, None));
+    }
+
+    /// "remove" opens its form and does not close it, so it does not tell a screen reader that it would.
+    #[test]
+    fn a_steps_remove_does_not_say_that_it_collapses_its_form() {
+        let html = Owner::new().with(|| remove_button(|| ()).to_html());
+        assert!(html.contains(">remove</button>") && !html.contains("aria-expanded"), "{html}");
     }
 }

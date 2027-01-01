@@ -16,7 +16,7 @@ mod own_thread;
 #[cfg(test)]
 mod store_too_large;
 
-use crate::claude_code::agent_ids::AgentIds;
+use crate::claude_code;
 use crate::nudges::Nudge;
 use crate::{
     active_hours, autostart, bound_here, daemon_page, format_of, lead_guidance, project_here, runs_in,
@@ -67,11 +67,11 @@ const SUCCEED: &str = "fwd principal add <name> --succeeds <old name>";
 const COMES_BACK: &str =
     "Its agent comes back with `fwd principal add <its own name>`, run in the project it retired in.";
 
-/// Whose working set `fwd context` reads where no principal is named: an agent's, by the ids its
-/// command carries, the stamp's or the hook's; or the own thread's of the session `--session` names,
-/// found as the person's view of the session finds it (`subject::SessionName::find`).
+/// Whose working set `fwd context` reads where no principal is named: a Claude Code agent's, by the
+/// ids its command carries, the stamp's or the hook's; or the own thread's of the session `--session`
+/// names, found as the person's view of the session finds it (`subject::SessionName::find`).
 pub(crate) enum ContextOf {
-    Agent(AgentIds),
+    Agent(claude_code::AgentIds),
     Session(SessionName),
 }
 
@@ -232,8 +232,8 @@ pub(crate) async fn for_agent(
 }
 
 /// `fwd context` run as the principal `app` acts as: the person, the principal `--as` names, or the
-/// thread an MCP call comes from, which is an agent and is read as one. For a caller that acts as no
-/// one ([`App::about`]) it says that nothing is held, and where the page is.
+/// Codex thread an MCP call comes from or a command carries, which is an agent and is read as one. For
+/// a caller that acts as no one ([`App::about`]) it says that nothing is held, and where the page is.
 pub(crate) async fn for_app(app: &App, max_chars: Option<usize>, include: &[Section]) -> Result<()> {
     let Some(caller) = app.about(None).await? else {
         return app.print(json!({"state": "empty", "page": app.page}));

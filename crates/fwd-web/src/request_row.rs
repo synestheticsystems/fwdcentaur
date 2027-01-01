@@ -392,6 +392,12 @@ fn title(kind: Kind, subject: EntityId) -> AnyView {
     }
 }
 
+/// How soon a question of `priority` wants its answer, on its row's second line, set off from the
+/// part after it.
+fn how_soon(priority: MessagePriority) -> String {
+    format!("{} · ", fmt::question_priority_label(priority))
+}
+
 /// The row's second line: who sent it and when, and what its kind of request needs at a glance.
 /// A question: what it is about, how soon it wants its answer. A ruling: who proposed it, its area,
 /// the scope it governs. A review: who submitted it and the first line of the evidence. A proposed
@@ -411,8 +417,7 @@ fn meta(kind: Kind, subject: EntityId, sender: Option<EntityId>, at: Memo<i64>, 
                 .or(anchor)
                 .or(scope)
                 .map(|target| view! { "about " {lozenges::single(target)} " · " });
-            let priority = routing.priority().ok().map(|p| format!("{p} · "));
-            Some(view! { {about} {priority} })
+            Some(view! { {about} {routing.priority().ok().map(how_soon)} })
         })
         .into_any(),
         Kind::Ruling => (move || {
@@ -526,11 +531,42 @@ fn task_record(kind: Kind, subject: EntityId) -> AnyView {
 
 /// Labelled prose, each piece that says something.
 fn prose(parts: impl Iterator<Item = (&'static str, String)>) -> AnyView {
-    parts
-        .filter(|(_, text)| !text.trim().is_empty())
-        .map(|(label, text)| view! { <section class="prose"><h4>{label}</h4><p>{references::content(&text)}</p></section> })
-        .collect::<Vec<_>>()
-        .into_any()
+    parts.filter_map(|(label, text)| references::labelled(label, text)).collect::<Vec<_>>().into_any()
+}
+
+/// The box in which a row's move waits for its reason.
+#[derive(Clone, Copy)]
+struct ReasonBox {
+    /// The move the box is open for; none while it is closed.
+    mv: RwSignal<Option<Move>>,
+    note: RwSignal<String>,
+}
+
+impl ReasonBox {
+    fn new() -> ReasonBox {
+        ReasonBox { mv: RwSignal::new(None), note: RwSignal::new(String::new()) }
+    }
+
+    /// Opens the box for `mv`, empty, and answers whether it did: open for it already, it keeps what is
+    /// written in it. Either way `focus` gives it the keyboard, which the button that was pressed has.
+    fn open(self, mv: Move, focus: impl FnOnce()) -> bool {
+        let opens = self.mv.get_untracked() != Some(mv);
+        if opens {
+            self.start(Some(mv));
+        }
+        focus();
+        opens
+    }
+
+    /// Closes the box, cancelled or its move made.
+    fn close(self) {
+        self.start(None);
+    }
+
+    fn start(self, mv: Option<Move>) {
+        self.mv.try_set(mv);
+        self.note.try_set(String::new());
+    }
 }
 
 /// One row of Waiting on you, about `subject`, which asks a move of `kind`, as `sorted` holds it on
@@ -564,8 +600,8 @@ pub fn RequestRow(
 
     // The move waiting for its reason, the reason, why the last move failed, the reply being
     // written, and the scope Start's picker chose, kept while the row redraws.
-    let pending = RwSignal::new(None::<Move>);
-    let note = RwSignal::new(String::new());
+    let reason = ReasonBox::new();
+    let ReasonBox { mv: pending, note } = reason;
     let error = RwSignal::new(None::<String>);
     let replying = RwSignal::new(false);
     let reply = RwSignal::new(String::new());
@@ -624,8 +660,7 @@ pub fn RequestRow(
             match done {
                 Ok(()) => {
                     session::wrote(me);
-                    pending.try_set(None);
-                    note.try_set(String::new());
+                    reason.close();
                     error.try_set(None);
                     mark_read(ids);
                     row_id.try_with_value(|id| refocus_row(id.clone()));
@@ -642,15 +677,16 @@ pub fn RequestRow(
         focus_element(reply_id.get_value());
     };
     let choose = move |mv: Move| {
+        if mv.asks("").is_some() {
+            if reason.open(mv, || focus_element(reason_id.get_value())) {
+                error.set(None);
+                hold();
+            }
+            return;
+        }
         error.set(None);
         match mv {
             Move::Reply => open_reply(),
-            mv if mv.asks("").is_some() => {
-                hold();
-                pending.set(Some(mv));
-                note.set(String::new());
-                focus_element(reason_id.get_value());
-            }
             mv => made(mv, None),
         }
     };
@@ -664,8 +700,7 @@ pub fn RequestRow(
         made(mv, Some(why));
     };
     let cancel = move || {
-        pending.set(None);
-        note.set(String::new());
+        reason.close();
         back_to_row();
     };
     let send_reply = move || {
@@ -1059,6 +1094,7 @@ pub fn RequestRow(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
@@ -1078,6 +1114,12 @@ mod tests {
     /// refused.
     fn offered(kind: Kind, facts: MoveFacts) -> Vec<(Move, Option<String>)> {
         offers(kind, &facts, id(ME), handle).into_iter().map(|o| (o.mv, o.refused)).collect()
+    }
+
+    #[test]
+    fn a_questions_row_says_how_soon_it_wants_its_answer() {
+        let said = [MessagePriority::Now, MessagePriority::Next, MessagePriority::Later].map(how_soon);
+        assert_eq!(said, ["Blocker · ", "Soon · ", "Someday · "]);
     }
 
     fn task(status: TaskStatus, needs_review: bool, assignee: Option<u8>, submitted_by: Option<u8>) -> MoveFacts {
@@ -1258,5 +1300,35 @@ mod tests {
         );
         assert_eq!(first_line("abcdef", 3), "abc…");
         assert_eq!(first_line("", 3), "");
+    }
+
+    /// A reason is written and the button that opened its box is pressed again: the reason stays, and the box gets
+    /// the keyboard back. Another move's button, or Cancel and the same button, starts from nothing.
+    #[test]
+    fn a_second_press_on_a_rows_move_keeps_the_reason_written_for_it_and_leads_back_to_it() {
+        let owner = Owner::new();
+        owner.set();
+        let reason = ReasonBox::new();
+        let held = || (reason.mv.get(), reason.note.get());
+        let focused = Cell::new(0);
+        let open = |mv| {
+            let before = focused.get();
+            let opened = reason.open(mv, || focused.set(before + 1));
+            assert_eq!(focused.get(), before + 1, "the keyboard is not in the box");
+            opened
+        };
+        let write = || {
+            assert!(open(Move::AcceptRuling));
+            reason.note.set("The office agrees.".into());
+        };
+        write();
+        assert!(!open(Move::AcceptRuling));
+        assert_eq!(held(), (Some(Move::AcceptRuling), "The office agrees.".into()));
+        assert!(open(Move::RejectRuling));
+        assert_eq!(held(), (Some(Move::RejectRuling), String::new()));
+        write();
+        reason.close();
+        assert!(open(Move::AcceptRuling));
+        assert_eq!(held(), (Some(Move::AcceptRuling), String::new()));
     }
 }

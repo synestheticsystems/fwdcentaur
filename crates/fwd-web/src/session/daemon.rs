@@ -14,8 +14,8 @@
 //! selection lives in the query string because the page's router owns the fragment (`#/inbox`
 //! and the rest). Every failure becomes a sentence that names the cause and the command that
 //! fixes it, and the page tells whoever embeds it how it is doing (`announce`). A page keeps
-//! running when the daemon restarts, so each time its connection comes back it asks `/health`
-//! again, and offers to load the new page when the daemon now runs another build
+//! running when the daemon restarts, so while its connection is lost, and each time it comes back,
+//! it asks `/health` again, and offers to load the new page when the daemon now runs another build
 //! (`follow_restarts`).
 
 use super::restarts::{booted_against, get, named_build};

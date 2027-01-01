@@ -2,9 +2,27 @@
 
 use crate::store::Group;
 use ankurah::EntityId;
-use fwd_core::model::TaskStatus;
+use fwd_core::model::{MessagePriority, TaskStatus};
 use leptos::prelude::*;
 use wasm_bindgen_futures::{spawn_local, JsFuture};
+
+/// A label in a record's head and what belongs to it (whom a task is assigned to, what a ruling
+/// governs), as one group. Where the groups of a line do not fit it, they wrap whole, and the values of
+/// one that is wider than the line wrap beside its label, so that no line ends with a label. A group
+/// that is `left_out` has no value, and nothing that would give it one.
+#[component]
+pub fn FieldGroup(
+    #[prop(into)] label: Signal<&'static str>,
+    #[prop(into, default = Signal::stored(false))] left_out: Signal<bool>,
+    children: Children,
+) -> impl IntoView {
+    view! {
+        <div class="field-group" hidden=left_out>
+            <span class="field-label">{label}</span>
+            <div class="field-values">{children()}</div>
+        </div>
+    }
+}
 
 /// A picker's principals as `<optgroup>`s under their headings, each option the text
 /// [`crate::store::principal_groups`] gives it (the bare handle, or beside a handle two or more
@@ -61,31 +79,8 @@ pub fn short(id: EntityId) -> String {
 /// (`fwd` takes the whole id, or its first six characters or more).
 #[component]
 pub fn CopyId(id: EntityId) -> impl IntoView {
-    // What the last click did, for a moment: copied (true) or not (false).
-    let outcome = RwSignal::new(None::<bool>);
     let full = id.to_base64();
-    let on_click = {
-        let full = full.clone();
-        move |ev: leptos::ev::MouseEvent| {
-            // The row around it keeps its own click (focus, selection) out of this.
-            ev.stop_propagation();
-            let full = full.clone();
-            spawn_local(async move {
-                let copied = copy_text(&full).await;
-                let _ = outcome.try_set(Some(copied));
-                let clear = move || {
-                    let _ = outcome.try_set(None);
-                };
-                set_timeout(clear, std::time::Duration::from_millis(1200));
-            });
-        }
-    };
-    let said = move || {
-        outcome.get().map(|copied| match copied {
-            true => view! { <span class="copied">"copied"</span> }.into_any(),
-            false => view! { <span class="copy-failed">"copy failed"</span> }.into_any(),
-        })
-    };
+    let (on_click, said) = copying(full.clone());
     view! {
         // In a form, as a question's Answer has it, a click copies the id and sends nothing.
         <button type="button" class="copy-id mono" title=format!("{full}: click to copy") on:click=on_click>
@@ -93,6 +88,33 @@ pub fn CopyId(id: EntityId) -> impl IntoView {
             {said}
         </button>
     }
+}
+
+/// What a button that copies `text` does on a click, and what it says for a moment after: "copied", or
+/// "copy failed".
+pub fn copying(text: String) -> (impl Fn(leptos::ev::MouseEvent), impl Fn() -> Option<AnyView> + Clone + Send) {
+    // What the last click did, for a moment: copied (true) or not (false).
+    let outcome = RwSignal::new(None::<bool>);
+    let on_click = move |ev: leptos::ev::MouseEvent| {
+        // The row around it keeps its own click (focus, selection) out of this.
+        ev.stop_propagation();
+        let text = text.clone();
+        spawn_local(async move {
+            let copied = copy_text(&text).await;
+            let _ = outcome.try_set(Some(copied));
+            let clear = move || {
+                let _ = outcome.try_set(None);
+            };
+            set_timeout(clear, std::time::Duration::from_millis(1200));
+        });
+    };
+    let said = move || {
+        outcome.get().map(|copied| match copied {
+            true => view! { <span class="copied">"copied"</span> }.into_any(),
+            false => view! { <span class="copy-failed">"copy failed"</span> }.into_any(),
+        })
+    };
+    (on_click, said)
 }
 
 /// Puts `text` on the clipboard and answers whether it is there: through the Clipboard API where
@@ -149,6 +171,15 @@ pub fn priority_label(p: Option<i64>) -> String {
     p.map(|p| format!("P{p}")).unwrap_or_default()
 }
 
+/// How soon a question wants its answer, as every view that says it does: the word for its priority.
+pub fn question_priority_label(priority: MessagePriority) -> &'static str {
+    match priority {
+        MessagePriority::Now => "Blocker",
+        MessagePriority::Next => "Soon",
+        MessagePriority::Later => "Someday",
+    }
+}
+
 /// The order tasks list in: live work first, then the backlog, then what is on hold, then what is
 /// closed.
 pub fn status_rank(s: TaskStatus) -> u8 {
@@ -185,8 +216,7 @@ pub fn escape(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{clock_at, is_closed, status_label, status_rank};
-    use fwd_core::model::TaskStatus;
+    use super::*;
 
     /// A task on hold lists after the live work and the backlog and before what is closed, is not
     /// closed, and reads as on hold.
@@ -196,6 +226,12 @@ mod tests {
         assert!(status_rank(TaskStatus::OnHold) < status_rank(TaskStatus::Done));
         assert!(!is_closed(TaskStatus::OnHold));
         assert_eq!(status_label(TaskStatus::OnHold), "on hold");
+    }
+
+    #[test]
+    fn a_question_wants_its_answer_as_a_blocker_soon_or_someday() {
+        let words = [MessagePriority::Now, MessagePriority::Next, MessagePriority::Later].map(question_priority_label);
+        assert_eq!(words, ["Blocker", "Soon", "Someday"]);
     }
 
     /// 2026-09-28 16:40 UTC.

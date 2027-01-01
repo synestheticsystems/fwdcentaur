@@ -10,12 +10,13 @@
 //! are checked.
 
 use crate::lozenges::{self, Target};
+use crate::modes::LineParts;
 use crate::referents::{Child, Listing, Models};
 use crate::thread::{self, Actions, Link, Model, Query, RowAt, ThreadState};
 use crate::{empty, fmt, labels, steps, store};
 use ankurah::EntityId;
 use fwd_core::messages;
-use fwd_core::model::{NotificationType, RelationKind, RelationStatus, TaskParts, TaskView};
+use fwd_core::model::{NotificationType, RelationKind, RelationStatus, TaskParts, TaskStatus, TaskView};
 use fwd_core::ops;
 use leptos::prelude::*;
 use serde_json::Value;
@@ -95,7 +96,7 @@ pub fn listing(parent: EntityId, link: Link, query: Option<&Query>) -> Listing<E
             })
         }),
         Link::Concerns => concerning(parent, link),
-        other => Listing::Failed(format!("a task does not follow {other:?}")),
+        other => Listing::refused(format!("a task does not follow {other:?}")),
     }
 }
 
@@ -154,26 +155,30 @@ pub fn lozenge(id: EntityId) -> AnyView {
 /// how many of its steps are checked when it has any.
 pub fn list_item(id: EntityId) -> AnyView {
     (move || {
-        let Some((t, (title, _, _, _, _, labels))) = store::task(id) else {
+        let Some(LineParts { name, state }) = line_parts(id) else {
             let absent = format!("{}: {}", fmt::short(id), empty::absent(id, Some(Model::Task)));
             return view! { <span class="list-item muted">{absent}</span> }.into_any();
         };
-        let status = t.status().ok();
-        let progress = steps::progress_of(id);
-        view! {
-            <span class="list-item task-item">
-                <span class="mono">{fmt::short(id)}</span>
-                " "
-                {lozenges::link_to_task(id, store::named(title.title().unwrap_or_default(), &t))}
-                {labels::pills(labels::of(&labels))}
-                " "
-                {status.map(|s| view! { <span class=format!("pill status-{s}")>{fmt::status_label(s)}</span> })}
-                {progress.map(|p| view! { " " <span class="step-progress" title="steps checked">{p}</span> })}
-            </span>
-        }
-        .into_any()
+        view! { <span class="list-item task-item"><span class="mono">{fmt::short(id)}</span>" "{name}" "{state}</span> }
+            .into_any()
     })
     .into_any()
+}
+
+/// The parts of the list item: its title and its labels; its status, and how many of its steps are checked.
+pub fn line_parts(id: EntityId) -> Option<LineParts> {
+    let (t, (title, _, _, _, _, labels)) = store::task(id)?;
+    let title = lozenges::link_to_task(id, store::named(title.title().unwrap_or_default(), &t));
+    Some(parts(title, labels::of(&labels), t.status().ok(), steps::progress_of(id)))
+}
+
+/// [`line_parts`] of the task that `title` names and leads to.
+fn parts(title: AnyView, labels: Vec<String>, status: Option<TaskStatus>, progress: Option<String>) -> LineParts {
+    let state = view! {
+        {status.map(|s| view! { <span class=format!("pill status-{s}")>{fmt::status_label(s)}</span> })}
+        {progress.map(|p| view! { " " <span class="step-progress" title="steps checked">{p}</span> })}
+    };
+    LineParts { name: view! { {title}{labels::pills(labels)} }.into_any(), state: Some(state.into_any()) }
 }
 
 /// The embedded mode: the task's row, its comments beneath it.
@@ -241,5 +246,19 @@ mod tests {
             "each field once, in reading order"
         );
         assert!(Field::for_notifications([TaskAssigned, TaskUnblocked]).is_empty());
+    }
+
+    /// A task with a label, in progress, one of its two steps checked: its name is the title and the label,
+    /// its state the other two, and neither shows an id.
+    #[test]
+    fn a_tasks_line_names_it_by_its_title_and_has_its_state_apart() {
+        let title = view! { <a>"Ask the harbor office"</a> }.into_any();
+        let parts = parts(title, vec!["office".into()], Some(TaskStatus::InProgress), Some("1 of 2".into()));
+        let said = |html: String| {
+            let texts = html.split('<').filter_map(|tag| tag.split_once('>')).map(|(_, text)| text.trim().to_string());
+            texts.filter(|text| !text.is_empty()).collect::<Vec<_>>()
+        };
+        assert_eq!(said(parts.name.to_html()), ["Ask the harbor office", "office"]);
+        assert_eq!(said(parts.state.map(|state| state.to_html()).unwrap_or_default()), ["in progress", "1 of 2"]);
     }
 }

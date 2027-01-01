@@ -11,6 +11,7 @@ use super::intention::Removals;
 use super::mark::decorative_blocker_mark;
 use super::markdown;
 use super::record::Record;
+use super::this_page::ThisPage;
 use crate::{accordion, keys};
 use ankurah::EntityId;
 use fwd_core::ops::and_list;
@@ -271,9 +272,10 @@ fn CollapsibleHeading(
 /// there are none.
 #[component]
 pub fn Lines(class: &'static str, lines: Signal<Vec<String>>) -> impl IntoView {
-    let block = |line: &String| view! { <div class="md" inner_html=markdown::html(line)></div> };
+    let page = expect_context::<ThisPage>();
     move || {
         lines.with(|lines| {
+            let block = |line: &String| view! { <div class="md" inner_html=markdown::html(line, &page)></div> };
             (!lines.is_empty()).then(|| view! { <div class=class>{lines.iter().map(block).collect::<Vec<_>>()}</div> })
         })
     }

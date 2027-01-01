@@ -26,7 +26,11 @@ pub use daemon::wallboard_node;
 #[cfg(not(feature = "cloud"))]
 pub use daemon::{boot, page_address, refresh_projects};
 pub use restarts::{booted_on, follow_restarts, newer_build, reload};
-pub use writing::{may_hold_unsaved, while_writing, write};
+#[cfg(test)]
+pub(crate) use writing::PageWrites;
+pub use writing::{
+    counted_as_writing, left_unconfirmed, may_hold_unsaved, while_writing, write, write_under_way, writes_under_way,
+};
 
 use crate::route::Route;
 use ankurah::{EntityId, Node};

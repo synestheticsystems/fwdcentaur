@@ -8,23 +8,32 @@
 //! the text (`thread::edit_box`). Beneath it hang its replies and the forwards of it (messages
 //! whose `reply_to` is this message), each drawn as the row of its own models. That row is the
 //! message's embedded mode; its list item is who wrote it and how it begins, and its full mode the
-//! row standing alone with its references. Every place that shows a message with its author names them
-//! as [`author`] does.
+//! thread it is in, open at its row, with its references. Every place that shows a message with its
+//! author names them as [`author`] does.
 
 mod author;
+mod in_thread;
 
 pub use author::{author, author_beside};
+pub use in_thread::is_in_thread_of;
 
+use crate::companion::mark::decorative_mark;
+use crate::followed::Answer;
 use crate::lozenges::{self, Target};
+use crate::modes::LineParts;
 use crate::referents::{Child, Listing, Models};
 use crate::session::{self, graph};
-use crate::thread::{self, Actions, Editor, Hooks, Link, Model, Query, RowAt, Sending, ThreadState};
-use crate::{empty, fmt, references, steps, store};
+use crate::thread::opens_at::OpensAt;
+use crate::thread::{self, Actions, Editor, Hooks, Link, Model, Query, ReplyKeeper, RowAt, Sending, ThreadState};
+use crate::{empty, fmt, navigation, references, steps, store};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
+use ankurah_commons::messaging::MessageView;
+use anyhow::{bail, Context as _};
 use fwd_core::messages::{self, LastEdit};
 use fwd_core::model::{MessagePriority, MessageRoutingView, MessageStatus, PlacementView};
 use fwd_core::ops::{self, MessageContext};
+use fwd_core::project_graph::Followed;
 use fwd_core::{routing, rules};
 use leptos::prelude::*;
 use serde_json::Value;
@@ -53,7 +62,7 @@ pub fn listing(parent: EntityId, link: Link, query: Option<&Query>) -> Listing<E
                 created: messages::written_at(written).unwrap_or(0),
             })
         }),
-        other => Listing::Failed(format!("a message does not follow {other:?}")),
+        other => Listing::refused(format!("a message does not follow {other:?}")),
     }
 }
 
@@ -72,6 +81,11 @@ pub fn addressee(routing: &MessageRoutingView) -> Option<String> {
     }
     let to = context["to"].as_str()?;
     Some(to.parse::<EntityId>().map(store::handle_of).unwrap_or_else(|_| to.to_string()))
+}
+
+/// Whether the message `id` asks someone, as its row says ([`addressee`]); not while the page does not hold it.
+pub fn is_question(id: EntityId) -> bool {
+    store::message(id).is_some_and(|(_, (_, _, routing))| addressee(&routing).is_some())
 }
 
 /// Who wrote the message and how it begins, to name it where it shows again, with its project's
@@ -94,26 +108,39 @@ pub fn lozenge(id: EntityId) -> AnyView {
 /// words), "resolved" once it is.
 pub fn list_item(id: EntityId) -> AnyView {
     (move || {
-        let Some(m) = store::message(id) else {
+        let Some(LineParts { name, state }) = line_parts(id) else {
             let absent = format!("{}: {}", fmt::short(id), empty::absent(id, Some(Model::Message)));
             return view! { <span class="list-item muted">{absent}</span> }.into_any();
         };
-        let author = author(&m);
-        let (_, (message, _, routing)) = &m;
-        let text = references::plain(&ops::text(message.content()).unwrap_or_default());
-        let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_string();
-        let resolved = routing.status().ok() == Some(MessageStatus::Resolved);
-        view! {
-            <span class="list-item message-item">
-                <span class="author">{author}</span>
-                " "
-                <span class="message-first">{fmt::truncate(&first, 100)}</span>
-                {resolved.then(|| view! { " " <span class="pill">"resolved"</span> })}
-            </span>
-        }
-        .into_any()
+        view! { <span class="list-item message-item">{name}" "{state}</span> }.into_any()
     })
     .into_any()
+}
+
+/// How the message `said` begins: its first line, cut where it is long.
+fn first_line(said: &MessageView) -> String {
+    let text = references::plain(&ops::text(said.content()).unwrap_or_default());
+    fmt::truncate(text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or(""), 100)
+}
+
+/// What the message `id` is called where only its own words name it, as a question's row does.
+pub fn title(id: EntityId) -> String {
+    store::message(id).map_or_else(|| fmt::short(id), |(_, (said, ..))| first_line(&said))
+}
+
+/// The parts of the list item: its author and its first line; that it is resolved, once it is.
+pub fn line_parts(id: EntityId) -> Option<LineParts> {
+    let m = store::message(id)?;
+    let author = author(&m);
+    let (_, (message, _, routing)) = &m;
+    let name = view! {
+        <span class="author">{author}</span>
+        " "
+        <span class="message-first">{first_line(message)}</span>
+    };
+    let resolved = routing.status().ok() == Some(MessageStatus::Resolved);
+    let state = resolved.then(|| view! { <span class="pill">"resolved"</span> }.into_any());
+    Some(LineParts { name: name.into_any(), state })
 }
 
 /// The embedded mode: the message's row, its replies beneath it.
@@ -121,15 +148,46 @@ pub fn embedded(state: ThreadState, at: RowAt) -> AnyView {
     view! { <MessageRow state=state at=at/> }.into_any()
 }
 
-/// The full mode: the message's row standing alone with every reply beneath it, then what it is
-/// joined to, among them the messages that mention it.
+/// The first message of the thread that the message `said` is in; none for one that is the first itself.
+pub fn thread_root(said: &MessageView) -> Option<EntityId> {
+    said.thread().ok().flatten().or(said.reply_to().ok().flatten()).and_then(|r| r.id().ok())
+}
+
+/// What a message in full says above it where it is drawn by itself, out of its thread.
+const UNREACHED: &str = "The messages this answers could not be read.";
+
+/// The full mode: the thread the message is in, from its first message, open at the message, whose
+/// reply box stands open, since an answer to the thread's first message would leave a question forwarded in it
+/// waiting; then what the message is joined to, among them the messages that mention it. A message that the
+/// thread's rows cannot lead to, since one it answers cannot be read or the answers go round in a loop, is
+/// drawn by itself with its replies and its box, and a line says why.
 pub fn full(id: EntityId) -> AnyView {
+    let reply_keeper = ReplyKeeper::given();
+    // The page may still be reading the message. Once it has, this changes no more, so that what the
+    // person writes in the thread is not drawn away.
+    let first = Memo::new(move |_| store::message(id).map(|(_, (said, ..))| thread_root(&said).unwrap_or(id)));
+    let answered = |id| store::message(id).and_then(|(_, (said, ..))| said.reply_to().ok().flatten()?.id().ok());
+    let under = Memo::new(move |_| first.get().map(|top| navigation::way_up(id, top, answered)).unwrap_or_default());
+    let waits = |id| store::message(id).is_none() && store::answer(id, Some(Model::Message)) == Answer::Waiting;
+    // While the way up is still being read, the thread is drawn from its first message.
+    let head = Memo::new(move |headed: Option<&Option<EntityId>>| {
+        let headed = headed.copied().flatten();
+        first.get().map(|top| under.with(|way| navigation::heads(headed, id, top, way, waits)))
+    });
+    let thread = move || {
+        let me = session::acting().get()?.id();
+        let Some(head) = head.get() else {
+            return Some(view! { <p class="empty">{empty::absent(id, Some(Model::Message))}</p> }.into_any());
+        };
+        let opens_at = Some(OpensAt { message: id, under });
+        let hooks = Hooks { strip_above: true, opens_at, reply_keeper, ..Hooks::default() };
+        Some(thread::card_row(ThreadState::new(me), head, head, Models::one(Model::Message), hooks))
+    };
+    let by_itself = move || (head.get()? == id && first.get()? != id).then_some(UNREACHED);
     view! {
         <div class="detail">
-            {move || session::acting().get().map(|p| {
-                let hooks = Hooks { strip_above: true, ..Hooks::default() };
-                thread::card_row(ThreadState::new(p.id()), id, id, Models::one(Model::Message), hooks)
-            })}
+            {move || by_itself().map(|why| view! { <p class="empty">{why}</p> })}
+            {thread}
             {lozenges::section(id, "References", &[])}
         </div>
     }
@@ -139,9 +197,16 @@ pub fn full(id: EntityId) -> AnyView {
 /// Whether a message's row offers to edit it: to its author and to an agent that succeeded its
 /// author, as the acting principal, since they alone edit a message (`rules::can_edit_message`,
 /// given `successors`, the principals that took over the author's job in turn); not while its
-/// author cannot be read.
-pub fn offers_edit(author: Option<EntityId>, successors: &[EntityId], me: EntityId) -> bool {
-    author.is_some_and(|author| rules::can_edit_message(author, successors, me).is_ok())
+/// author cannot be read, and not for a message of another project, which the core lets this page change
+/// in nothing (`is_this_projects`).
+fn offers_edit(is_this_projects: bool, author: Option<EntityId>, successors: &[EntityId], me: EntityId) -> bool {
+    is_this_projects && author.is_some_and(|author| rules::can_edit_message(author, successors, me).is_ok())
+}
+
+/// Whether a message in `status` is offered to be resolved: an active one of the page's project, as
+/// [`offers_edit`] says.
+fn offers_resolve(is_this_projects: bool, status: Option<MessageStatus>) -> bool {
+    is_this_projects && status == Some(MessageStatus::Active)
 }
 
 /// The principals that took over `author`'s job in turn, as the page's principals record them
@@ -161,26 +226,42 @@ fn last_edit(message: &PlacementView) -> Result<Option<LastEdit>, PropertyAccess
     messages::last_edit_found(message.cast())
 }
 
-/// `said`, what a message's row says beside its author, `author`, and after it the message's last edit.
-/// Its text changed after it was sent, so a reader who saw it before knows to look again; and when an
-/// agent that succeeded its author changed it, the row names that agent (`name`), since the words are no
-/// longer all the author's. Where the edit could not be read it says that, so that nobody takes the words
-/// for the author's own, unchanged. `when` words the time.
-fn with_edit(
-    said: String,
+/// How soon a question wants its answer, as its row says it after when it was asked: the flag that a
+/// companion view has before the question, and the word.
+fn wanted(priority: MessagePriority) -> impl IntoView {
+    view! {
+        <span class="before-flag">" · "</span>
+        <span class="question-priority">{decorative_mark(priority)}{fmt::question_priority_label(priority)}</span>
+    }
+}
+
+/// The last edit of a message by `author`, as its row says it after when the message was written; none
+/// for one never edited. Its text changed after it was sent, so a reader who saw it before knows to
+/// look again; and when an agent that succeeded its author changed it, the row names that agent
+/// (`name`), since the words are no longer all the author's. Where the edit could not be read it says
+/// that, so that nobody takes the words for the author's own, unchanged. `when` words the time.
+fn edited(
     author: Option<EntityId>,
     edit: Result<Option<LastEdit>, PropertyAccessError>,
     name: impl FnOnce(EntityId) -> String,
     when: impl FnOnce(i64) -> String,
-) -> String {
+) -> Option<String> {
     let (edited, by) = match edit {
-        Ok(Some(edit)) => edit,
-        Ok(None) => return said,
-        Err(_) => return format!("{said} · its edit could not be read"),
+        Ok(edit) => edit?,
+        Err(_) => return Some(" · its edit could not be read".into()),
     };
-    match by.filter(|by| Some(*by) != author) {
-        Some(by) => format!("{said} · edited by {}, {}", name(by), when(edited)),
-        None => format!("{said} · edited, {}", when(edited)),
+    Some(match by.filter(|by| Some(*by) != author) {
+        Some(by) => format!(" · edited by {}, {}", name(by), when(edited)),
+        None => format!(" · edited, {}", when(edited)),
+    })
+}
+
+/// What a message's row says: its text, as `content` draws it, or in place of that the quiet words of a row
+/// whose text the page says elsewhere (`in_its_place`, `thread::Hooks::retold`).
+fn said(in_its_place: Option<String>, content: impl Fn() -> AnyView + Send + 'static) -> AnyView {
+    match in_its_place {
+        Some(says) => view! { <p class="content muted">{says}</p> }.into_any(),
+        None => view! { <p class="content">{content}</p> }.into_any(),
     }
 }
 
@@ -197,16 +278,16 @@ pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
         message.get().map(|(placement, (_, written, routing))| {
             let ago = fmt::ago(messages::written_at(&written).unwrap_or(0));
             // A question's priority says how soon it wants an answer; a reply only repeats it.
-            let said = match addressee(&routing) {
-                Some(_) => format!("{ago} · {}", routing.priority().map(|p| p.to_string()).unwrap_or_default()),
-                None => ago,
-            };
+            let priority = addressee(&routing).and_then(|_| routing.priority().ok());
             let author = written.by().ok().and_then(|r| r.id().ok());
-            with_edit(said, author, last_edit(&placement), store::handle_of, fmt::clock)
+            let edited = edited(author, last_edit(&placement), store::handle_of, fmt::clock);
+            view! { {ago} {priority.map(wanted)} {edited} }
         })
     };
     let status = move || message.get().and_then(|(_, (_, _, routing))| routing.status().ok());
     let open = move || status() == Some(MessageStatus::Active);
+    let is_this_projects =
+        Memo::new(move |_| message.get().is_some_and(|(placement, _)| store::is_this_projects(&placement)));
     let content = move || {
         let text = message.get().map(|(_, (said, ..))| ops::text(said.content()).unwrap_or_default());
         references::content(&text.unwrap_or_default())
@@ -219,11 +300,12 @@ pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
         let text = references::editable(&stored.unwrap_or_default(), store::current, references::as_typed);
         state.start_edit(row, text);
     };
+    let in_its_place = at.in_place_of_its_text();
     let text = move || {
         if editing.get() {
             thread::edit_box(state, row, EDIT)
         } else {
-            view! { <p class="content">{content}</p> }.into_any()
+            said(in_its_place(), content)
         }
     };
     let strip = at.strip();
@@ -245,7 +327,7 @@ pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
             <span class="row-actions">
                 <button class="btn subtle tiny" on:click=move |_| reply.run(())>"reply"</button>
                 {move || {
-                    open().then(|| {
+                    offers_resolve(is_this_projects.get(), status()).then(|| {
                         let (label, title) = resolve_words(&steps::checked_by_resolving(id));
                         view! {
                             <button class="btn subtle tiny" title=title on:click=move |_| resolve(me, id, report)>{label}</button>
@@ -254,7 +336,8 @@ pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
                 }}
                 {move || {
                     let successors = author_id().map(successors_of).unwrap_or_default();
-                    (offers_edit(author_id(), &successors, me) && !editing.get()).then(|| {
+                    let offered = offers_edit(is_this_projects.get(), author_id(), &successors, me);
+                    (offered && !editing.get()).then(|| {
                         view! { <button class="btn subtle tiny" on:click=move |_| start_edit()>"edit"</button> }
                     })
                 }}
@@ -268,16 +351,55 @@ pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
 /// A message's reply box: what is written in it becomes a reply to the message.
 const REPLY: Editor = Editor { placeholder: "your reply", send: send_reply };
 
-/// Posts `text` as `me`'s reply to `parent`, at the priority of what it answers, as `fwd reply`
-/// does.
+/// Posts `text` as `me`'s reply to `parent`, at the priority of what it answers ([`reply_priority`]),
+/// as `fwd reply` does, once the daemon has it. The page's store lets go of a message of another project with
+/// the rows that show it, and a reply kept since then may be sent again: the daemon is asked for that one.
 fn send_reply(me: EntityId, parent: EntityId, text: String) -> Sending {
     Box::pin(async move {
-        let priority = store::message(parent)
-            .and_then(|(_, (_, _, routing))| routing.priority().ok())
-            .unwrap_or(MessagePriority::Next);
-        let mc = MessageContext { reply_to: Some(parent), ..Default::default() };
-        session::write(ops::post_message(&graph(), me, &text, priority, mc)).await.map_err(|e| e.to_string())
+        match store::message(parent) {
+            Some((_, (_, _, routing))) => post_reply(me, parent, &text, Some(routing.priority())).await,
+            None => send_followed_reply(me, parent, text).await,
+        }
     })
+}
+
+/// Posts `text` as `me`'s reply to `parent` as [`send_reply`] does, for a page that may not hold `parent`
+/// in its store: the daemon is asked for it, and the reply counts as a write under way meanwhile.
+pub fn send_followed_reply(me: EntityId, parent: EntityId, text: String) -> Sending {
+    Box::pin(session::counted_as_writing(async move {
+        let followed = graph()
+            .follow::<(PlacementView, MessageRoutingView)>(parent)
+            .await
+            .context("the message this answers could not be read, so nothing was sent")?;
+        let answered = match followed {
+            Followed::Held { found: (_, routing), .. } => Some(routing.priority()),
+            Followed::NotHeld => None,
+        };
+        post_reply(me, parent, &text, answered).await
+    }))
+}
+
+/// Posts `text` as `me`'s reply to `parent`, whose priority was read as `answered` ([`reply_priority`]), and
+/// succeeds only once the daemon has it.
+async fn post_reply(
+    me: EntityId,
+    parent: EntityId,
+    text: &str,
+    answered: Option<Result<MessagePriority, PropertyAccessError>>,
+) -> anyhow::Result<EntityId> {
+    let priority = reply_priority(answered)?;
+    let mc = MessageContext { reply_to: Some(parent), ..Default::default() };
+    session::while_writing(ops::post_message(&graph(), me, text, priority, mc)).await
+}
+
+/// The priority a reply is posted at, that of the message it answers: `answered` is that message's
+/// as it was read, none where the page finds no such message. One that could not be read refuses the
+/// reply before anything is sent, since a reply at a priority made up for it would misstate it.
+fn reply_priority(answered: Option<Result<MessagePriority, PropertyAccessError>>) -> anyhow::Result<MessagePriority> {
+    match answered {
+        Some(read) => read.context("the priority of what this answers could not be read, so nothing was sent"),
+        None => bail!("this page finds no such message to answer, so nothing was sent"),
+    }
 }
 
 /// The resolve button's label and title: on the first message of a step's highlight's first thread,
@@ -302,17 +424,14 @@ const EDIT: Editor = Editor { placeholder: "what the message should say", send: 
 /// Saves `text` as `me`'s new text of `message`; a refusal (another's message, a name that fits
 /// nothing, a blank text) comes back in the words `ops::edit_message` gives it.
 fn save_edit(me: EntityId, message: EntityId, text: String) -> Sending {
-    Box::pin(async move {
-        session::write(ops::edit_message(&graph(), me, message, &text))
-            .await
-            .map(|()| message)
-            .map_err(|e| e.to_string())
-    })
+    Box::pin(
+        async move { session::while_writing(ops::edit_message(&graph(), me, message, &text)).await.map(|()| message) },
+    )
 }
 
 fn resolve(me: EntityId, message: EntityId, report: Callback<String>) {
     spawn_local(async move {
-        match session::write(ops::resolve_message(&graph(), me, message)).await {
+        match session::while_writing(ops::resolve_message(&graph(), me, message)).await {
             Ok(_) => session::wrote(me),
             Err(e) => {
                 report.try_run(e.to_string());
@@ -327,8 +446,20 @@ mod tests {
     use ankurah::property::PropertyError;
 
     #[test]
+    fn a_reply_takes_the_priority_of_what_it_answers_and_one_that_cannot_be_read_refuses_it() {
+        for priority in [MessagePriority::Now, MessagePriority::Next, MessagePriority::Later] {
+            assert_eq!(reply_priority(Some(Ok(priority))).unwrap(), priority);
+        }
+        for unread in [Some(Err(PropertyError::Missing.into())), None] {
+            let refusal = reply_priority(unread).unwrap_err().to_string();
+            assert!(refusal.ends_with("so nothing was sent"), "{refusal}");
+        }
+    }
+
+    #[test]
     fn its_author_and_the_agents_that_succeeded_its_author_are_offered_to_edit_a_message() {
         let [me, you, them] = [1, 2, 3].map(|b| EntityId::from_bytes([b; 32]));
+        let offers_edit = |author, successors: &[EntityId], me| offers_edit(true, author, successors, me);
         assert!(offers_edit(Some(me), &[], me), "one's own message");
         assert!(!offers_edit(Some(you), &[], me), "someone else's");
         assert!(offers_edit(Some(you), &[me], me), "one whose author one succeeded");
@@ -338,16 +469,50 @@ mod tests {
     }
 
     #[test]
+    fn a_message_of_another_project_is_offered_neither_to_be_resolved_nor_to_be_edited() {
+        use MessageStatus::*;
+        let me = EntityId::from_bytes([1; 32]);
+        for ours in [true, false] {
+            assert_eq!(offers_resolve(ours, Some(Active)), ours);
+            assert_eq!(super::offers_edit(ours, Some(me), &[], me), ours);
+        }
+        assert!(!offers_resolve(true, Some(Resolved)), "one resolved already");
+        assert!(!offers_resolve(true, None), "one whose status cannot be read");
+    }
+
+    #[test]
+    fn a_questions_row_has_the_flag_of_its_priority_and_the_word_beside_it() {
+        for (priority, flag, word) in [
+            (MessagePriority::Now, "priority-mark blocker", "Blocker"),
+            (MessagePriority::Next, "priority-mark soon", "Soon"),
+            (MessagePriority::Later, "priority-mark someday", "Someday"),
+        ] {
+            let html = wanted(priority).to_html();
+            let mark = html.find(&format!("class=\"{flag}\"")).expect("the flag of its priority");
+            assert!(html[mark..].contains(&format!("></span>{word}<")), "the word right after it: {html}");
+        }
+    }
+
+    /// The comment of the move that closed a ruling, whose reason the ruling's panel says above; and any
+    /// other message.
+    #[test]
+    fn a_row_whose_text_the_page_says_elsewhere_says_what_it_is_in_place_of_it() {
+        let text = || view! { "Superseded by D3: jitter is better" }.into_any();
+        let html = said(Some("superseded this decision".into()), text).to_html();
+        assert!(html.contains(">superseded this decision<") && !html.contains("jitter"), "{html}");
+        let html = said(None, text).to_html();
+        assert!(html.contains("Superseded by D3: jitter is better") && !html.contains("muted"), "{html}");
+    }
+
+    #[test]
     fn a_row_says_when_and_by_whom_its_message_was_edited_and_that_an_edit_could_not_be_read() {
         let [me, you] = [1, 2].map(|b| EntityId::from_bytes([b; 32]));
-        let row = |edit| {
-            with_edit("5m ago".into(), Some(me), edit, |by| format!("@{}", by.to_bytes()[0]), |at| format!("at {at}"))
-        };
-        assert_eq!(row(Ok(None)), "5m ago");
-        assert_eq!(row(Ok(Some((7, Some(me))))), "5m ago · edited, at 7", "by its author");
-        assert_eq!(row(Ok(Some((7, None)))), "5m ago · edited, at 7", "by no one it names");
-        assert_eq!(row(Ok(Some((7, Some(you))))), "5m ago · edited by @2, at 7");
+        let said = |edit| edited(Some(me), edit, |by| format!("@{}", by.to_bytes()[0]), |at| format!("at {at}"));
+        assert_eq!(said(Ok(None)), None);
+        assert_eq!(said(Ok(Some((7, Some(me))))).as_deref(), Some(" · edited, at 7"), "by its author");
+        assert_eq!(said(Ok(Some((7, None)))).as_deref(), Some(" · edited, at 7"), "by no one it names");
+        assert_eq!(said(Ok(Some((7, Some(you))))).as_deref(), Some(" · edited by @2, at 7"));
         let unread = Err(PropertyAccessError::Property(PropertyError::Missing));
-        assert_eq!(row(unread), "5m ago · its edit could not be read");
+        assert_eq!(said(unread).as_deref(), Some(" · its edit could not be read"));
     }
 }

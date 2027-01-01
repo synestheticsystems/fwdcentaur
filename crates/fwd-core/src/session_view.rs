@@ -354,7 +354,7 @@ impl Held {
         let mut sections = vec![self.active_intentions()];
         sections.extend(self.sections(page));
         sections.extend(self.attached_memories(page));
-        let companion = Some(format!("{page}{}", Route::Session(self.session.name.to_string()).hash()));
+        let companion = Some(format!("{page}{}", Route::session(self.session.name.to_string()).hash()));
         Document { title: TITLE.into(), page: Some(page.into()), companion, lines, sections }
     }
 

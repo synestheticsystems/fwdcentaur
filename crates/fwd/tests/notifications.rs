@@ -6,6 +6,9 @@
 //! it beside `record` as `settled`; given a message's id, they leave every notification as it is.
 //! Each test runs the CLI against a scratch daemon of its own.
 
+#[path = "common/environment.rs"]
+mod environment;
+
 use anyhow::{anyhow, Result};
 use fwd_core::anchoring::git;
 use serde_json::{json, Value};
@@ -52,18 +55,7 @@ impl Scratch {
             .env("FWD_RUNTIME_DIR", self.dir.path().join("run"))
             .env("FWD_DATA_DIR", self.dir.path().join("data"))
             .env("FWD_DEV_RUNNER_DIR", self.dir.path().join("dev-runner"));
-        for name in [
-            "FWD_PROJECT",
-            "FWD_AS",
-            "FWD_SCOPE",
-            "FWD_DAEMON_BIN",
-            "FWD_HANDLE",
-            "FWD_CLAUDE_SESSION",
-            "FWD_CLAUDE_AGENT",
-            "FWD_CLAUDE_APP_SESSION",
-            "CLAUDE_CODE_SESSION_ID",
-            "CLAUDE_CODE_HOST_SESSION_ID",
-        ] {
+        for name in environment::OF_THE_CALLER {
             command.env_remove(name);
         }
         Ok(command.args(args).output()?)

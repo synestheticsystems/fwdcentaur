@@ -4375,6 +4375,8 @@ fn of_two_raced_moves_the_later_comment_says_why_the_decision_closed() {
     };
     let raced = [rejected(1, 2, "a cap is safer"), rejected(2, 1, "retry forever")];
     assert_eq!(ops::closing_note(DecisionStatus::Rejected, &raced), Some("a cap is safer"));
+    let closing = ops::closing_comment(DecisionStatus::Rejected, &raced);
+    assert_eq!(closing, Some((DecisionMove::Reject, &raced[0])), "the note is that comment's");
     let mut alike = [rejected(2, 2, "a cap is safer"), rejected(1, 2, "retry forever")];
     for _ in 0..2 {
         assert_eq!(ops::closing_note(DecisionStatus::Rejected, &alike), Some("a cap is safer"));

@@ -4,6 +4,7 @@
 //! listener do the rest, and `replace` does the same without a new step in the browser's history.
 //! The daemon serves one page, so the path never changes and a reload lands where it was.
 
+use fwd_core::route::SessionPage;
 pub use fwd_core::route::{Route, ScopePanel};
 use leptos::prelude::*;
 use std::sync::{Mutex, OnceLock};
@@ -35,6 +36,19 @@ pub fn route() -> ArcRwSignal<Route> {
             signal
         })
         .clone()
+}
+
+/// The session's page that the route names, with what is open over it, as that changes; none on a page
+/// of the app, where nothing is asked again for a move, since a session's page and the app's take each
+/// other's place whole (`app.rs`).
+pub fn session_page() -> Option<SessionPage> {
+    let session_page = |route: &Route| match route {
+        Route::Session(page) => Some(page.clone()),
+        _ => None,
+    };
+    let route = route();
+    route.with_untracked(session_page)?;
+    route.with(session_page)
 }
 
 /// The route the page was on before it came to the one it is on; none until the page has moved.

@@ -12,7 +12,7 @@
 //! it, under a heading for its scope, "Asked of the scope Replication, waiting for its triage
 //! agent", or "Asked of the project, waiting for triage" for a question asked of no scope, above
 //! the priorities (docs/design/web-ui.md, "The Questions page"). The page lists the rest under the priority each
-//! wants its answer at, now, then next, then later, each heading saying how many it holds, newest
+//! wants its answer at, Blocker, then Soon, then Someday, each heading saying how many it holds, newest
 //! first beneath it: the open ones by default, and the resolved ones too with "open only" off,
 //! under the Ask box that records new ones. Each question is a card around its message row, with
 //! its answers and the replies to them beneath, worked from the keyboard as the inbox is
@@ -40,7 +40,7 @@ use crate::route::{self, Route};
 use crate::scope_filter::{PageScope, ScopeChoice};
 use crate::thread::{self, Model, OpenQueries, ThreadState};
 use crate::whose::{self, Found, WhosePicker};
-use crate::{ask, session, store};
+use crate::{ask, fmt, session, store};
 use ankurah::EntityId;
 use fwd_core::messages::{self, MessageParts};
 use fwd_core::model::*;
@@ -294,7 +294,7 @@ impl Heading {
                 format!("Asked of the scope {}, waiting for its triage agent", store::scope_label(scope))
             }
             Heading::Waiting(None) => "Asked of the project, waiting for triage".to_string(),
-            Heading::Priority(priority) => priority.map_or_else(|| "no priority".to_string(), |p| p.to_string()),
+            Heading::Priority(priority) => priority.map_or("no priority", fmt::question_priority_label).to_string(),
         }
     }
 
@@ -510,6 +510,12 @@ mod tests {
 
     fn by_priority(groups: Vec<(Option<MessagePriority>, Vec<EntityId>)>) -> Vec<(Heading, Vec<EntityId>)> {
         groups.into_iter().map(|(priority, ids)| (Heading::Priority(priority), ids)).collect()
+    }
+
+    #[test]
+    fn a_prioritys_heading_says_how_soon_its_questions_want_their_answer() {
+        let headings = [Some(Now), Some(Next), Some(Later), None].map(|priority| Heading::Priority(priority).label());
+        assert_eq!(headings, ["Blocker", "Soon", "Someday", "no priority"]);
     }
 
     /// Questions to dnorman (100), claude (101) and triage-bot (102), the project's triage agent.

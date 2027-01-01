@@ -17,30 +17,53 @@
 //! person, while any does, and leads there, since a long list of intentions can put the first
 //! question out of sight. Each part of the page takes the id of what it draws and looks it up in the
 //! document as the document changes, so that a record is drawn again only when it changes itself,
-//! and stays open or closed as the person left it. A reply the person sent that the daemon has not
-//! confirmed is the page's, not its row's (`replies.rs`), and so is an intention they removed from
-//! the session, whose row leaves the document (`intention/removals.rs`).
+//! and stays open or closed as the person left it. What the person typed in answer to a question, or
+//! sent and the daemon has not confirmed, is the page's, not its row's (`replies.rs`), and so is an
+//! intention they removed from the session, whose row leaves the document (`intention/removals.rs`).
+//! What the page's address names as open stands in a panel over the page (`overlay.rs`), which the page
+//! beneath goes on showing as it was.
 
 mod answer;
 mod follow;
+mod guard;
 mod intention;
-mod mark;
+pub mod mark;
 mod markdown;
+mod overlay;
 mod record;
 mod replies;
 mod section;
+mod this_page;
 
 use crate::app::ReloadBar;
-use crate::{empty, session};
+use crate::route::{self, Route};
+use crate::{empty, lozenges, session};
 use ankurah::signals::Get as AnkurahGet;
 use ankurah::EntityId;
 use follow::{Follow, ReadCount};
 use fwd_core::session_view::{Document, ListKind, OUT_OF_REACH, TITLE};
 use leptos::prelude::*;
+use overlay::{Overlay, Panel};
 use replies::{Replies, RepliesApart};
 use section::{show_waiting_on_you, Expanded, Lines, Section};
 use send_wrapper::SendWrapper;
 use std::time::Duration;
+use this_page::ThisPage;
+
+/// What the page says while its connection is lost and the bar over it offers the page of the
+/// daemon's newer build: the daemon answers, and may never take this page's connection again, so
+/// nothing promises that the page will show the session again by itself, as [`OUT_OF_REACH`] does.
+const CONNECTION_LOST: &str = "This page has lost its connection to fwd's daemon; this is what the daemon last said.";
+
+/// What the panel over the page says of a thing whose read failed with the connection lost, while it is: the
+/// page's note above the panel has said that the daemon is out of reach, and the read is made again once it
+/// answers.
+const UNREAD_DISCONNECTED: &str = "This will show when the daemon answers.";
+
+/// What it says of one that still stands unread with the connection back, as words in the panel that are
+/// not sent hold it.
+const UNREAD_WHILE_DISCONNECTED: &str =
+    "This could not be read while this page had lost its connection to fwd's daemon.";
 
 /// Whether the page's connection to the daemon is up, for the parts that write.
 #[derive(Clone, Copy)]
@@ -53,6 +76,8 @@ pub struct Minute(pub ArcTrigger);
 /// The companion view of the Claude Code session `session`.
 #[component]
 pub fn Companion(session: String) -> impl IntoView {
+    let this_page = ThisPage::new(session.clone(), session::page_address());
+    provide_context(this_page.clone());
     let follow = Follow::start(session);
     let doc: Signal<Option<Document>> = follow.shown().into();
     // Which read gave what the page shows, for a removal to know when a read since shows its row.
@@ -78,13 +103,13 @@ pub fn Companion(session: String) -> impl IntoView {
     provide_context(RwSignal::new(Replies::default()));
     provide_context(RwSignal::new(intention::Removals::default()));
     provide_context(RwSignal::new(Expanded::default()));
+    let panel = Panel::new();
     keep_ages();
     let title = Memo::new(move |_| doc.with(|d| d.as_ref().map_or_else(|| TITLE.to_string(), |d| d.title.clone())));
     // The tab says what the page shows, and the app's name again once the page shows the app.
     Effect::new(move |_| set_tab_title(&title.get()));
     on_cleanup(|| set_tab_title("fwd"));
     let waiting = Memo::new(move |_| doc.with(|d| d.as_ref().map_or(0, how_many_wait)));
-    let any_waits = Memo::new(move |_| waiting.get() > 0);
     let lines = Memo::new(move |_| doc.with(|d| d.as_ref().map(|d| d.lines.clone()).unwrap_or_default()));
     let sections = Memo::new(move |_| doc.with(|d| d.as_ref().map(sections_of).unwrap_or_default()));
     // The question opened at the page's first draw, ready to answer: decided once, by the first
@@ -94,27 +119,61 @@ pub fn Companion(session: String) -> impl IntoView {
         _ => doc.with(|d| d.as_ref().map(first_waiting)),
     });
     let first = Signal::derive(move || first.get().flatten());
+    let route = route::route();
+    let is_open =
+        Memo::new(move |_| route.with(|route| matches!(route, Route::Session(page) if !page.open().is_empty())));
     view! {
-        <div class="companion">
-            <ReloadBar/>
-            <header class="companion-header">
-                {move || view! { <Title title=title.get()/> }}
-                {move || any_waits.get().then(|| view! {
-                    <button type="button" class="waiting-count" on:click=|_| show_waiting_on_you()>
-                        {move || waiting.get()} " waiting on you"
-                    </button>
-                })}
-            </header>
-            {move || (!connected.get()).then(|| view! { <p class="connection-note" role="status">{OUT_OF_REACH}</p> })}
-            <RepliesApart doc=doc/>
-            <main class="companion-content">
-                {move || doc.with(Option::is_none).then(|| view! { <p class="muted">{empty::LOADING}</p> })}
-                <Lines class="document-lines" lines=lines.into()/>
-                <For each=move || sections.get() key=|section| *section children=move |section| {
-                    view! { <Section doc=doc section=section first=first/> }
-                }/>
-            </main>
+        <div class="companion-root" on:click=move |ev| guard::hold(&ev, &this_page)>
+            <div class="companion-column" class:beneath=move || is_open.get()>
+                <div class="companion">
+                    <ReloadBar/>
+                    <TitleLine title=title waiting=waiting to_waiting=Callback::new(|()| show_waiting_on_you())/>
+                    <ConnectionNote/>
+                    <RepliesApart doc=doc panel=panel/>
+                    <main class="companion-content">
+                        {move || doc.with(Option::is_none).then(|| view! { <p class="muted">{empty::LOADING}</p> })}
+                        <Lines class="document-lines" lines=lines.into()/>
+                        <For each=move || sections.get() key=|section| *section children=move |section| {
+                            view! { <Section doc=doc section=section first=first/> }
+                        }/>
+                    </main>
+                </div>
+            </div>
+            <Overlay panel=panel title=title waiting=waiting to_waiting=show_waiting_on_you is_open=is_open/>
+            // What a lozenge in the panel names, on hover, as on the app's own pages: beside the panel and not
+            // in it, since it may reach past the panel's edge.
+            <lozenges::LozengePreview/>
         </div>
+    }
+}
+
+/// The page's title line: its title, and at its right how many questions wait on the person, while any
+/// does, a click on which does `to_waiting`.
+#[component]
+fn TitleLine(title: Memo<String>, waiting: Memo<usize>, to_waiting: Callback<()>) -> impl IntoView {
+    let any_waits = Memo::new(move |_| waiting.get() > 0);
+    view! {
+        <header class="companion-header">
+            {move || view! { <Title title=title.get()/> }}
+            {move || any_waits.get().then(|| view! {
+                <button type="button" class="waiting-count" on:click=move |_| to_waiting.run(())>
+                    {move || waiting.get()} " waiting on you"
+                </button>
+            })}
+        </header>
+    }
+}
+
+/// What stands under the title line while the connection to the daemon is lost.
+#[component]
+fn ConnectionNote() -> impl IntoView {
+    let connected = expect_context::<Connected>().0;
+    let newer_build = session::newer_build();
+    move || {
+        (!connected.get()).then(|| {
+            let says = if newer_build.with(Option::is_some) { CONNECTION_LOST } else { OUT_OF_REACH };
+            view! { <p class="connection-note" role="status">{says}</p> }
+        })
     }
 }
 
@@ -214,6 +273,16 @@ mod tests {
 
     fn document(sections: Vec<List>) -> Document {
         Document { title: TITLE.into(), page: None, companion: None, lines: Vec::new(), sections }
+    }
+
+    /// What stands around the page, the panel and the preview for the guard makes no box: one of its own
+    /// height would end the page where its text ends, and one that contains what is fixed to the window
+    /// would catch the panel.
+    #[test]
+    fn what_stands_around_the_page_for_the_guard_makes_no_box() {
+        let styles = include_str!("app.css");
+        let of_the_root: Vec<_> = styles.lines().filter(|line| line.contains(".companion-root")).collect();
+        assert_eq!(of_the_root, [".companion-root { display: contents; }"]);
     }
 
     /// The question opened is the first of what waits on the person, whatever stands before that

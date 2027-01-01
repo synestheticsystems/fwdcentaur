@@ -26,7 +26,7 @@
 //! nothing offered would be refused; [`offer`] reads the offer from the page and [`control`] draws
 //! it.
 
-use crate::route::{Route, ScopePanel};
+use crate::route::{self, Route, ScopePanel};
 use crate::session::{self, graph};
 use crate::{fmt, store};
 use ankurah::EntityId;
@@ -135,10 +135,11 @@ pub fn offer(task: EntityId) -> Offer {
 }
 
 /// Start for `offer` on `task`'s panel, as an item of the panel's row of actions: the button, which
-/// starts the task. For a task worked in no scope it names the scope it starts the task in, or,
-/// when such a task could start in more than one active scope, "in" and a picker of them follow it
-/// (`chosen` holds the choice, which outlives the panel's redraws). With nowhere to start the task,
-/// a link to the form for a new scope takes the button's place. A refusal is put in `error`.
+/// starts the task. For a task worked in no scope it names the scope it starts the task in, or, when
+/// such a task could start in more than one active scope, "in" and a picker of them follow it (`chosen`
+/// holds the choice, which outlives the panel's redraws). With nowhere to start the task, a sentence
+/// takes the button's place, with a link to the form for a new scope on a page of the app. A refusal is
+/// put in `error`.
 pub fn control(
     task: EntityId,
     offer: Offer,
@@ -146,12 +147,13 @@ pub fn control(
     error: RwSignal<Option<String>>,
 ) -> AnyView {
     if offer == Offer::Nowhere {
-        let new_scope = Route::Scopes(Some(ScopePanel::New)).hash();
+        // A session's page has no form to lead to.
+        let form = route::session_page().is_none().then(|| {
+            let new_scope = Route::Scopes(Some(ScopePanel::New)).hash();
+            view! { "; " <a href=new_scope>"create one"</a> }
+        });
         return view! {
-            <span class="muted">
-                "Start: it has no scope, and no scope is active to start it in; "
-                <a href=new_scope>"create one"</a>
-            </span>
+            <span class="muted">"Start: it has no scope, and no scope is active to start it in" {form}</span>
         }
         .into_any();
     }
@@ -170,7 +172,7 @@ pub fn control(
         let (Some(me), Some(scope)) = (session::me(), target.get_untracked()) else { return };
         spawn_local(async move {
             // `ops::start` in that scope, the start `fwd task start --scope <its id>` runs.
-            match session::write(ops::claim(&graph(), me, task, scope.id)).await {
+            match session::while_writing(ops::claim(&graph(), me, task, scope.id)).await {
                 Ok(_) => {
                     session::wrote(me);
                     error.try_set(None)
