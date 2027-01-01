@@ -22,13 +22,13 @@ pub const A_THREADS_SUBJECT: &str = "a Codex thread's subject, `codex:<session i
 /// (`subject::MAIN`). Codex keeps a thread's session across resumes in the build tested, and should
 /// another build or path report another, the thread would otherwise get a second principal, its inbox
 /// and its work split between two. No command moves a principal to another session; once a person has
-/// retired the old one, `then` is what the thread does, at the door it came through, to have one under
-/// this session.
-pub fn refuse_split(principals: &[PrincipalView], thread: &Agent, then: &str) -> Result<()> {
+/// retired the old one, by a command that has `project_flag` in it where it needs the project named,
+/// `then` is what the thread does, at the door it came through, to have one under this session.
+pub fn refuse_split(principals: &[PrincipalView], thread: &Agent, project_flag: &str, then: &str) -> Result<()> {
     let Some((p, bound)) = bound_elsewhere(principals, thread) else { return Ok(()) };
     let handle = p.handle()?;
     bail!(
-        "this thread, {}, is bound to @{handle} as {bound}, under another session than its present one ({}): fwd refuses rather than make the thread a second principal. No command moves a principal to another session; a person can retire @{handle} in a terminal (`fwd principal retire {}`), and the thread then {then}, its earlier work staying with @{handle}",
+        "this thread, {}, is bound to @{handle} as {bound}, under another session than its present one ({}): fwd refuses rather than make the thread a second principal. No command moves a principal to another session; a person can retire @{handle} in a terminal (`fwd {project_flag}principal retire {}`), and the thread then {then}, its earlier work staying with @{handle}",
         thread.id(),
         thread.session().key(),
         p.id().to_base64()

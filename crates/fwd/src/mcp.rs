@@ -279,7 +279,7 @@ impl Operations {
             };
             if let Caller::Thread(thread) = caller {
                 let calling = codex::ISSUER.agent(&thread.session, &thread.thread)?;
-                codex::refuse_split(&ops::principals(&graph).await?, &calling, GETS_ONE_ANEW)?;
+                codex::refuse_split(&ops::principals(&graph).await?, &calling, "", GETS_ONE_ANEW)?;
             }
             // An agent that names itself, or names itself as another's successor, is made by its own
             // command with the name and role it gives, as the CLI makes it, and no principal is made

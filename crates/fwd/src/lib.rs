@@ -3306,7 +3306,7 @@ async fn caller(
     let (typed_as, thread_hook) = (calling.typed_as.as_deref(), calling.thread_hook);
     let graph = &client.graph;
     let here = match &calling.carried {
-        Some((agent, subject)) => agent.here(client, cli, subject).await?,
+        Some((agent, subject)) => agent.here(client, cli, subject, &calling.project_flag_if_needed).await?,
         None => None,
     };
     let subject = here.as_ref().map(|agent| agent.subject.clone());

@@ -58,12 +58,15 @@ fn from_env(session: Option<&str>, thread: Option<&str>) -> Option<Agent> {
 /// - with none named, while no principal at work is bound to the thread in the project. `principal
 ///   add` carries the thread by a rule of its own ([`adds_itself`]), and where it would bring the
 ///   thread's retired principal back it is refused as a bind is where that would split the thread.
+///
+/// The refusal's command has `project_flag` in it, for the folder the refused one was typed in.
 pub(crate) async fn here(
     thread: &Agent,
     subject: &str,
     graph: &ProjectGraph,
     command: &Command,
     named: bool,
+    project_flag: &str,
 ) -> Result<Option<AgentHere>> {
     let binds = matches!(command, Command::Principal { command: PrincipalCommand::Bind { .. } });
     if named && !binds {
@@ -72,14 +75,14 @@ pub(crate) async fn here(
     let principals = ops::principals(graph).await?;
     let at_work = subject::bound_to(&principals, subject).iter().any(|p| p.active().unwrap_or(false));
     if binds {
-        refuse_split(&principals, thread, RUNS_IT_AGAIN)?;
+        refuse_split(&principals, thread, project_flag, RUNS_IT_AGAIN)?;
     } else if let Command::Principal { command: PrincipalCommand::Add { handle, .. } } = command {
         if !adds_itself(thread, graph, &principals, handle).await? {
             return Ok(None);
         }
         // What it makes or brings back is then at work.
         if !at_work {
-            refuse_split(&principals, thread, RUNS_IT_AGAIN)?;
+            refuse_split(&principals, thread, project_flag, RUNS_IT_AGAIN)?;
         }
     } else if !at_work {
         return Ok(None);

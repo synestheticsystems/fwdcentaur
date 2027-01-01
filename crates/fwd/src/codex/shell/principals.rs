@@ -25,14 +25,14 @@ pub async fn held_still(app: &App, thread: &Agent, command: &Command) -> Result<
     if asked.subject().ok().flatten().as_deref() == Some(&subject) {
         return Ok(String::new());
     }
-    let principals = ops::principals(graph).await?;
+    let (principals, asked_for) = (ops::principals(graph).await?, asked.handle()?);
     Ok(match ops::admin_bind_refusal(graph, &principals, &asked, thread).await? {
         None => format!(
-            "; it still holds this thread, to which only a person binds @{name}: `fwd {}admin bind {name} --subject {subject}`",
+            "; it still holds this thread, to which only a person binds @{asked_for}: `fwd {}admin bind {name} --subject {subject}`",
             app.project_flag_if_needed
         ),
         Some(_) => format!(
-            "; it still holds this thread, and no command binds @{name} to it: the person's `fwd admin bind` takes only a lead at work that no agent is bound to, in a session with no other lead"
+            "; it still holds this thread, and no command binds @{asked_for} to it: the person's `fwd admin bind` takes only a lead at work that no agent is bound to, in a session with no other lead"
         ),
     })
 }

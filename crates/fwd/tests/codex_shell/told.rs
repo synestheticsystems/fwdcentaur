@@ -267,6 +267,11 @@ fn a_thread_whose_principal_retired_is_told_who_binds_it_another() -> Result<()>
     let told = format!("bring it back first with `fwd --as impl-gone principal add impl-gone --role implementer`, run as it; it still holds this thread, to which only a person binds @lead-old: `fwd admin bind lead-old --subject {thread}`");
     assert!(by_name.contains("`@impl-gone` is retired") && by_name.contains(&told), "{by_name}");
 
+    let id = s.principal("lead-old")?["id"].as_str().unwrap_or_default().to_string();
+    let by_id = s.refusal(&env, &["--as", "lead-old", "principal", "bind", &id])?;
+    let told = format!("only a person binds @lead-old: `fwd admin bind {id} --subject {thread}`");
+    assert!(by_id.contains(&told), "{by_id}");
+
     let by_variable = [&env[..], &[("FWD_AS", "lead-old")]].concat();
     let sent = ["--project", "alpha", "principal", "bind", "lead-old"];
     let refused = s.ended(&s.beta, "json", &by_variable, &sent)?.err;
@@ -303,6 +308,9 @@ fn a_thread_whose_principal_retired_is_told_of_no_bind_a_person_could_not_make()
         let person = s.refusal(&[], &["admin", "bind", name, "--subject", &subject(ROOT, SPAWNED)])?;
         assert!(!person.is_empty(), "{name}");
     }
+    let id = s.principal("impl-old")?["id"].as_str().unwrap_or_default().to_string();
+    let by_id = bind(&id)?;
+    assert!(by_id.contains("no command binds @impl-old to it"), "{by_id}");
     let write = s.refusal(&gone, &["--as", "impl-gone", "task", "create", "x"])?;
     for refused in [bind("impl-gone")?, write] {
         assert!(refused.contains("`@impl-gone` is retired") && !refused.contains("still holds"), "{refused}");
@@ -328,5 +336,33 @@ fn a_thread_that_binds_a_retired_principal_is_told_how_it_comes_back() -> Result
     let back = s.typed(&s.beta, &env, printed(&told, "principal add")?)?;
     assert_eq!(back.status, Some(0), "{back:?}");
     assert_eq!(s.whoami(&s.alpha, &env)?, (json!("impl-old"), json!(thread)));
+    Ok(())
+}
+
+/// A retired lead binds to a thread whose session has a lead, which counts only once it comes back: the
+/// thread is told under what condition the command it is given brings it back. Typed as it is printed, that
+/// command is refused while the session has its lead, and brings the other back once that one has retired.
+#[test]
+fn a_thread_that_binds_a_retired_lead_is_told_what_keeps_it_from_coming_back() -> Result<()> {
+    let s = Scratch::new()?;
+    let (env, thread) = (shell(ROOT, SPAWNED), subject(ROOT, SPAWNED));
+    s.json(&s.alpha, &shell(ROOT, ROOT), &["principal", "add", "lead-zed", "--role", "lead"])?;
+    s.unbound("lead-old", "lead")?;
+    s.json(&s.alpha, &[], &["principal", "retire", "lead-old"])?;
+    let bound = s.ended(&s.alpha, "json", &env, &["--as", "lead-old", "principal", "bind", "lead-old"])?;
+    let told = format!("fwd: @lead-old is bound to this thread ({thread}) and is retired still: `fwd principal add lead-old`, given neither `--as` nor FWD_AS, brings it back unless another holds its role (the lead of this thread's session, or the triage agent of what it serves), and until then the thread's commands that give neither act as the person\n");
+    assert_eq!((bound.status, bound.err.as_str()), (Some(0), told.as_str()));
+
+    let come_back = printed(&told, "principal add")?;
+    let refused = s.typed(&s.alpha, &env, come_back)?;
+    assert_ne!(refused.status, Some(0), "{refused:?}");
+    let has_one = format!("the session codex:{ROOT} has a lead already, @lead-zed, and a session has one lead");
+    assert!(refused.err.contains(&has_one), "{refused:?}");
+    assert_eq!(s.principal("lead-old")?["active"], false);
+
+    s.json(&s.alpha, &[], &["principal", "retire", "lead-zed"])?;
+    let back = s.typed(&s.alpha, &env, come_back)?;
+    assert_eq!(back.status, Some(0), "{back:?}");
+    assert_eq!(s.whoami(&s.alpha, &env)?, (json!("lead-old"), json!(thread)));
     Ok(())
 }

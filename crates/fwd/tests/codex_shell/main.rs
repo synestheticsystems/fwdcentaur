@@ -458,6 +458,22 @@ fn a_thread_bound_under_another_session_is_not_split_in_two() -> Result<()> {
     Ok(())
 }
 
+/// The command a thread bound under another session is refused with names the project the refused one was
+/// sent to, and, typed as it is printed where that one was typed, retires the principal there.
+#[test]
+fn the_retirement_a_split_thread_is_told_names_the_project_the_command_was_sent_to() -> Result<()> {
+    let s = Scratch::new()?;
+    s.json(&s.alpha, &shell(ROOT, SPAWNED), &["principal", "add", "impl-zed", "--role", "implementer"])?;
+    s.unbound("impl-old", "implementer")?;
+    let bind = ["--project", "alpha", "--as", "impl-old", "principal", "bind", "impl-old"];
+    let refused = s.ended(&s.beta, "json", &shell(OTHER, SPAWNED), &bind)?;
+    assert_ne!(refused.status, Some(0), "{refused:?}");
+    let retired = s.typed(&s.beta, &[], printed(&refused.err, "principal retire")?)?;
+    assert_eq!(retired.status, Some(0), "{refused:?} {retired:?}");
+    assert_eq!(s.principal("impl-zed")?["active"], false);
+    Ok(())
+}
+
 /// A thread's own retired principal does not come back while another at work is bound to the thread's id
 /// under another session: two at work would make it two agents, and the daemon's MCP endpoint would
 /// refuse it under both. Once the other has retired, it comes back.

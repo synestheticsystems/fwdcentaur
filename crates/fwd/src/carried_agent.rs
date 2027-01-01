@@ -71,8 +71,15 @@ impl CarriedAgent {
     /// `client`'s graph: none where the command runs there as one that carries no agent, as a Codex
     /// thread's may ([`codex::shell::here`]) and a Claude Code agent's never does. Only a Claude Code
     /// agent's principal is first moved to it from a conversation of its session ([`bound_here`]), and
-    /// not for `principal bind`, which asks for the one that is bound as the graph has it.
-    pub async fn here(&self, client: &Client, cli: &Cli, subject: &str) -> Result<Option<AgentHere>> {
+    /// not for `principal bind`, which asks for the one that is bound as the graph has it. A Codex thread's
+    /// refusal gives a command with `project_flag` in it (`App::project_flag_if_needed`).
+    pub async fn here(
+        &self,
+        client: &Client,
+        cli: &Cli,
+        subject: &str,
+        project_flag: &str,
+    ) -> Result<Option<AgentHere>> {
         match self {
             CarriedAgent::ClaudeCode(_) => {
                 let binds = matches!(cli.command, Command::Principal { command: PrincipalCommand::Bind { .. } });
@@ -80,7 +87,8 @@ impl CarriedAgent {
                 Ok(Some(AgentHere { subject: subject.to_string(), principal }))
             }
             CarriedAgent::Codex(thread) => {
-                codex::shell::here(thread, subject, &client.graph, &cli.command, cli.act_as.is_some()).await
+                let named = cli.act_as.is_some();
+                codex::shell::here(thread, subject, &client.graph, &cli.command, named, project_flag).await
             }
         }
     }
