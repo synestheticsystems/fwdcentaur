@@ -534,6 +534,40 @@ fn prose(parts: impl Iterator<Item = (&'static str, String)>) -> AnyView {
     parts.filter_map(|(label, text)| references::labelled(label, text)).collect::<Vec<_>>().into_any()
 }
 
+/// The box in which a row's move waits for its reason.
+#[derive(Clone, Copy)]
+struct ReasonBox {
+    /// The move the box is open for; none while it is closed.
+    mv: RwSignal<Option<Move>>,
+    note: RwSignal<String>,
+}
+
+impl ReasonBox {
+    fn new() -> ReasonBox {
+        ReasonBox { mv: RwSignal::new(None), note: RwSignal::new(String::new()) }
+    }
+
+    /// Opens the box for `mv`, empty, and answers whether it did: open for it already, it keeps what is
+    /// written in it.
+    fn open(self, mv: Move) -> bool {
+        let opens = self.mv.get_untracked() != Some(mv);
+        if opens {
+            self.start(Some(mv));
+        }
+        opens
+    }
+
+    /// Closes the box, cancelled or its move made.
+    fn close(self) {
+        self.start(None);
+    }
+
+    fn start(self, mv: Option<Move>) {
+        self.mv.try_set(mv);
+        self.note.try_set(String::new());
+    }
+}
+
 /// One row of Waiting on you, about `subject`, which asks a move of `kind`, as `sorted` holds it on
 /// `page`; `open_rows` holds the subjects whose rows are open.
 #[component]
@@ -565,8 +599,8 @@ pub fn RequestRow(
 
     // The move waiting for its reason, the reason, why the last move failed, the reply being
     // written, and the scope Start's picker chose, kept while the row redraws.
-    let pending = RwSignal::new(None::<Move>);
-    let note = RwSignal::new(String::new());
+    let reason = ReasonBox::new();
+    let ReasonBox { mv: pending, note } = reason;
     let error = RwSignal::new(None::<String>);
     let replying = RwSignal::new(false);
     let reply = RwSignal::new(String::new());
@@ -625,8 +659,7 @@ pub fn RequestRow(
             match done {
                 Ok(()) => {
                     session::wrote(me);
-                    pending.try_set(None);
-                    note.try_set(String::new());
+                    reason.close();
                     error.try_set(None);
                     mark_read(ids);
                     row_id.try_with_value(|id| refocus_row(id.clone()));
@@ -643,13 +676,15 @@ pub fn RequestRow(
         focus_element(reply_id.get_value());
     };
     let choose = move |mv: Move| {
+        let asks = mv.asks("").is_some();
+        if asks && !reason.open(mv) {
+            return;
+        }
         error.set(None);
         match mv {
             Move::Reply => open_reply(),
-            mv if mv.asks("").is_some() => {
+            _ if asks => {
                 hold();
-                pending.set(Some(mv));
-                note.set(String::new());
                 focus_element(reason_id.get_value());
             }
             mv => made(mv, None),
@@ -665,8 +700,7 @@ pub fn RequestRow(
         made(mv, Some(why));
     };
     let cancel = move || {
-        pending.set(None);
-        note.set(String::new());
+        reason.close();
         back_to_row();
     };
     let send_reply = move || {
@@ -1265,5 +1299,28 @@ mod tests {
         );
         assert_eq!(first_line("abcdef", 3), "abc…");
         assert_eq!(first_line("", 3), "");
+    }
+
+    /// A reason is written and the button that opened its box is pressed again: the reason stays. Another
+    /// move's button, or Cancel and the same button, starts from nothing.
+    #[test]
+    fn a_second_press_on_a_rows_move_keeps_the_reason_written_for_it() {
+        let owner = Owner::new();
+        owner.set();
+        let reason = ReasonBox::new();
+        let held = || (reason.mv.get(), reason.note.get());
+        let write = || {
+            assert!(reason.open(Move::AcceptRuling));
+            reason.note.set("The office agrees.".into());
+        };
+        write();
+        assert!(!reason.open(Move::AcceptRuling));
+        assert_eq!(held(), (Some(Move::AcceptRuling), "The office agrees.".into()));
+        assert!(reason.open(Move::RejectRuling));
+        assert_eq!(held(), (Some(Move::RejectRuling), String::new()));
+        write();
+        reason.close();
+        assert!(reason.open(Move::AcceptRuling));
+        assert_eq!(held(), (Some(Move::AcceptRuling), String::new()));
     }
 }

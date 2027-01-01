@@ -48,7 +48,7 @@ pub fn listing(parent: EntityId, link: Link, query: Option<&Query>) -> Listing<E
                 created: messages::written_at(written).unwrap_or(0),
             })
         }),
-        other => Listing::Failed(format!("a decision does not follow {other:?}")),
+        other => Listing::refused(format!("a decision does not follow {other:?}")),
     }
 }
 
@@ -246,9 +246,7 @@ const COMMENT: Editor = Editor { placeholder: "comment on this decision", send: 
 fn send_comment(me: EntityId, decision: EntityId, text: String) -> Sending {
     Box::pin(async move {
         let mc = MessageContext { decision_id: Some(decision), ..Default::default() };
-        session::while_writing(ops::post_message(&graph(), me, &text, MessagePriority::Next, mc))
-            .await
-            .map_err(|e| e.to_string())
+        session::while_writing(ops::post_message(&graph(), me, &text, MessagePriority::Next, mc)).await
     })
 }
 

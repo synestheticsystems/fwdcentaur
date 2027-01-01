@@ -504,8 +504,8 @@ a.loz:hover { text-decoration: none; border-color: var(--accent); }
 }
 .copy-id { font: inherit; font-family: var(--mono); font-size: calc(11rem / 14); color: var(--muted); background: none; border: 1px dashed var(--line); border-radius: 6px; padding: 0 5px; cursor: copy; }
 .copy-id:hover { color: var(--accent); border-color: var(--accent); }
-.copy-id .copied { margin-left: 4px; color: var(--ok); font-family: var(--font); }
-.copy-id .copy-failed { margin-left: 4px; color: var(--danger); font-family: var(--font); }
+.copy-id .copied, .reply-apart-actions .copied { margin-left: 4px; color: var(--ok); font-family: var(--font); }
+.copy-id .copy-failed, .reply-apart-actions .copy-failed { margin-left: 4px; color: var(--danger); font-family: var(--font); }
 .note-box select { font: inherit; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); max-width: 40%; }
 /* The form of a decision's move (decision_row/moves.rs) has up to four parts, which wrap whole where a
    panel is too narrow for them in one line. */

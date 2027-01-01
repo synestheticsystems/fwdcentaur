@@ -50,7 +50,7 @@ pub fn listing(parent: EntityId, link: Link, query: Option<&Query>) -> Listing<E
                 created: messages::written_at(written).unwrap_or(0),
             })
         }),
-        other => Listing::Failed(format!("a highlight does not follow {other:?}")),
+        other => Listing::refused(format!("a highlight does not follow {other:?}")),
     }
 }
 
@@ -255,9 +255,7 @@ const COMMENT: Editor = Editor { placeholder: "comment on this highlight", send:
 fn send_comment(me: EntityId, anchor: EntityId, text: String) -> Sending {
     Box::pin(async move {
         let mc = MessageContext { anchor_id: Some(anchor), ..Default::default() };
-        session::while_writing(ops::post_message(&graph(), me, &text, MessagePriority::Next, mc))
-            .await
-            .map_err(|e| e.to_string())
+        session::while_writing(ops::post_message(&graph(), me, &text, MessagePriority::Next, mc)).await
     })
 }
 

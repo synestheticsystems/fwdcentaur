@@ -7,11 +7,11 @@
 //! that sends something. The box empties only once the daemon has the reply
 //! (`session::while_writing`), and the question then leaves Waiting On You as the view reads it
 //! again; until then the box keeps its words, and a reply that fails, or that a drop of the
-//! connection left unconfirmed, says so beside them. The page, not the box, keeps a reply from the
-//! moment it is sent (`replies.rs`), so that one the daemon has not confirmed outlives the
-//! question's row.
+//! connection left unconfirmed, says so beside them. The page, not the box, keeps what is typed in it
+//! and a reply from the moment it is sent (`replies.rs`), so that neither goes with the question's row
+//! before the daemon has it.
 
-use super::replies::{Replies, Reply};
+use super::replies::{Replies, Reply, SentReply};
 use super::this_page::OpenLink;
 use super::Connected;
 use crate::fmt::CopyId;
@@ -34,12 +34,12 @@ use wasm_bindgen_futures::spawn_local;
 #[component]
 pub fn Answer(question: EntityId, title: Signal<String>, label: String, input: Input, writing: bool) -> impl IntoView {
     let replies = expect_context::<RwSignal<Replies>>();
-    // A reply sent from the question's row as drawn before keeps its words in the box drawn now.
-    let sent = replies.with_untracked(|r| r.get(question).map(|reply| reply.words.clone()));
-    let writing = RwSignal::new(writing || sent.is_some());
-    let words = RwSignal::new(sent.unwrap_or_default());
-    let sending = Memo::new(move |_| replies.with(|r| r.get(question).is_some_and(Reply::sending)));
-    let why = Memo::new(move |_| replies.with(|r| r.get(question)?.ended.as_ref().map(|why| format!("{why:#}"))));
+    let reply = SentReply::from_row(question);
+    let words = Memo::new(move |_| replies.with(|r| r.in_answer(question).to_string()));
+    // The box of a row drawn anew stands open on what was written in it before.
+    let writing = RwSignal::new(writing || words.with_untracked(|words| !words.trim().is_empty()));
+    let sending = Memo::new(move |_| replies.with(|r| r.get(reply).is_some_and(Reply::sending)));
+    let why = Memo::new(move |_| replies.with(|r| r.get(reply)?.ended.as_ref().map(|why| format!("{why:#}"))));
     // Nothing is sent while the connection to the daemon is lost; the words stay in the box.
     let Connected(connected) = expect_context::<Connected>();
     let field_id = format!("answer-{}", question.to_base64());
@@ -48,14 +48,10 @@ pub fn Answer(question: EntityId, title: Signal<String>, label: String, input: I
         if text.is_empty() || !connected.get_untracked() {
             return;
         }
-        send(replies, question, title.get_untracked(), text.clone(), move || {
-            // Unless something new was written meanwhile.
-            words.try_update(|written| {
-                if written.trim() == text {
-                    written.clear();
-                }
-            });
-        });
+        send(replies, reply, title.get_untracked(), text);
+    };
+    let write = move |ev| {
+        replies.update(|r| r.type_answer(question, title.get_untracked(), event_target_value(&ev)));
     };
     let start = {
         let field_id = field_id.clone();
@@ -89,14 +85,14 @@ pub fn Answer(question: EntityId, title: Signal<String>, label: String, input: I
                     view! {
                         <textarea id=field_id.clone() rows=3 placeholder=prompt.clone() aria-label=prompt
                             prop:value=move || words.get()
-                            on:input=move |ev| words.set(event_target_value(&ev)) on:keydown=on_key></textarea>
+                            on:input=write on:keydown=on_key></textarea>
                     }
                     .into_any()
                 } else {
                     view! {
                         <input id=field_id.clone() type="text" placeholder=prompt.clone() aria-label=prompt
                             prop:value=move || words.get()
-                            on:input=move |ev| words.set(event_target_value(&ev))/>
+                            on:input=write/>
                     }
                     .into_any()
                 };
@@ -122,27 +118,20 @@ pub fn Answer(question: EntityId, title: Signal<String>, label: String, input: I
     }
 }
 
-/// Sends `words` as the person's reply to the question `question`, titled `title`, which `replies` keeps
-/// until the daemon confirms it or the person dismisses it, and runs `made` once the daemon has it.
-/// Nothing is sent while a reply to the question is being sent, or from a page that acts as no one.
-pub(super) fn send(
-    replies: RwSignal<Replies>,
-    question: EntityId,
-    title: String,
-    words: String,
-    made: impl FnOnce() + 'static,
-) {
+/// Sends `words` as the person's reply `sent`, to a question titled `title`, which `replies` keeps until
+/// the daemon confirms it or the person dismisses it. Nothing is sent while a reply from the same box is
+/// being sent, or from a page that acts as no one.
+pub(super) fn send(replies: RwSignal<Replies>, sent: SentReply, title: String, words: String) {
     let Some(me) = session::me() else { return };
-    if !replies.try_update(|r| r.start(question, title, words.clone())).unwrap_or(false) {
+    if !replies.try_update(|r| r.start(sent, title, words.clone())).unwrap_or(false) {
         return;
     }
     spawn_local(async move {
-        let outcome = reply(me, question, &words).await;
+        let outcome = reply(me, sent.question, &words).await;
         let confirmed = outcome.is_ok();
-        replies.try_update(|r| r.end(question, outcome));
+        replies.try_update(|r| r.end(sent, outcome));
         if confirmed {
             session::wrote(me);
-            made();
         }
     });
 }
