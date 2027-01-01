@@ -2,12 +2,12 @@
 //! page) that comments on the thing the panel shows, so a comment needs no row chosen first.
 //! Enter sends, Shift+Enter starts a new line, as in every box on the page that sends something;
 //! an `@` opens the mention search (`mentions.rs`). A page that keeps the replies sent from a thread is told
-//! of these as well (`thread::OnReplyEnded`).
+//! of these as well (`thread::ReplyKeeper`).
 
 use crate::mentions::{MentionList, Mentions};
 use crate::session::{self, graph};
 use crate::thread::unsent::Apart;
-use crate::thread::{OnReplyEnded, ReplyEnded, Sender, Sending};
+use crate::thread::{ReplyEnded, ReplyKeeper, Sender, Sending, BEING_SENT_AGAIN};
 use crate::{decision_row, keys};
 use ankurah::EntityId;
 use fwd_core::model::MessagePriority;
@@ -55,14 +55,16 @@ pub fn CommentBox(about: Subject) -> impl IntoView {
     let unsent = Apart::new();
     let field = NodeRef::<leptos::html::Textarea>::new();
     let mentions = Mentions::new(field);
-    let reply_ended = OnReplyEnded::given();
+    let keeper = ReplyKeeper::given();
+    let (to, send_comment) = about.sends_to();
+    // Words that the page is sending again stay in the box.
+    let again = Memo::new(move |_| keeper.is_some_and(|keeper| text.with(|written| keeper.sends_again(to, written))));
     let send = move || {
         let comment = text.get_untracked().trim().to_string();
-        let Some(me) = session::me().filter(|_| !comment.is_empty()) else { return };
+        let Some(me) = session::me().filter(|_| !comment.is_empty() && !again.get_untracked()) else { return };
         text.set(String::new());
         spawn_local(async move {
-            let (to, send) = about.sends_to();
-            let outcome = send(me, to, comment.clone()).await.map(drop);
+            let outcome = send_comment(me, to, comment.clone()).await.map(drop);
             let reason = outcome.as_ref().err().map(ToString::to_string);
             match reason.clone() {
                 None => {
@@ -71,14 +73,14 @@ pub fn CommentBox(about: Subject) -> impl IntoView {
                 }
                 Some(reason) => error.set(unsent.put_back(Some(text), comment.clone(), reason)),
             }
-            if let Some(ended) = reply_ended {
+            if let Some(keeper) = keeper {
                 let words = comment.clone();
                 let empty_box = Arc::new(move || {
                     if unsent.take_out(text, &words) || error.try_get_untracked().flatten() == reason {
                         error.try_set(None);
                     }
                 });
-                ended.tell(ReplyEnded { to, words: comment, outcome, send, empty_box });
+                keeper.tell(ReplyEnded { to, words: comment, outcome, send: send_comment, empty_box });
             }
         });
     };
@@ -104,7 +106,10 @@ pub fn CommentBox(about: Subject) -> impl IntoView {
                 }></textarea>
             <MentionList mentions=mentions text=text.into() write=Callback::new(move |t| text.set(t))/>
             <div class="actions">
-                <button class="btn primary" on:click=move |_| send()>"Comment"</button>
+                <button class="btn primary" disabled=move || again.get()
+                    title=move || again.get().then_some(BEING_SENT_AGAIN) on:click=move |_| send()>
+                    "Comment"
+                </button>
                 {move || error.get().map(|e| view! { <span class="error">{e}</span> })}
             </div>
             {unsent.view()}

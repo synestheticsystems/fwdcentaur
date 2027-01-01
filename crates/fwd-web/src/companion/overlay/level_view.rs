@@ -9,7 +9,7 @@ use crate::companion::replies::{NamedBy, Replies};
 use crate::companion::Connected;
 use crate::followed::Answer;
 use crate::thread::unsent::UNSENT;
-use crate::thread::OnReplyEnded;
+use crate::thread::{ReplyEnded, ReplyKeeper};
 use crate::{empty, keys, message_row, session, store};
 use ankurah::EntityId;
 use leptos::prelude::*;
@@ -32,14 +32,16 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
         }
     });
     // The page keeps a reply that the connection left unconfirmed, for when the panel is closed over its box.
-    provide_context(OnReplyEnded::new(move |ended| {
+    let ended = move |ended: ReplyEnded| {
         let opened = things.try_with_untracked(|things| things.get(&level)?.clone().ok()).flatten();
         let named = match opened.filter(|opened| !opened.is_message()) {
             Some(opened) => NamedBy::Opened(opened.name_in_a_sentence()),
             None => NamedBy::Answered(untrack(|| message_row::title(ended.to))),
         };
         replies.try_update(|r| r.ended_in_panel(level.thing, named, ended));
-    }));
+    };
+    let sends_again = move |to, words: &str| replies.with(|r| r.sends_again_from_panel(level.thing, to, words));
+    provide_context(ReplyKeeper::new(ended, sends_again));
     let thing = Memo::new(move |_| things.with(|things| things.get(&level).cloned()));
     let shows = Memo::new(move |_| panel.shown.get() == Some(level.thing));
     let drawn = Memo::new(move |was: Option<&bool>| was == Some(&true) || shows.get());
@@ -183,7 +185,6 @@ fn told_apart(typed: impl Iterator<Item = String>, is_kept: impl Fn(&str) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::companion::replies::SentReply;
     use crate::companion::this_page::tests::id;
     use anyhow::anyhow;
     use fwd_core::project_graph::ProjectGraphError;
@@ -232,8 +233,8 @@ mod tests {
     fn a_question_has_the_note_over_its_thread_while_a_reply_to_it_is_unconfirmed() {
         let answered = |ended: Option<anyhow::Error>| {
             let mut replies = Replies::default();
-            let reply = SentReply::from_row(id(1));
-            replies.start(reply, "Which shelf takes the atlas?".into(), "The top one.".into());
+            let title = "Which shelf takes the atlas?".into();
+            let reply = replies.start(id(1), title, "The top one.".into()).expect("nothing else is being sent");
             if let Some(why) = ended {
                 replies.end(reply, Err(why));
             }

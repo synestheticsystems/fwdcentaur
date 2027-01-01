@@ -22,7 +22,7 @@ use crate::modes::LineParts;
 use crate::referents::{Child, Listing, Models};
 use crate::session::{self, graph};
 use crate::thread::opens_at::OpensAt;
-use crate::thread::{self, Actions, Editor, Hooks, Link, Model, OnReplyEnded, Query, RowAt, Sending, ThreadState};
+use crate::thread::{self, Actions, Editor, Hooks, Link, Model, Query, ReplyKeeper, RowAt, Sending, ThreadState};
 use crate::{empty, fmt, navigation, references, steps, store};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
@@ -160,7 +160,7 @@ const UNREACHED: &str = "The messages this answers could not be read.";
 /// thread's rows cannot lead to, since one it answers cannot be read or the answers go round in a loop, is
 /// drawn by itself with its replies and its box, and a line says why.
 pub fn full(id: EntityId) -> AnyView {
-    let reply_ended = OnReplyEnded::given();
+    let reply_keeper = ReplyKeeper::given();
     // The page may still be reading the message. Once it has, this changes no more, so that what the
     // person writes in the thread is not drawn away.
     let first = Memo::new(move |_| store::message(id).map(|(_, (said, ..))| thread_root(&said).unwrap_or(id)));
@@ -178,7 +178,7 @@ pub fn full(id: EntityId) -> AnyView {
             return Some(view! { <p class="empty">{empty::absent(id, Some(Model::Message))}</p> }.into_any());
         };
         let opens_at = Some(OpensAt { message: id, under });
-        let hooks = Hooks { strip_above: true, opens_at, reply_ended, ..Hooks::default() };
+        let hooks = Hooks { strip_above: true, opens_at, reply_keeper, ..Hooks::default() };
         Some(thread::card_row(ThreadState::new(me), head, head, Models::one(Model::Message), hooks))
     };
     let by_itself = move || (head.get()? == id && first.get()? != id).then_some(UNREACHED);

@@ -11,7 +11,7 @@
 use crate::empty::{Empty, Nothing};
 use crate::fmt::CopyId;
 use crate::referents::Models;
-use crate::thread::{self, Hooks, Model, OnReplyEnded, ThreadState};
+use crate::thread::{self, Hooks, Model, ReplyKeeper, ThreadState};
 use crate::{anchor_row, fmt, lozenges, session, store};
 use ankurah::EntityId;
 use leptos::prelude::*;
@@ -68,8 +68,8 @@ fn AnchorDetail(id: EntityId) -> impl IntoView {
                 {move || session::acting().get().map(|p| {
                     // The page shows the lines and the references above, so the row leaves them
                     // out; its box, always there, opens a new thread on the highlight.
-                    let (reply_box, reply_ended) = (Some(Signal::derive(|| true)), OnReplyEnded::given());
-                    let hooks = Hooks { strip_above: true, reply_box, reply_ended, ..Hooks::default() };
+                    let (reply_box, reply_keeper) = (Some(Signal::derive(|| true)), ReplyKeeper::given());
+                    let hooks = Hooks { strip_above: true, reply_box, reply_keeper, ..Hooks::default() };
                     thread::card_row(ThreadState::new(p.id()), id, id, Models::one(Model::Anchor), hooks)
                 })}
             </section>

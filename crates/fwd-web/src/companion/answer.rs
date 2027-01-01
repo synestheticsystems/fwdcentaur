@@ -29,12 +29,13 @@ use wasm_bindgen_futures::spawn_local;
 #[component]
 pub fn Answer(question: EntityId, title: Signal<String>, label: String, input: Input, writing: bool) -> impl IntoView {
     let replies = expect_context::<RwSignal<Replies>>();
-    let reply = SentReply::from_row(question);
     let words = Memo::new(move |_| replies.with(|r| r.in_answer(question).to_string()));
     // The box of a row drawn anew stands open on what was written in it before.
     let writing = RwSignal::new(writing || words.with_untracked(|words| !words.trim().is_empty()));
-    let sending = Memo::new(move |_| replies.with(|r| r.get(reply).is_some_and(Reply::sending)));
-    let why = Memo::new(move |_| replies.with(|r| r.get(reply)?.ended.as_ref().map(|why| format!("{why:#}"))));
+    let sending = Memo::new(move |_| replies.with(|r| r.sent_from_answer(question).is_some_and(Reply::sending)));
+    let why = Memo::new(move |_| {
+        replies.with(|r| r.sent_from_answer(question)?.ended.as_ref().map(|why| format!("{why:#}")))
+    });
     // Nothing is sent while the connection to the daemon is lost; the words stay in the box.
     let Connected(connected) = expect_context::<Connected>();
     let field_id = format!("answer-{}", question.to_base64());
@@ -43,7 +44,7 @@ pub fn Answer(question: EntityId, title: Signal<String>, label: String, input: I
         if text.is_empty() || !connected.get_untracked() {
             return;
         }
-        send(replies, reply, title.get_untracked(), text);
+        send(replies, question, title.get_untracked(), text);
     };
     let write = move |ev| {
         replies.update(|r| r.type_answer(question, title.get_untracked(), event_target_value(&ev)));
@@ -113,12 +114,12 @@ pub fn Answer(question: EntityId, title: Signal<String>, label: String, input: I
     }
 }
 
-/// Sends `words` as the person's reply `sent`, to a question titled `title`, which `replies` keeps until
-/// the daemon confirms it or the person dismisses it. Nothing is sent while a reply from the same box is
-/// being sent, or from a page that acts as no one.
-fn send(replies: RwSignal<Replies>, sent: SentReply, title: String, words: String) {
+/// Sends `words` as the person's reply to `question`, titled `title`, which `replies` keeps until the daemon
+/// confirms it or the person dismisses it. Nothing is sent while a reply from the same box is being sent, or
+/// from a page that acts as no one.
+fn send(replies: RwSignal<Replies>, question: EntityId, title: String, words: String) {
     let Some(me) = session::me() else { return };
-    if replies.try_update(|r| r.start(sent, title, words)) == Some(true) {
+    if let Some(sent) = replies.try_update(|r| r.start(question, title, words)).flatten() {
         post(replies, me, sent);
     }
 }
