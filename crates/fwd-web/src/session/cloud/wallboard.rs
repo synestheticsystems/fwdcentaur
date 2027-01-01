@@ -1,42 +1,29 @@
 //! The node of a wallboard that a person paired with the server: it presents the token its pairing gave
 //! it, reads one project with it, and acts as no one.
 
-use super::socket_behind_ticket;
-use crate::cloud_api::Api;
+use super::socket_url;
+use crate::cloud_api::SocketTicket;
 use crate::session::{start_wallboard, Unstarted};
 use ankurah_jwt_auth::{parse_claims_unverified, JwtAgent, JwtContext};
 use url::Url;
 
-/// Why a wallboard's node did not start.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WallboardNodeError {
-    /// The server refused the wallboard's token: the wallboard forgets it and pairs again.
-    Refused,
-    /// Anything else, in a sentence for whoever looks at the wallboard; the token is kept, and the
-    /// wallboard tries again.
-    Failed(String),
-}
-
-/// The wallboard's node, presenting `token`, the wallboard token its pairing gave it, on the
-/// project `project_id` names, at `server`, the server's origin as `/config.json` names it
-/// (`start_wallboard`). The server checks the token first, when it gives the socket's ticket, so
-/// that a token it no longer accepts, however it came to be kept, is refused before the page reads
-/// it to make the node's credential; one it refuses later opens no graph (`session::wallboard_graph`).
-pub async fn wallboard_node_cloud(server: &Url, token: &str, project_id: &str) -> Result<(), WallboardNodeError> {
-    let api = Api::new(server.clone(), token.to_string());
-    let socket = socket_behind_ticket(&api, project_id).await.map_err(|failure| {
-        if failure.refuses_credential() {
-            return WallboardNodeError::Refused;
-        }
-        WallboardNodeError::Failed(format!("The server did not let the wallboard connect: {failure}"))
-    })?;
+/// Starts the wallboard's node, presenting `token`, the wallboard token its pairing gave it, on the
+/// project `project_id` names, over the socket that `ticket` opens at `server`, the server's origin
+/// as `/config.json` names it (`start_wallboard`). The server gave the ticket for that token, so it
+/// has checked the token before the page reads it to make the node's credential; one it refuses later
+/// opens no graph (`session::wallboard_graph`). A node that does not start is explained in a sentence
+/// for whoever looks at the wallboard.
+pub async fn wallboard_node_cloud(
+    server: &Url,
+    ticket: &SocketTicket,
+    token: &str,
+    project_id: &str,
+) -> Result<(), String> {
     // Read without checking the signature, since only the server holds the key that can.
-    let claims = parse_claims_unverified(token)
-        .map_err(|e| WallboardNodeError::Failed(format!("The wallboard's token cannot be read: {e}")))?;
+    let claims = parse_claims_unverified(token).map_err(|e| format!("The wallboard's token cannot be read: {e}"))?;
     let credential = JwtContext::from_claims(claims, token.to_string());
-    start_wallboard(project_id, JwtAgent::new_ephemeral(), &socket, credential)
-        .await
-        .map_err(|unstarted| WallboardNodeError::Failed(sentence(unstarted)))
+    let socket = socket_url(server, &ticket.ticket, project_id);
+    start_wallboard(project_id, JwtAgent::new_ephemeral(), &socket, credential).await.map_err(sentence)
 }
 
 /// What the wallboard says when its node did not start. The browser's account of a socket it would
