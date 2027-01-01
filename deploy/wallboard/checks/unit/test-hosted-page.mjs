@@ -9,7 +9,7 @@ const html = readFileSync(new URL('../../../../crates/fwd-web/wallboard-cloud.ht
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const MINUTE = 60_000;
 
-function display({ started = false, serve = () => html } = {}) {
+function display({ startsAt = Infinity, serve = () => html } = {}) {
   let now = 0;
   const timers = [], listeners = {}, loads = [];
   const fetch = async (address, { cache }) => {
@@ -18,7 +18,7 @@ function display({ started = false, serve = () => html } = {}) {
     return { ok: page !== null, text: async () => page ?? html };
   };
   vm.runInNewContext(script, {
-    document: { title: 'fwd wallboard', querySelector: of => of === '.wallboard' && started ? {} : null },
+    document: { title: 'fwd wallboard', querySelector: of => of === '.wallboard' && now >= startsAt ? {} : null },
     window: { addEventListener: (name, listener) => { listeners[name] = listener; } },
     location: { href: 'https://fwd.test/wallboard/', reload: () => loads.push(now) },
     setTimeout: (run, delay) => timers.push({ run, at: now + delay }),
@@ -43,14 +43,32 @@ test('a program that has not started in five minutes has its page loaded again',
   await page.until(6 * MINUTE); assert.deepEqual(page.loads, [6 * MINUTE]);
 });
 
+test('a program that starts after the limit and before the load is left alone', async () => {
+  for (const startsAt of [5.5 * MINUTE, 6 * MINUTE]) {
+    const page = display({ startsAt });
+    await page.until(60 * MINUTE); assert.deepEqual(page.loads, [], `started at ${startsAt}`);
+  }
+});
+
+test('a program that starts while the server does not give the page is left alone once it does', async () => {
+  const page = display({ startsAt: 8.5 * MINUTE, serve: now => now < 9 * MINUTE ? null : html });
+  await page.until(60 * MINUTE); assert.deepEqual(page.loads, []);
+});
+
+test('a late program that then stops has its page loaded again', async () => {
+  const page = display({ startsAt: 5.5 * MINUTE });
+  await page.until(10 * MINUTE); page.say('failed');
+  await page.until(20 * MINUTE); assert.deepEqual(page.loads, [11 * MINUTE]);
+});
+
 test('a page whose program runs is left to it, whatever its connection does', async () => {
-  const page = display({ started: true });
+  const page = display({ startsAt: 0 });
   page.say('Closed'); page.say('Connected');
   await page.until(60 * MINUTE); assert.deepEqual(page.loads, []);
 });
 
 test('a program that stops on an error has its page loaded again, once', async () => {
-  const page = display({ started: true });
+  const page = display({ startsAt: 0 });
   await page.until(10 * MINUTE); page.say('failed'); page.say('failed');
   await page.until(20 * MINUTE); assert.deepEqual(page.loads, [11 * MINUTE]);
 });

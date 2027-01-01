@@ -19,21 +19,27 @@
         const START_LIMIT = 5 * 60_000;
         // Between tries, and before the first, so that what the page says of an error can be read.
         const WAIT = 60_000, ANSWER_LIMIT = 20_000;
-        let waiting = false;
+        let waiting = false, stopped = false;
+        const runs = () => !stopped && document.querySelector('.wallboard') !== null;
         const loadAgain = () => {
           if (waiting) return;
           waiting = true;
           setTimeout(async () => {
-            waiting = false;
             // A load that fails leaves the browser's own error page, which tries nothing: load only a
             // page that the server gives now.
             const given = await fetch(location.href, { cache: 'no-store', signal: AbortSignal.timeout(ANSWER_LIMIT) })
               .then(answer => answer.ok ? answer.text() : '').catch(() => '');
+            waiting = false;
+            // A program that arrived meanwhile is left alone: loaded again on a link this slow, it
+            // would come as late each time.
+            if (runs()) return;
             if (given.includes(`<title>${document.title}</title>`)) location.reload(); else loadAgain();
           }, WAIT);
         };
-        setTimeout(() => { if (!document.querySelector('.wallboard')) loadAgain(); }, START_LIMIT);
-        window.addEventListener('fwd:state', event => { if (event.detail === 'failed') loadAgain(); });
+        setTimeout(() => { if (!runs()) loadAgain(); }, START_LIMIT);
+        window.addEventListener('fwd:state', event => {
+          if (event.detail === 'failed') { stopped = true; loadAgain(); }
+        });
       })();
     </script>
   </head>
