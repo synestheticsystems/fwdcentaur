@@ -15,6 +15,22 @@ pub struct Unsent {
     why: String,
 }
 
+/// Why something the person did at a box or in its row failed, as it is said there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reason {
+    pub why: String,
+    /// The text whose write failed so, which its box held again as it did; none for anything else that failed.
+    pub of: Option<String>,
+}
+
+impl Reason {
+    /// Whether the write of `text` is what failed, and not that of another text, which may have failed for the
+    /// same reason.
+    pub fn is_of(&self, text: &str) -> bool {
+        self.of.as_deref() == Some(text)
+    }
+}
+
 /// Puts back `text`, sent from a box, whose write failed for the reason `why`. `held` is what the
 /// box holds now, none for a box that has closed. The reason comes back to be shown at the box when
 /// the box holds the text, taken back or never taken out; else the text goes to `apart`, with the
@@ -33,11 +49,13 @@ pub fn put_back(held: Option<&mut String>, apart: &mut Vec<Unsent>, text: String
 
 /// Takes out `text`, which was put back after its write failed and has since been written, or is not to be:
 /// from the box, where `held`, what the box holds now, is still that text, and from `apart`. New words in
-/// the box stay as they are. Answers whether the box held it.
-pub fn take_out(held: Option<&mut String>, apart: &mut Vec<Unsent>, text: &str) -> bool {
+/// the box stay as they are. What the box says of it goes as well, which is its holder's to take away
+/// ([`Reason::is_of`]).
+pub fn take_out(held: Option<&mut String>, apart: &mut Vec<Unsent>, text: &str) {
     apart.retain(|unsent| unsent.text != text);
-    let held = held.filter(|held| held.trim() == text.trim());
-    held.map(String::clear).is_some()
+    if let Some(held) = held.filter(|held| held.trim() == text.trim()) {
+        held.clear();
+    }
 }
 
 /// The unsent texts of one box that is no row's (a row's are its thread's, `ThreadState`).
@@ -57,10 +75,10 @@ impl Apart {
         })?
     }
 
-    /// [`take_out`] for the box whose text is `held`.
-    pub fn take_out(self, held: RwSignal<String>, text: &str) -> bool {
-        let taken = held.try_update(|held| self.0.try_update(|apart| take_out(Some(held), apart, text)));
-        taken.flatten() == Some(true)
+    /// [`take_out`] for the box whose text is `held` and which says `reason`.
+    pub fn take_out(self, held: RwSignal<String>, reason: RwSignal<Option<Reason>>, text: &str) {
+        held.try_update(|held| self.0.try_update(|apart| take_out(Some(held), apart, text)));
+        reason.try_update(|reason| *reason = reason.take().filter(|reason| !reason.is_of(text)));
     }
 
     /// The texts, each with its reason, for beside the box.
@@ -142,11 +160,26 @@ mod tests {
             (Some("and paint it"), vec![beside("ship it")], Some("and paint it")),
             (None, vec![beside("ship it")], None),
         ] {
-            let was_held = left == Some("");
             let (mut held, mut apart) = (held.map(String::from), [apart, vec![beside("sand it")]].concat());
-            assert_eq!(take_out(held.as_mut(), &mut apart, "ship it"), was_held);
+            take_out(held.as_mut(), &mut apart, "ship it");
             assert_eq!((held.as_deref(), apart), (left, vec![beside("sand it")]));
         }
+    }
+
+    /// "ship it" was not written, and neither was "and paint it", which the person wrote over it in the same box:
+    /// that is in the box, and both failed for the same reason. Once the first is written, the second stays with
+    /// its reason, which goes as the second is written.
+    #[test]
+    fn a_reason_goes_with_its_own_text_and_not_with_another_that_failed_for_the_same() {
+        let owner = Owner::new();
+        owner.set();
+        let (held, apart) = (RwSignal::new("and paint it".to_string()), Apart::new());
+        let of = |text: &str| Some(Reason { why: "lost".into(), of: Some(text.into()) });
+        let reason = RwSignal::new(of("and paint it"));
+        apart.take_out(held, reason, "ship it");
+        assert_eq!((held.get().as_str(), reason.get()), ("and paint it", of("and paint it")));
+        apart.take_out(held, reason, "and paint it");
+        assert_eq!((held.get().as_str(), reason.get()), ("", None));
     }
 
     #[test]

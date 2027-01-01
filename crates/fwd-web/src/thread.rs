@@ -43,7 +43,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 use wasm_bindgen::JsCast;
 
 pub mod opened_in_place;
@@ -55,7 +55,7 @@ pub mod unsent;
 use opens_at::OpensAt;
 pub use reply_keeper::{EmptyBox, ReplyEnded, ReplyKeeper, SENT_BY_PAGE};
 use retold::Retold;
-use unsent::{put_back, take_out, Unsent};
+use unsent::{put_back, Reason, Unsent};
 
 /// How many children a row shows before "N more", and how many more each click shows.
 const PAGE: usize = 50;
@@ -435,7 +435,7 @@ pub struct ThreadState {
     drafts: RwSignal<HashMap<Appearance, String>>,
     /// The rows whose own text is being edited in place, with their edit box.
     edits: RwSignal<HashMap<Appearance, Edit>>,
-    errors: RwSignal<HashMap<Appearance, String>>,
+    errors: RwSignal<HashMap<Appearance, Reason>>,
     /// The texts sent from a row's boxes whose write failed and which their box could not take back.
     unsent: RwSignal<HashMap<Appearance, Vec<Unsent>>>,
     pending: StoredValue<Option<PendingFocus<EntityId>>>,
@@ -516,9 +516,9 @@ impl ThreadState {
 
     /// Shows a sentence under a row, for an action on it that failed.
     pub fn report(self, row: Appearance) -> Callback<String> {
-        Callback::new(move |reason: String| {
+        Callback::new(move |why: String| {
             self.errors.update(|errors| {
-                errors.insert(row, reason);
+                errors.insert(row, Reason { why, of: None });
             });
         })
     }
@@ -588,28 +588,14 @@ impl ThreadState {
     /// Puts back `text`, sent from a box of `row` holding `held` now, whose write failed for
     /// `reason` ([`put_back`]), and shows the reason under the row.
     fn put_back(self, row: Appearance, held: Option<&mut String>, text: String, reason: String) {
-        let reason =
+        let of = Some(text.clone());
+        let why =
             self.unsent.try_update(|unsent| put_back(held, unsent.entry(row).or_default(), text, reason)).flatten();
-        if let Some(reason) = reason {
+        if let Some(why) = why {
             self.errors.try_update(|errors| {
-                errors.insert(row, reason);
+                errors.insert(row, Reason { why, of });
             });
         }
-    }
-
-    /// What empties `row`'s reply box of `text`, sent from it, whose write failed for `reason` ([`take_out`]).
-    fn empty_box(self, row: Appearance, text: String, reason: Option<String>) -> EmptyBox {
-        Arc::new(move || {
-            let was_held = self.drafts.try_update(|drafts| {
-                self.unsent.try_update(|unsent| take_out(drafts.get_mut(&row), unsent.entry(row).or_default(), &text))
-            });
-            self.errors.try_update(|errors| {
-                // The words may have been sent from the box again since and refused, for another reason.
-                if was_held.flatten() == Some(true) || errors.get(&row) == reason.as_ref() {
-                    errors.remove(&row);
-                }
-            });
-        })
     }
 
     /// Once a box inside the row has gone, gives the row the focus if the box took it along.
@@ -842,8 +828,7 @@ impl ThreadState {
                 }
             };
             if let Some(keeper) = reply_keeper {
-                let reason = outcome.as_ref().err().map(ToString::to_string);
-                let empty_box = self.empty_box(row, text.clone(), reason);
+                let empty_box = self.empty_box(row, text.clone());
                 keeper.tell(ReplyEnded { to: under, words: text, outcome, send: editor.send, empty_box });
             }
         });
@@ -1303,7 +1288,7 @@ pub fn frame(state: ThreadState, at: RowAt, line: AnyView, actions: Actions) -> 
         })
     };
     let error =
-        move || state.errors.with(|errors| errors.get(&row).cloned()).map(|e| view! { <p class="error">{e}</p> });
+        move || Some(view! { <p class="error">{state.errors.with(|errors| Some(errors.get(&row)?.why.clone()))?}</p> });
     let unsent = unsent::shown(
         Memo::new(move |_| state.unsent.with(|unsent| unsent.get(&row).cloned().unwrap_or_default())).into(),
         move |at| {
@@ -1539,37 +1524,6 @@ mod tests {
         assert_eq!(ids(&children), answers);
         assert!(why.starts_with("the thread's query failed: "), "{why}");
         Ok(())
-    }
-
-    /// A reply's write failed, so its words are back in the row's box with the reason under the row, or beside
-    /// the box where new words were written in it meanwhile. Emptied of it, the thread has neither the words nor
-    /// the reason; what was written since stays, and so does a reason that is another's.
-    #[test]
-    fn a_box_emptied_of_a_reply_keeps_what_was_written_since_and_a_reason_that_is_anothers() {
-        let owner = Owner::new();
-        owner.set();
-        let question = EntityId::from_bytes([1; 32]);
-        for (written, left) in [("", None), ("And the globe?", Some("And the globe?"))] {
-            let state = ThreadState::new(question);
-            let row = state.appearances.try_update_value(|ap| ap.root(question, question)).unwrap();
-            let held = || state.drafts.with(|drafts| drafts.get(&row).filter(|text| !text.is_empty()).cloned());
-            let beside = || state.unsent.with(|unsent| unsent.get(&row).map_or(0, Vec::len));
-            let why = || state.errors.with(|errors| errors.get(&row).cloned());
-            state.drafts.update(|drafts| {
-                let held = drafts.entry(row).or_insert(written.into());
-                state.put_back(row, Some(held), "The top one.".into(), "lost".into());
-            });
-            assert_eq!((held().is_some(), beside() + usize::from(why().is_some())), (true, 1), "it is put back");
-            let empty_box = state.empty_box(row, "The top one.".into(), Some("lost".into()));
-            if left.is_none() {
-                state.report(row).run("refused, as it was sent again".into());
-            }
-            empty_box();
-            assert_eq!((held().as_deref(), beside(), why()), (left, 0, None), "{written:?}");
-            state.report(row).run("it was resolved already".into());
-            empty_box();
-            assert_eq!(why().as_deref(), Some("it was resolved already"));
-        }
     }
 
     /// The server refuses a thread as its row opens, and has yet to answer when the page asks again:

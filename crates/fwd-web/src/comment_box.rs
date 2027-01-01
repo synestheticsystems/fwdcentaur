@@ -6,7 +6,7 @@
 
 use crate::mentions::{MentionList, Mentions};
 use crate::session::{self, graph};
-use crate::thread::unsent::Apart;
+use crate::thread::unsent::{Apart, Reason};
 use crate::thread::{ReplyEnded, ReplyKeeper, Sender, Sending, SENT_BY_PAGE};
 use crate::{decision_row, keys};
 use ankurah::EntityId;
@@ -51,7 +51,7 @@ fn send_task_comment(me: EntityId, task: EntityId, text: String) -> Sending {
 #[component]
 pub fn CommentBox(about: Subject) -> impl IntoView {
     let text = RwSignal::new(String::new());
-    let error = RwSignal::new(None::<String>);
+    let error = RwSignal::new(None::<Reason>);
     let unsent = Apart::new();
     let field = NodeRef::<leptos::html::Textarea>::new();
     let mentions = Mentions::new(field);
@@ -64,23 +64,21 @@ pub fn CommentBox(about: Subject) -> impl IntoView {
         let comment = text.get_untracked().trim().to_string();
         let Some(me) = session::me().filter(|_| !comment.is_empty() && !sent_by_page.get_untracked()) else { return };
         text.set(String::new());
+        error.set(None);
         spawn_local(async move {
             let outcome = send_comment(me, to, comment.clone()).await.map(drop);
-            let reason = outcome.as_ref().err().map(ToString::to_string);
-            match reason.clone() {
-                None => {
-                    session::wrote(me);
-                    error.set(None);
+            match &outcome {
+                Ok(()) => session::wrote(me),
+                // One set beside the box has its reason there, and what the box says is of the text it holds.
+                Err(why) => {
+                    if let Some(why) = unsent.put_back(Some(text), comment.clone(), why.to_string()) {
+                        error.set(Some(Reason { why, of: Some(comment.clone()) }));
+                    }
                 }
-                Some(reason) => error.set(unsent.put_back(Some(text), comment.clone(), reason)),
             }
             if let Some(keeper) = keeper {
                 let words = comment.clone();
-                let empty_box = Arc::new(move || {
-                    if unsent.take_out(text, &words) || error.try_get_untracked().flatten() == reason {
-                        error.try_set(None);
-                    }
-                });
+                let empty_box = Arc::new(move || unsent.take_out(text, error, &words));
                 keeper.tell(ReplyEnded { to, words: comment, outcome, send: send_comment, empty_box });
             }
         });
@@ -111,7 +109,7 @@ pub fn CommentBox(about: Subject) -> impl IntoView {
                     title=move || sent_by_page.get().then_some(SENT_BY_PAGE) on:click=move |_| send()>
                     "Comment"
                 </button>
-                {move || error.get().map(|e| view! { <span class="error">{e}</span> })}
+                {move || error.get().map(|reason| view! { <span class="error">{reason.why}</span> })}
             </div>
             {unsent.view()}
         </div>

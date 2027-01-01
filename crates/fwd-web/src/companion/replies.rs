@@ -397,7 +397,7 @@ mod tests {
     use fwd_core::project_graph::ProjectGraphError;
     use fwd_core::session_view::{Action, Input, ListKind, Prominence, Row, RowKind, TITLE, WAITING_THRESHOLD};
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
@@ -660,6 +660,31 @@ mod tests {
         let (mut replies, _, emptied) = kept();
         replies.ended_in_panel(id(1), question(), ended(None, Arc::new(|| ())));
         assert!(emptied() && apart(&replies, &[]).is_empty(), "the box sent it, and it was confirmed");
+    }
+
+    /// "The bottom one." and "The top one.", from one box in the panel, are both left unconfirmed. The page is done
+    /// with the first, sent again or dismissed: the box is emptied of that, and not of the second, which stays kept.
+    #[test]
+    fn a_box_is_emptied_of_the_reply_that_the_page_is_done_with_and_not_of_another_from_there() {
+        for first_is in ["sent again", "dismissed"] {
+            let (mut replies, emptied_of) = (Replies::default(), Arc::new(Mutex::new(Vec::new())));
+            for words in ["The bottom one.", "The top one."] {
+                let emptied_of = emptied_of.clone();
+                let empty_box = Arc::new(move || emptied_of.lock().unwrap().push(words));
+                let why = ProjectGraphError::MayNotHaveReached(None).into();
+                let reply = ReplyEnded { words: words.into(), ..ended(Some(why), empty_box) };
+                replies.ended_in_panel(id(1), question(), reply);
+            }
+            let [first, second] = replies.kept_from_panel()[..] else { panic!("both are kept") };
+            if first_is == "dismissed" {
+                replies.dismiss(KeptApart::Sent(first));
+            } else {
+                assert!(replies.start_again(first));
+                replies.end(first, Ok(()));
+            }
+            assert_eq!(*emptied_of.lock().unwrap(), ["The bottom one."], "{first_is}");
+            assert_eq!(replies.kept_from_panel(), [second], "{first_is}");
+        }
     }
 
     /// "The bottom one." stands unconfirmed in its box in the panel, where the person then writes "The top one.",
