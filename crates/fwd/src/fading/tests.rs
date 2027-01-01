@@ -38,8 +38,9 @@ fn thing(
 }
 
 /// Each thing is printed with its last uses, its answer and its age, in the session's active hours and by the
-/// clock since the one use that gives the age; by kind, the oldest to the session first, and after them what
-/// is not known, which is counted so and has no age. How many of each kind there are of each answer is said
+/// clock since the one use that gives the age, also where a later one does not; by kind, the oldest to the
+/// session first, and after them what is not known, which is counted so and has no age, and is given with its
+/// last uses where those are known. How many of each kind there are of each answer is said
 /// of every kind in JSON, and in text of the answers there are.
 #[test]
 fn each_thing_is_printed_by_its_age_and_what_is_not_known_has_none() {
@@ -49,7 +50,8 @@ fn each_thing_is_printed_by_its_age_and_what_is_not_known_has_none() {
     let named = thing(HeldKind::Memory, Some("Named"), Some((older, None, Some(ago(2)))), Some((10, UseKind::Mention)));
     let forgotten = thing(HeldKind::Memory, Some("Let go"), Some((older, None, None)), Some((25, UseKind::Work)));
     let untitled = thing(HeldKind::Memory, None, None, None);
-    let asked = thing(HeldKind::Question, Some("Is it\ncapped?"), Some((old, None, None)), Some((9, UseKind::Work)));
+    let asked =
+        thing(HeldKind::Question, Some("Is it\ncapped?"), Some((old, None, Some(ago(2)))), Some((9, UseKind::Work)));
     let without_hours = thing(HeldKind::ActiveTask, Some("Cap it"), Some((old, None, None)), None);
     let waiting = thing(HeldKind::WaitingTask, Some("Log it"), Some((older, None, None)), Some((40, UseKind::Work)));
     let given = [&untitled, &touched, &waiting, &forgotten, &without_hours, &named, &asked].map(Clone::clone);
@@ -69,6 +71,9 @@ fn each_thing_is_printed_by_its_age_and_what_is_not_known_has_none() {
         })
     );
     assert_eq!(printed(&touched)["age"], json!({"active_hours": 3, "clock_hours": 50, "given_by": "touch"}));
+    assert_eq!(printed(&asked)["age"], json!({"active_hours": 9, "clock_hours": 50, "given_by": "work"}));
+    assert_eq!(printed(&without_hours)["age"], Value::Null);
+    assert_eq!(printed(&without_hours)["last_uses"], json!({"work": old, "touch": null, "mention": null}));
     assert_eq!(printed(&forgotten)["age"], json!({"active_hours": 25, "clock_hours": 99, "given_by": "work"}));
     assert_eq!(
         printed(&untitled),
@@ -91,7 +96,7 @@ fn each_thing_is_printed_by_its_age_and_what_is_not_known_has_none() {
     let lines = [
         "What the session kite7:s1 holds, each thing by its age in the session's active hours".to_string(),
         "Questions: 1 (fades 1)".to_string(),
-        format!("  {} fades, 9 active hours old by work (50 hours by the clock); last worked on 2d ago: Is it capped?", id(&asked)),
+        format!("  {} fades, 9 active hours old by work (50 hours by the clock); last worked on 2d ago, mentioned 2h ago: Is it capped?", id(&asked)),
         "Active tasks: 1 (not known 1)".to_string(),
         format!("  {} not known; last worked on 2d ago: Cap it", id(&without_hours)),
         "Waiting tasks: 1 (stands 1)".to_string(),

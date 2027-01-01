@@ -2,11 +2,12 @@ use super::*;
 use fwd_core::model::{AgentRole, MessagePriority, PrincipalView};
 use fwd_core::ops::{self, MessageContext};
 use rusqlite::Connection;
+use serde_json::Value;
 
 /// What no agent of a session runs as its own command opens no hour: a person's command, one of an agent
 /// that no session is known of, one that carries no agent's stamp, whether or not it runs in a session of
 /// Claude Code and also where `--as` names an agent of a session, and a reading that follows a session or
-/// names it. Nor does an agent's watch, which waits, nor a press in a pane,
+/// names it, whether it is the session of the agent that runs it or another. Nor does an agent's watch, which waits, nor a press in a pane,
 /// which is the person's whatever its shell carries.
 #[tokio::test]
 async fn a_person_and_an_agent_of_no_session_open_no_hour() -> Result<()> {
@@ -16,6 +17,7 @@ async fn a_person_and_an_agent_of_no_session_open_no_hour() -> Result<()> {
     let bound = bound_to("s1", "main");
     ops::add_principal(&client.graph, "impl-sam", role, None, None, None, Some(&bound)).await?;
     ops::add_principal(&client.graph, "impl-tide", role, None, None, None, None).await?;
+    ops::add_principal(&client.graph, "impl-kim", role, None, None, None, Some(&bound_to("s3", "main"))).await?;
     let (tester, next) = (project.tester()?, MessagePriority::Next);
     let asked = ops::post_message(&client.graph, tester, "Is it done?", next, MessageContext::default()).await?;
     let asked = asked.to_base64();
@@ -34,11 +36,30 @@ async fn a_person_and_an_agent_of_no_session_open_no_hour() -> Result<()> {
         &["context", "--session", "s1"][..],
         &["context", "--session", "s2"],
         &["session", "fading", "s1"],
+        &["session", "fading", "s3"],
         &["watch", "--timeout", "1"],
     ] {
         succeeded(stamped(project.command("json", args), "s1", "main"))?;
     }
     succeeded(stamped(project.command("pane", &["reply", &asked, "Yes."]), "s1", "main"))?;
+    assert_eq!(sessions_at_work(&project).await?, [""; 0]);
+    Ok(())
+}
+
+/// `fwd session fading` with `--as` and no stamp is answered of the session of the agent that `--as` names, and
+/// opens no hour, so that what the session holds is as old in the answer as it was before.
+#[tokio::test]
+async fn a_typed_name_alone_is_told_what_its_agents_session_holds_and_opens_no_hour() -> Result<()> {
+    let project = Checkout::new("hours")?;
+    let client = project.client().await?;
+    let (role, bound) = (Some(AgentRole::Implementer), bound_to("s1", "main"));
+    let sam = ops::add_principal(&client.graph, "impl-sam", role, None, None, None, Some(&bound)).await?;
+    asked_two_hours_ago(&client.graph, sam).await?;
+
+    let printed = succeeded(project.command("json", &["--as", "impl-sam", "session", "fading"]))?.stdout;
+    let held: Value = serde_json::from_slice(&printed)?;
+    assert_eq!(held["session"], "claude-code:s1");
+    assert_eq!(held["things"][0]["age"], json!({"active_hours": 0, "clock_hours": 2, "given_by": "work"}));
     assert_eq!(sessions_at_work(&project).await?, [""; 0]);
     Ok(())
 }

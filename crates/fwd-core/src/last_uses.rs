@@ -13,10 +13,13 @@
 //! Each kind of act is read for all the things it may be on together, `IDS_PER_READ` of them at a
 //! time (`ProjectGraph::relations_to_any`, `ProjectGraph::messages_about_any`, `messages::replies_to_any`), and
 //! never by a read for each thing. An edit, an ending and the mark of a migration are taken from the record
-//! in hand (`ProjectGraph::component_of`), which asks the store nothing. A read that fails fails the whole; a
-//! record that does not read makes what it is of not known, and nothing else, but for a principal that does
-//! not say what kind it is, which fails the whole as well. The end of a relation, and the task of a comment,
-//! by which a record was selected reads in each that a read gives.
+//! in hand (`ProjectGraph::component_of`), which asks the store nothing. The end of a relation, and the task of
+//! a comment, by which a record was selected reads in each that a read gives.
+//!
+//! A read that fails fails the whole. A record that does not read makes what it is of not known, and what else
+//! the session holds is known all the same, but for three: where an active hour of the session's does not read,
+//! no age is known; where one leaves it open whether a text is an inventory, nothing that the text names is;
+//! and a principal that does not say what kind it is fails the whole.
 
 mod intentions;
 mod mentions;
@@ -117,11 +120,14 @@ struct Users {
     people: BTreeSet<EntityId>,
 }
 
-/// An act that is a use in the session: when it was done, in milliseconds since the epoch, or that it may be
-/// one and does not say by whom or when.
+/// An act that is a use in the session, or may be one.
 #[derive(Debug, Clone, Copy)]
 enum Use {
+    /// When it was done, in milliseconds since the epoch.
     At(i64),
+    /// Something that decides whether it is one, or when it was done, does not read: who did it or when,
+    /// whether what ties it to the thing stands, whether the text that names the thing is an inventory, or
+    /// whether a comment is the one that says the thing was withdrawn.
     NotRead,
 }
 

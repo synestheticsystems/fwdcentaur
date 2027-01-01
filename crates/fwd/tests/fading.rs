@@ -74,8 +74,8 @@ struct Held {
     memory: String,
 }
 
-/// The project of a session whose own thread is lead-ines and whose subagent is impl-sam, each of which holds
-/// some of each kind of thing, all of it come to them in this hour.
+/// The project of a session whose own thread is lead-ines and whose subagent is impl-sam, which hold between them
+/// one thing of each kind, each come to them in this hour.
 fn in_use() -> Result<(Checkout, Held)> {
     let project = Checkout::new("fading")?;
     for (agent, name, role) in [(LEAD, "lead-ines", "lead"), (SAM, "impl-sam", "implementer")] {
@@ -103,7 +103,7 @@ async fn works_on(graph: &ProjectGraph, hours: i64) -> Result<()> {
     Ok(())
 }
 
-/// An agent is given what its whole session holds, whichever of the session's agents it is, and the same is
+/// An agent is given what its whole session holds, each thing once, whichever of the session's agents it is, and the same is
 /// printed for whoever names the session, by its key, its full id or a conversation recorded for it, and for a
 /// person's command that acts as one of its agents.
 #[tokio::test]
@@ -119,9 +119,8 @@ async fn what_a_session_holds_is_the_same_by_any_of_its_agents_and_any_of_its_na
 
     let fading = json_as(&project, LEAD, &["session", "fading"])?;
     assert_eq!(fading["session"], "claude-code:s1");
-    let answers: BTreeMap<_, _> = fading["things"]
-        .as_array()
-        .expect("a list")
+    let things = fading["things"].as_array().expect("a list");
+    let answers: BTreeMap<_, _> = things
         .iter()
         .map(|t| (t["id"].as_str().expect("an id"), (t["kind"].clone(), t["fading"].clone(), t["age"].clone())))
         .collect();
@@ -133,7 +132,7 @@ async fn what_a_session_holds_is_the_same_by_any_of_its_agents_and_any_of_its_na
         (&held.intention, "intention", "stands"),
         (&held.memory, "memory", "stands"),
     ];
-    assert_eq!(answers.len(), expected.len(), "{fading}");
+    assert_eq!(things.len(), expected.len(), "{fading}");
     for (id, kind, answer) in expected {
         let age = json!({"active_hours": age, "clock_hours": 0, "given_by": by_work});
         assert_eq!(answers[id.as_str()], (json!(kind), json!(answer), age), "{kind}");
@@ -153,7 +152,8 @@ async fn what_a_session_holds_is_the_same_by_any_of_its_agents_and_any_of_its_na
 
 /// Whoever is no agent of a session fwd knows, a person or an agent that has not named itself, is refused
 /// where no session is named; and a name that is no one session's, or that of a session no principal was ever
-/// bound in, is refused with what it is.
+/// bound in, is refused with what it is. By its full id each of several sessions that share a key is read, with
+/// what it holds and nothing of the other's.
 #[tokio::test]
 async fn a_caller_of_no_known_session_and_a_name_of_no_one_session_are_refused() -> Result<()> {
     let project = Checkout::new("fading")?;
@@ -174,11 +174,19 @@ async fn a_caller_of_no_known_session_and_a_name_of_no_one_session_are_refused()
     let said = refused(&project, PERSON, &["session", "fading", "s1"])?;
     let several = "Several sessions have the key s1: claude-code:s1, kite7:s1. Name one by its full id.";
     assert!(said.contains(several), "{said}");
+    for (name, session) in [("impl-sam", "claude-code:s1"), ("impl-tide", "kite7:s1")] {
+        let asked = made(&project, PERSON, &["--as", name, "ask", "Is the retry capped?", "--to", "tester"])?;
+        let fading = json_as(&project, PERSON, &["session", "fading", session])?;
+        assert_eq!(fading["session"], session);
+        let things: Vec<_> = fading["things"].as_array().expect("a list").iter().map(|t| &t["id"]).collect();
+        assert_eq!(things, [&json!(asked)], "{session}");
+    }
     Ok(())
 }
 
 /// Every record of the store but the active hours and those by which the store knows its components, each by
-/// its id with its state and the events it came from, so that a change of any component of any record shows.
+/// its id with its head, the ids of the last events it came from, and its state, so that a change of any
+/// component of any record shows.
 fn records(project: &Checkout) -> Result<BTreeMap<String, (String, Vec<u8>)>> {
     let store = Connection::open(project.paths().store_path())?;
     let mut read = store.prepare(

@@ -15,11 +15,14 @@ mod clock;
 #[path = "../../../fwd-core/tests/common/message.rs"]
 mod message;
 
-use ankurah::View;
+use ankurah::property::Json;
+use ankurah::{EntityId, View};
 use anyhow::{anyhow, Result};
 use checkout::Checkout;
 use clock::early_in_an_hour;
-use fwd_core::model::{ActiveHour, ActiveHourView};
+use fwd_core::model::{ActiveHour, ActiveHourView, MessageRouting};
+use fwd_core::project_graph::ProjectGraph;
+use serde_json::json;
 use std::process::{Command, Output, Stdio};
 
 /// A command as an agent runs it: with the ids of its session's conversation and of the agent in it, which
@@ -42,6 +45,17 @@ fn succeeded(mut command: Command) -> Result<Output> {
         true => Ok(out),
         false => Err(anyhow!("{command:?} failed: {}", String::from_utf8_lossy(&out.stderr))),
     }
+}
+
+/// A question to the project that `by` asked two hours ago, in an hour that no record says was active.
+async fn asked_two_hours_ago(graph: &ProjectGraph, by: EntityId) -> Result<()> {
+    let (placement, said, made, routing) =
+        message::by_hand(graph.project(), by, fwd_core::now_ms() - 7_200_000, "Is the retry capped?");
+    let trx = graph.begin();
+    let asking = MessageRouting { context: Json::new(json!({"asks": "project"})), ..routing };
+    trx.create(&(placement, said, made, asking)).await?;
+    trx.commit().await?;
+    Ok(())
 }
 
 /// The session of each active hour the project holds, in order, one for each record, each of which must be

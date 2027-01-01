@@ -1713,11 +1713,13 @@ enum SessionCommand {
         follow: bool,
     },
     /// What a session's agents hold, of any project, each thing with its age: how many of the session's
-    /// active hours have begun since the session last used it. With it go the hours of the clock since
-    /// that use, when the thing was last worked on, touched and mentioned, whether by its age it stands,
-    /// fades or is forgotten, and how many things of each kind do each. What could not be read is not
-    /// known, and is counted so. Nothing is hidden, ended or written for any of it, and no other command
-    /// and no page goes by it.
+    /// active hours have begun since the session last used it, and some more where that use is a mention,
+    /// which weighs less than work or a touch and makes no thing stand. With it go the hours of the clock
+    /// since that use, when the thing was last worked on, touched and mentioned, whether by its age it
+    /// stands, fades or is forgotten, and how many things of each kind do each. What could not be read is
+    /// not known, and is counted so. Nothing is hidden or ended for any of it, and no other command and no
+    /// page goes by it. It writes the active hour that an agent's own run of it opens, where it names no
+    /// session, and nothing else.
     #[command(hide = true)]
     Fading {
         /// The session, as `fwd session view` takes one: its key, the id of any of its recorded
@@ -3108,13 +3110,13 @@ pub(crate) const STAMP_FAILED: &str = "the command's work is recorded, so do not
 /// the part of a command the CLI and the daemon's MCP endpoint (`mcp`) share, so that a tool
 /// call refuses, writes, makes its principal belong and stamps it as the command does. One that
 /// carries an agent, whether it writes, reads or is refused here, first opens the hour it runs in for
-/// the agent's session ([`active_hours::open`]), unless it names a session ([`names_a_session`]). One
+/// the agent's session ([`active_hours::open`]), unless it names a session ([`names_a_fading_session`]). One
 /// that writes work (`joining`, [`JOINING`]) is refused to an agent with no role, and makes the
 /// principal belong once it has run; one that `stamping` ([`stamps`]) records that it wrote just now.
 /// The outer result is the command's; the inner one the stamp's, which fails after the work was made
 /// and is told apart ([`STAMP_FAILED`]).
 pub(crate) async fn run_as_caller(app: &App, command: Command, joining: bool, stamping: bool) -> Result<Result<()>> {
-    if let Some(subject) = app.subject.as_ref().filter(|_| !names_a_session(&command)) {
+    if let Some(subject) = app.subject.as_ref().filter(|_| !names_a_fading_session(&command)) {
         if let Some(not_opened) = active_hours::open(app.graph(), subject).await {
             app.note(not_opened);
         }
@@ -3547,9 +3549,9 @@ fn reads_about_caller(command: &Command) -> bool {
     }
 }
 
-/// Whether `command`, which is run as its caller, names the session it reads of. Such a command is none of
+/// Whether `command` is a `fwd session fading` that names the session it reads of. Such a one is no command of
 /// that session's own, whoever runs it, so it opens no hour, as `fwd context --session` opens none.
-fn names_a_session(command: &Command) -> bool {
+fn names_a_fading_session(command: &Command) -> bool {
     matches!(command, Command::Session { command: SessionCommand::Fading { session: Some(_) } })
 }
 

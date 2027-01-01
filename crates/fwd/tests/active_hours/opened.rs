@@ -1,8 +1,7 @@
 use super::*;
-use ankurah::property::Json;
-use fwd_core::model::{AgentRole, MessageRouting, PrincipalKind, PrincipalView};
+use fwd_core::model::{AgentRole, PrincipalKind, PrincipalView};
 use fwd_core::ops;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::io::Write;
 
 /// An agent that has not named itself reads, and its session's hour is open; nothing that an agent of the
@@ -61,13 +60,7 @@ async fn an_agents_reading_of_what_its_session_holds_opens_the_hour_and_counts_i
     let client = project.client().await?;
     let (role, bound) = (Some(AgentRole::Implementer), bound_to("s1", "main"));
     let sam = ops::add_principal(&client.graph, "impl-sam", role, None, None, None, Some(&bound)).await?;
-    let two_hours_ago = fwd_core::now_ms() - 7_200_000;
-    let (placement, said, made, routing) =
-        message::by_hand(client.graph.project(), sam, two_hours_ago, "Is the retry capped?");
-    let trx = client.graph.begin();
-    let asking = MessageRouting { context: Json::new(json!({"asks": "project"})), ..routing };
-    trx.create(&(placement, said, made, asking)).await?;
-    trx.commit().await?;
+    asked_two_hours_ago(&client.graph, sam).await?;
 
     let printed = succeeded(stamped(project.command("json", &["session", "fading"]), "s1", "main"))?.stdout;
     let held: Value = serde_json::from_slice(&printed)?;
