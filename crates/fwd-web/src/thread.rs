@@ -285,6 +285,9 @@ pub struct Hooks {
     /// A reply was sent from one of the card's reply boxes, or a move was made from its own row
     /// (a proposal accepted): the card's notifications are dealt with.
     pub sent: Option<Callback<()>>,
+    /// A reply sent from one of the card's reply boxes ended, whichever way: a page that outlives the
+    /// thread keeps one whose end left it unconfirmed.
+    pub reply_ended: Option<Callback<ReplyEnded>>,
     /// The task's prose the card's own row shows beneath its line, labelled, when the card's own
     /// row is a task: what a reviewer or an approver needs without opening the task.
     pub task_fields: Option<Signal<Vec<task_row::Field>>>,
@@ -304,7 +307,16 @@ pub struct Hooks {
 }
 
 /// A reply box's text, sent: the id of the entity it became, or why it could not be sent.
-pub type Sending = Pin<Box<dyn Future<Output = Result<EntityId, String>>>>;
+pub type Sending = Pin<Box<dyn Future<Output = anyhow::Result<EntityId>>>>;
+
+/// How a reply sent from a thread's reply box ended ([`Hooks::reply_ended`]).
+#[derive(Debug)]
+pub struct ReplyEnded {
+    /// What it answers.
+    pub to: EntityId,
+    pub words: String,
+    pub outcome: anyhow::Result<()>,
+}
 
 /// The reply box a row of some models takes, or the box that edits a row's own text in place
 /// ([`edit_box`]).
@@ -557,8 +569,8 @@ impl ThreadState {
                         self.refocus_after_box(row);
                     }
                 }
-                Err(reason) => {
-                    self.edits.try_update(|edits| self.put_back(row, edits.get_mut(&row), text, reason));
+                Err(why) => {
+                    self.edits.try_update(|edits| self.put_back(row, edits.get_mut(&row), text, why.to_string()));
                 }
             }
         });
@@ -777,9 +789,9 @@ impl ThreadState {
             self.focus(row, true);
         }
         self.set_open(row, true, true);
-        let (me, sent) = (self.me, tree.hooks.sent);
+        let (me, Hooks { sent, reply_ended, .. }) = (self.me, tree.hooks);
         spawn_local(async move {
-            match (editor.send)(me, under, text.clone()).await {
+            let outcome = match (editor.send)(me, under, text.clone()).await {
                 Ok(reply) => {
                     session::wrote(me);
                     if !stands {
@@ -788,17 +800,22 @@ impl ThreadState {
                     if let Some(sent) = sent {
                         sent.try_run(());
                     }
+                    Ok(())
                 }
-                Err(reason) => {
+                Err(why) => {
                     self.drafts.try_update(|drafts| {
-                        self.put_back(row, Some(drafts.entry(row).or_default()), text, reason);
+                        self.put_back(row, Some(drafts.entry(row).or_default()), text.clone(), why.to_string());
                     });
                     if !stands {
                         self.editors.try_update(|editors| {
                             editors.insert(row);
                         });
                     }
+                    Err(why)
                 }
+            };
+            if let Some(ended) = reply_ended {
+                ended.try_run(ReplyEnded { to: under, words: text, outcome });
             }
         });
     }

@@ -17,11 +17,11 @@
 //! person, while any does, and leads there, since a long list of intentions can put the first
 //! question out of sight. Each part of the page takes the id of what it draws and looks it up in the
 //! document as the document changes, so that a record is drawn again only when it changes itself,
-//! and stays open or closed as the person left it. A reply the person sent that the daemon has not
-//! confirmed is the page's, not its row's (`replies.rs`), and so is an intention they removed from
-//! the session, whose row leaves the document (`intention/removals.rs`). What the page's address names
-//! as open stands in a panel over the page (`overlay.rs`), which the page beneath goes on showing as it
-//! was.
+//! and stays open or closed as the person left it. What the person typed in answer to a question, or
+//! sent and the daemon has not confirmed, is the page's, not its row's (`replies.rs`), and so is an
+//! intention they removed from the session, whose row leaves the document (`intention/removals.rs`).
+//! What the page's address names as open stands in a panel over the page (`overlay.rs`), which the page
+//! beneath goes on showing as it was.
 
 mod answer;
 mod follow;

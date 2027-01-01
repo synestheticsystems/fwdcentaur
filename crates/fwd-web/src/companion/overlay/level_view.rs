@@ -5,10 +5,12 @@ use super::failed_read::FailedRead;
 use super::levels::PanelLevel;
 use super::{thing, Panel};
 use crate::app::ReloadPage;
+use crate::companion::replies::Replies;
 use crate::companion::Connected;
 use crate::followed::Answer;
 use crate::thread::unsent::UNSENT;
-use crate::{empty, keys, session, store};
+use crate::thread::ReplyEnded;
+use crate::{empty, keys, message_row, session, store};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
@@ -27,6 +29,12 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
             things.try_update(|things| things.insert(level, thing));
         }
     });
+    // The page keeps a reply that the connection left unconfirmed, for when the panel is closed over its box.
+    let replies = expect_context::<RwSignal<Replies>>();
+    provide_context(Callback::new(move |ended: ReplyEnded| {
+        let title = untrack(|| message_row::title(ended.to));
+        replies.try_update(|r| r.ended_in_panel(level.thing, title, ended));
+    }));
     let thing = Memo::new(move |_| things.with(|things| things.get(&level).cloned()));
     let shows = Memo::new(move |_| panel.shown.get() == Some(level.thing));
     let drawn = Memo::new(move |was: Option<&bool>| was == Some(&true) || shows.get());

@@ -22,7 +22,7 @@ use crate::modes::LineParts;
 use crate::referents::{Child, Listing, Models};
 use crate::session::{self, graph};
 use crate::thread::opens_at::OpensAt;
-use crate::thread::{self, Actions, Editor, Hooks, Link, Model, Query, RowAt, Sending, ThreadState};
+use crate::thread::{self, Actions, Editor, Hooks, Link, Model, Query, ReplyEnded, RowAt, Sending, ThreadState};
 use crate::{empty, fmt, navigation, references, steps, store};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
@@ -114,17 +114,26 @@ pub fn list_item(id: EntityId) -> AnyView {
     .into_any()
 }
 
+/// How the message `said` begins: its first line, cut where it is long.
+fn first_line(said: &MessageView) -> String {
+    let text = references::plain(&ops::text(said.content()).unwrap_or_default());
+    fmt::truncate(text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or(""), 100)
+}
+
+/// What the message `id` is called where only its own words name it, as a question's row does.
+pub fn title(id: EntityId) -> String {
+    store::message(id).map_or_else(|| fmt::short(id), |(_, (said, ..))| first_line(&said))
+}
+
 /// The parts of the list item: its author and its first line; that it is resolved, once it is.
 pub fn line_parts(id: EntityId) -> Option<LineParts> {
     let m = store::message(id)?;
     let author = author(&m);
     let (_, (message, _, routing)) = &m;
-    let text = references::plain(&ops::text(message.content()).unwrap_or_default());
-    let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_string();
     let name = view! {
         <span class="author">{author}</span>
         " "
-        <span class="message-first">{fmt::truncate(&first, 100)}</span>
+        <span class="message-first">{first_line(message)}</span>
     };
     let resolved = routing.status().ok() == Some(MessageStatus::Resolved);
     let state = resolved.then(|| view! { <span class="pill">"resolved"</span> }.into_any());
@@ -148,8 +157,10 @@ const UNREACHED: &str = "The messages this answers could not be read.";
 /// reply box stands open, since an answer to the thread's first message would leave a question forwarded in it
 /// waiting; then what the message is joined to, among them the messages that mention it. A message that the
 /// thread's rows cannot lead to, since one it answers cannot be read or the answers go round in a loop, is
-/// drawn by itself with its replies and its box, and a line says why.
+/// drawn by itself with its replies and its box, and a line says why. What draws it may have given a
+/// callback as context, which is told how each reply sent from the thread ended.
 pub fn full(id: EntityId) -> AnyView {
+    let reply_ended = use_context::<Callback<ReplyEnded>>();
     // The page may still be reading the message. Once it has, this changes no more, so that what the
     // person writes in the thread is not drawn away.
     let first = Memo::new(move |_| store::message(id).map(|(_, (said, ..))| thread_root(&said).unwrap_or(id)));
@@ -167,7 +178,7 @@ pub fn full(id: EntityId) -> AnyView {
             return Some(view! { <p class="empty">{empty::absent(id, Some(Model::Message))}</p> }.into_any());
         };
         let opens_at = Some(OpensAt { message: id, under });
-        let hooks = Hooks { strip_above: true, opens_at, ..Hooks::default() };
+        let hooks = Hooks { strip_above: true, opens_at, reply_ended, ..Hooks::default() };
         Some(thread::card_row(ThreadState::new(me), head, head, Models::one(Model::Message), hooks))
     };
     let by_itself = move || (head.get()? == id && first.get()? != id).then_some(UNREACHED);
@@ -343,9 +354,9 @@ const REPLY: Editor = Editor { placeholder: "your reply", send: send_reply };
 fn send_reply(me: EntityId, parent: EntityId, text: String) -> Sending {
     Box::pin(async move {
         let answered = store::message(parent).map(|(_, (_, _, routing))| routing.priority());
-        let priority = reply_priority(answered).map_err(|e| e.to_string())?;
+        let priority = reply_priority(answered)?;
         let mc = MessageContext { reply_to: Some(parent), ..Default::default() };
-        session::while_writing(ops::post_message(&graph(), me, &text, priority, mc)).await.map_err(|e| e.to_string())
+        session::while_writing(ops::post_message(&graph(), me, &text, priority, mc)).await
     })
 }
 
@@ -383,12 +394,9 @@ const EDIT: Editor = Editor { placeholder: "what the message should say", send: 
 /// Saves `text` as `me`'s new text of `message`; a refusal (another's message, a name that fits
 /// nothing, a blank text) comes back in the words `ops::edit_message` gives it.
 fn save_edit(me: EntityId, message: EntityId, text: String) -> Sending {
-    Box::pin(async move {
-        session::while_writing(ops::edit_message(&graph(), me, message, &text))
-            .await
-            .map(|()| message)
-            .map_err(|e| e.to_string())
-    })
+    Box::pin(
+        async move { session::while_writing(ops::edit_message(&graph(), me, message, &text)).await.map(|()| message) },
+    )
 }
 
 fn resolve(me: EntityId, message: EntityId, report: Callback<String>) {
