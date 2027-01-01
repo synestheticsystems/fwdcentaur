@@ -275,6 +275,7 @@ async fn a_list_the_server_goes_on_refusing_raises_the_bar_until_it_answers() ->
         for (slept, longest) in slept.iter().zip(longest) {
             assert!((longest / 2..=longest).contains(slept), "{slept} ms of {longest}");
         }
+        assert_ne!(slept[..7], longest, "no wait is left to chance");
     });
     assert!(scopes.is_behind());
     assert!(header().contains(">Connecting<"), "{}", header());
