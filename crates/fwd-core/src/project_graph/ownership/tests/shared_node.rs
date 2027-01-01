@@ -7,6 +7,7 @@
 //! take the same two locks in opposite orders (its `agent_state::start_policy_sync`).
 
 mod creating;
+mod principals;
 mod two_people;
 mod write_rules;
 
@@ -15,7 +16,6 @@ use ankurah::component::Component;
 use ankurah::policy::AccessDenied;
 use ankurah::proto::Clock;
 use ankurah::Node;
-use ankurah_commons::identity;
 use ankurah_jwt_auth::{Duration, JwtAgent, JwtClaims, JwtContext, JwtKeys, PolicyConfig, SigningKeys};
 use std::collections::BTreeMap;
 
@@ -125,7 +125,7 @@ impl SharedNode {
         let id = self.new_person(handle).await?;
         let ctx = self.signed_in(id, Role::Person).await?;
         let uuid = Uuid::new_v4();
-        let graph = ProjectGraph::create_owned(ctx.clone(), uuid, handle, id).await?;
+        let graph = ProjectGraph::create_owned(ctx.clone(), uuid, handle, id, handle, handle).await?;
         let task = work_in(&graph, checkout).await?;
         Ok(Person { id, ctx, uuid, graph, task })
     }

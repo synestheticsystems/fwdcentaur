@@ -20,6 +20,7 @@ use ankurah::property::Json;
 use ankurah::proto::{EventBody, Membership};
 use ankurah::storage::StorageEngine;
 use ankurah_commons::cognition::Intention;
+use ankurah_commons::identity;
 use ankurah_commons::messaging::Message;
 use ankurah_commons::records::{AcceptanceCriteria, Description, Labels, Priority, Reason, Title};
 use ankurah_commons::text::Quotation;
@@ -35,9 +36,19 @@ async fn root() -> Result<Context> {
     Ok(node.context_async(DEFAULT_CONTEXT).await?)
 }
 
-/// The record of a person: nothing here reads it, so its id is enough.
-fn person(n: u8) -> EntityId {
-    EntityId::from_bytes([n; 32])
+/// The record of a new person, whose handle is `handle`.
+async fn person(ctx: &Context, handle: &str) -> Result<EntityId> {
+    let (kind, handle) = (identity::PrincipalKind::Human, handle.to_string());
+    let trx = ctx.begin();
+    let id = trx.create(&identity::Principal { kind, display_name: handle.clone(), handle }).await?.id();
+    trx.commit().await?;
+    Ok(id)
+}
+
+/// The project `uuid`, named `name`, made for a new person, and that person's record.
+async fn owned(ctx: &Context, uuid: Uuid, name: &str) -> Result<(ProjectGraph, EntityId)> {
+    let owner = person(ctx, "ines").await?;
+    Ok((ProjectGraph::create_owned(ctx.clone(), uuid, name, owner, "ines", "Ines").await?, owner))
 }
 
 /// The project whose graph is `graph`, as another project's graph is asked for it.
@@ -87,13 +98,13 @@ async fn made_with(path: &Path, id: EntityId) -> Result<BTreeSet<ComponentId>> {
 async fn a_project_made_for_a_person_names_them_and_one_a_daemon_hosts_names_no_one() -> Result<()> {
     let ctx = root().await?;
     let uuid = Uuid::new_v4();
-    let owned = ProjectGraph::create_owned(ctx.clone(), uuid, "alpha", person(7)).await?;
+    let (made, owner) = owned(&ctx, uuid, "alpha").await?;
     ProjectGraph::ensure(ctx.clone(), Uuid::new_v4(), "beta").await?;
 
-    assert_eq!(ProjectGraph::open(ctx.clone(), uuid).await?.record(), owned.record());
+    assert_eq!(ProjectGraph::open(ctx.clone(), uuid).await?.record(), made.record());
     let every = ctx.fetch::<(Project, Ownership)>(selecting(Predicate::True)).await?;
     let named: Vec<_> = every.iter().map(|(p, o)| Ok((p.id(), p.name()?, o.owner()?.id()?))).collect::<Result<_>>()?;
-    assert_eq!(named, [(owned.record(), "alpha".to_string(), person(7))]);
+    assert_eq!(named, [(made.record(), "alpha".to_string(), owner)]);
     Ok(())
 }
 
@@ -102,14 +113,14 @@ async fn a_project_made_for_a_person_names_them_and_one_a_daemon_hosts_names_no_
 #[tokio::test]
 async fn a_graph_knows_the_owner_from_a_project_it_read_and_from_nothing_else() -> Result<()> {
     let ctx = root().await?;
-    let (owned, hosted) = (Uuid::new_v4(), Uuid::new_v4());
+    let (uuid, hosted) = (Uuid::new_v4(), Uuid::new_v4());
     let known = |graph: &ProjectGraph| graph.owner.0.get().copied();
 
-    let made = ProjectGraph::create_owned(ctx.clone(), owned, "alpha", person(7)).await?;
-    assert_eq!(known(&made), Some(Some(person(7))), "made for them");
-    assert_eq!(known(&ProjectGraph::open(ctx.clone(), owned).await?), Some(Some(person(7))), "opened");
-    let renamed = ProjectGraph::ensure(ctx.clone(), owned, "alpha, renamed").await?;
-    assert_eq!(known(&renamed), Some(Some(person(7))), "found and renamed");
+    let (made, owner) = owned(&ctx, uuid, "alpha").await?;
+    assert_eq!(known(&made), Some(Some(owner)), "made for them");
+    assert_eq!(known(&ProjectGraph::open(ctx.clone(), uuid).await?), Some(Some(owner)), "opened");
+    let renamed = ProjectGraph::ensure(ctx.clone(), uuid, "alpha, renamed").await?;
+    assert_eq!(known(&renamed), Some(Some(owner)), "found and renamed");
 
     let made = ProjectGraph::ensure(ctx.clone(), hosted, "beta").await?;
     assert_eq!(known(&made), Some(None), "made for no one");
@@ -130,14 +141,14 @@ async fn a_graph_knows_the_owner_from_a_project_it_read_and_from_nothing_else() 
 #[tokio::test]
 async fn graphs_made_from_one_another_each_give_a_record_their_own_projects_owner() -> Result<()> {
     let ctx = root().await?;
-    let alpha = ProjectGraph::create_owned(ctx.clone(), Uuid::new_v4(), "alpha", person(7)).await?;
-    let beta = ProjectGraph::create_owned(ctx, Uuid::new_v4(), "beta", person(8)).await?;
+    let (alpha, alphas) = owned(&ctx, Uuid::new_v4(), "alpha").await?;
+    let (beta, betas) = owned(&ctx, Uuid::new_v4(), "beta").await?;
 
     // `beta` knows its own project's, and the two graphs under test know neither.
     for alpha_first in [true, false] {
         let of_alpha = beta.graph_of_project(&listed(&alpha));
         let of_beta = of_alpha.graph_of_project(&listed(&beta));
-        let mut asked = [(&of_alpha, person(7)), (&of_beta, person(8))];
+        let mut asked = [(&of_alpha, alphas), (&of_beta, betas)];
         if !alpha_first {
             asked.reverse();
         }
@@ -156,9 +167,10 @@ async fn graphs_made_from_one_another_each_give_a_record_their_own_projects_owne
 async fn an_owner_that_could_not_be_read_is_read_the_next_time() -> Result<()> {
     let ctx = root().await?;
     let hosted = ProjectGraph::ensure(ctx.clone(), Uuid::new_v4(), "beta").await?;
+    let owner = person(&ctx, "ines").await?;
     let trx = ctx.begin();
     let project = Project { uuid: Uuid::new_v4().to_string(), name: "alpha".into() };
-    let project = create_owned_by(&trx, person(7), project).await?.id();
+    let project = create_owned_by(&trx, owner, project).await?.id();
     let graph = hosted.graph_of_project(&ProjectRecord { record: project, ..listed(&hosted) });
 
     let refused = make_one_in(&graph).await.map(|_| ()).expect_err("the project is not committed");
@@ -168,7 +180,7 @@ async fn an_owner_that_could_not_be_read_is_read_the_next_time() -> Result<()> {
     );
     trx.commit().await?;
     let made = make_one_in(&graph).await?;
-    assert_eq!(owner_of(&graph.ctx, &made)?, Some(person(7)));
+    assert_eq!(owner_of(&graph.ctx, &made)?, Some(owner));
     Ok(())
 }
 
@@ -201,8 +213,8 @@ async fn a_project_whose_owner_does_not_read_is_not_taken_for_no_ones() -> Resul
 async fn every_record_made_in_an_owned_project_carries_its_owner_and_none_made_elsewhere_does() -> Result<()> {
     let ctx = root().await?;
     let uuid = Uuid::new_v4();
-    let made = ProjectGraph::create_owned(ctx.clone(), Uuid::new_v4(), "alpha", person(7)).await?;
-    ProjectGraph::create_owned(ctx.clone(), uuid, "gamma", person(8)).await?;
+    let (made, alphas) = owned(&ctx, Uuid::new_v4(), "alpha").await?;
+    let (_, gammas) = owned(&ctx, uuid, "gamma").await?;
     let opened = ProjectGraph::open(ctx.clone(), uuid).await?;
     let hosted = ProjectGraph::ensure(ctx.clone(), Uuid::new_v4(), "beta").await?;
     // Read through `Ownership` in the unowned project too, where nothing has bound it.
@@ -210,7 +222,7 @@ async fn every_record_made_in_an_owned_project_carries_its_owner_and_none_made_e
     let checkout = Checkout::make()?;
 
     for (graph, owner, which) in
-        [(&made, Some(person(7)), "made"), (&opened, Some(person(8)), "opened"), (&hosted, None, "hosted")]
+        [(&made, Some(alphas), "made"), (&opened, Some(gammas), "opened"), (&hosted, None, "hosted")]
     {
         work_in(graph, &checkout).await?;
         let mut owners = owners_among::<PrincipalView>(graph).await?;
@@ -236,7 +248,7 @@ async fn the_event_that_makes_an_owned_record_carries_its_ownership_and_every_co
     let path = dir.path().join("fwd.sqlite");
     let node = durable::open(SqliteStorageEngine::open(&path).await?).await?;
     let ctx = node.context_async(DEFAULT_CONTEXT).await?;
-    let graph = ProjectGraph::create_owned(ctx.clone(), Uuid::new_v4(), "alpha", person(7)).await?;
+    let (graph, owner) = owned(&ctx, Uuid::new_v4(), "alpha").await?;
 
     let title = Title { title: "Retry on disconnect".into() };
     let description = Description { description: "After a minute.".into() };
@@ -252,7 +264,7 @@ async fn the_event_that_makes_an_owned_record_carries_its_ownership_and_every_co
         AcceptanceCriteria { criteria: "No write is lost.".into() },
         Priority { priority: Some(1) },
         Labels { labels: Json::new(json!(["net"])) },
-        lifecycle::created(person(7), 1),
+        lifecycle::created(owner, 1),
         Message { content: "Cap the delay.".into(), reply_to: None, thread: None },
         Quotation { text: "Nothing I write is lost.".into(), said: None, source: None },
         Intention {},
@@ -282,9 +294,14 @@ async fn the_event_that_makes_an_owned_record_carries_its_ownership_and_every_co
 #[tokio::test]
 async fn a_transaction_with_a_half_made_record_writes_nothing() -> Result<()> {
     let ctx = root().await?;
-    let owned = ProjectGraph::create_owned(ctx.clone(), Uuid::new_v4(), "alpha", person(7)).await?;
+    let (owned, _) = owned(&ctx, Uuid::new_v4(), "alpha").await?;
     let hosted = ProjectGraph::ensure(ctx.clone(), Uuid::new_v4(), "beta").await?;
     let title = Title { title: "Retry on disconnect".into() };
+    let of_someone = || async {
+        let every = ctx.fetch::<Ownership>(selecting(Predicate::True)).await?;
+        Ok::<BTreeSet<_>, RetrievalError>(every.iter().map(View::id).collect())
+    };
+    let before = of_someone().await?;
 
     for (graph, half_made) in [(&owned, true), (&hosted, false)] {
         let trx = graph.begin();
@@ -305,7 +322,7 @@ async fn a_transaction_with_a_half_made_record_writes_nothing() -> Result<()> {
             assert_eq!(written, [whole]);
         }
     }
-    let every: Vec<_> = ctx.fetch::<Ownership>(selecting(Predicate::True)).await?.iter().map(View::id).collect();
-    assert_eq!(every, [owned.record()], "the project's record alone belongs to someone");
+    assert!(before.contains(&owned.record()));
+    assert_eq!(of_someone().await?, before, "the project and its owner's principal alone belong to someone");
     Ok(())
 }

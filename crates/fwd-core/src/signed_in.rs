@@ -1,13 +1,14 @@
 //! A person signed in to a server that shares its node among people, as a principal of one of their
 //! projects. The server's sign-in names the person by the id of their person record, which their
 //! principal in each project carries as its `auth_subject`. Every client of such a server finds and
-//! makes that principal by the one rule here, whichever a person comes in by first. Two that make it
-//! at once can each make one, which their callers have to prevent ([`ensure_principal`]).
+//! makes that principal by the one rule here, whichever a person comes in by first. A project made for a
+//! person has it from the first ([`ProjectGraph::create_owned`]). In one that has none, two clients that
+//! make it at once can each make one, which their callers have to prevent ([`ensure_principal`]).
 
-use crate::model::{Principal, PrincipalKind, PrincipalView};
+use crate::model::{Principal, PrincipalKind, PrincipalView, Project};
 use crate::ops;
 use crate::project_graph::ProjectGraph;
-use ankurah::{EntityId, View};
+use ankurah::{EntityId, Ref, View};
 use anyhow::Result;
 
 /// Several people of one project carry the sign-in that was asked for, so which of them the signed-in
@@ -66,8 +67,9 @@ pub async fn principal(graph: &ProjectGraph, auth_subject: &str) -> Result<Optio
 /// It looks, and then writes. Two calls at once for a person who has no principal there yet can each
 /// find none and each make one, and from then on this and [`principal`] refuse the person in that
 /// project. No command of fwd mends it: a retired principal still carries its sign-in, and nothing
-/// changes an `auth_subject`. So whoever makes a project for a person ([`ProjectGraph::create_owned`])
-/// makes their principal there as the next thing, and lets no other client ask for it before.
+/// changes an `auth_subject`. A project made for a person has their principal from the first
+/// ([`ProjectGraph::create_owned`]), so the two calls find that one. For a project that has none yet, whoever
+/// makes the principal lets no other client ask for it before it is there.
 pub async fn ensure_principal(
     graph: &ProjectGraph,
     auth_subject: &str,
@@ -78,25 +80,28 @@ pub async fn ensure_principal(
         return Ok(found);
     }
     let trx = graph.begin();
-    let id = trx
-        .create(&Principal {
-            project: graph.project(),
-            kind: PrincipalKind::Human,
-            handle: handle.to_string(),
-            display_name: display_name.to_string(),
-            auth_subject: Some(auth_subject.to_string()),
-            agent_role: None,
-            active: true,
-            member: Some(false),
-            subject: None,
-            succeeded_by: None,
-            serves: None,
-            last_active: None,
-        })
-        .await?
-        .id();
+    let id = trx.create(&new_principal(graph.project(), auth_subject, handle, display_name)).await?.id();
     trx.commit().await?;
     Ok(graph.get(id).await?)
+}
+
+/// The person `auth_subject` names as a new principal of `project`: active, with no role, and not yet
+/// belonging to the project.
+pub(crate) fn new_principal(project: Ref<Project>, auth_subject: &str, handle: &str, display_name: &str) -> Principal {
+    Principal {
+        project,
+        kind: PrincipalKind::Human,
+        handle: handle.to_string(),
+        display_name: display_name.to_string(),
+        auth_subject: Some(auth_subject.to_string()),
+        agent_role: None,
+        active: true,
+        member: Some(false),
+        subject: None,
+        succeeded_by: None,
+        serves: None,
+        last_active: None,
+    }
 }
 
 #[cfg(all(test, feature = "native"))]
