@@ -1,17 +1,20 @@
 //! What the panel over a companion view shows of a thing: what its id names, asked of the daemon once
 //! (`fwd_core::project_graph::ProjectGraph::follow_any`), then the app's own view of it in full. A thing
 //! the app has no view of in full, an intention, a memory or a relation, is one line that names it. A
-//! record of another project stands under a note that says so.
+//! record of another project stands under a note that says so, and what stands beneath the note does not
+//! name that project again.
 
 use crate::followed::Answer;
 use crate::referents::Models;
 use crate::session::graph;
+use crate::store::ProjectSaidAbove;
 use crate::thread::Model;
 use crate::{modes, scope_row};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
 use fwd_core::ops::{self, Kind};
 use fwd_core::project_graph::{Followed, Referent, Whose};
+use leptos::context::Provider;
 use leptos::prelude::*;
 
 /// What an id names, as the daemon answered.
@@ -83,6 +86,17 @@ fn elsewhere(kind: Kind, project: &str) -> String {
     }
 }
 
+/// What `draw` draws of a record of `project`: where that is another than the page's, which the note above
+/// it names, the views it draws are told so.
+fn beneath_the_note(project: &Whose, draw: impl FnOnce() -> AnyView + Send + 'static) -> AnyView {
+    match project {
+        Whose::This => draw(),
+        Whose::Other(project) => {
+            view! { <Provider value=ProjectSaidAbove(project.record)>{draw()}</Provider> }.into_any()
+        }
+    }
+}
+
 impl Thing {
     /// The model by which the app's own view draws it, from the app's store; none for one that is a line.
     pub fn model(&self) -> Option<Model> {
@@ -102,11 +116,14 @@ impl Thing {
 
     /// The thing itself. The app's store must be open for one that has a [`model`](Self::model).
     pub fn view(&self) -> AnyView {
+        let id = self.id;
         match self.model() {
             None => view! { <p>{line(self.kind, &self.name)}</p> }.into_any(),
-            // Its full mode is the form the Scopes page edits it in.
-            Some(Model::Scope) => scope_row::heading(self.id),
-            Some(model) => modes::full(self.id, &Models::one(model)),
+            Some(model) => beneath_the_note(&self.project, move || match model {
+                // Its full mode is the form the Scopes page edits it in.
+                Model::Scope => scope_row::heading(id),
+                model => modes::full(id, &Models::one(model)),
+            }),
         }
     }
 }
@@ -178,6 +195,25 @@ mod tests {
         ] {
             assert_eq!(named(&found).unwrap(), (kind, name.to_string()));
         }
+    }
+
+    /// A view of the app drawn in the panel, and one within it that is drawn again later: beneath the note of
+    /// a record of beta both are told that beta has been named, and for a record of the page's own, which has
+    /// no note, neither is told anything.
+    #[test]
+    fn the_views_beneath_the_note_are_told_which_project_it_names() {
+        let told = || format!("{:?}", use_context::<ProjectSaidAbove>());
+        let drawn = |project| {
+            let view = beneath_the_note(&project, move || view! { <p>{told()}</p> <p>{move || told()}</p> }.into_any());
+            view.to_html()
+        };
+        let beta = ProjectRecord { record: id(9), uuid: Uuid::nil(), name: "beta".into() };
+        let named = format!("{:?}", Some(ProjectSaidAbove(beta.record)));
+        // The owner that the page's own root gives the views.
+        Owner::new().with(|| {
+            assert_eq!(drawn(Whose::Other(beta)).matches(&named).count(), 2);
+            assert_eq!(drawn(Whose::This).matches("None").count(), 2);
+        });
     }
 
     /// A task and a scope of another project: each says which, the scope has no box to ask for a change
