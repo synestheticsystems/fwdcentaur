@@ -4,7 +4,7 @@
 use super::*;
 use fwd_core::memories::{self, Actor, NewMemory, ATTACHED_TO_SESSION_THRESHOLD};
 use fwd_core::working_set::Holder;
-use fwd_core::{intentions, ops};
+use fwd_core::{intentions, ops, rules::short_id};
 
 /// Makes the agent `name` of alpha with `role`, bound to `subject`, whatever its issuer.
 async fn bound(client: &Client, name: &str, role: AgentRole, subject: &str) -> Result<EntityId> {
@@ -35,8 +35,8 @@ fn refused(s: &Scratch, name: &str) -> Result<String> {
 
 /// A skill names the session on the command, since nothing stamps a command it runs as it loads:
 /// `--session` reads what the session's own thread holds, whoever runs it, a subagent's stamp
-/// included, and writes nothing, and only `fwd context` takes it. A session no principal is bound
-/// to gets one line, which names it as the command did and says how a principal comes to be bound to
+/// included, and writes nothing, and only `fwd context` takes it. A session no principal was ever
+/// bound to gets one line, which names it as the command did and says how a principal comes to be bound to
 /// it in the words of the person's view of it, exit 0, and in JSON a state that says so in the same.
 #[test]
 fn a_session_named_on_the_command_reads_as_its_own_thread_whoever_runs_it_and_writes_nothing() -> Result<()> {
@@ -144,49 +144,70 @@ async fn the_own_thread_of_a_session_of_any_issuer_is_read_by_either_name_and_ei
 }
 
 /// A session whose subagent has a principal, and whose own thread has none, or one that retired, has
-/// nothing to show, and the line names the session as the command did.
+/// nothing to show. The line names the session as the command did and tells the two apart: an own
+/// thread never bound is told how it comes to be, and one whose principal retired how its agent comes
+/// back, in text and as the JSON's `fix`. What the second says is so: the agent runs it, with no role
+/// given, and is read for again, where naming itself anew is refused it.
 #[test]
-fn a_session_with_nobody_at_work_on_its_own_thread_has_nothing_to_show() -> Result<()> {
+fn an_own_thread_with_nobody_at_work_has_nothing_to_show_and_a_retired_one_is_told_how_it_comes_back() -> Result<()> {
     let s = Scratch::new()?;
     s.json(&s.alpha, Some("a1"), &["principal", "add", "impl-a1", "--role", "implementer"])?;
     let in_full = format!("claude-code:{SESSION}");
-    let says_so = || -> Result<()> {
+    let says = |but: &str, fix: &str| -> Result<()> {
         for name in [SESSION, &in_full] {
-            let text = of_session(&s, name, &[])?;
-            let nobody = format!(
-                "fwd: nothing to show: no principal is bound to the own thread of the session {name} in any project."
+            assert_eq!(
+                of_session(&s, name, &[])?,
+                format!("fwd: nothing to show: no principal is bound to the own thread of the session {name} in any project{but}. {fix}\n")
             );
-            assert!(text.starts_with(&nobody), "{text}");
+            let state = s.json(&s.alpha, None, &["context", "--session", name])?;
+            assert_eq!((&state["state"], &state["fix"]), (&json!("unbound"), &json!(fix)));
         }
         Ok(())
     };
-    says_so()?;
+    says("", "Its agent names itself with `fwd principal add <name> --role <role>`, or a principal that exists already is bound to it (`fwd principal bind`).")?;
     s.json(&s.alpha, Some("main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
     assert!(of_session(&s, SESSION, &[])?.contains("lead-sam"));
     s.json(&s.alpha, Some("main"), &["principal", "retire", "lead-sam"])?;
-    says_so()
+    says(
+        ", except retired ones",
+        "Its agent comes back with `fwd principal add <its own name>`, run in the project it retired in.",
+    )?;
+    let anew = s.command(&s.alpha, Some("main"), &["principal", "add", "lead-anew", "--role", "lead"]).output()?;
+    let refused = String::from_utf8(anew.stderr)?;
+    assert!(!anew.status.success() && refused.contains("which is @lead-sam already"), "{refused}");
+    s.json(&s.alpha, Some("main"), &["principal", "add", "lead-sam"])?;
+    assert!(of_session(&s, SESSION, &[])?.contains("lead-sam"));
+    Ok(())
 }
 
 /// A key two sessions have names neither: the command says both full ids and reads nothing. By its
-/// full id each is read, and a cut text names the session so too in the command it gives for the
-/// standing directions whole and in the one for the records it left out: run as printed, it prints
-/// both.
+/// full id each is read, and nothing of the other's with it; and a cut text names the session so too
+/// in the command it gives for the standing directions whole and in the one for the records it left
+/// out: run as printed, it prints both.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_key_several_sessions_have_is_refused_and_each_is_read_by_its_full_id() -> Result<()> {
     let s = Scratch::new()?;
     s.json(&s.alpha, Some("main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
     let same_key = format!("zed9:{SESSION}");
-    bound(&s.client(&s.alpha).await?, "lead-same-key", AgentRole::Lead, &format!("{same_key}/main")).await?;
-    let task = s.made(&s.alpha, None, &["--as", "lead-same-key", "task", "create", "Resume a stream"])?;
-    s.json(&s.alpha, None, &["--as", "lead-same-key", "task", "start", &task])?;
+    bound(&s.client(&s.alpha).await?, "lead-kim", AgentRole::Lead, &format!("{same_key}/main")).await?;
+    for (agent, by, title) in
+        [(Some("main"), &[][..], "Draw the panel"), (None, &["--as", "lead-kim"], "Resume a stream")]
+    {
+        let task = s.made(&s.alpha, agent, &[by, &["task", "create", title]].concat())?;
+        s.json(&s.alpha, agent, &[by, &["task", "start", &task]].concat())?;
+    }
     let said = refused(&s, SESSION)?;
     let several = format!(
         "`{SESSION}` is the key of several sessions, claude-code:{SESSION}, {same_key}: name one by its full id"
     );
     assert!(said.contains(&several), "{said}");
 
-    let sams = of_session(&s, &format!("claude-code:{SESSION}"), &[])?;
-    assert!(sams.contains("lead-sam") && !sams.contains("lead-same-key"), "{sams}");
+    let holds = |read: &str, whose: [&str; 2], others: [&str; 2]| {
+        assert!(whose.iter().all(|held| read.contains(held)), "{whose:?}: {read}");
+        assert!(!others.iter().any(|held| read.contains(held)), "{others:?}: {read}");
+    };
+    let (sams, kims) = (["lead-sam", "Draw the panel"], ["lead-kim", "Resume a stream"]);
+    holds(&of_session(&s, &format!("claude-code:{SESSION}"), &[])?, sams, kims);
     let cut = of_session(&s, &same_key, &["--max-chars", "10"])?;
     assert!(!cut.contains("Resume a stream"), "{cut}");
     let given = format!("fwd context --session {same_key} --format text");
@@ -194,26 +215,26 @@ async fn a_key_several_sessions_have_is_refused_and_each_is_read_by_its_full_id(
     assert!(cut.lines().any(|line| line == short), "{cut}");
     assert!(cut.lines().last().is_some_and(|last| last.contains(&format!("`{given}`"))), "{cut}");
     let rest = s.text(&s.alpha, None, &given.split(' ').skip(1).collect::<Vec<_>>())?;
-    assert!(rest.contains("lead-same-key") && rest.contains("Resume a stream"), "{rest}");
+    holds(&rest, kims, sams);
     assert!(rest.lines().any(|line| line == UPKEEP), "{rest}");
     Ok(())
 }
 
 /// An own thread that two principals at work are bound to, one by each of its spellings, is refused by
-/// either name of its session, which the refusal gives as the command did; once one of them has
-/// retired, the other is read for.
+/// either name of its session, which the refusal gives as the command did. It names each principal by
+/// its id: once one of them is retired by it, as the refusal says, the other is read for.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_own_thread_bound_under_both_its_spellings_is_refused_until_one_retires() -> Result<()> {
     let s = Scratch::new()?;
     let client = s.client(&s.alpha).await?;
-    bound(&client, "lead-main", AgentRole::Lead, "zed9:t1/main").await?;
-    bound(&client, "impl-key", AgentRole::Implementer, "zed9:t1/t1").await?;
+    let lead = short_id(&bound(&client, "lead-main", AgentRole::Lead, "zed9:t1/main").await?);
+    let by_key = short_id(&bound(&client, "impl-key", AgentRole::Implementer, "zed9:t1/t1").await?);
     for name in ["t1", "zed9:t1"] {
         let said = refused(&s, name)?;
-        let spelled = format!("the own thread of the session {name} is bound under two spellings, zed9:t1/main and zed9:t1/t1, and this command reads for one agent");
-        assert!(said.contains(&spelled), "{said}");
+        let whole = format!("the own thread of the session {name} is bound under two spellings, zed9:t1/main to {lead} (@lead-main in alpha), and zed9:t1/t1 to {by_key} (@impl-key in alpha). Both name one agent, and this command reads the principals of one spelling: retire each principal of the spelling the agent does not run as, with `fwd principal retire <its id>` in its project");
+        assert!(said.contains(&whole), "{said}");
     }
-    s.json(&s.alpha, None, &["--as", "lead-main", "principal", "retire", "lead-main"])?;
+    s.json(&s.alpha, None, &["principal", "retire", &lead])?;
     for name in ["t1", "zed9:t1"] {
         let text = of_session(&s, name, &[])?;
         assert!(text.contains("impl-key") && !text.contains("lead-main"), "{text}");

@@ -296,7 +296,7 @@ pub fn Steps(task: EntityId) -> impl IntoView {
     let press = move |edge: EntityId, was_checked: bool| {
         let Some(me) = session::me() else { return };
         spawn_local(async move {
-            match ops::check_step(&graph(), me, edge, !was_checked).await {
+            match session::write(ops::check_step(&graph(), me, edge, !was_checked)).await {
                 Ok(_) => {
                     session::wrote(me);
                     error.try_set(None)
@@ -353,7 +353,7 @@ pub fn Steps(task: EntityId) -> impl IntoView {
         let at = all.iter().position(|s| s.edge == edge);
         let next = at.and_then(|i| all.get(i + 1).or(i.checked_sub(1).and_then(|j| all.get(j)))).map(|s| s.edge);
         spawn_local(async move {
-            match ops::remove_step(&graph(), me, task, edge, &why, retiring).await {
+            match session::write(ops::remove_step(&graph(), me, task, edge, &why, retiring)).await {
                 Ok(_) => {
                     session::wrote(me);
                     open_removal(None);

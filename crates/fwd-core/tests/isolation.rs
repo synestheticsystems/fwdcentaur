@@ -397,7 +397,8 @@ struct Opened {
 }
 
 impl Opened {
-    fn on<R: RecordViews>(name: &'static str, query: LiveQuery<R>) -> Opened {
+    fn on<R: RecordViews>(name: &'static str, query: impl Into<LiveQuery<R>>) -> Opened {
+        let query = query.into();
         let heard = Heard::on(&query);
         Opened { name, heard, holds: Box::new(move || query.get().iter().map(|read| read.own().id()).collect()) }
     }

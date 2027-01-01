@@ -44,6 +44,7 @@ mod graph;
 #[cfg(feature = "cloud")]
 mod http;
 mod inbox;
+mod kept_query;
 mod keys;
 mod labels;
 mod layout;

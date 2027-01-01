@@ -162,14 +162,19 @@ async fn bind_takes_over_a_principal_from_before_the_plugin_once_and_on_purpose(
     );
     // A person is never bound; a name no principal has is no one to take over.
     let person = refusal(ops::bind_principal(&graph, "dnorman", &agent("a3"), Some(daniel)).await);
-    assert!(person.starts_with("`@dnorman` is a person, and a person acts from their own terminal"), "{person}");
+    assert!(
+        person.starts_with("`@dnorman` is a person, and a person acts from their own terminal, never as an agent: "),
+        "{person}"
+    );
     let nobody = refusal(ops::bind_principal(&graph, "ghost", &agent("a3"), None).await);
     assert!(
         nobody.starts_with("no principal of this project is named `ghost`, so there is none to take over"),
         "{nobody}"
     );
-    // A name another principal has, given to `add` by an agent that has not named itself, says it
-    // may be taken over, when it is an agent no agent is bound to.
+    // A name another principal has, given to `add` by an agent that has not named itself, is that
+    // principal's alone, from the agent bound to it; and the refusal says it may be taken over, when
+    // it is an agent no agent is bound to.
+    let only_its_own = "only that principal, acting as itself (from the agent bound to it), adds itself again";
     let lead2 = ops::add_principal(&graph, "pilot-lead", Some(AgentRole::Implementer), None, None, None, None).await?;
     let taken_name = refusal(
         ops::add_principal(&graph, "pilot-lead", Some(AgentRole::Implementer), None, None, None, Some(&agent("a4")))
@@ -177,15 +182,27 @@ async fn bind_takes_over_a_principal_from_before_the_plugin_once_and_on_purpose(
     );
     assert!(
         taken_name.starts_with("the name `pilot-lead` is taken")
+            && taken_name.contains(only_its_own)
             && taken_name.ends_with("if it is yours from before the fwd plugin, take it over, once: `fwd --as pilot-lead principal bind pilot-lead`"),
         "{taken_name}"
     );
     assert_eq!(subject_of(&graph, lead2).await?, None);
+    let name_of_a_bound_one = refusal(
+        ops::add_principal(&graph, "claude", Some(AgentRole::Implementer), None, None, None, Some(&agent("a4"))).await,
+    );
+    assert!(
+        name_of_a_bound_one.starts_with("the name `claude` is taken")
+            && name_of_a_bound_one.contains(only_its_own)
+            && !name_of_a_bound_one.contains("take it over"),
+        "{name_of_a_bound_one}"
+    );
     Ok(())
 }
 
-/// The person's bind takes the subject of an agent, whatever its issuer, and no other text, a person's
-/// account elsewhere among them, which leaves the lead bound to nothing.
+/// The person's bind takes the subject of an agent, whatever its issuer, and no other text, which
+/// leaves the lead bound to nothing: neither one that is no agent's, a person's account elsewhere
+/// among them, nor one in an agent's form with a part no id may be, which no call would carry. An id
+/// is as long as 128 characters and no longer.
 #[tokio::test]
 async fn the_persons_bind_takes_an_agents_subject_and_no_other_text() -> Result<()> {
     let graph = project().await?;
@@ -195,8 +212,29 @@ async fn the_persons_bind_takes_an_agents_subject_and_no_other_text() -> Result<
         assert!(refused.starts_with(&format!("`{text}` is not an agent's subject")), "{refused}");
         assert_eq!(subject_of(&graph, lead).await?, None, "{text}");
     }
+    let (longest, too_long) = ("a".repeat(128), "a".repeat(129));
+    for (text, part, what) in [
+        ("zed 9:s/t", "zed 9", "an issuer"),
+        (":s/t", "", "an issuer"),
+        ("codex:/t", "", "a session's key"),
+        ("codex:bad key/t1", "bad key", "a session's key"),
+        (&format!("codex:{too_long}/t"), &too_long, "a session's key"),
+        ("codex:s/", "", "an agent's id"),
+        ("codex:s/t/u", "t/u", "an agent's id"),
+        ("codex:s/t ", "t ", "an agent's id"),
+        (&format!("codex:s/{too_long}"), &too_long, "an agent's id"),
+    ] {
+        let refused = refusal(ops::admin_bind(&graph, "lead-streams", text).await);
+        let words = format!("`{part}` is not {what}: an id is 1 to 128 letters, digits, `.`, `_` and `-`");
+        assert_eq!(refused, words, "{text}");
+        assert_eq!(subject_of(&graph, lead).await?, None, "{text}");
+    }
     assert_eq!(ops::admin_bind(&graph, "lead-streams", "zed9:s1/main").await?, lead);
     assert_eq!(subject_of(&graph, lead).await?.as_deref(), Some("zed9:s1/main"));
+    let long = ops::add_principal(&graph, "lead-long", Some(AgentRole::Lead), None, None, None, None).await?;
+    let subject = format!("zed9:{longest}/{longest}");
+    assert_eq!(ops::admin_bind(&graph, "lead-long", &subject).await?, long);
+    assert_eq!(subject_of(&graph, long).await?, Some(subject));
     Ok(())
 }
 

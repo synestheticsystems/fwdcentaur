@@ -6,17 +6,19 @@ use super::selections::{
     among, answers_to, equals, open_questions_by, open_questions_to, relations_to_any, touching,
     unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
 };
-use super::{NodeGraph, ProjectGraph, RecordViews};
+use super::{ProjectGraph, RecordViews};
 use crate::messages::migrated::MigratedMessage;
 use crate::messages::MessageParts;
 use crate::model::*;
 use crate::query::{comparing, selecting};
-use ankurah::ankql::ast::{ComparisonOperator, Parsed, Predicate};
+use ankurah::ankql::ast::{ComparisonOperator, Parsed, Predicate, Selection};
+use ankurah::component::{Projection, Views};
 use ankurah::error::RetrievalError;
-use ankurah::{EntityId, LiveQuery, MatchArgs, Value};
+use ankurah::{Context, EntityId, LiveQuery, MatchArgs, Value};
 use ankurah_commons::messaging::{Message, MessageView};
 use ankurah_commons::records::{Created, CreatedView};
 use std::collections::BTreeSet;
+use std::ops::Deref;
 
 /// The live forms of a project's lists, and of the relations to a record.
 impl ProjectGraph {
@@ -24,14 +26,14 @@ impl ProjectGraph {
     pub fn query<R: RecordViews>(
         &self,
         args: impl TryInto<MatchArgs<Parsed>, Error = impl Into<RetrievalError>>,
-    ) -> Result<LiveQuery<R>, RetrievalError> {
+    ) -> Result<SelectedQuery<R>, RetrievalError> {
         let args = args.try_into().map_err(Into::into)?;
-        self.ctx.query::<R::Select>(self.scoped(args))
+        SelectedQuery::open::<R::Select>(&self.ctx, self.scoped(args))
     }
 
     /// A live query on every record of the project's read as `R`.
-    pub fn query_all<R: RecordViews>(&self) -> Result<LiveQuery<R>, RetrievalError> {
-        self.ctx.query::<R::Select>(self.everything())
+    pub fn query_all<R: RecordViews>(&self) -> Result<SelectedQuery<R>, RetrievalError> {
+        SelectedQuery::open::<R::Select>(&self.ctx, self.everything())
     }
 
     /// A live query on what [`ProjectGraph::relations_to`] reads.
@@ -90,9 +92,9 @@ impl ProjectGraph {
         &self,
         field: &str,
         about: EntityId,
-    ) -> Result<LiveQuery<(PlacementView, MessageParts)>, RetrievalError> {
+    ) -> Result<SelectedQuery<(PlacementView, MessageParts)>, RetrievalError> {
         let on_it = selecting(equals(field, Value::Ref(about)));
-        self.ctx.query::<(Placement, (Message, Created, MessageRouting))>(on_it)
+        SelectedQuery::open::<(Placement, (Message, Created, MessageRouting))>(&self.ctx, on_it)
     }
 
     /// A live query on every message a migration made, of every project, each with its mark: by which a
@@ -100,15 +102,15 @@ impl ProjectGraph {
     /// notification (`crate::messages::migrated`). It names no property of the mark: where no record of
     /// the store carries it, the store's engine would answer a selection that does by loading every
     /// record it holds.
-    pub fn query_migrated_messages(&self) -> Result<LiveQuery<MigratedMessage>, RetrievalError> {
-        NodeGraph::new(self.ctx.clone()).query_all()
+    pub fn query_migrated_messages(&self) -> Result<SelectedQuery<MigratedMessage>, RetrievalError> {
+        SelectedQuery::open::<<MigratedMessage as RecordViews>::Select>(&self.ctx, selecting(Predicate::True))
     }
 
     /// A live query on every project of the node: the names by which a page names a record of
     /// another project beside it. A project is no project's record, so this lists no project's
     /// records.
-    pub fn query_projects(&self) -> Result<LiveQuery<ProjectView>, RetrievalError> {
-        self.ctx.query::<Project>(selecting(Predicate::True))
+    pub fn query_projects(&self) -> Result<SelectedQuery<ProjectView>, RetrievalError> {
+        SelectedQuery::open::<Project>(&self.ctx, selecting(Predicate::True))
     }
 }
 
@@ -159,6 +161,47 @@ impl ProjectGraph {
     /// id the node holds no record of as `R` gives it no result.
     pub fn query_followed<R: RecordViews>(&self, id: EntityId) -> Result<LiveQuery<R>, RetrievalError> {
         self.ctx.query::<R::Select>(selecting(equals("id", Value::Ref(id))))
+    }
+}
+
+/// A live query with what it selects, by which it can be asked for again: Ankurah gives a query up for
+/// good when its peer answers the asking with an error, and takes it up again only under a selection
+/// given anew, which the query does not give back.
+#[derive(Clone)]
+pub struct SelectedQuery<R: Views> {
+    query: LiveQuery<R>,
+    selection: Selection<Parsed>,
+}
+
+impl<R: Views> SelectedQuery<R> {
+    /// Opens the query on what `args` selects of `P`, whose views are `R`.
+    fn open<P: Projection<Views = R>>(
+        ctx: &Context,
+        args: impl Into<MatchArgs<Parsed>>,
+    ) -> Result<Self, RetrievalError> {
+        let args = args.into();
+        let selection = args.selection.clone();
+        Ok(SelectedQuery { query: ctx.query::<P>(args)?, selection })
+    }
+
+    /// Asks the peer again for what the query selects. Its results and its listeners stay, and what
+    /// came or left since is told as changes; its error is cleared until the peer has answered.
+    pub fn ask_again(&self) -> Result<(), RetrievalError> {
+        self.query.update_selection(self.selection.clone())
+    }
+}
+
+impl<R: Views> Deref for SelectedQuery<R> {
+    type Target = LiveQuery<R>;
+
+    fn deref(&self) -> &LiveQuery<R> {
+        &self.query
+    }
+}
+
+impl<R: Views> From<SelectedQuery<R>> for LiveQuery<R> {
+    fn from(selected: SelectedQuery<R>) -> LiveQuery<R> {
+        selected.query
     }
 }
 

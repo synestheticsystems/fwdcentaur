@@ -32,7 +32,7 @@ use crate::ops;
 use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction};
 use crate::references;
 use ankurah::error::RetrievalError;
-use ankurah::property::{Json, PropertyAccessError, PropertyError, Ref};
+use ankurah::property::{PropertyAccessError, PropertyError, Ref};
 use ankurah::EntityId;
 use ankurah_commons::messaging::{Message, MessageView};
 use ankurah_commons::records::{CreatedView, EditedView};
@@ -98,7 +98,7 @@ pub(crate) async fn create(trx: &ProjectTransaction, message: NewMessage<'_>, at
         anchor: message.anchor.map(Ref::new),
         scope: message.scope.map(Ref::new),
         decision: message.decision.map(Ref::new),
-        context: Json::new(message.context),
+        context: stored_json(message.context),
     };
     let written = lifecycle::created(message.author, at);
     let (made, ..) = trx.create(&(Placement { project: trx.project() }, said, written, routing)).await?;

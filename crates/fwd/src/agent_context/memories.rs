@@ -1,11 +1,13 @@
 //! The memories in what `fwd context` prints: those attached to the agent, one line each, once
 //! however many of its principals they are attached to, with how many could not be read, and, for a
 //! session's own thread, how many others its subagents have. They stand after what each principal
-//! holds, being the agent's and no one principal's. To print a memory is not to say that it was of
-//! use, so this only reads.
+//! holds, being the agent's and no one principal's. Where the read of them fails, one line says so in
+//! their place ([`MemoriesNotRead`]), and what else the agent holds is printed all the same. To print a
+//! memory is not to say that it was of use, so this only reads.
 
 use super::unreadable_json;
 use crate::nudges::Nudge;
+use crate::snippet;
 use ankurah::EntityId;
 use anyhow::Result;
 use fwd_core::memories::{at_a_start, AtAStart, Attached, Attachees};
@@ -27,6 +29,15 @@ pub(super) struct Memories {
     /// How many its whole session has; none where the reader's session is not known, or where the
     /// reader is a subagent that has none of its own, and so none that it can let go.
     of_session: Option<usize>,
+    /// Whether the reader is its session's own thread, which can let go of any of the session's.
+    own_thread: bool,
+}
+
+/// That the memories could not be read at all, which `fwd context` says where they would stand. One that
+/// could not be read among others that could is counted instead ([`Memories::unreadable`]).
+pub(super) struct MemoriesNotRead {
+    /// The start of the error, on one line.
+    why: String,
 }
 
 /// A memory as its line and its JSON give it.
@@ -46,12 +57,18 @@ impl Memories {
         let AtAStart { own, of_subagents, of_session } = at_a_start(graph, &whose).await?;
         let listed = own.listed.iter().map(|attached| Memory::of(&known, attached)).collect::<Result<_>>()?;
         let of_session = whose.session().map(|_| of_session).filter(|n| *n > 0);
-        Ok(Memories { listed, unreadable: own.unreadable.into_keys().collect(), of_subagents, of_session })
+        Ok(Memories {
+            listed,
+            unreadable: own.unreadable.into_keys().collect(),
+            of_subagents,
+            of_session,
+            own_thread: whose.is_own_thread(),
+        })
     }
 
-    /// What asks the agent to go through its session's memories, where they are many.
+    /// What asks the agent to go through the memories it can let go, where its session's are many.
     pub(super) fn nudge(&self) -> Option<Nudge> {
-        self.of_session.and_then(Nudge::of_memories)
+        self.of_session.and_then(|held| Nudge::of_memories(held, self.own_thread))
     }
 
     /// The lines of the text: a heading that counts every one there is, and the first `shown` of
@@ -86,6 +103,25 @@ impl Memories {
             "of_subagents": self.of_subagents,
             "records": records,
         })
+    }
+}
+
+impl MemoriesNotRead {
+    /// How many characters of the error are said: the store's can hold a whole statement, which is longer
+    /// than all that an agent is given as its context starts over.
+    const WHY_LIMIT: usize = 200;
+
+    pub(super) fn new(why: &anyhow::Error) -> MemoriesNotRead {
+        MemoriesNotRead { why: snippet(&format!("{why:#}"), Self::WHY_LIMIT) }
+    }
+
+    pub(super) fn line(&self) -> String {
+        format!("Your memories could not be read ({}); `fwd memory list` may say more.", self.why)
+    }
+
+    /// The section of the JSON, with why it holds no records in their place.
+    pub(super) fn json(&self) -> Value {
+        json!({"section": "memories", "state": "unavailable", "reason": self.why})
     }
 }
 
@@ -126,9 +162,10 @@ impl Memory {
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::tests::{contents, holding, project};
-    use super::super::{Contents, Format};
-    use super::{Memories, Memory};
+    use super::super::{Answer, Contents, Format};
+    use super::{Memories, MemoriesNotRead, Memory};
     use ankurah::EntityId;
+    use anyhow::anyhow;
     use fwd_core::memories::ATTACHED_TO_SESSION_THRESHOLD;
     use fwd_core::rules::short_id;
     use fwd_core::working_set::SectionKind::*;
@@ -138,11 +175,17 @@ pub(super) mod tests {
         EntityId::from_bytes([n; 32])
     }
 
-    /// The first `n` memories of an agent, by their number, each titled by it, all that reads, with no
+    /// The first `n` memories of an own thread, by their number, each titled by it, all that reads, with no
     /// count of its subagents' or of its session's.
     pub(in super::super) fn memories(n: u8) -> Memories {
         let memory = |n: u8| Memory { id: id(n), title: format!("memory {n}"), elsewhere: None };
-        Memories { listed: (0..n).map(memory).collect(), unreadable: Vec::new(), of_subagents: None, of_session: None }
+        Memories {
+            listed: (0..n).map(memory).collect(),
+            unreadable: Vec::new(),
+            of_subagents: None,
+            of_session: None,
+            own_thread: true,
+        }
     }
 
     /// [`memories`], of an agent whose session has `of_session`.
@@ -164,7 +207,7 @@ pub(super) mod tests {
     fn holding_two(memories: Memories) -> Contents {
         let mut last = holding(0, &[(Assigned, 1, 1)]);
         last.sections[0].records[0].project = project(1);
-        Contents { memories: Some(memories), ..contents(vec![holding(0, &[(Assigned, 1, 1)]), last]) }
+        Contents { memories: Some(Ok(memories)), ..contents(vec![holding(0, &[(Assigned, 1, 1)]), last]) }
     }
 
     /// The memories stand once, after the lists of the agent's last principal, each on one line with its
@@ -232,6 +275,26 @@ pub(super) mod tests {
 
         let p = Contents { memories: None, ..p };
         assert_eq!(p.json(&p.fit(None, |_| 0), 0)["sections"].as_array().map(Vec::len), Some(1));
+    }
+
+    /// An error is said by its first 200 characters on one line with the cut marked, and a short one whole,
+    /// with what it happened in. No budget leaves the line out, though it leaves out every record, and
+    /// the last line names no memory among what it left out.
+    #[test]
+    fn memories_that_were_not_read_are_said_by_the_start_of_the_error_under_any_budget() {
+        let long = MemoriesNotRead::new(&anyhow!("too many SQL variables in\nSELECT {}", "?, ".repeat(40_000)));
+        let start =
+            format!("too many SQL variables in SELECT {}", "?, ".repeat(60)).chars().take(200).collect::<String>();
+        assert_eq!(long.line(), format!("Your memories could not be read ({start}…); `fwd memory list` may say more."));
+        let short = MemoriesNotRead::new(&anyhow!("the store is closed").context("reading the attachments"));
+        let line = "Your memories could not be read (reading the attachments: the store is closed); `fwd memory list` may say more.";
+        assert_eq!(short.line(), line);
+
+        let p = Contents { memories: Some(Err(short)), ..holding_two(memories(0)) };
+        assert_eq!(between(&p, 0), [line]);
+        let Answer::Text(text) = p.answer(Some(1), &[]) else { panic!("text") };
+        assert!(text.lines().any(|said| said == line) && !text.contains("assigned 0"), "{text}");
+        assert!(!text.lines().last().is_some_and(|last| last.contains("memor")), "{text}");
     }
 
     /// Where the session has more memories than the threshold, one sentence after the memories asks the

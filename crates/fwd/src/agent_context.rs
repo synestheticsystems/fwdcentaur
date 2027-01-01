@@ -39,7 +39,8 @@ use fwd_core::session_key::{NotVouched, Origin};
 use fwd_core::session_view::COMES_TO_BE_BOUND;
 use fwd_core::subject::{self, SessionName};
 use fwd_core::working_set::{self, Addressee, Asking, Extent, Holder, Holding, Known, Record, RecordKind, SectionKind};
-use memories::Memories;
+use memories::{Memories, MemoriesNotRead};
+use own_thread::OwnThread;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::future::Future;
@@ -59,6 +60,13 @@ const LISTED_UNREAD: usize = 20;
 const NAME_YOURSELF: &str = "fwd principal add <name> --role <role>";
 const SUCCEED: &str = "fwd principal add <name> --succeeds <old name>";
 
+/// How a session's own thread comes back where every principal bound to it has retired, said to
+/// whoever names the session and may be none of its agents. To name itself anew, or to be bound to
+/// another principal, is refused it in a retired one's project, whose subject that one still holds;
+/// its own name, given by the agent itself, brings the retired one back (`fwd_core::ops::add_principal`).
+const COMES_BACK: &str =
+    "Its agent comes back with `fwd principal add <its own name>`, run in the project it retired in.";
+
 /// Whose working set `fwd context` reads where no principal is named: a Claude Code agent's, by the
 /// ids its command carries, the stamp's or the hook's; or the own thread's of the session `--session`
 /// names, found as the person's view of the session finds it (`subject::SessionName::find`).
@@ -73,8 +81,9 @@ pub(crate) enum ContextOf {
 enum ReadFor {
     /// The agent that runs the command, by its subject, and where its session's key comes from.
     Itself { subject: String, origin: Origin },
-    /// The own thread of the session `--session` names, by that name.
-    OwnThreadOf(SessionName),
+    /// The own thread of the session `--session` names, by that name, and whether a principal was
+    /// ever bound to it: where one was and none is at work, every one has retired.
+    OwnThreadOf { session: SessionName, ever_bound: bool },
 }
 
 /// How an agent no principal is bound to comes to hold work, by what fwd knows of its session.
@@ -95,10 +104,14 @@ enum WayIn {
     /// agent of its own; with what it is told then (`session_key::Origin::awaiting_the_app`), which a
     /// refused write tells it too.
     AwaitTheApp(String),
-    /// It is the agent of a session the command names, and whoever runs the command may be none of that
-    /// session's agents, so that nobody is told to name themselves: the line says of the session what the
-    /// person's view of it says (`fwd_core::session_view::COMES_TO_BE_BOUND`).
+    /// It is the own thread of a session the command names, which no principal was ever bound to.
+    /// Whoever runs the command may be none of that session's agents, so that nobody is told to name
+    /// themselves: the line says of the session what the person's view of it says
+    /// (`fwd_core::session_view::COMES_TO_BE_BOUND`).
     AsItsViewSays,
+    /// It is the own thread of a session the command names, and every principal bound to it has
+    /// retired: it comes back as one of those ([`COMES_BACK`]).
+    ComeBack,
 }
 
 /// `fwd context` for the agent `context_of` names. It runs from any directory, joining the daemon
@@ -149,9 +162,13 @@ pub(crate) async fn for_agent(
                 anyhow::Ok((name.find(&client.graph, &known).await?, known))
             };
             let (named, known) = client.while_connected(find).await?;
-            let subject = own_thread::subject_at_work(&named, &known)?;
+            let (subject, ever_bound) = match OwnThread::find(&named, &known)? {
+                OwnThread::AtWork(subject) => (Some(subject), true),
+                OwnThread::AllRetired => (None, true),
+                OwnThread::NeverBound => (None, false),
+            };
             let session = named.name.to_string();
-            (subject, None, ReadFor::OwnThreadOf(named.name), Some(session))
+            (subject, None, ReadFor::OwnThreadOf { session: named.name, ever_bound }, Some(session))
         }
     };
     let read = async {
@@ -244,16 +261,17 @@ pub(crate) async fn for_app(app: &App, max_chars: Option<usize>, include: &[Sect
 }
 
 /// What `fwd context` reads of whomever it is run for: their working set, one holding for each
-/// principal, and their memories, where those are included.
+/// principal, and their memories, where those are included, or that these could not be read.
 #[derive(Default)]
 struct Held {
     holdings: Vec<Holding>,
-    memories: Option<Memories>,
+    memories: Option<Result<Memories, MemoriesNotRead>>,
 }
 
 impl Held {
     /// What `holder` holds, as `include` selects it (everything when it names no section), with the
-    /// ready tasks of `here`, the project the command runs in, by its record.
+    /// ready tasks of `here`, the project the command runs in, by its record. A read of the memories that
+    /// fails costs the reader nothing else it holds.
     async fn read(
         graph: &ProjectGraph,
         holder: Holder<'_>,
@@ -264,7 +282,7 @@ impl Held {
         let included = include.is_empty() || include.contains(&Section::Memories);
         // An agent no principal is bound to is given one line alone, so no memory is read for it.
         let memories = match included && !holdings.is_empty() {
-            true => Some(Memories::read(graph, holder).await?),
+            true => Some(Memories::read(graph, holder).await.map_err(|why| MemoriesNotRead::new(&why))),
             false => None,
         };
         Ok(Held { holdings, memories })
@@ -353,8 +371,9 @@ struct Contents {
     /// How many of the tasks assigned to each principal are in its backlog and on hold, in
     /// `holdings`' order: said as counts, and not listed.
     aside: Vec<SetAside>,
-    /// The memories attached to whomever it was read for, none where they are not included.
-    memories: Option<Memories>,
+    /// The memories attached to whomever it was read for, or that they could not be read; none where
+    /// they are not included.
+    memories: Option<Result<Memories, MemoriesNotRead>>,
     /// The agent read for, which the line for an agent no principal is bound to names.
     agent: Option<ReadFor>,
     /// The project the directory the command runs in finds ([`directory_project`]): a command the
@@ -416,10 +435,9 @@ impl Contents {
 
     /// What to print, fitted to `max_chars`, or with `--format hook` to [`Budget::Start`]; a hook's
     /// text ends with `notices` before its last lines, as other commands say them beside their
-    /// answer. Which intentions keep their words is chosen first ([`Contents::fit_words`]), since the
-    /// standing directions are shortened and every record is left out before any intention's words; the
-    /// records then fill what room those words leave. Where leaving out every record still leaves
-    /// it longer than the budget, its last line says so, with both numbers.
+    /// answer. Which intentions keep their words and which records are given is chosen together
+    /// ([`Contents::fit_with_words`]). Where leaving out every record and all words still leaves it
+    /// longer than the budget, its last line says so, with both numbers.
     fn answer(&self, max_chars: Option<usize>, notices: &[String]) -> Answer {
         let budget = max_chars.map(Budget::MaxChars).or((self.format == Format::Hook).then_some(Budget::Start));
         let room = budget.map(Budget::room);
@@ -430,8 +448,8 @@ impl Contents {
             Format::Json => {
                 // The JSON holds the words of an intention since ended too.
                 let most = self.intentions.len();
-                let words = self.fit_words(room, most, |shown, words| size(&pretty(&self.json(shown, words))));
-                let shown = self.fit(room, |shown| size(&pretty(&self.json(shown, words))));
+                let (shown, words) =
+                    self.fit_with_words(room, most, |shown, words| size(&pretty(&self.json(shown, words))));
                 let json = self.json(&shown, words);
                 let length = size(&pretty(&json));
                 let too_long = room.filter(|room| length > *room).map(|_| length);
@@ -441,8 +459,7 @@ impl Contents {
                 let notices = if self.format == Format::Hook { notices } else { &[] };
                 let most = self.active();
                 let text = |shown: &Shown, words, too_long| self.text(shown, words, notices, budget, too_long);
-                let words = self.fit_words(room, most, |shown, words| size(&text(shown, words, None)));
-                let shown = self.fit(room, |shown| size(&text(shown, words, None)));
+                let (shown, words) = self.fit_with_words(room, most, |shown, words| size(&text(shown, words, None)));
                 let mut fitted = text(&shown, words, None);
                 if room.is_some_and(|room| size(&fitted) > room) {
                     // The line states the length of the text that holds it, so its count is found
@@ -487,7 +504,8 @@ impl Contents {
     /// with records shown, one line each, a record of another project than its principal's naming
     /// that project, after its active tasks how many tasks it has in its backlog and how many on
     /// hold, when it has any, and what of each section could not be read; then the agent's memories
-    /// ([`Memories::lines`]); then what asks it to go through what its session holds, where that is many
+    /// ([`Memories::lines`]), or the line that says they could not be read ([`MemoriesNotRead::line`]),
+    /// which no budget leaves out; then what asks it to go through what its session holds, where that is many
     /// ([`Contents::nudges`]), which no budget leaves out; then what it is told of keeping these lists true
     /// ([`Contents::upkeep`]), `notices`, how to go on, the two in one line where a budget shortened them
     /// ([`Contents::short_directions`]), and the last line ([`Contents::last_line`]):
@@ -540,9 +558,13 @@ impl Contents {
                 }
             }
         }
-        lines.extend(self.memories.iter().flat_map(|m| m.lines(shown.memories)));
+        match &self.memories {
+            Some(Ok(memories)) => lines.extend(memories.lines(shown.memories)),
+            Some(Err(not_read)) => lines.push(not_read.line()),
+            None => {}
+        }
         lines.extend(self.nudges().map(|nudge| nudge.says));
-        let whole = self.gives_directions_whole(shown, words);
+        let whole = self.gives_directions_whole(shown, words, budget);
         lines.push(if whole { self.upkeep() } else { self.short_directions() });
         lines.extend(notices.iter().cloned());
         lines.extend(self.next().filter(|_| whole));
@@ -599,7 +621,12 @@ impl Contents {
 
     /// What asks the agent to go through what its session holds, of each kind it holds many of.
     fn nudges(&self) -> impl Iterator<Item = Nudge> + '_ {
-        self.memories.iter().filter_map(Memories::nudge)
+        self.memories_read().and_then(Memories::nudge).into_iter()
+    }
+
+    /// The memories, where they are included and could be read.
+    fn memories_read(&self) -> Option<&Memories> {
+        self.memories.as_ref()?.as_ref().ok()
     }
 
     /// Whether the section `kind` is among those read for any holding.
@@ -607,12 +634,18 @@ impl Contents {
         self.holdings.iter().any(|h| h.sections.iter().any(|s| s.kind == kind))
     }
 
+    /// Whether the answer is a person's, who writes, touches and detaches no memory of their own.
+    fn read_for_a_person(&self) -> bool {
+        self.holdings.iter().all(|h| h.kind == PrincipalKind::Human)
+    }
+
     /// What the agent is told of keeping true what it has just read, in one line after its lists.
     /// The person reads the same lists beside the chat as what is current, so a task the agent
     /// stopped working on, a question since answered or an intention it no longer works by
     /// misleads them from the moment it is so until the agent says it, and an agent that says it
     /// only at the end says it late. So the line names, for the tasks, the questions and the memories
-    /// when they are included and for the intentions always, the commands that say it.
+    /// when they are included and for the intentions always, the commands that say it; those of the
+    /// memories to an agent alone, since each, as it is given there, refuses a person.
     fn upkeep(&self) -> String {
         let mut ways = Vec::new();
         if self.includes(SectionKind::Assigned) {
@@ -622,7 +655,7 @@ impl Contents {
             ways.push("`fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one");
         }
         ways.push("`fwd intention unassign <id>` when an intention no longer guides the work");
-        if self.memories.is_some() {
+        if self.memories.is_some() && !self.read_for_a_person() {
             ways.push("`fwd memory create '<one sentence>' --why <why>` for what the next reader would otherwise have to learn again, `fwd memory touch --for <what it bore on> <id>` for one that shaped what you did, and only for that, `fwd memory detach --reason <why> <id>` when one no longer bears on the work");
         }
         format!(
@@ -647,8 +680,8 @@ impl Contents {
 
     /// The JSON a panel draws: the page's address; the section of the active intentions, the first
     /// `words` of them with their words, and that of the memories, where they are included
-    /// ([`Memories::json`]); what asks the agent to go through what its session holds
-    /// ([`Contents::nudges`]); and for each principal its project, its name, its role and its
+    /// ([`Memories::json`]), or that they could not be read ([`MemoriesNotRead::json`]); what asks the agent
+    /// to go through what its session holds ([`Contents::nudges`]); and for each principal its project, its name, its role and its
     /// sections, each with how many records it shows of how many, the command that prints
     /// the rest when some are left out, how many could not be read and the first of them, and its
     /// records shown, in the text's order, each with its path on the page and, when it is another
@@ -663,6 +696,7 @@ impl Contents {
                 }
                 WayIn::AwaitTheApp(words) => words,
                 WayIn::AsItsViewSays => COMES_TO_BE_BOUND.to_string(),
+                WayIn::ComeBack => COMES_BACK.to_string(),
             };
             return json!({"state": "unbound", "page": self.page, "fix": fix});
         }
@@ -702,7 +736,10 @@ impl Contents {
             })
             .collect();
         let mut sections = vec![self.intentions_json(words)];
-        sections.extend(self.memories.iter().map(|m| m.json(shown.memories, &self.whole_command)));
+        sections.extend(self.memories.as_ref().map(|read| match read {
+            Ok(memories) => memories.json(shown.memories, &self.whole_command),
+            Err(not_read) => not_read.json(),
+        }));
         let nudges: Vec<Value> = self.nudges().map(|nudge| nudge.json()).collect();
         json!({"state": "bound", "page": self.page, "sections": sections, "nudges": nudges, "principals": principals})
     }
@@ -711,7 +748,7 @@ impl Contents {
     fn unbound_line(&self) -> String {
         let whom = match &self.agent {
             Some(ReadFor::Itself { subject, .. }) => subject::words(subject),
-            Some(ReadFor::OwnThreadOf(session)) => format!("the own thread of the session {session}"),
+            Some(ReadFor::OwnThreadOf { session, .. }) => format!("the own thread of the session {session}"),
             None => "this agent".to_string(),
         };
         let unbound = format!("fwd: nothing to show: no principal is bound to {whom} in any project");
@@ -722,16 +759,18 @@ impl Contents {
             ),
             WayIn::AwaitTheApp(words) => format!("{unbound}; {words}"),
             WayIn::AsItsViewSays => format!("{unbound}. {COMES_TO_BE_BOUND}"),
+            WayIn::ComeBack => format!("{unbound}, except retired ones. {COMES_BACK}"),
         }
     }
 
     /// How an agent no principal is bound to comes to hold work, by where its session's key comes
     /// from ([`WayIn`]): never by succession where the command carries an app id whose record lists
     /// anything, and never by naming itself inside a desktop session fwd knows. For a session the
-    /// command names, what the person's view of it says, wherever its key comes from.
+    /// command names, wherever its key comes from, by whether its own thread ever had a principal.
     fn way_in(&self) -> WayIn {
         let origin = match &self.agent {
-            Some(ReadFor::OwnThreadOf(_)) => return WayIn::AsItsViewSays,
+            Some(ReadFor::OwnThreadOf { ever_bound: true, .. }) => return WayIn::ComeBack,
+            Some(ReadFor::OwnThreadOf { ever_bound: false, .. }) => return WayIn::AsItsViewSays,
             Some(ReadFor::Itself { origin, .. }) => Some(origin),
             None => None,
         };
@@ -1295,11 +1334,14 @@ mod tests {
     }
 
     /// Where the memories are included, and there alone, the agent is told with the rest how to write one
-    /// down, when to touch one and when to let one go, whether it has any or not.
+    /// down, when to touch one and when to let one go, whether it has any or not; and a person, whom those
+    /// commands refuse, is not.
     #[test]
     fn the_line_on_keeping_the_lists_true_names_the_memory_commands_where_memories_are_included() {
-        let read =
-            |held: Option<Memories>| Contents { memories: held, ..contents(vec![holding(0, &[(Unread, 0, 0)])]) };
+        let read = |held: Option<Memories>| Contents {
+            memories: held.map(Ok),
+            ..contents(vec![holding(0, &[(Unread, 0, 0)])])
+        };
         let told = |ways: &str| {
             format!("Keep these lists true as you work, not at the end: `fwd intention unassign <id>` when an intention no longer guides the work{ways}. The person reads them beside your chat as what is current.")
         };
@@ -1307,6 +1349,9 @@ mod tests {
         assert_eq!(read(None).upkeep(), told(""));
         assert_eq!(read(Some(some_memories(0))).upkeep(), told(of_memories));
         assert_eq!(read(Some(some_memories(2))).upkeep(), told(of_memories));
+        let mut for_a_person = read(Some(some_memories(0)));
+        for_a_person.holdings[0].kind = PrincipalKind::Human;
+        assert_eq!(for_a_person.upkeep(), told(""));
     }
 
     /// A record of another project than its principal's names that project on its line and in the

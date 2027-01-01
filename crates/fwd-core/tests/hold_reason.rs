@@ -469,7 +469,7 @@ async fn the_messages_a_migration_made_are_followed_on_a_store_too_large_to_read
         arrived.expect("the message arrives").expect("the query stays open");
     }
     assert_eq!(held(&none_yet).await?, [carried], "it arrives in the query that stands");
-    assert_eq!(held(&p.graph.query_migrated_messages()?).await?, [carried], "and is in one opened after it");
+    assert_eq!(held(&p.graph.query_migrated_messages()?.into()).await?, [carried], "and is in one opened after it");
     assert!(none_yet.error().value().is_none());
     Ok(())
 }

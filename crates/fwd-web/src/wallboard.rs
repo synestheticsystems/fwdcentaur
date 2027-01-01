@@ -90,6 +90,11 @@ extern "C" {
     fn mark_boot(stage: &str);
 }
 
+/// Whether `state`, of the page's connection, is that of one that is up.
+fn is_up(state: &impl ToString) -> bool {
+    state.to_string() == "Connected"
+}
+
 /// How long the wallboard shows why it has no configuration before it asks for it again.
 const CONFIGURATION_RETRY_MS: i32 = 3_000;
 
@@ -103,6 +108,9 @@ struct Opening {
     opened: RwSignal<Option<TaskSelection>>,
     /// Why the wallboard shows no graph yet, once something kept it from one.
     trouble: RwSignal<Option<String>>,
+    /// Since when the connection has been down, on a host whose wallboard says so, in milliseconds
+    /// since the epoch.
+    offline_since: RwSignal<Option<i64>>,
 }
 
 impl Opening {
@@ -112,6 +120,7 @@ impl Opening {
             node_started: RwSignal::new(false),
             opened: RwSignal::new(None),
             trouble: RwSignal::new(None),
+            offline_since: RwSignal::new(None),
         }
     }
 
@@ -157,7 +166,7 @@ impl Opening {
 
     /// Whether the page's node is connected to its host (tracked).
     fn is_connected(self) -> bool {
-        self.node_started.get() && session::client().connection_state().get().to_string() == "Connected"
+        self.node_started.get() && is_up(&session::client().connection_state().get())
     }
 }
 
@@ -167,13 +176,13 @@ pub fn Wallboard() -> impl IntoView {
     // What the host shows of its own while the wallboard starts, and whether that stands in place of
     // the wallboard's own words.
     let (host_view, host_speaks) = host::start(opening);
-    let Opening { presentation, opened, trouble, .. } = opening;
+    let Opening { presentation, opened, trouble, offline_since, .. } = opening;
     let ready = move || opening.is_open();
     let connected = move || opening.is_connected();
     view! {
         <main class="wallboard" data-theme="dark-aubergine" data-ready=move || ready().to_string()>
             {move || opened.get().map(|selection| view! {
-                <graph::WallboardGraph presentation=presentation selection=selection/>
+                <graph::WallboardGraph presentation=presentation selection=selection offline_since=offline_since/>
             })}
             {host_view}
             {move || (!ready() && !host_speaks()).then(|| view! {
@@ -181,7 +190,7 @@ pub fn Wallboard() -> impl IntoView {
             })}
             <span class="wallboard-connection" hidden=host_speaks class:offline=move || !connected()
                 role="status" aria-live="polite" data-connected=move || connected().to_string()>
-                {move || if connected() { "Live" } else if ready() { "Offline · retrying" } else { "Connecting…" }}
+                {move || host::connection_words(ready(), connected(), offline_since.get())}
             </span>
         </main>
     }

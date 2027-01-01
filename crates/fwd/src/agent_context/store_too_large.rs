@@ -1,17 +1,23 @@
 //! What `fwd context` prints on a store that holds more records than SQLite takes values in one
 //! statement: a read that named a property no record carries yet would load the whole store in one
-//! statement and fail, and an agent whose context starts over would be given nothing.
+//! statement and fail, and an agent whose context starts over would be given nothing. And where a read of
+//! its memories fails, it is given all the rest.
 
 use super::{Answer, Contents, Format, Held, Notices};
 use ankurah::policy::DEFAULT_CONTEXT;
-use anyhow::Result;
+use ankurah::property::{Json, Ref};
+use ankurah::EntityId;
+use ankurah_storage_sqlite::SqliteStorageEngine;
+use anyhow::{anyhow, Result};
 use fwd_core::memories::{self, Actor, NewMemory};
-use fwd_core::model::{AgentRole, MessagePriority, NotificationType, PrincipalKind};
+use fwd_core::model::{
+    AgentRole, MessagePriority, NotificationType, PrincipalKind, Relation, RelationKind, RelationStatus,
+};
 use fwd_core::ops::{self, CreateScope, CreateTask, MessageContext};
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::working_set::Holder;
 use fwd_core::{durable, intentions};
-use serde_json::json;
+use serde_json::{json, Value};
 use uuid::Uuid;
 
 #[path = "../../../fwd-core/tests/common/mod.rs"]
@@ -32,11 +38,16 @@ async fn start(graph: &ProjectGraph, format: Format) -> Result<String> {
     })
 }
 
-/// An agent of a store in use is given all it holds, in the text and in the JSON, though the store
-/// holds no memory; and once its session has some, those too.
-#[tokio::test]
-async fn the_context_is_read_on_a_store_too_large_to_read_whole_that_holds_no_memory() -> Result<()> {
-    let (store, cap) = common::store_to_cap().await?;
+/// A store in use that holds no memory: the project widgets, with the principals of [`LEAD`] and of its
+/// subagent [`SAM`] there.
+struct InUse {
+    widgets: ProjectGraph,
+    lead: EntityId,
+    sam: EntityId,
+}
+
+/// A store in use, made in `store`: the lead holds one of each record the text gives.
+async fn in_use(store: SqliteStorageEngine) -> Result<InUse> {
     let ctx = durable::open(store).await?.context_async(DEFAULT_CONTEXT).await?;
     let widgets = ProjectGraph::ensure(ctx.clone(), Uuid::new_v4(), "widgets").await?;
     let relay = ProjectGraph::ensure(ctx, Uuid::new_v4(), "relay").await?;
@@ -59,12 +70,56 @@ async fn the_context_is_read_on_a_store_too_large_to_read_whole_that_holds_no_me
     ops::start(&widgets, lead, on_hold, None).await?;
     ops::hold(&widgets, lead, on_hold, "waits for the merge of pull request 12").await?;
     let ready = task("Log each retry").await?;
-    let to = |id: ankurah::EntityId| MessageContext { to: Some(id.to_base64()), ..Default::default() };
+    let to = |id: EntityId| MessageContext { to: Some(id.to_base64()), ..Default::default() };
     ops::post_message(&widgets, lead, "Which cap?", MessagePriority::Now, to(omar)).await?;
     ops::post_message(&widgets, omar, "Is it the page too?", MessagePriority::Next, to(lead)).await?;
     let about = json!({"type": "Task", "id": ready.to_base64()});
     ops::create_notification(&widgets, lead, NotificationType::TaskProposed, MessagePriority::Later, about, json!({}))
         .await?;
+    Ok(InUse { widgets, lead, sam })
+}
+
+/// Writes down the memory `title` in widgets as the agent `subject`, whose principal there is `me`, and
+/// answers its id.
+async fn learned(widgets: &ProjectGraph, me: EntityId, subject: &str, title: &str) -> Result<EntityId> {
+    let actor = Actor::read(widgets, me, Holder::Agent(subject)).await?;
+    let new = NewMemory { title, why: "a write sent again made two records", description: "" };
+    Ok(memories::create(widgets, &actor, new).await?.memory.0.id())
+}
+
+/// Attaches `memory` to `principal` as often again as one statement takes values once the store's cap is
+/// lowered, so that one read of its attachments then finds too many.
+async fn attach_often(widgets: &ProjectGraph, memory: EntityId, principal: EntityId) -> Result<()> {
+    let trx = widgets.begin();
+    for created in 0..common::VALUES_PER_STATEMENT.into() {
+        let attachment = Relation {
+            project: widgets.project(),
+            kind: RelationKind::AttachedTo,
+            from_id: memory,
+            to_id: principal,
+            status: RelationStatus::Accepted,
+            created_by: Ref::new(principal),
+            created,
+            via: Json::new(json!({})),
+            note: None,
+            position: None,
+            closed_by: None,
+            closed: None,
+            closed_reason: None,
+            last_used: None,
+        };
+        trx.create(&attachment).await?;
+    }
+    trx.commit().await?;
+    Ok(())
+}
+
+/// An agent of a store in use is given all it holds, in the text and in the JSON, though the store
+/// holds no memory; and once its session has some, those too.
+#[tokio::test]
+async fn the_context_is_read_on_a_store_too_large_to_read_whole_that_holds_no_memory() -> Result<()> {
+    let (store, cap) = common::store_to_cap().await?;
+    let InUse { widgets, lead, sam } = in_use(store).await?;
     cap.lower().await?;
 
     let text = start(&widgets, Format::Hook).await?;
@@ -86,13 +141,48 @@ async fn the_context_is_read_on_a_store_too_large_to_read_whole_that_holds_no_me
     assert!(json.contains(r#""of":0,"of_subagents":0,"#), "{json}");
 
     for (me, subject, title) in [(lead, LEAD, "Reads alone are retried"), (sam, SAM, "The cap is two seconds")] {
-        let actor = Actor::read(&widgets, me, Holder::Agent(subject)).await?;
-        let new = NewMemory { title, why: "a write sent again made two records", description: "" };
-        memories::create(&widgets, &actor, new).await?;
+        learned(&widgets, me, subject, title).await?;
     }
     let text = start(&widgets, Format::Hook).await?;
     let given: Vec<&str> = text.lines().skip_while(|line| !line.starts_with("Memories (1)")).skip(1).take(2).collect();
     assert!(given[0].ends_with(" Reads alone are retried"), "{text}");
     assert_eq!(given[1], "Attached to this session's subagents: 1 (`fwd memory list --session`)", "{text}");
+    Ok(())
+}
+
+/// Where more attachments were made to the agent, or to its subagent, than one read finds, so that the read
+/// of its own memories or the count of its subagent's fails, the agent is given all else that it holds as
+/// it is given it where the read answers, in the text and in the JSON, and one line in place of the memories
+/// with the start of the store's error, which holds a whole statement.
+#[tokio::test]
+async fn a_start_whose_memories_cannot_be_read_gives_all_the_rest_and_says_so_in_their_place() -> Result<()> {
+    for attached_often in [LEAD, SAM] {
+        let (store, cap) = common::store_to_cap().await?;
+        let InUse { widgets, lead, sam } = in_use(store).await?;
+        let of_lead = learned(&widgets, lead, LEAD, "Reads alone are retried").await?;
+        let of_sam = learned(&widgets, sam, SAM, "The cap is two seconds").await?;
+        let (memory, to) = if attached_often == LEAD { (of_lead, lead) } else { (of_sam, sam) };
+        attach_often(&widgets, memory, to).await?;
+        let (text, json) = (start(&widgets, Format::Hook).await?, start(&widgets, Format::Json).await?);
+        cap.lower().await?;
+        let (unread_text, unread_json) = (start(&widgets, Format::Hook).await?, start(&widgets, Format::Json).await?);
+
+        let given = |line: &&str| !line.starts_with("Memories (1)");
+        let before = text.lines().take_while(given).collect::<Vec<_>>();
+        let after = text.lines().skip_while(|line| !line.starts_with("Keep these lists true"));
+        let said = unread_text.lines().nth(before.len()).unwrap_or_default();
+        let whole: Vec<&str> = before.into_iter().chain([said]).chain(after).collect();
+        assert_eq!(unread_text.lines().collect::<Vec<_>>(), whole, "{attached_often}: {text}");
+        let why = said
+            .strip_prefix("Your memories could not be read (")
+            .and_then(|rest| rest.strip_suffix("); `fwd memory list` may say more."));
+        let why = why.ok_or_else(|| anyhow!("{attached_often}: {unread_text}"))?;
+        assert!(why.contains("SELECT") && why.ends_with('…') && why.chars().count() == 201, "{attached_often}: {why}");
+
+        let mut expected: Value = serde_json::from_str(&json)?;
+        assert_eq!(expected["sections"][1]["of"], 1, "{attached_often}: {json}");
+        expected["sections"][1] = json!({"section": "memories", "state": "unavailable", "reason": why});
+        assert_eq!(serde_json::from_str::<Value>(&unread_json)?, expected, "{attached_often}");
+    }
     Ok(())
 }

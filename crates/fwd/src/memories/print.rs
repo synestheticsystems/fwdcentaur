@@ -126,8 +126,8 @@ impl Printer<'_> {
 
     /// What `create` answers: the memory it made, or, where that cannot be read back, its id alone and a
     /// note saying so, since it was made all the same; and how many memories of the project it was not
-    /// compared with. Where the writer's session has many now, it is asked to go through them, in the words
-    /// it would read at a start.
+    /// compared with. Where the writer's session has many now, it is asked to go through those it can let
+    /// go, in the words it would read at a start.
     pub(super) async fn made(&self, Made { memory, not_compared, of_session }: &Made) -> Result<()> {
         if let Some(unread) = could_not_be_read("of this project", not_compared) {
             let were = if not_compared.len() == 1 { "was" } else { "were" };
@@ -155,7 +155,7 @@ impl Printer<'_> {
             });
             self.app.print(made_json(made))?;
         }
-        if let Some(nudge) = of_session.and_then(Nudge::of_memories) {
+        if let Some(nudge) = of_session.and_then(|held| Nudge::of_memories(held, self.actor.is_own_thread())) {
             self.app.note(format!("fwd: {}", nudge.says));
         }
         Ok(())
