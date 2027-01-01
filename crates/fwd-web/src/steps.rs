@@ -291,6 +291,51 @@ fn follow(entity: EntityId) {
     lozenges::follow(Target::by_models(entity, &modes::models_of(entity)));
 }
 
+/// The form beneath a step's line that takes the step off the checklist.
+#[derive(Clone, Copy)]
+struct RemovalForm {
+    /// The step the form is open for; none while it is closed.
+    step: RwSignal<Option<EntityId>>,
+    reason: RwSignal<String>,
+    /// Whether the step's highlight is to be retired too.
+    retire: RwSignal<bool>,
+    /// Why the last try was refused.
+    refusal: RwSignal<Option<String>>,
+}
+
+impl RemovalForm {
+    fn new() -> RemovalForm {
+        RemovalForm {
+            step: RwSignal::new(None),
+            reason: RwSignal::new(String::new()),
+            retire: RwSignal::new(false),
+            refusal: RwSignal::new(None),
+        }
+    }
+
+    /// Opens the form for `step`, from nothing, and answers whether it did: open for it already, it keeps
+    /// what is written in it.
+    fn open(self, step: EntityId) -> bool {
+        let opens = self.step.get_untracked() != Some(step);
+        if opens {
+            self.start(Some(step));
+        }
+        opens
+    }
+
+    /// Closes the form, cancelled or the step removed.
+    fn close(self) {
+        self.start(None);
+    }
+
+    fn start(self, step: Option<EntityId>) {
+        self.step.try_set(step);
+        self.reason.try_set(String::new());
+        self.retire.try_set(false);
+        self.refusal.try_set(None);
+    }
+}
+
 /// The Steps section of a task's panel; nothing at all while the task has none. Where the page may not
 /// change the task (`may_change`), a line says that its step is checked in the place of the box, and
 /// offers no removal.
@@ -340,25 +385,16 @@ pub fn Steps(task: EntityId, #[prop(into)] may_change: Signal<bool>) -> impl Int
             })
             .unwrap_or(false)
     });
-    // The step whose removal is open beneath its line, the reason written for it, whether to retire
-    // its highlight, and why the last try was refused. Opening, cancelling or making a removal
-    // starts the next from nothing, so the form never keeps a choice it no longer shows.
-    let removing = RwSignal::new(None::<EntityId>);
-    let reason = RwSignal::new(String::new());
-    let retire = RwSignal::new(false);
-    let refusal = RwSignal::new(None::<String>);
+    let removal = RemovalForm::new();
+    let RemovalForm { step: removing, reason, retire, refusal } = removal;
     let unsent = Apart::new();
-    let open_removal = move |edge: Option<EntityId>| {
-        removing.try_set(edge);
-        reason.try_set(String::new());
-        retire.try_set(false);
-        refusal.try_set(None);
-        if let Some(edge) = edge {
+    let open_removal = move |edge: EntityId| {
+        if removal.open(edge) {
             request_animation_frame(move || focus_element(&reason_element(edge)));
         }
     };
     let cancel_removal = move |edge: EntityId| {
-        open_removal(None);
+        removal.close();
         focus_step(edge);
     };
     // Takes the step off, retiring its highlight with `retiring`; the step after it, else the one
@@ -373,7 +409,7 @@ pub fn Steps(task: EntityId, #[prop(into)] may_change: Signal<bool>) -> impl Int
             match session::while_writing(ops::remove_step(&graph(), me, task, edge, &why, retiring)).await {
                 Ok(_) => {
                     session::wrote(me);
-                    open_removal(None);
+                    removal.close();
                     next.into_iter().for_each(focus_step);
                 }
                 Err(e) => {
@@ -420,7 +456,7 @@ pub fn Steps(task: EntityId, #[prop(into)] may_change: Signal<bool>) -> impl Int
             "Enter" => follow(step.entity),
             "ArrowRight" => set_open(edge, true),
             "ArrowLeft" => set_open(edge, false),
-            "Delete" if may_remove.get_untracked() => open_removal(Some(edge)),
+            "Delete" if may_remove.get_untracked() => open_removal(edge),
             _ => return,
         }
         ev.prevent_default();
@@ -481,7 +517,7 @@ pub fn Steps(task: EntityId, #[prop(into)] may_change: Signal<bool>) -> impl Int
                             <button class="btn subtle tiny step-remove-open" tabindex="-1"
                                 title="take the step off the checklist, saying why; what it is stays (Delete)"
                                 aria-expanded=move || (removing.get() == Some(edge)).to_string()
-                                on:click=move |_| open_removal((removing.get_untracked() != Some(edge)).then_some(edge))>
+                                on:click=move |_| open_removal(edge)>
                                 "remove"
                             </button>
                         })}
@@ -687,5 +723,32 @@ mod tests {
         assert_eq!(checked(checked_now), Some(true));
         let unchecked_now = rules::check_step(RelationKind::StepOf, Resolved, false).unwrap().unwrap();
         assert_eq!(checked(unchecked_now), Some(false));
+    }
+
+    /// A reason is written, the highlight is to be retired and the last try was refused, and "remove" is
+    /// pressed again: all of it stays. Another step's "remove", or Cancel and the same one, starts from
+    /// nothing.
+    #[test]
+    fn a_second_press_on_a_steps_remove_keeps_what_is_in_its_form() {
+        let owner = Owner::new();
+        owner.set();
+        let (step, other) = (EntityId::from_bytes([1; 32]), EntityId::from_bytes([2; 32]));
+        let form = RemovalForm::new();
+        let held = || (form.step.get(), form.reason.get(), form.retire.get(), form.refusal.get());
+        let write = || {
+            assert!(form.open(step));
+            form.reason.set("The survey covers it.".into());
+            form.retire.set(true);
+            form.refusal.set(Some("the daemon is away".into()));
+        };
+        write();
+        assert!(!form.open(step));
+        assert_eq!(held(), (Some(step), "The survey covers it.".into(), true, Some("the daemon is away".into())));
+        assert!(form.open(other));
+        assert_eq!(held(), (Some(other), String::new(), false, None));
+        write();
+        form.close();
+        assert!(form.open(step));
+        assert_eq!(held(), (Some(step), String::new(), false, None));
     }
 }

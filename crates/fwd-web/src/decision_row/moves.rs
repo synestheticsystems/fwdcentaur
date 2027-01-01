@@ -51,23 +51,51 @@ fn offers(status: Option<DecisionStatus>, is_this_projects: bool) -> Vec<Offer> 
         .collect()
 }
 
+/// The form of a move that waits for its reason, and for a supersession for the ruling that takes the
+/// decision's place. Both belong to one opening of the form, so that it never keeps a choice it no longer
+/// shows.
+#[derive(Clone, Copy)]
+struct MoveForm {
+    /// The move the form is open for; none while it is closed.
+    mv: RwSignal<Option<DecisionMove>>,
+    note: RwSignal<String>,
+    successor: RwSignal<Option<EntityId>>,
+}
+
+impl MoveForm {
+    fn new() -> MoveForm {
+        MoveForm { mv: RwSignal::new(None), note: RwSignal::new(String::new()), successor: RwSignal::new(None) }
+    }
+
+    /// Opens the form for `mv`, from nothing. Open for it already, it keeps what is written in it: the move's
+    /// button stands above the form with the word of the form's own, and a press of the one for the other
+    /// must cost nothing.
+    fn open(self, mv: DecisionMove) {
+        if self.mv.get_untracked() != Some(mv) {
+            self.start(Some(mv));
+        }
+    }
+
+    /// Closes the form, cancelled or its move made.
+    fn close(self) {
+        self.start(None);
+    }
+
+    fn start(self, mv: Option<DecisionMove>) {
+        self.mv.try_set(mv);
+        self.note.try_set(String::new());
+        self.successor.try_set(None);
+    }
+}
+
 /// The buttons of the moves that the decision `id` takes from `me`, with the form that the chosen one
 /// opens. Why a move was refused goes to `report`, and `made` is told of one that was made.
 pub fn controls(id: EntityId, me: EntityId, report: Callback<String>, made: Option<Callback<()>>) -> impl IntoView {
     // Changes only when the decision arrives or goes; what is read of it below redraws on its own.
     let decision = Memo::new(move |_| store::decision(id));
-    // A move waiting for its reason (and, for a supersession, for the ruling that replaces it).
-    // Both belong to one opening of the form: opening, cancelling or applying a move starts the
-    // next from nothing, so the form never keeps a choice it no longer shows.
-    let pending = RwSignal::new(None::<DecisionMove>);
-    let note = RwSignal::new(String::new());
-    let successor = RwSignal::new(None::<EntityId>);
+    let form = MoveForm::new();
+    let MoveForm { mv: pending, note, successor } = form;
     let unsent = Apart::new();
-    let choose = move |mv: Option<DecisionMove>| {
-        pending.try_set(mv);
-        note.try_set(String::new());
-        successor.try_set(None);
-    };
     let apply = move || {
         let Some(mv) = pending.get_untracked() else { return };
         let why = note.get_untracked();
@@ -87,7 +115,7 @@ pub fn controls(id: EntityId, me: EntityId, report: Callback<String>, made: Opti
             match done {
                 Ok(()) => {
                     session::wrote(me);
-                    choose(None);
+                    form.close();
                     if let Some(made) = made {
                         made.try_run(());
                     }
@@ -108,12 +136,14 @@ pub fn controls(id: EntityId, me: EntityId, report: Callback<String>, made: Opti
         (!offered.is_empty()).then(|| {
             let offered = offered
                 .into_iter()
-                .map(|o| view! { <button class=o.class() on:click=move |_| choose(Some(o.mv))>{move_label(o.mv)}</button> })
+                .map(
+                    |o| view! { <button class=o.class() on:click=move |_| form.open(o.mv)>{move_label(o.mv)}</button> },
+                )
                 .collect::<Vec<_>>();
             view! { <div class="actions">{offered}</div> }
         })
     };
-    let form = move || {
+    let fields = move || {
         let mv = pending.get()?;
         let others = move || {
             store::decisions()
@@ -149,17 +179,17 @@ pub fn controls(id: EntityId, me: EntityId, report: Callback<String>, made: Opti
                         } else if ev.key() == "Escape" {
                             // Used here, so the panel leaves the key alone (`keys.rs`).
                             ev.prevent_default();
-                            choose(None);
+                            form.close();
                         }
                     }/>
                 <button class="btn primary" on:click=move |_| apply()>{move_label(mv)}</button>
-                <button class="btn subtle" on:click=move |_| choose(None)>"Cancel"</button>
+                <button class="btn subtle" on:click=move |_| form.close()>"Cancel"</button>
             </div>
         })
     };
     view! {
         {buttons}
-        {form}
+        {fields}
         {unsent.view()}
     }
 }
@@ -191,5 +221,33 @@ mod tests {
         for open in [Proposed, Accepted] {
             assert!(offers(Some(open), false).is_empty(), "nor does an {open} decision not known to be the project's");
         }
+    }
+
+    /// A reason is written and the button that opened the form is pressed again: the reason stays, and for a
+    /// supersession the ruling chosen. Another move's button, or Cancel and the same button, starts from
+    /// nothing.
+    #[test]
+    fn a_second_press_on_a_moves_button_keeps_the_reason_and_the_successor() {
+        use DecisionMove::*;
+        let owner = Owner::new();
+        owner.set();
+        let form = MoveForm::new();
+        let held = || (form.mv.get(), form.note.get(), form.successor.get());
+        let successor = EntityId::from_bytes([7; 32]);
+        let write = || {
+            form.open(Supersede);
+            form.note.set("The office asked for meters.".into());
+            form.successor.set(Some(successor));
+        };
+        write();
+        form.open(Supersede);
+        assert_eq!(held(), (Some(Supersede), "The office asked for meters.".into(), Some(successor)));
+        form.open(Repeal);
+        assert_eq!(held(), (Some(Repeal), String::new(), None));
+        write();
+        form.close();
+        assert_eq!(held(), (None, String::new(), None));
+        form.open(Supersede);
+        assert_eq!(held(), (Some(Supersede), String::new(), None));
     }
 }
