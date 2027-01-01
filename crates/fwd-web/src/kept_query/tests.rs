@@ -2,7 +2,7 @@
 //! server's refusal of the live queries the page asks for when the connection is back.
 
 use super::{given_up, wait_within, GivenUp, KeptQuery};
-use crate::app::{reload_bar, shown_connection};
+use crate::app::{connection_mark, reload_bar};
 use ankurah::core::connector::{PeerSender, SendError};
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::proto::{NodeMessage, NodeRequestBody, NodeResponse, NodeResponseBody};
@@ -123,7 +123,7 @@ pub struct Hosted {
     connection: Vec<JoinHandle<()>>,
     /// The project on the server, and the person who works there.
     project: ProjectGraph,
-    person: EntityId,
+    pub person: EntityId,
     /// The project on the page.
     pub graph: ProjectGraph,
 }
@@ -228,6 +228,11 @@ fn a_wait_is_part_of_its_longest_by_chance() {
     assert!(waits.len() > 25, "{waits:?}");
 }
 
+/// What the header shows while the page's socket is up.
+fn header() -> String {
+    Owner::new().with(|| connection_mark(|| "Connected".to_string()).to_html())
+}
+
 /// The server fails at a list as the page asks for it again after a return, once: the page asks again by
 /// itself, and the list then holds what was made while the connection was lost, and what is made after.
 #[cfg(feature = "cloud")]
@@ -248,7 +253,7 @@ async fn a_list_the_server_refused_at_a_return_is_asked_for_again_and_follows() 
     until("a change made since arrives", || titles(&scopes).contains("After")).await;
     until("nothing is given up", || given_up().get_untracked() == GivenUp::default()).await;
     assert!(!scopes.is_behind());
-    assert_eq!(shown_connection("Connected".into(), given_up().get_untracked()), "Connected");
+    assert!(header().contains(">Connected<"), "{}", header());
     Ok(())
 }
 
@@ -272,7 +277,7 @@ async fn a_list_the_server_goes_on_refusing_raises_the_bar_until_it_answers() ->
         }
     });
     assert!(scopes.is_behind());
-    assert_eq!(shown_connection("Connected".into(), given_up().get_untracked()), "Connecting");
+    assert!(header().contains(">Connecting<"), "{}", header());
     for said in ["some of it could not be loaded", "It keeps trying", "reload the page", "Reload page</button>"] {
         assert!(bar().contains(said), "no `{said}`: {}", bar());
     }
@@ -308,7 +313,7 @@ async fn a_daemons_page_asks_for_nothing_again() -> anyhow::Result<()> {
     assert!(SLEPT.with_borrow(Vec::is_empty), "it waits to ask again");
     assert!(scopes.error().peek().is_some() && !scopes.is_behind());
     assert_eq!(given_up().get_untracked(), GivenUp::default());
-    assert_eq!(shown_connection("Connected".into(), given_up().get_untracked()), "Connected");
+    assert!(header().contains(">Connected<"), "{}", header());
     assert!(!bar().contains("reload-bar"), "{}", bar());
     Ok(())
 }

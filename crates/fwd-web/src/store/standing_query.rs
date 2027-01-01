@@ -88,6 +88,12 @@ mod tests {
     use futures::executor::LocalPool;
     use futures::task::LocalSpawnExt;
     use leptos::prelude::{untrack, GetUntracked};
+    #[cfg(feature = "cloud")]
+    use {
+        crate::kept_query::tests::{until, Askings, Hosted},
+        ankurah_commons::records::TitleView,
+        fwd_core::model::ScopeView,
+    };
 
     /// The daemon answers for the tasks while it has yet to answer for the messages, as it may for as
     /// long as the slowest list takes: a task the page does not hold is one the project has not, and
@@ -122,5 +128,27 @@ mod tests {
         assert_eq!(untrack(|| answer_by(Some(why.clone()), &messages, true)), Answer::Failed(why));
         // Asked for again, it has yet to answer, whatever it answered before.
         assert_eq!(untrack(|| answer_by(None, &messages, true)), Answer::Waiting);
+    }
+
+    /// The server refuses a list when the page is back, and has yet to answer when the page asks again: a
+    /// record the list does not hold may be there all the same, and there is none only once it has answered.
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn a_list_asked_for_again_cannot_tell_of_a_record_until_the_server_answers() -> anyhow::Result<()> {
+        let mut hosted = Hosted::open().await?;
+        let scopes = StandingQuery::new(hosted.graph.query_all::<(ScopeView, TitleView)>()?);
+        note("scopes", scopes.answered.clone(), scopes.wait_durable_answered()).await;
+        let answer = || untrack(|| scopes.answer());
+        assert_eq!(answer(), Answer::NotHeld);
+
+        hosted.come_back("While away", Askings::Refused).await?;
+        until("the list fails", || matches!(answer(), Answer::Failed(_))).await;
+        hosted.askings_are(Askings::Unanswered);
+        until("it is asked for again", || !matches!(answer(), Answer::Failed(_))).await;
+        assert_eq!(answer(), Answer::Waiting);
+
+        hosted.come_back("Away again", Askings::Answered).await?;
+        until("the server answers", || answer() == Answer::NotHeld).await;
+        Ok(())
     }
 }

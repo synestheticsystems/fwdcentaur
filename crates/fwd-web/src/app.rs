@@ -427,8 +427,13 @@ fn VoicePicker() -> impl IntoView {
 
 #[component]
 fn Connection() -> impl IntoView {
+    connection_mark(|| session::client().connection_state().get().to_string())
+}
+
+/// What the header shows of a connection whose own state is `state`.
+pub fn connection_mark(state: impl Fn() -> String + Send + 'static) -> impl IntoView {
     move || {
-        let state = shown_connection(session::client().connection_state().get().to_string(), given_up().get());
+        let state = shown_connection(state(), given_up().get());
         let class = format!("conn conn-{}", state.to_lowercase());
         view! { <span class=class title=state.clone()>{state.clone()}</span> }
     }
@@ -436,7 +441,7 @@ fn Connection() -> impl IntoView {
 
 /// What the header calls a connection in `state`: a page that is connected and not told of every change
 /// has yet to be connected again as it was, so the header says that it is still connecting.
-pub fn shown_connection(state: String, given_up: GivenUp) -> String {
+fn shown_connection(state: String, given_up: GivenUp) -> String {
     if state == "Connected" && given_up.any() {
         "Connecting".to_string()
     } else {

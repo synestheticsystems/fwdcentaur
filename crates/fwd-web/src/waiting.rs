@@ -46,13 +46,14 @@ use ankurah_commons::messaging::MessageView;
 use ankurah_commons::records::CreatedView;
 use fwd_core::model::*;
 use fwd_core::ops;
+use fwd_core::project_graph::ProjectGraph;
 use fwd_core::query::with_id;
 use fwd_core::routing;
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 use serde_json::Value;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use wasm_bindgen_futures::spawn_local;
 
 /// How many rows a group shows before "N more", which shows the rest.
 pub const CAP: usize = 8;
@@ -860,10 +861,15 @@ pub fn answered_by(
 /// reader answered can still count as waiting. None when the query is refused, when nothing counts
 /// as answered.
 pub fn answers(reader: EntityId) -> (Memo<HashSet<EntityId>>, RwSignal<bool>) {
+    answers_in(&graph(), reader)
+}
+
+/// [`answers`], read from `graph`.
+fn answers_in(graph: &ProjectGraph, reader: EntityId) -> (Memo<HashSet<EntityId>>, RwSignal<bool>) {
     let answered = RwSignal::new(false);
     let query = with_id("Created::by = ?", reader)
         .ok()
-        .and_then(|selection| graph().query::<(PlacementView, (MessageView, CreatedView))>(selection).ok());
+        .and_then(|selection| graph.query::<(PlacementView, (MessageView, CreatedView))>(selection).ok());
     if let Some(query) = query.clone() {
         spawn_local(async move {
             if let Err(e) = query.wait_durable_answered().await {
@@ -1023,7 +1029,30 @@ pub fn sorted_now(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "cloud")]
+    use crate::kept_query::{
+        given_up,
+        tests::{until, Askings, Hosted},
+        GivenUp,
+    };
     use serde_json::json;
+
+    /// The server refuses the query of what a person wrote when the page is back. The page counts it among
+    /// those given up and asks for it again, so that what the person answered meanwhile arrives.
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn what_a_person_answered_is_asked_for_again_when_the_server_refused_it() -> anyhow::Result<()> {
+        let mut hosted = Hosted::open().await?;
+        let page = Owner::new();
+        let (_answered, loaded) = page.with(|| answers_in(&hosted.graph, hosted.person));
+        until("the answers load", || loaded.get_untracked()).await;
+
+        hosted.come_back("While away", Askings::Refused).await?;
+        until("the page counts the query", || given_up().get_untracked().any()).await;
+        hosted.askings_are(Askings::Answered);
+        until("the query follows again", || given_up().get_untracked() == GivenUp::default()).await;
+        Ok(())
+    }
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
