@@ -28,13 +28,11 @@ impl OutOfBox {
             if !is_open.get() {
                 return Vec::new();
             }
-            // Read also where every box holds its reply: one that is taken down with the reply in it says nothing of
-            // that, and is heard of here.
+            // A box that is taken down with the reply in it changes nothing of what it holds: that it is gone is heard
+            // of here alone.
             boxes.with(|boxes| {
-                let beside = |(reply, sent_from): (SentReply, &str)| {
-                    (reply, Some(sent_from.to_string()).filter(|id| boxes.contains(id)))
-                };
-                replies.with(|r| r.out_of_their_boxes(opened).map(beside).collect())
+                let beside = |(reply, sent_from): (SentReply, Option<&String>)| (reply, sent_from.cloned());
+                replies.with(|r| r.out_of_their_boxes(opened, |id| boxes.contains(id)).map(beside).collect())
             })
         });
         OutOfBox { boxes, standing }
@@ -57,8 +55,8 @@ impl OutOfBox {
         self.drawn(Some(id))
     }
 
-    /// Those whose box is not drawn: it was in something opened in place that is folded again, or in a row whose
-    /// thread was closed above it, or the level is another than the one they were sent from.
+    /// Those whose box is not drawn, whatever it holds: it was in something opened in place that is folded again, or
+    /// in a row whose thread was closed above it, or the level is another than the one they were sent from.
     pub fn without_a_box(self) -> AnyView {
         self.drawn(None)
     }
@@ -102,7 +100,7 @@ mod tests {
 
     #[derive(PartialEq, Debug)]
     enum Stands {
-        BesideItsBox,
+        Beside(String),
         AboveWhatTheLevelShows,
         Apart,
     }
@@ -110,30 +108,33 @@ mod tests {
     impl Page {
         /// `held` is what the box holds.
         fn new(held: RwSignal<&'static str>) -> Page {
-            let mut replies = Replies::default();
+            let (replies, open) = (RwSignal::new(Replies::default()), RwSignal::new(true));
+            provide_context(replies);
+            provide_context(Connected(Signal::stored(true)));
+            let page = Page { replies, open, level: OutOfBox::in_level(id(1), open.into()) };
+            page.ended("box", held, ProjectGraphError::MayNotHaveReached(None));
+            page
+        }
+
+        /// "The bottom one." was sent from the box `sent_from`, which holds `held` now, and ended for the reason `why`.
+        fn ended(self, sent_from: &str, held: RwSignal<&'static str>, why: ProjectGraphError) {
             let holds = Arc::new(move || held.try_get() == Some("The bottom one."));
             let ended = ReplyEnded {
                 to: id(1),
                 words: "The bottom one.".into(),
-                outcome: Err(ProjectGraphError::MayNotHaveReached(None).into()),
+                outcome: Err(why.into()),
                 send: message_row::send_followed_reply,
-                sent_from: ReplyBox { id: "box".into(), holds, empty: Arc::new(|| ()) },
+                sent_from: ReplyBox { id: sent_from.into(), holds, empty: Arc::new(|| ()) },
             };
-            replies.ended_in_panel(id(1), NamedBy::Answered("Which shelf takes the atlas?".into()), ended);
-            let (replies, open) = (RwSignal::new(replies), RwSignal::new(true));
-            provide_context(replies);
-            provide_context(Connected(Signal::stored(true)));
-            Page { replies, open, level: OutOfBox::in_level(id(1), open.into()) }
+            let named = NamedBy::Answered("Which shelf takes the atlas?".into());
+            self.replies.update(|r| assert!(r.ended_in_panel(id(1), named, ended), "it is not kept"));
         }
 
         /// Each place the reply stands in.
         fn stands(self) -> Vec<Stands> {
             let open = if self.open.get() { vec![id(1)] } else { vec![] };
-            let in_level = self.level.standing.get().into_iter().map(|(_, beside)| match beside.as_deref() {
-                Some("box") => Stands::BesideItsBox,
-                Some(another) => panic!("it was not sent from {another}"),
-                None => Stands::AboveWhatTheLevelShows,
-            });
+            let in_level = self.level.standing.get().into_iter();
+            let in_level = in_level.map(|(_, beside)| beside.map_or(Stands::AboveWhatTheLevelShows, Stands::Beside));
             let apart = self.replies.with(|r| r.apart(None, &open));
             in_level.chain(apart.into_iter().map(|_| Stands::Apart)).collect()
         }
@@ -152,7 +153,7 @@ mod tests {
         assert_eq!(page.stands(), [], "its box holds it");
         for other in ["The top one.", ""] {
             held.set(other);
-            assert_eq!(page.stands(), [Stands::BesideItsBox], "its box holds {other:?}");
+            assert_eq!(page.stands(), [Stands::Beside("box".into())], "its box holds {other:?}");
         }
         row.cleanup();
         assert_eq!(page.stands(), [Stands::AboveWhatTheLevelShows], "its box is folded away");
@@ -172,6 +173,43 @@ mod tests {
         assert_eq!(page.stands(), []);
         row.cleanup();
         assert_eq!(page.stands(), [Stands::AboveWhatTheLevelShows]);
+    }
+
+    /// The reply is back in the box of a row further down a thread, whose state the thread keeps when the row is no
+    /// longer drawn: it stands above what the level shows then, though the box holds it yet, and nowhere but in
+    /// that once the row is drawn again.
+    #[test]
+    fn a_reply_held_by_the_box_of_a_row_that_is_not_drawn_stands_above_what_its_level_shows() {
+        let owner = Owner::new();
+        owner.set();
+        let page = Page::new(RwSignal::new("The bottom one."));
+        let row = owner.with(Owner::new);
+        let _ = row.with(|| page.level.beside("box".into()));
+        assert_eq!(page.stands(), []);
+        row.cleanup();
+        assert_eq!(page.stands(), [Stands::AboveWhatTheLevelShows]);
+        let again = owner.with(Owner::new);
+        let _ = again.with(|| page.level.beside("box".into()));
+        assert_eq!(page.stands(), []);
+    }
+
+    /// The highlight the reply was sent from is folded and opened again, and the same words, written in its new box,
+    /// are refused: the one reply is that box's from then on. It stands nowhere else while the box holds it, and
+    /// beside that box alone once other words are written there.
+    #[test]
+    fn a_reply_refused_again_from_a_box_drawn_anew_stands_beside_that_alone() {
+        let owner = Owner::new();
+        owner.set();
+        let first = owner.with(Owner::new);
+        let page = Page::new(first.with(|| RwSignal::new("The bottom one.")));
+        let _ = first.with(|| page.level.beside("box".into()));
+        first.cleanup();
+        let (anew, second) = (RwSignal::new("The bottom one."), owner.with(Owner::new));
+        let _ = second.with(|| page.level.beside("the box anew".into()));
+        page.ended("the box anew", anew, ProjectGraphError::NotConnected);
+        assert_eq!(page.stands(), [], "its box holds it");
+        anew.set("The top one.");
+        assert_eq!(page.stands(), [Stands::Beside("the box anew".into())]);
     }
 
     /// Beside its box the reply has why it was not confirmed, its words and the three choices, and no "open", since

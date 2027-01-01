@@ -256,8 +256,9 @@ impl Replies {
 
     /// A reply named by `named` ended, sent from a box in the panel while `opened` was open there. One left
     /// unconfirmed is kept, which this answers; one that was refused wrote nothing, and is its box's alone, unless
-    /// an earlier send of it from there was left unconfirmed: that is kept yet, with the later reason. Once one is
-    /// confirmed, what is kept of the same reply is done with ([`Self::confirmed`]).
+    /// an earlier send of it from there was left unconfirmed: that is kept yet, with the later reason and the box
+    /// that sent it now, which may be another than the first was. Once one is confirmed, what is kept of the same
+    /// reply is done with ([`Self::confirmed`]).
     pub fn ended_in_panel(&mut self, opened: EntityId, named: NamedBy, ended: ReplyEnded) -> bool {
         let (to, from) = (ended.to, SentFrom::Panel { opened });
         self.sent_in_panel.retain(|(at, words)| (*at, words) != (to, &ended.words));
@@ -285,6 +286,7 @@ impl Replies {
                 if let Some((_, kept)) = kept {
                     log_cause(&why);
                     kept.ended = Some(why);
+                    kept.panel_box = Some(ended.sent_from);
                     return true;
                 }
             }
@@ -354,15 +356,23 @@ impl Replies {
         self.sent.iter().any(|(reply, kept)| reply.from == from && kept.words == words)
     }
 
-    /// The replies kept here that were sent from the thread of `opened` in the panel and that their box there does
-    /// not hold, each with the id of that box: not one that is being sent from a box again, which shows it no more
-    /// than any other text it sends. Read inside a closure, which then runs again as the boxes change.
-    pub fn out_of_their_boxes(&self, opened: EntityId) -> impl Iterator<Item = (SentReply, &str)> {
+    /// The replies kept here that were sent from the thread of `opened` in the panel and that no box drawn there
+    /// holds, each with the id of its box where that `is_drawn`: one whose box is not is out of it whatever that
+    /// holds, since what is made for a row of a thread outlives the row. Not one that is being sent from a box
+    /// again, which shows it no more than any other text it sends. Read inside a closure, which then runs again as
+    /// the boxes change.
+    pub fn out_of_their_boxes(
+        &self,
+        opened: EntityId,
+        is_drawn: impl Fn(&String) -> bool,
+    ) -> impl Iterator<Item = (SentReply, Option<&String>)> {
         let from = SentFrom::Panel { opened };
-        self.sent.iter().filter(move |(reply, _)| reply.from == from).filter_map(|(reply, kept)| {
+        self.sent.iter().filter(move |(reply, _)| reply.from == from).filter_map(move |(reply, kept)| {
             let panel_box = kept.panel_box.as_ref()?;
-            let is_out = !(panel_box.holds)() && !self.is_sent_in_panel(reply.to, &kept.words);
-            is_out.then_some((*reply, panel_box.id.as_str()))
+            let drawn = Some(&panel_box.id).filter(|id| is_drawn(id));
+            let is_in_sight = drawn.is_some() && (panel_box.holds)();
+            let is_out = !is_in_sight && !self.is_sent_in_panel(reply.to, &kept.words);
+            is_out.then_some((*reply, drawn))
         })
     }
 
@@ -850,7 +860,7 @@ mod tests {
         };
         let mut replies = Replies::default();
         let out_of_its_box = |replies: &Replies, opened| -> Vec<String> {
-            replies.out_of_their_boxes(id(opened)).map(|(_, sent_from)| sent_from.to_string()).collect()
+            replies.out_of_their_boxes(id(opened), |_| true).filter_map(|(_, sent_from)| sent_from.cloned()).collect()
         };
         assert!(replies.ended_in_panel(id(1), question(), unconfirmed()), "it is kept");
         assert_eq!((out_of_its_box(&replies, 1), out_of_its_box(&replies, 2)), (vec!["box".to_string()], vec![]));
