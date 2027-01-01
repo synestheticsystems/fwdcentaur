@@ -29,6 +29,8 @@ pub(super) struct Memories {
     /// How many its whole session has; none where the reader's session is not known, or where the
     /// reader is a subagent that has none of its own, and so none that it can let go.
     of_session: Option<usize>,
+    /// Whether the reader is its session's own thread, which can let go of any of the session's.
+    own_thread: bool,
 }
 
 /// That the memories could not be read at all, which `fwd context` says where they would stand. One that
@@ -55,12 +57,18 @@ impl Memories {
         let AtAStart { own, of_subagents, of_session } = at_a_start(graph, &whose).await?;
         let listed = own.listed.iter().map(|attached| Memory::of(&known, attached)).collect::<Result<_>>()?;
         let of_session = whose.session().map(|_| of_session).filter(|n| *n > 0);
-        Ok(Memories { listed, unreadable: own.unreadable.into_keys().collect(), of_subagents, of_session })
+        Ok(Memories {
+            listed,
+            unreadable: own.unreadable.into_keys().collect(),
+            of_subagents,
+            of_session,
+            own_thread: whose.is_own_thread(),
+        })
     }
 
-    /// What asks the agent to go through its session's memories, where they are many.
+    /// What asks the agent to go through the memories it can let go, where its session's are many.
     pub(super) fn nudge(&self) -> Option<Nudge> {
-        self.of_session.and_then(Nudge::of_memories)
+        self.of_session.and_then(|held| Nudge::of_memories(held, self.own_thread))
     }
 
     /// The lines of the text: a heading that counts every one there is, and the first `shown` of
@@ -167,11 +175,17 @@ pub(super) mod tests {
         EntityId::from_bytes([n; 32])
     }
 
-    /// The first `n` memories of an agent, by their number, each titled by it, all that reads, with no
+    /// The first `n` memories of an own thread, by their number, each titled by it, all that reads, with no
     /// count of its subagents' or of its session's.
     pub(in super::super) fn memories(n: u8) -> Memories {
         let memory = |n: u8| Memory { id: id(n), title: format!("memory {n}"), elsewhere: None };
-        Memories { listed: (0..n).map(memory).collect(), unreadable: Vec::new(), of_subagents: None, of_session: None }
+        Memories {
+            listed: (0..n).map(memory).collect(),
+            unreadable: Vec::new(),
+            of_subagents: None,
+            of_session: None,
+            own_thread: true,
+        }
     }
 
     /// [`memories`], of an agent whose session has `of_session`.
