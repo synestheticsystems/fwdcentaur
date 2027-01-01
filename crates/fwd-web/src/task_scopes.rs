@@ -245,7 +245,7 @@ pub fn TaskScopes(task: EntityId) -> impl IntoView {
     // One write per move (`ops::change_scopes`), as `me`.
     let change_as = move |me: EntityId, add: Vec<EntityId>, take_off: Vec<EntityId>| {
         spawn_local(async move {
-            let changed = ops::change_scopes(&graph(), me, task, &add, &take_off).await;
+            let changed = session::write(ops::change_scopes(&graph(), me, task, &add, &take_off)).await;
             if changed.is_ok() {
                 session::wrote(me);
             }

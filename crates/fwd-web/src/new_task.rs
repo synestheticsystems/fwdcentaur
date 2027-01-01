@@ -357,7 +357,7 @@ pub fn NewTask(draft: Draft, scope: PageScope) -> impl IntoView {
                 Err(why) => Err(why),
             };
             let made = match spec {
-                Ok(spec) => ops::create_task(&graph(), me, spec).await.map_err(|e| e.to_string()),
+                Ok(spec) => session::write(ops::create_task(&graph(), me, spec)).await.map_err(|e| e.to_string()),
                 Err(why) => Err(why),
             };
             busy.try_set(false);

@@ -276,7 +276,7 @@ fn send_reply(me: EntityId, parent: EntityId, text: String) -> Sending {
             .and_then(|(_, (_, _, routing))| routing.priority().ok())
             .unwrap_or(MessagePriority::Next);
         let mc = MessageContext { reply_to: Some(parent), ..Default::default() };
-        ops::post_message(&graph(), me, &text, priority, mc).await.map_err(|e| e.to_string())
+        session::write(ops::post_message(&graph(), me, &text, priority, mc)).await.map_err(|e| e.to_string())
     })
 }
 
@@ -303,13 +303,16 @@ const EDIT: Editor = Editor { placeholder: "what the message should say", send: 
 /// nothing, a blank text) comes back in the words `ops::edit_message` gives it.
 fn save_edit(me: EntityId, message: EntityId, text: String) -> Sending {
     Box::pin(async move {
-        ops::edit_message(&graph(), me, message, &text).await.map(|()| message).map_err(|e| e.to_string())
+        session::write(ops::edit_message(&graph(), me, message, &text))
+            .await
+            .map(|()| message)
+            .map_err(|e| e.to_string())
     })
 }
 
 fn resolve(me: EntityId, message: EntityId, report: Callback<String>) {
     spawn_local(async move {
-        match ops::resolve_message(&graph(), me, message).await {
+        match session::write(ops::resolve_message(&graph(), me, message)).await {
             Ok(_) => session::wrote(me),
             Err(e) => {
                 report.try_run(e.to_string());

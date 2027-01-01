@@ -95,6 +95,12 @@ pub(super) fn stands(r: &RelationView) -> Result<bool, PropertyAccessError> {
     Ok(rules::holds(RelationKind::AttachedTo, r.status()?))
 }
 
+/// Whether the attachment `r` is to any of `principals` and stands. Whose it is is read before whether it
+/// stands, so that one to someone else that does not read keeps no act of theirs from being done.
+pub(super) fn stands_to(r: &RelationView, principals: &BTreeSet<EntityId>) -> Result<bool, PropertyAccessError> {
+    Ok(principals.contains(&r.to_id()?) && stands(r)?)
+}
+
 /// When the attachment `r` was made, once each value that a list or `show` gives of it reads, so that
 /// neither fails on one attachment after its memory was counted among those that read.
 pub(super) fn made_once_read(r: &RelationView) -> Result<i64, PropertyAccessError> {
@@ -147,9 +153,8 @@ impl Act for Attaching {
     }
 }
 
-/// The attachments of the memory `memory` to any of `principals` that stand, the first made first. Whose
-/// each is is read before anything else of it, so that one of another session that does not read keeps no
-/// act of this one from being done.
+/// The attachments of the memory `memory` to any of `principals` that stand, the first made first. Of
+/// one to anyone else nothing more is read ([`stands_to`]).
 pub(super) async fn attachments(
     graph: &ProjectGraph,
     memory: EntityId,
@@ -157,7 +162,7 @@ pub(super) async fn attachments(
 ) -> Result<Vec<RelationView>> {
     let mut standing = Vec::new();
     let since = |r: &RelationView| -> Result<_, PropertyAccessError> {
-        Ok(if principals.contains(&r.to_id()?) && stands(r)? { Some(r.created()?) } else { None })
+        Ok(if stands_to(r, principals)? { Some(r.created()?) } else { None })
     };
     for r in graph.relations_from(memory, Some(RelationKind::AttachedTo)).await? {
         if let Some(since) = since(&r).map_err(|unread| RelationNotRead::new(&r, unread))? {

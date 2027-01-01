@@ -21,9 +21,14 @@ mod markup;
 /// The wallboard draws only the selected active statuses, and of those only the tasks that are due.
 /// Hierarchy is named on the cards; dependency arrows retain their meaning while the compact layout
 /// enforces a row cap. Only the presentation reacts: the selection is the one the store's task query
-/// was opened with.
+/// was opened with. A view that stands while the connection is down says since when, where
+/// `offline_since` is kept.
 #[component]
-pub fn WallboardGraph(presentation: RwSignal<Presentation>, selection: TaskSelection) -> impl IntoView {
+pub fn WallboardGraph(
+    presentation: RwSignal<Presentation>,
+    selection: TaskSelection,
+    offline_since: RwSignal<Option<i64>>,
+) -> impl IntoView {
     // Keeps what the drawing says about dates true while the page runs. Started here rather than at
     // the top of the display, because its checks read the store: a cold start while no daemon answers
     // can wait for the store for longer than a check takes to come round.
@@ -75,7 +80,8 @@ pub fn WallboardGraph(presentation: RwSignal<Presentation>, selection: TaskSelec
                     .into_js_value();
             wallboard_mount(element.as_ref(), &settings, &layout);
         }
-        wallboard_update(element.as_ref(), &svg, loaded, connected, &settings);
+        let standing_since = offline_since.get().map(fmt::clock);
+        wallboard_update(element.as_ref(), &svg, loaded, connected, &settings, standing_since);
         true
     });
     on_cleanup(move || {
@@ -190,7 +196,14 @@ extern "C" {
     #[wasm_bindgen(js_name = mount)]
     fn wallboard_mount(host: &web_sys::Element, settings: &str, layout: &wasm_bindgen::JsValue);
     #[wasm_bindgen(js_name = update)]
-    fn wallboard_update(host: &web_sys::Element, svg: &str, loaded: bool, connected: bool, settings: &str);
+    fn wallboard_update(
+        host: &web_sys::Element,
+        svg: &str,
+        loaded: bool,
+        connected: bool,
+        settings: &str,
+        standing_since: Option<String>,
+    );
     #[wasm_bindgen(js_name = recordRustTiming)]
     fn wallboard_record_rust(host: &web_sys::Element, stage: &str, elapsed_ms: f64);
     #[wasm_bindgen(js_name = dispose)]

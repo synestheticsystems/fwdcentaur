@@ -120,6 +120,20 @@ fn refused(failure: ApiFailure, doing: &str) -> Step {
     Step::Failed(format!("{doing}: {failure}"))
 }
 
+/// What the page says when Allow or Deny failed: none when the server no longer accepts the session,
+/// since the person then signs in again. That is asked first, because a refusal of the session whose
+/// body is not the API's own reads otherwise as an answer the server may have taken.
+fn answer_not_taken(failure: &ApiFailure) -> Option<String> {
+    if failure.refuses_credential() {
+        return None;
+    }
+    Some(if failure.may_have_been_done() {
+        format!("The page cannot tell whether the server took your answer: {failure}. Look at the wallboard: if it still shows the code, open this page again.")
+    } else {
+        format!("The server did not take your answer: {failure}")
+    })
+}
+
 /// The field for the code a wallboard shows, for a person who opened the page without one.
 #[component]
 fn AskCode(check: impl Fn(String) + Clone + 'static) -> impl IntoView {
@@ -169,10 +183,10 @@ fn Decide(api: Api, pending: PendingPairing, projects: Vec<HostedProject>, step:
                 step.set(match api.decide_pairing(&code, &project, approve).await {
                     Ok(()) if approve => Step::Allowed { project: name },
                     Ok(()) => Step::Denied,
-                    Err(failure) if failure.may_have_been_done() => Step::Failed(format!(
-                        "The page cannot tell whether the server took your answer: {failure}. Look at the wallboard: if it still shows the code, open this page again."
-                    )),
-                    Err(failure) => refused(failure, "The server did not take your answer"),
+                    Err(failure) => match answer_not_taken(&failure) {
+                        Some(why) => Step::Failed(why),
+                        None => return session_over(),
+                    },
                 });
             });
         }
@@ -224,13 +238,34 @@ fn typed_code(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{typed_code, WHAT_ALLOW_GIVES};
+    use super::{answer_not_taken, typed_code, WHAT_ALLOW_GIVES};
+    use crate::cloud_api::{ApiError, ApiFailure};
+    use crate::http::Unreachable;
 
     #[test]
     fn the_page_says_allow_gives_read_access_to_everything_the_person_owns_for_thirty_days() {
         assert!(WHAT_ALLOW_GIVES.contains("read access to everything you own"));
         assert!(WHAT_ALLOW_GIVES.contains("for thirty days"));
         assert!(!WHAT_ALLOW_GIVES.contains("cannot change"), "it says what Allow gives, not what it withholds");
+    }
+
+    // What stands in front of the server can refuse the session with a body of its own or with none,
+    // which the page cannot read.
+    #[test]
+    fn a_401_at_allow_or_deny_ends_the_session_whatever_its_body_and_no_other_failure_does() {
+        let unreadable = |status| ApiFailure::Unreadable { status, reason: "no error the API sets out".into() };
+        let refused = |status| ApiFailure::Refused {
+            status,
+            error: ApiError { code: "refused".into(), message: "Not yours to answer.".into() },
+        };
+        assert_eq!(answer_not_taken(&unreadable(401)), None);
+        assert_eq!(answer_not_taken(&refused(401)), None);
+        for unsure in [unreadable(502), ApiFailure::from(Unreachable::Late)] {
+            let says = answer_not_taken(&unsure).unwrap();
+            assert!(says.starts_with("The page cannot tell whether the server took your answer: "), "{says}");
+        }
+        let says = answer_not_taken(&refused(403)).unwrap();
+        assert_eq!(says, "The server did not take your answer: Not yours to answer.");
     }
 
     #[test]

@@ -96,7 +96,7 @@ pub fn AskBox(me: EntityId, scope: PageScope) -> impl IntoView {
         let priority = priority.get_untracked();
         text.set(String::new());
         spawn_local(async move {
-            match ops::post_message(&graph(), me, question.trim(), priority, mc).await {
+            match session::write(ops::post_message(&graph(), me, question.trim(), priority, mc)).await {
                 Ok(_) => {
                     session::wrote(me);
                     error.set(None);
