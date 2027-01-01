@@ -229,6 +229,7 @@ struct ReadByTheGraph {
     highlight: EntityId,
     notification: EntityId,
     conversation: EntityId,
+    hour: EntityId,
 }
 
 impl ReadByTheGraph {
@@ -259,13 +260,15 @@ impl ReadByTheGraph {
             first_carried: Some(1_766_000_000_000),
         };
         let conversation = trx.create(&conversation).await?.id();
+        let hour = ActiveHour { project: graph.project(), session: "kite7:s1".into(), hour: 1_765_998_000_000 };
+        let hour = trx.create(&hour).await?.id();
         trx.commit().await?;
-        Ok(ReadByTheGraph { principal, relation, highlight, notification, conversation })
+        Ok(ReadByTheGraph { principal, relation, highlight, notification, conversation, hour })
     }
 
     /// Every property of each record, in the order of the fields. Each is found among all of its kind,
     /// which the store answers from the table it keeps for the kind; a read by an id asks another.
-    async fn properties(&self, client: &daemon::Client) -> Result<[Value; 5]> {
+    async fn properties(&self, client: &daemon::Client) -> Result<[Value; 6]> {
         async fn of<V>(client: &daemon::Client, id: EntityId) -> Result<Value>
         where
             V: RecordViews + View,
@@ -281,6 +284,7 @@ impl ReadByTheGraph {
             of::<CodeAnchorView>(client, self.highlight).await?,
             of::<NotificationView>(client, self.notification).await?,
             of::<SessionConversationView>(client, self.conversation).await?,
+            of::<ActiveHourView>(client, self.hour).await?,
         ])
     }
 }
@@ -291,7 +295,7 @@ impl ReadByTheGraph {
 /// the texts, the priority, the labels, whose words an intention has, and to whom a memory is attached.
 /// These six are compared as a list of their kind holds them too, the message by every property of
 /// its components. A repository is compared by its upstream, and a principal, a relation, a highlight,
-/// a notification and a session's conversation by every property. A `FormerId` is not there, since
+/// a notification, a session's conversation and an active hour of a session by every property. A `FormerId` is not there, since
 /// nothing in fwd makes one anew.
 #[tokio::test]
 async fn a_restored_folder_holds_every_kind_of_record_with_all_it_says() -> Result<()> {

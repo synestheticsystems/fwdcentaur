@@ -504,6 +504,21 @@ pub struct SessionConversation {
 
 The first command that carries a conversation with the app's id, where the app's own record of the session lists it, makes one for it and one for each other conversation that record lists and no command has recorded, in one transaction with the move of the session's principals to its key in every project (`crates/fwd-core/src/session_key.rs`); fwd never infers one, so a session forked from another never takes its principals. They are read in every project, whichever one made them, since a session's agents act in several; while the node holds none, a read by conversation or by session reads nothing (`crates/fwd-core/src/project_graph/conversations.rs`), since the store's engine answers a selection that names a property of a component it holds no record of by loading every record of the store (`held.rs`, beside it), which every stamped command would pay. A conversation two records give to two sessions, or one record gives to one session while the app's record of another lists it, is refused, naming both. No move takes a principal from under one that two records give to two sessions. Two first commands at once may each make one, which name the same session. `first_carried` says which of a session's conversations is the latest, whose principals are brought to the session's key first where some are still bound under a conversation's own id (`session_key::catch_up`).
 
+### ActiveHour
+
+That a session was at work in an hour of the clock: an agent of it, its own thread or a subagent, ran an fwd command in that hour, a read among them. A session's active hours are what how fresh a thing is to the session is measured in (`../DECISIONS.md`, D288, "A row on the Current Session page shows how fresh it is, by a small age and a subtle colour, measured in the session's active hours").
+
+```rust
+#[derive(Component)]
+pub struct ActiveHour {
+    pub project: Ref<Project>,        // the project the command ran in, which groups it and decides nothing
+    pub session: String,              // the session's full id, its issuer and its key, `<issuer>:<key>`
+    pub hour: i64,                    // the hour, by its first millisecond since the epoch, in UTC
+}
+```
+
+The first such command of an hour in a project makes the record, and nothing changes it afterwards (`crates/fwd-core/src/active_hours.rs`). Two first commands at once may each make one, and a session whose agents act in several projects has one in each, so whoever counts a session's hours counts the distinct ones. An hour in which a session's agents worked and ran no fwd command is not recorded, since fwd knows of none. While the node holds no such record, the read that looks for one reads nothing, as with a conversation's (`crates/fwd-core/src/project_graph/active_hours.rs`).
+
 ## Rules (implemented once, in fwd-core)
 
 **Readiness** of a task is three-valued, following Manifold: `ready`, `not_ready`, `unknown`.

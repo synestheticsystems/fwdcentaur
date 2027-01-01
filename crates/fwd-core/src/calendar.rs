@@ -1,11 +1,18 @@
 //! The mechanics of the calendar, for whatever gives a day a meaning: a `YYYY-MM-DD` day as a number
-//! and back, and how far this machine's clock is from UTC. What a typed day means belongs to its
+//! and back, the hour of the clock an instant falls in, and how far this machine's clock is from UTC. What a typed day means belongs to its
 //! user: noon UTC in the decision log (`decision_log::parse_date`), and the start of that day where
 //! the command runs for a task's not-before date (`not_before::from_day`).
 
 use anyhow::{bail, Result};
 
 pub(crate) const DAY_MS: i64 = 86_400_000;
+const HOUR_MS: i64 = 3_600_000;
+
+/// The hour of the clock in UTC that `ms` falls in, by its first millisecond, so that two instants are
+/// of one hour where this gives the same for both.
+pub(crate) fn hour_of(ms: i64) -> i64 {
+    ms.div_euclid(HOUR_MS) * HOUR_MS
+}
 
 /// The calendar day of `ms` in a time zone `offset_ms` east of UTC.
 pub fn date_at(ms: i64, offset_ms: i64) -> String {
@@ -121,13 +128,22 @@ mod tests {
 
     #[test]
     fn an_instant_falls_on_the_day_of_its_time_zone() {
-        const HOUR: i64 = 3_600_000;
         assert_eq!(date_at(0, 0), "1970-01-01");
         assert_eq!(date_at(-1, 0), "1969-12-31", "before the epoch");
         let midnight_utc = parse_day("2000-02-29").unwrap() * DAY_MS;
         assert_eq!(date_at(midnight_utc, 0), "2000-02-29");
-        assert_eq!(date_at(midnight_utc, -HOUR), "2000-02-28", "an hour west");
-        assert_eq!(date_at(midnight_utc - 1, HOUR), "2000-02-29", "a moment earlier, an hour east");
+        assert_eq!(date_at(midnight_utc, -HOUR_MS), "2000-02-28", "an hour west");
+        assert_eq!(date_at(midnight_utc - 1, HOUR_MS), "2000-02-29", "a moment earlier, an hour east");
+    }
+
+    #[test]
+    fn an_instant_is_of_the_hour_of_the_clock_it_falls_in() {
+        let ten = parse_day("2026-11-13").unwrap() * DAY_MS + 10 * HOUR_MS;
+        for of_it in [ten, ten + 1, ten + HOUR_MS - 1] {
+            assert_eq!(hour_of(of_it), ten);
+        }
+        assert_eq!(hour_of(ten + HOUR_MS), ten + HOUR_MS, "the next hour's first millisecond");
+        assert_eq!(hour_of(-1), -HOUR_MS, "before the epoch");
     }
 
     #[test]

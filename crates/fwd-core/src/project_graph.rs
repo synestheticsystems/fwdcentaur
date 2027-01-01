@@ -106,6 +106,7 @@ use ankurah_commons::records::{Created, TitleView};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
+mod active_hours;
 mod conversations;
 mod held;
 mod in_parts;
@@ -140,7 +141,7 @@ use write_gate::WriteGate;
 pub const IDS_PER_READ: usize = 100;
 
 /// A component whose records each name their project: seven of fwd's own of a project's work,
-/// [`FormerId`], [`SessionConversation`], and [`Placement`], which places a record none of whose other
+/// [`FormerId`], [`SessionConversation`], [`ActiveHour`], and [`Placement`], which places a record none of whose other
 /// components names one. It is `Clone` as every [`NewRecord`] is.
 pub trait InProject: Component + Clone {
     /// The project the record names.
@@ -209,6 +210,7 @@ in_project!(
     Decision => DecisionView,
     FormerId => FormerIdView,
     SessionConversation => SessionConversationView,
+    ActiveHour => ActiveHourView,
     Placement => PlacementView,
 );
 
@@ -360,6 +362,9 @@ pub struct ProjectGraph {
     conversations_held: held::KnownHeld,
     /// Whether it is known that the node keeps a former id ([`ProjectGraph::holds_former_ids`]).
     former_ids_held: held::KnownHeld,
+    /// Whether it is known that the node holds an active hour of a session
+    /// ([`ProjectGraph::has_active_hour`]).
+    active_hours_held: held::KnownHeld,
     /// Whom the project belongs to, once it is known.
     owner: Owner,
     /// The connection the graph's writes are held to, where they are held to one.
@@ -373,6 +378,7 @@ impl ProjectGraph {
             project,
             conversations_held: Default::default(),
             former_ids_held: Default::default(),
+            active_hours_held: Default::default(),
             owner,
             gate: None,
         }

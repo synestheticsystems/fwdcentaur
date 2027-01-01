@@ -10,8 +10,8 @@
 
 use crate::minted;
 use crate::model::{
-    CodeAnchor, Decision, FormerId, Memory, MessageRouting, Migrated, Notification, Placement, Principal, Project,
-    Relation, Scope, SessionConversation, Task,
+    ActiveHour, CodeAnchor, Decision, FormerId, Memory, MessageRouting, Migrated, Notification, Placement, Principal,
+    Project, Relation, Scope, SessionConversation, Task,
 };
 use ankurah::error::RetrievalError;
 use ankurah::policy::DEFAULT_CONTEXT;
@@ -59,6 +59,7 @@ pub async fn bind_all(root: &Context) -> Result<(), RetrievalError> {
     root.resolve_model_id::<Migrated>().await?;
     root.resolve_model_id::<FormerId>().await?;
     root.resolve_model_id::<SessionConversation>().await?;
+    root.resolve_model_id::<ActiveHour>().await?;
     root.resolve_model_id::<Ownership>().await?;
     Ok(())
 }
@@ -134,6 +135,7 @@ mod tests {
         };
         let defined = [
             "AcceptanceCriteria: criteria",
+            "ActiveHour: hour project session",
             "Attribution: speaker",
             "Closed: by closed outcome reason",
             "CodeAnchor: anchor_key anchored_text basis_blob basis_patch blob_sha commit_sha context_after \
@@ -169,6 +171,7 @@ mod tests {
         ];
         let kinds_of_record = [
             "AcceptanceCriteria Description Labels Priority Reason Task Title",
+            "ActiveHour",
             "Attribution Created Placement Quotation",
             "Closed Created Description Edited Intention Placement Title",
             "Closed Created Edited Message MessageRouting Placement",
@@ -254,7 +257,7 @@ mod tests {
         Ok(())
     }
 
-    /// Once `bind_all` has bound a shared node's root context, the store defines the twenty-nine
+    /// Once `bind_all` has bound a shared node's root context, the store defines the thirty
     /// components written here, and nothing defines another or changes a definition: not binding again,
     /// not the work of its projects with the records a migration makes, and not binding once more after
     /// the store is opened again.
@@ -285,6 +288,7 @@ mod tests {
             "Title",
         ];
         let of_fwd = [
+            "ActiveHour",
             "CodeAnchor",
             "Decision",
             "FormerId",
@@ -308,7 +312,7 @@ mod tests {
             bind_all(&root).await?;
             let bound = catalogue(&path)?;
             let names = lines(&path, "SELECT name FROM _ankurah_model")?;
-            assert_eq!(names.len(), 29);
+            assert_eq!(names.len(), 30);
             assert_eq!(names.into_iter().collect::<BTreeSet<_>>(), written);
             let labels = lines(&path, "SELECT label FROM _ankurah_model")?;
             for component in components_in_project().into_iter().chain(components_of_parts()) {

@@ -54,6 +54,7 @@ async fn each_person_lists_and_reads_what_is_theirs_and_nothing_of_the_others() 
         lists_their_own_alone::<Scope>(me, &mine).await?;
         lists_their_own_alone::<Decision>(me, &mine).await?;
         lists_their_own_alone::<SessionConversation>(me, &mine).await?;
+        lists_their_own_alone::<ActiveHour>(me, &mine).await?;
         lists_their_own_alone::<Placement>(me, &mine).await?;
         lists_their_own_alone::<Memory>(me, &mine).await?;
         lists_their_own_alone::<Message>(me, &mine).await?;

@@ -12,6 +12,7 @@
 #[cfg(feature = "uniffi")]
 uniffi::setup_scaffolding!();
 
+pub mod active_hours;
 pub mod anchor_name;
 #[cfg(feature = "native")]
 pub mod anchoring;

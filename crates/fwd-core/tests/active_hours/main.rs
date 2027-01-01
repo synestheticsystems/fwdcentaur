@@ -1,0 +1,48 @@
+//! The active hours of a session (`active_hours`): the first command of an hour records it, once for each
+//! project, session and hour (`opening`), on a store too large to read whole as well (`store_too_large`).
+
+mod opening;
+mod store_too_large;
+
+// What this suite shares with others of the crate lies beside this folder, not in it.
+#[path = "../common/mod.rs"]
+mod common;
+
+use ankurah::policy::DEFAULT_CONTEXT;
+use ankurah::View;
+use ankurah_storage_sqlite::SqliteStorageEngine;
+use anyhow::Result;
+use fwd_core::active_hours;
+use fwd_core::durable;
+use fwd_core::model::{ActiveHour, ActiveHourView};
+use fwd_core::project_graph::{ProjectGraph, ProjectGraphError};
+use fwd_core::subject::Issuer;
+use uuid::Uuid;
+
+/// The issuers of the tests' sessions, words no source holds, so that what is asserted here is so of
+/// issuers the code has never heard of.
+static ISSUER: Issuer = Issuer::new("kite7");
+static ANOTHER: Issuer = Issuer::new("yak3");
+
+const HOUR: i64 = 3_600_000;
+/// Ten in the morning of 2026-11-13, in UTC.
+const TEN: i64 = 1_794_564_000_000;
+
+/// alpha and beta over `store`.
+async fn two_over(store: SqliteStorageEngine) -> Result<[ProjectGraph; 2]> {
+    let ctx = durable::open(store).await?.context_async(DEFAULT_CONTEXT).await?;
+    let alpha = ProjectGraph::ensure(ctx.clone(), Uuid::new_v4(), "alpha").await?;
+    Ok([alpha, ProjectGraph::ensure(ctx, Uuid::new_v4(), "beta").await?])
+}
+
+/// The session and the hour of each record of `graph`'s project, in order, one for each record.
+async fn recorded(graph: &ProjectGraph) -> Result<Vec<(String, i64)>> {
+    let mut hours = Vec::new();
+    for view in graph.all::<ActiveHourView>().await? {
+        let ActiveHour { project, session, hour } = view.to_model()?;
+        assert_eq!(project, graph.project());
+        hours.push((session, hour));
+    }
+    hours.sort();
+    Ok(hours)
+}

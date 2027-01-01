@@ -1014,3 +1014,27 @@ pub struct SessionConversation {
     #[active_type(LWW)]
     pub first_carried: Option<i64>,
 }
+
+// ---------------------------------------------------------------------------------------------
+// ActiveHour
+
+/// That a session was at work in an hour of the clock: an agent of it, its own thread or a subagent, ran
+/// an fwd command in that hour, a read among them (`crate::active_hours`). A session's active hours are
+/// what how fresh a thing is to the session is measured in (docs/DECISIONS.md, D288, "A row on the
+/// Current Session page shows how fresh it is, by a small age and a subtle colour, measured in the
+/// session's active hours"). The first such command of an hour in a project makes it, and nothing
+/// changes it afterwards. Two first commands at once may each make one, and a session whose agents act in
+/// several projects has one in each, so whoever counts a session's hours counts the distinct ones.
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
+#[component(no_ffi)]
+pub struct ActiveHour {
+    /// The project the command ran in, or the one it joined the daemon through where it ran in none,
+    /// which groups the record and decides nothing.
+    pub project: Ref<Project>,
+    /// The session's full id, its issuer and its key, as `crate::subject::Session` writes it: two issuers
+    /// may have a session of the same key. An id, which is written once and whole, and no text to edit.
+    #[active_type(LWW)]
+    pub session: String,
+    /// The hour, by its first millisecond since the epoch, in UTC.
+    pub hour: i64,
+}
