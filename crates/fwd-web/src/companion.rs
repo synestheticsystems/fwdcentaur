@@ -35,7 +35,7 @@ mod replies;
 mod section;
 mod this_page;
 
-use crate::app::NewerBuild;
+use crate::app::ReloadBar;
 use crate::route::{self, Route};
 use crate::{empty, lozenges, session};
 use ankurah::signals::Get as AnkurahGet;
@@ -125,7 +125,7 @@ pub fn Companion(session: String) -> impl IntoView {
         <div class="companion-root" on:click=move |ev| guard::hold(&ev, &this_page)>
             <div class="companion-column" class:beneath=move || is_open.get()>
                 <div class="companion">
-                    <NewerBuild/>
+                    <ReloadBar/>
                     <TitleLine title=title waiting=waiting to_waiting=Callback::new(|()| show_waiting_on_you())/>
                     <ConnectionNote/>
                     <RepliesApart doc=doc/>

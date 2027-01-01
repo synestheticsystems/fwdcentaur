@@ -99,6 +99,12 @@ leptos = { version = "0.8", features = ["ssr"] }
 # mounts.
 any_spawner = { version = "0.3", features = ["futures-executor"] }
 
+# A test of the page's writes gives the page a graph, on a node over a store in memory, which the
+# browser's own store cannot be outside a browser (src/session/writing.rs).
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+ankurah-storage-sqlite = "0.10.2"
+tokio = { version = "1", features = ["macros", "rt"] }
+
 [profile.release]
 opt-level = "s"
 lto = true

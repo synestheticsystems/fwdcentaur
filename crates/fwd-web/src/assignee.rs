@@ -30,7 +30,7 @@
 use crate::fmt::FieldGroup;
 use crate::name_box::{NameBox, NamedMove, SharedByTask, Taken, TaskChanges};
 use crate::referents::{Mode, Models};
-use crate::session::{self, graph, Lost};
+use crate::session::{self, graph};
 use crate::thread::Model;
 use crate::{fmt, keys, labels, modes, store};
 use ankurah::EntityId;
@@ -206,7 +206,7 @@ impl OwnAssignments {
         let Some(at) = own.iter().position(|own| own.assignee == assignee && !own.settled) else { return };
         match written {
             Ok(()) => own[at].settled = true,
-            Err(why) if why.downcast_ref() == Some(&Lost::Unconfirmed) => {}
+            Err(why) if session::left_unconfirmed(why) => {}
             Err(_) => {
                 own.remove(at);
             }
@@ -406,6 +406,7 @@ mod tests {
     use anyhow::anyhow;
     use futures::channel::oneshot;
     use futures::executor::block_on;
+    use fwd_core::project_graph::ProjectGraphError;
     use std::future::pending;
 
     /// Whom the page acts as when a name is taken.
@@ -684,8 +685,13 @@ mod tests {
     #[test]
     fn an_assignment_left_unconfirmed_counts_as_the_pages_own_and_a_refused_one_does_not() {
         let (alice, bob) = (id(2), id(3));
-        let dropped = || anyhow!("no answer").context(Lost::Unconfirmed);
-        for (why, may_be_made) in [(dropped(), true), (Lost::BeforeWriting.into(), false), (anyhow!("no"), false)] {
+        let of_the_graph = |why: ProjectGraphError| anyhow::Error::from(why);
+        for (why, may_be_made) in [
+            (of_the_graph(ProjectGraphError::MayNotHaveReached(None)), true),
+            (of_the_graph(ProjectGraphError::NotConnected), false),
+            (of_the_graph(ProjectGraphError::WritesStopped), false),
+            (anyhow!("no"), false),
+        ] {
             let said = why.to_string();
             let owner = Owner::new();
             owner.set();
@@ -712,7 +718,7 @@ mod tests {
         let owner = Owner::new();
         owner.set();
         let assigning = Assigning { name_box: NameBox::new(), own: Arc::default() };
-        block_on(assigning.moves(chosen(alice), |_| async { Err(Lost::Unconfirmed.into()) }));
+        block_on(assigning.moves(chosen(alice), |_| async { Err(ProjectGraphError::MayNotHaveReached(None).into()) }));
         block_on(assigning.moves(chosen(alice), |_| async { Ok(()) }));
         assigning.saw(Some(alice), Some(None));
         assert!(assigning.own.has(alice));

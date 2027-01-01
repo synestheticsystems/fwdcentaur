@@ -77,7 +77,7 @@ impl Attachees {
     }
 
     /// Whether the reader is its session's own thread.
-    pub(super) fn is_own_thread(&self) -> bool {
+    pub fn is_own_thread(&self) -> bool {
         self.session.as_ref().is_some_and(|s| s.own_thread)
     }
 }
@@ -110,6 +110,11 @@ impl Actor {
         self.whose.session()
     }
 
+    /// Whether the actor is its session's own thread.
+    pub fn is_own_thread(&self) -> bool {
+        self.whose.is_own_thread()
+    }
+
     /// The principals of the actor's session, or its own where no session is known for it.
     pub(super) fn session_or_self(&self) -> &BTreeSet<EntityId> {
         self.session().unwrap_or(self.principals())
@@ -118,7 +123,7 @@ impl Actor {
     /// Whom the actor takes a memory off: the whole session for its own thread, so that it can let
     /// go what a finished subagent left; itself for a subagent.
     pub(super) fn lets_go_for(&self) -> &BTreeSet<EntityId> {
-        if self.whose.is_own_thread() {
+        if self.is_own_thread() {
             self.session_or_self()
         } else {
             self.principals()

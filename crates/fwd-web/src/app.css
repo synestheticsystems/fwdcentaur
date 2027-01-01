@@ -736,13 +736,14 @@ table.list.decisions td.title { width: 34%; }
    the page hides it as it hides a list. */
 .split.resizable.full-screen > .graph-pane { display: none; }
 
-/* The bar above the header once the daemon has restarted on a newer build than the page came
-   from (task pNkDAdfq, session/restarts.rs's follow_restarts): what happened, and the button that loads
-   the new page, or in the VS Code webview reloads the window. */
-.newer-build { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 16px; background: var(--unread); border-bottom: 1px solid var(--line); font-size: calc(13rem / 14); }
-.newer-build-text { flex: 1 1 20em; min-width: 0; }
+/* The bar above the header that asks for a reload (app.rs, ReloadBar): once the daemon has restarted
+   on a newer build than the page came from (task pNkDAdfq, session/restarts.rs's follow_restarts), and
+   once the page may show a change that was not saved (session/writing.rs): what happened, and the
+   button that loads the page again, or in the VS Code webview reloads the window. */
+.reload-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 16px; background: var(--unread); border-bottom: 1px solid var(--line); font-size: calc(13rem / 14); }
+.reload-bar-text { flex: 1 1 20em; min-width: 0; }
 @media (max-width: 640px) {
-  .newer-build { padding: 6px 12px; }
+  .reload-bar { padding: 6px 12px; }
 }
 
 /* The Inbox and Questions pages show one principal's at a time (task jPQy9aQC): the selector beside

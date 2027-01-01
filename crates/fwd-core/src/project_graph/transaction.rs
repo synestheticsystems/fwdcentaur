@@ -212,8 +212,9 @@ impl ProjectTransaction {
     /// and so is one that would write a record that no longer names the project
     /// ([`ProjectGraphError::OtherProject`]), or whose owner is not the project's or was changed
     /// ([`ProjectGraphError::NotItsProjectsOwner`]). Where the graph's writes are held to a connection
-    /// ([`ProjectGraph::with_write_gate`]), one begun while none is up is rolled back too, and one
-    /// during which the connection was lost is reported so, whatever became of it.
+    /// ([`ProjectGraph::with_write_gate`]), one begun while none is up is rolled back too, as is every
+    /// one once those writes have stopped, and one during which the connection was lost is reported so,
+    /// whatever became of it.
     pub async fn commit(self) -> Result<(), ProjectGraphError> {
         let half_made = self.half_made.into_inner();
         if half_made > 0 {

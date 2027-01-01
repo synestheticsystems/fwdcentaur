@@ -235,35 +235,24 @@ enum Written<T> {
     /// The connection to the daemon dropped while it was written, so the daemon may have it or not,
     /// whether the act was made in the page's own store or failed there.
     Unconfirmed,
-    /// Nothing was written, for this reason: the act was refused, or the connection was lost before
-    /// it began.
+    /// Nothing was written, for this reason: the act was refused, the connection was lost before it
+    /// began, or the page's writes have stopped.
     Failed(anyhow::Error),
 }
 
-/// Writes `act`, an act on an intention, through the app's write path (`session::while_writing`),
-/// telling a write the connection's drop left unconfirmed from one refused ([`written`]).
+/// Writes `act`, an act on an intention, through the app's write path (`session::while_writing`).
 async fn write<T>(act: impl Future<Output = anyhow::Result<T>>) -> Written<T> {
-    let mut made = None;
-    let done = session::while_writing(async {
-        let done = act.await;
-        made = Some(done.as_ref().map(|_| ()).map_err(|why| format!("{why:#}")));
-        done
-    })
-    .await;
-    written(made, done)
+    written(session::while_writing(act).await)
 }
 
-/// How a write ended, from what the act itself answered, `made`, none where the write never began,
-/// and what the write as a whole answered, `done`, which says otherwise only when the connection to
-/// the daemon dropped while it ran: confirmed; unconfirmed, where the act was made, or failed with the
-/// connection gone, since the daemon may have it all the same; else failed, as the act or the write
-/// said.
-fn written<T>(made: Option<Result<(), String>>, done: anyhow::Result<T>) -> Written<T> {
-    match (made, done) {
-        (_, Ok(answered)) => Written::Confirmed(answered),
-        (Some(Ok(())), Err(_)) => Written::Unconfirmed,
-        (Some(Err(own)), Err(why)) if own != format!("{why:#}") => Written::Unconfirmed,
-        (_, Err(why)) => Written::Failed(why),
+/// How a write ended that the write path answered with `done`: one that the connection's loss left
+/// unconfirmed (`session::left_unconfirmed`) is no refusal, whether the act was made or failed as the
+/// connection went.
+fn written<T>(done: anyhow::Result<T>) -> Written<T> {
+    match done {
+        Ok(answered) => Written::Confirmed(answered),
+        Err(why) if session::left_unconfirmed(&why) => Written::Unconfirmed,
+        Err(why) => Written::Failed(why),
     }
 }
 
@@ -274,7 +263,7 @@ fn written<T>(made: Option<Result<(), String>>, done: anyhow::Result<T>) -> Writ
 /// stamp, so one that fails is logged.
 fn stamp(there: ProjectGraph, by: EntityId) {
     spawn_local(async move {
-        if let Err(e) = fwd_core::dormancy::wrote(&there, by).await {
+        if let Err(e) = session::write(fwd_core::dormancy::wrote(&there, by)).await {
             tracing::warn!("could not record that {} wrote from this page: {e}", by.to_base64());
         }
     });
@@ -283,7 +272,9 @@ fn stamp(there: ProjectGraph, by: EntityId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ankurah::error::MutationError;
     use anyhow::anyhow;
+    use fwd_core::project_graph::ProjectGraphError;
     use fwd_core::session_view::{Input, RowKind};
 
     fn id(n: u8) -> EntityId {
@@ -386,23 +377,24 @@ mod tests {
         assert_eq!(unnamed, "Recorded here · sent to whoever holds it.");
     }
 
-    /// A write is confirmed once the write path says so; where the connection dropped while it ran,
-    /// whether the act was made or failed, it is unconfirmed, never a refusal; a refusal, and a
-    /// write that never began, fail as the act or the write said.
+    /// A write is confirmed once the write path says so; where the connection was lost while it was sent it
+    /// is unconfirmed, never a refusal, whether the act was made or failed; a refusal, and a write that
+    /// never began, fail as the act or the write said, as one does that a page whose writes have stopped
+    /// did not begin.
     #[test]
     fn a_write_the_connections_drop_left_unconfirmed_is_no_refusal() {
-        let refused = "the intention is withdrawn already";
-        let dropped = "the connection to the daemon dropped while this was being sent";
-        let failed = |written: Written<()>| match written {
-            Written::Failed(why) => format!("{why:#}"),
-            other => panic!("{other:?} is no failure"),
-        };
-        assert!(matches!(written(Some(Ok(())), Ok(7)), Written::Confirmed(7)));
-        assert!(matches!(written::<()>(Some(Ok(())), Err(anyhow!(dropped))), Written::Unconfirmed));
-        let failed_as_it_dropped = Err(anyhow!(refused).context(dropped));
-        assert!(matches!(written::<()>(Some(Err(refused.into())), failed_as_it_dropped), Written::Unconfirmed));
-        assert_eq!(failed(written(Some(Err(refused.into())), Err(anyhow!(refused)))), refused);
-        let lost = "the connection to the daemon is lost, so nothing was sent";
-        assert_eq!(failed(written(None, Err(anyhow!(lost)))), lost);
+        assert!(matches!(written(Ok(7)), Written::Confirmed(7)));
+        for cause in [None, Some(Box::new(MutationError::General("the answer was lost".into())))] {
+            let answered = anyhow::Error::from(ProjectGraphError::MayNotHaveReached(cause)).context("the comment");
+            assert!(matches!(written::<()>(Err(answered)), Written::Unconfirmed));
+        }
+        let (not_connected, stopped) = (ProjectGraphError::NotConnected, ProjectGraphError::WritesStopped);
+        for why in [anyhow!("the intention is withdrawn already"), not_connected.into(), stopped.into()] {
+            let said = format!("{why:#}");
+            match written::<()>(Err(why)) {
+                Written::Failed(why) => assert_eq!(format!("{why:#}"), said),
+                other => panic!("{other:?} is no failure: {said}"),
+            }
+        }
     }
 }

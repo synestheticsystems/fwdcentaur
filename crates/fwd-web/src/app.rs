@@ -34,7 +34,8 @@ use wasm_bindgen_futures::spawn_local;
 pub fn App() -> impl IntoView {
     let route = route::route();
     // Whoever embeds the page hears each change of its connection (`session::announce`), and a
-    // page left open across a restart onto a newer build says so (`NewerBuild`), on either page.
+    // page left open across a restart onto a newer build, or that may show a change that was not
+    // saved, says so (`ReloadBar`), on either page.
     Effect::new(move |_| session::announce(&session::client().connection_state().get().to_string()));
     session::follow_restarts();
     // The companion view of the session its route names, or the shell; a move within the shell
@@ -130,7 +131,7 @@ fn Shell() -> impl IntoView {
     clock::keep_time();
     view! {
         <div class="shell">
-            <NewerBuild/>
+            <ReloadBar/>
             <Header scope=scope/>
             <main class="main">
                 {move || match section.get() {
@@ -180,28 +181,21 @@ fn Header(scope: PageScope) -> impl IntoView {
     }
 }
 
-/// The bar above the header that says the daemon restarted on a newer build than the page came
-/// from, so that a page left open across the restart does not go on showing the old build's page
-/// unnoticed: it shows once the daemon has come back on a build other than the one the page
-/// booted against (`session::follow_restarts`). It offers to load the new page and never loads
-/// it by itself, since a reload loses whatever is typed and not sent yet. In the VS Code webview
-/// the page comes with the extension, so the bar offers to reload the window instead
-/// (`session::reload`). Its tooltip names both builds.
+/// The bar above the header that says why the page should be loaded again ([`asks_to_reload`]), with
+/// the button that does it. It never loads the page by itself, since a reload loses whatever is typed
+/// and not sent yet.
 #[component]
-pub fn NewerBuild() -> impl IntoView {
-    let newer = session::newer_build();
+pub fn ReloadBar() -> impl IntoView {
+    reload_bar(session::may_hold_unsaved(), session::newer_build())
+}
+
+/// The bar, drawn by whether the page may hold an `unsaved` change and by the `newer` build there is.
+fn reload_bar(unsaved: ArcRwSignal<bool>, newer: ArcRwSignal<Option<String>>) -> impl IntoView {
     move || {
-        newer.get().map(|build| {
-            let says = if session::locked() {
-                "The daemon restarted on a newer build of fwd since this view opened. This view's page comes \
-                 with the extension: reload the window to load the extension's newer page."
-            } else {
-                "The daemon restarted on a newer build of fwd since this page loaded, and serves a newer page."
-            };
-            let builds = format!("This page came from {}; the daemon now runs {build}.", session::booted_on());
+        asks_to_reload(unsaved.get(), newer.get(), session::locked()).map(|ReloadAsked { says, builds }| {
             view! {
-                <div class="newer-build" role="status" title=builds>
-                    <span class="newer-build-text">{says}</span>
+                <div class="reload-bar" role="status" title=builds>
+                    <span class="reload-bar-text">{says}</span>
                     <ReloadPage/>
                 </div>
             }
@@ -219,9 +213,53 @@ pub fn ReloadPage() -> impl IntoView {
             title="Anything typed and not sent yet is lost"
             on:click=move |_| session::reload()
         >
-            {if session::locked() { "Reload window" } else { "Reload page" }}
+            {reload_label(session::locked())}
         </button>
     }
+}
+
+/// What the button that loads the page again says, the page being `locked` to its project in the VS Code
+/// webview or not.
+fn reload_label(locked: bool) -> &'static str {
+    if locked {
+        "Reload window"
+    } else {
+        "Reload page"
+    }
+}
+
+/// What the bar that asks for a reload says.
+#[derive(Debug, PartialEq, Eq)]
+struct ReloadAsked {
+    says: &'static str,
+    /// The bar's tooltip, which names the page's build and the daemon's, where they differ.
+    builds: Option<String>,
+}
+
+/// Why the page should be loaded again, if it should. First, that it may show a change the server
+/// does not have, `unsaved` (`session::may_hold_unsaved`): the page then saves nothing more, and a
+/// newer build, which the same reload loads, can go unsaid. Else, that the daemon runs a build
+/// other than the one the page booted against, `newer` (`session::follow_restarts`), so that a page
+/// left open across the restart does not go on showing the old build's page unnoticed. In the VS Code
+/// webview, whose page is `locked` to its project, the page comes with the extension, so the bar
+/// offers to reload the window instead (`session::reload`).
+fn asks_to_reload(unsaved: bool, newer: Option<String>, locked: bool) -> Option<ReloadAsked> {
+    if unsaved {
+        return Some(ReloadAsked {
+            says: "The connection was lost while a change was being saved, so this page may show a change that was \
+                   not saved. It saves nothing more until you reload it. Then look whether your last change is there.",
+            builds: None,
+        });
+    }
+    let build = newer?;
+    let says = if locked {
+        "The daemon restarted on a newer build of fwd since this view opened. This view's page comes \
+         with the extension: reload the window to load the extension's newer page."
+    } else {
+        "The daemon restarted on a newer build of fwd since this page loaded, and serves a newer page."
+    };
+    let builds = Some(format!("This page came from {}; the daemon now runs {build}.", session::booted_on()));
+    Some(ReloadAsked { says, builds })
 }
 
 /// A link in the nav to the page `to` leads to, naming no task and no one else's page: with the
@@ -390,5 +428,47 @@ fn Connection() -> impl IntoView {
         let state = session::client().connection_state().get().to_string();
         let class = format!("conn conn-{}", state.to_lowercase());
         view! { <span class=class title=state.clone()>{state.clone()}</span> }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bar shows nothing until the page may hold a change that was not saved, and then says so,
+    /// that nothing more is saved, and how to go on, with the button that loads the page again.
+    #[test]
+    fn the_bar_asks_for_a_reload_once_the_page_may_show_a_change_that_was_not_saved() {
+        let bar = |unsaved| {
+            let (unsaved, newer) = (ArcRwSignal::new(unsaved), ArcRwSignal::new(None));
+            Owner::new().with(|| reload_bar(unsaved, newer).to_html())
+        };
+        assert!(!bar(false).contains("reload-bar"), "{}", bar(false));
+        let drawn = bar(true);
+        for said in [
+            "class=\"reload-bar\"",
+            "this page may show a change that was not saved",
+            "saves nothing more",
+            "Reload page</button>",
+        ] {
+            assert!(drawn.contains(said), "no `{said}`: {drawn}");
+        }
+    }
+
+    /// On a page that holds nothing unsaved, as the daemon's always does, the bar offers the daemon's
+    /// newer build alone, in the words for where the page runs and with both builds in its tooltip. A
+    /// page that may hold an unsaved change says that first, since the newer build comes with the same
+    /// reload.
+    #[test]
+    fn the_bar_offers_a_newer_build_unless_an_unsaved_change_comes_first() {
+        let newer = || Some("0.0.1-12.g2222222".to_string());
+        assert_eq!(asks_to_reload(false, None, false), None);
+        for (locked, button) in [(false, "Reload page"), (true, "Reload window")] {
+            let asked = asks_to_reload(false, newer(), locked).expect("the newer build is offered");
+            assert!(asked.says.starts_with("The daemon restarted on a newer build of fwd"), "{asked:?}");
+            assert_eq!(reload_label(locked), button);
+            assert!(asked.builds.is_some_and(|builds| builds.ends_with("the daemon now runs 0.0.1-12.g2222222.")));
+        }
+        assert_eq!(asks_to_reload(true, newer(), false), asks_to_reload(true, None, false));
     }
 }

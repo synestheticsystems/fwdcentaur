@@ -104,7 +104,8 @@ async fn an_agent_writes_and_attaches_a_memory_and_a_person_does_neither() -> Re
 }
 
 /// A command run twice makes one memory, and so do two agents of one project that learned the same: the
-/// second is named the first's, whomever it is attached to, or was, and attaches it. What another project
+/// second is named the first's, whomever it is attached to, or was, and is offered to attach it where it is
+/// not attached to that agent, by any of its principals, already. What another project
 /// holds, and one that has ended, stand in no one's way.
 #[tokio::test]
 async fn a_memory_that_says_what_one_of_the_project_says_is_refused_naming_that_one_whoever_has_it() -> Result<()> {
@@ -114,17 +115,22 @@ async fn a_memory_that_says_what_one_of_the_project_says_is_refused_naming_that_
     let again = RETRY.to_uppercase().replace(' ', "  ");
     let named = fwd_core::rules::short_id(&id(&first));
     let before = w.written().await?;
-    for actor in [&sam, &lead, &tide] {
-        let refused = refusal(memory(&w.widgets, actor, &again).await);
-        assert!(refused.contains(&format!("the memory {named} of this project says the same")), "{refused}");
-        assert!(refused.contains(&format!("`fwd memory attach {named}`")), "{refused}");
+    let offered = format!("refused: the memory {named} of this project says the same; `fwd memory show {named}` shows it, and `fwd memory attach {named}` attaches it to you");
+    let attached = format!(
+        "refused: the memory {named} says the same and is attached to you already; `fwd memory show {named}` shows it"
+    );
+    for (actor, said) in [(&sam, &attached), (&lead, &offered), (&tide, &offered)] {
+        assert_eq!(refusal(memory(&w.widgets, actor, &again).await), *said);
     }
-    memories::detach(&w.widgets, &sam, std::slice::from_ref(&first), &[], "said better now").await?;
-    let refused = refusal(memory(&w.widgets, &tide, RETRY).await);
-    assert!(refused.contains(&named), "attached to no one: {refused}");
-    assert_eq!(w.written().await?.1, before.1);
-
+    assert_eq!(w.written().await?, before);
     let lead_in_relay = Actor::read(&w.relay, w.lead_in_relay, Holder::Agent(LEAD)).await?;
+    attach(&w.relay, &lead_in_relay, &first).await?;
+    assert_eq!(refusal(memory(&w.widgets, &lead, RETRY).await), attached, "attached to it as its other principal");
+    memories::detach(&w.widgets, &lead, std::slice::from_ref(&first), &[], "said better now").await?;
+    for actor in [&sam, &lead, &tide] {
+        assert_eq!(refusal(memory(&w.widgets, actor, RETRY).await), offered, "attached to no one");
+    }
+
     memory(&w.relay, &lead_in_relay, RETRY).await?;
     end(&w.widgets, &first, "withdrawn").await?;
     memory(&w.widgets, &lead, RETRY).await?;

@@ -18,7 +18,7 @@
 
 use super::{placed, sent_to, stamp, write, Offer, Written};
 use crate::companion::Connected;
-use crate::keys;
+use crate::{keys, session};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
 use fwd_core::intentions::{self, IntentionParts};
@@ -178,7 +178,9 @@ pub fn Retitle(
                 }
                 Ok::<_, anyhow::Error>(Saved::Sent { title, now, written })
             };
-            let saved = saved.await;
+            // The whole save, and not the act alone: a page whose writes have stopped would otherwise
+            // read its own unsaved title back as one the title became meanwhile.
+            let saved = session::write(saved).await;
             saving.try_set(false);
             let after = match saved {
                 Ok(Saved::Sent { title, now, written }) => {

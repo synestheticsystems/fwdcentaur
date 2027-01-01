@@ -24,7 +24,7 @@ mod levels;
 mod thing;
 
 use super::{Connected, ConnectionNote, TitleLine};
-use crate::app::NewerBuild;
+use crate::app::ReloadBar;
 use crate::followed::Answer;
 use crate::route::{self, Route};
 use crate::{empty, keys, session};
@@ -159,7 +159,7 @@ pub fn Overlay(
             aria-label=name>
             {move || is_open.get().then(|| view! {
                 <div class="overlay-head">
-                    <NewerBuild/>
+                    <ReloadBar/>
                     <TitleLine title=title waiting=waiting to_waiting=Callback::new(move |()| {
                         after_close.set_value(Some(to_waiting));
                         go(SessionPage::closed);

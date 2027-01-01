@@ -274,8 +274,15 @@ pub enum ProjectGraphError {
     /// The connection that a graph's writes are held to ([`ProjectGraph::with_write_gate`]) was lost
     /// while a write was committed, whose own error this holds where it ended with one. The node that
     /// keeps the records may have the write or not, so that sending it again may make a record twice.
-    #[error("the connection was lost while this was being saved, so it may or may not have been saved: look before sending it again")]
+    /// Only a page loaded again shows which: where the commit ended without an error, this node holds
+    /// the change either way, and nothing more is written through it ([`ProjectGraphError::WritesStopped`]).
+    #[error("the connection was lost while this was being saved, so it may or may not have been saved: reload the page, then look before sending it again")]
     MayNotHaveReached(#[source] Option<Box<MutationError>>),
+    /// A write through a graph held to a connection ([`ProjectGraph::with_write_gate`]) was to begin,
+    /// or to be committed, after an earlier one left this node with a change that the node that keeps
+    /// the records may not have. Nothing of it was sent.
+    #[error("an earlier change may not have been saved, so this page saves nothing more until it is reloaded, and nothing of this was sent")]
+    WritesStopped,
     #[error(transparent)]
     Retrieval(Box<RetrievalError>),
     #[error(transparent)]

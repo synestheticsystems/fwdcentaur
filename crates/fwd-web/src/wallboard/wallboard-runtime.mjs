@@ -141,9 +141,11 @@ export class WallboardRuntime {
   }
   // What the status row says of the live view, as `status` takes it: the connection first, then a
   // failure that stands, then whether the view has settled on what the daemon sent. Only a view it
-  // calls current, LIVE, may give way to replay.
+  // calls current, LIVE, may give way to replay. Where Rust says since when the connection has been
+  // down, so does the row, since the view has stood as long.
   liveStatus() {
-    if (!this.connected) return this.armed ? ['offline', 'OFFLINE', 'Last view', 'Reconnecting…']
+    const lastView = this.standingSince ? `Last view, since ${this.standingSince}` : 'Last view';
+    if (!this.connected) return this.armed ? ['offline', 'OFFLINE', lastView, 'Reconnecting…']
       : ['offline', 'CONNECTING', 'Waiting', 'Waiting for the live connection'];
     if (this.diagnostics.issues.graph?.active) return ['offline', 'STALE', 'Last view', 'Graph update failed'];
     if (this.diagnostics.issues.configuration?.active) return ['offline', 'STALE', 'Last view', 'Settings update refused'];
@@ -164,8 +166,9 @@ export class WallboardRuntime {
   // revision means the frame shows settings this runtime does not hold, possibly another query's
   // tasks, so the frame is never presented: the last view stays, marked STALE. A revision it accepts
   // applies only with a frame it can read, so an unreadable frame is the graph's failure alone.
-  update(source, loaded, connected, settings) {
+  update(source, loaded, connected, settings, standingSince) {
     if (this.disposed) return;
+    this.standingSince = standingSince;
     let revision = null;
     if (settings !== this.settingsText) {
       try {
@@ -537,8 +540,8 @@ export function mount(host, settings, layout) {
   runtimes.set(host, new WallboardRuntime(host, JSON.parse(settings), layout, { diagnostics: pendingDiagnostics.get(host) }));
   pendingDiagnostics.delete(host);
 }
-export function update(host, source, loaded, connected, settings) {
-  runtimes.get(host)?.update(source, loaded, connected, settings);
+export function update(host, source, loaded, connected, settings, standingSince) {
+  runtimes.get(host)?.update(source, loaded, connected, settings, standingSince);
 }
 export function dispose(host) { runtimes.get(host)?.dispose(); runtimes.delete(host); pendingDiagnostics.delete(host); }
 export function runtimeFor(host) { return runtimes.get(host); }

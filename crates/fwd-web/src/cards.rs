@@ -25,6 +25,7 @@ use fwd_core::query::with_id;
 use leptos::prelude::*;
 use serde_json::Value;
 use std::collections::HashSet;
+use std::future::Future;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
@@ -296,7 +297,8 @@ impl Page {
                     // records are written at once. So the page asks the daemon once whether it holds
                     // them marked, and says the write failed only when it does not.
                     Err(e) => {
-                        let left = unmarked(self.whose, &ids, status).await;
+                        let unsaved = session::may_hold_unsaved().get_untracked();
+                        let left = told_short(unsaved, unmarked(self.whose, &ids, status)).await;
                         if left == Some(0) {
                             tracing::warn!(
                                 "marking {n} notifications {status} failed here ({e}), but the daemon holds them so"
@@ -484,7 +486,7 @@ async fn write(
     for id in missing {
         held.push(graph.get(*id).await?);
     }
-    ops::set_status_of(&graph, &held, status).await
+    session::write(ops::set_status_of(&graph, &held, status)).await
 }
 
 /// How many of the notifications `ids`, in `whose`'s inbox, the daemon holds short of `status`
@@ -493,6 +495,17 @@ async fn unmarked(whose: EntityId, ids: &[EntityId], status: NotificationStatus)
     let selection = with_id(short_of(status), whose).ok()?;
     let short: Vec<NotificationView> = graph().fetch(selection).await.ok()?;
     Some(short.iter().filter(|n| ids.contains(&n.id())).count())
+}
+
+/// What `asked`, the question how many notifications a failed write left short ([`unmarked`]), is
+/// answered: none, and nothing is asked, by a page that may hold a change the server does not have,
+/// `unsaved`. Its question is answered from its own store in the end, where the notifications are
+/// marked whether or not the server has them so.
+async fn told_short(unsaved: bool, asked: impl Future<Output = Option<usize>>) -> Option<usize> {
+    if unsaved {
+        return None;
+    }
+    asked.await
 }
 
 /// The daemon's selection of a principal's notifications that a write giving them `status` has
@@ -698,6 +711,19 @@ mod tests {
     use super::*;
     use ankurah::ankql::ast::{Parsed, PathExpr};
     use ankurah::core::selection::filter::{evaluate_predicate, ValueLookup};
+
+    /// A write left the page with a change that the server may not have: the page does not ask how many
+    /// notifications are still short, which its own store would answer with none, so the write is never
+    /// taken for made. Any other failed write is settled by the answer.
+    #[test]
+    fn a_page_that_may_hold_an_unsaved_change_does_not_take_its_own_copy_for_the_daemons_answer() {
+        let settle = |unsaved| {
+            let left = futures::executor::block_on(told_short(unsaved, async { Some(0) }));
+            settled("the connection was lost".into(), left)
+        };
+        assert_eq!(settle(true), Err(Failed::Erred { reason: "the connection was lost".into(), left: None }));
+        assert_eq!(settle(false), Ok(()));
+    }
 
     #[test]
     fn a_question_is_read_aloud_with_how_soon_it_wants_its_answer() {

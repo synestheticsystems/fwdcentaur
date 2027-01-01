@@ -57,14 +57,14 @@ pub(super) fn booted_against(health: String, build: Option<String>) -> Result<()
 const UNNAMED: &str = "an unnamed build";
 
 /// The build the page booted against, as the host named it, for the bar that offers a newer
-/// one (`app.rs`, `NewerBuild`).
+/// one (`app.rs`, `ReloadBar`).
 pub fn booted_on() -> String {
     BOOTED_ON.get().and_then(|(_, build)| build.clone()).unwrap_or_else(|| UNNAMED.to_string())
 }
 
 /// The build the host runs now, once the page has seen it run a build other than the one the page
 /// booted against; none while it runs the page's own. The bar at the top of the page
-/// shows while it holds one (`app.rs`, `NewerBuild`).
+/// shows while it holds one (`app.rs`, `ReloadBar`).
 pub fn newer_build() -> ArcRwSignal<Option<String>> {
     NEWER_BUILD.get_or_init(|| ArcRwSignal::new(None)).clone()
 }
@@ -140,8 +140,8 @@ fn offer(booted: Option<&str>, now: Option<&str>) -> Option<String> {
     (booted != now).then(|| now.unwrap_or(UNNAMED).to_string())
 }
 
-/// Loads the page again, for the bar that offers the daemon's newer build. Only the bar's button
-/// calls it, since a reload loses what is typed and not sent yet. It first sends a cancellable
+/// Loads the page again, for the button that offers it (`app.rs`, `ReloadPage`). Only a press of that
+/// button calls it, since a reload loses what is typed and not sent yet. It first sends a cancellable
 /// `fwd:reload` event on its window. In the VS Code webview the page's files are the extension's,
 /// and a new build of the extension takes over only when the window reloads, so the webview's
 /// bridge takes the event by cancelling it and has the extension ask VS Code to reload the
