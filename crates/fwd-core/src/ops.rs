@@ -94,7 +94,7 @@ impl Serving {
         if self.project_wide {
             v["project_wide"] = json!(true);
         }
-        Some(v.to_string())
+        Some(stored_json_text(v))
     }
 
     /// It with `what` added: a scope it does not serve yet, or the whole project.
