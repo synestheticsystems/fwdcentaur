@@ -143,7 +143,7 @@ fn json_len(value: &impl serde::Serialize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{AgentWork, Row, RowKind};
+    use super::super::{AgentWork, Row, RowAge, RowKind};
     use super::*;
     use crate::model::MessagePriority;
     use crate::session_view::TITLE;
@@ -166,6 +166,7 @@ mod tests {
             agent: None,
             hold_reason: None,
             tags: Vec::new(),
+            age: Some(RowAge { active_hours: n, last_use: "2026-11-13T21:52:49Z".into() }),
             lines: vec!["word ".repeat(250)],
             attribution: None,
             holders: None,

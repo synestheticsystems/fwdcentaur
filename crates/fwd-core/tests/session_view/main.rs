@@ -17,6 +17,7 @@
 //! alone. How a read becomes a document is tested beside it (src/session_view/tests.rs).
 
 mod active_intentions;
+mod ages;
 mod answers;
 mod any_harness;
 mod conversations;
@@ -31,6 +32,7 @@ use ankurah::property::{Json, PropertyAccessError, Ref};
 use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
+use fwd_core::active_hours;
 use fwd_core::durable;
 use fwd_core::intentions;
 use fwd_core::live_read::{Listening, LiveRead};
@@ -39,6 +41,7 @@ use fwd_core::ops::{self, CreateTask, MessageContext};
 use fwd_core::project_graph::{ProjectGraph, ProjectGraphError};
 use fwd_core::rules::Verb;
 use fwd_core::session_view::{self, Document, Held, Reader};
+use fwd_core::subject::Agent;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -132,6 +135,14 @@ fn is_of_a_field(error: &anyhow::Error) -> bool {
         cause.is::<PropertyAccessError>()
             || matches!(cause.downcast_ref::<ProjectGraphError>(), Some(ProjectGraphError::Property(_)))
     })
+}
+
+const HOUR: i64 = 3_600_000;
+
+/// The agent `subject` runs a command in `graph`'s project at `at`.
+async fn opens_an_hour(graph: &ProjectGraph, subject: &str, at: i64) -> Result<()> {
+    let agent = Agent::read(subject).expect("an agent's subject");
+    Ok(active_hours::open(graph, agent.session(), at).await?)
 }
 
 fn asking(to: EntityId) -> MessageContext {

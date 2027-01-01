@@ -146,6 +146,7 @@ fn the_document_has_the_contracts_keys_and_no_control_characters() {
         "agent",
         "hold_reason",
         "tags",
+        "age",
         "lines",
         "attribution",
         "holders",
@@ -171,6 +172,7 @@ fn the_document_has_the_contracts_keys_and_no_control_characters() {
     let whose = &list(&json, "on_hold")["records"][0]["agent"];
     assert_eq!(whose, &json!({"name": "impl-sam", "whose": "assigned to impl-sam"}));
     assert_eq!(keys(&row["tags"][0]), expect(&["text", "tone", "at"]));
+    assert_eq!(row["age"], json!({"active_hours": 0, "last_use": row["tags"][0]["at"]}));
     assert_eq!(keys(&row["actions"][0]), expect(&["label", "args", "input", "act", "by"]));
     assert_eq!(keys(&row["actions"][0]["input"]), expect(&["prompt", "multiline", "default"]));
 

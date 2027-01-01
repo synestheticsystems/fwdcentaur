@@ -254,12 +254,45 @@ async fn a_memory_says_its_project_by_the_same_rule_whichever_project_the_view_i
     Ok(())
 }
 
+/// A memory touched by an agent of this session is as old to it as the touch, and one touched by an agent of
+/// another session that has it too is as old as it was: here two memories of both, each touched in one of them
+/// two active hours after they came to this one.
+#[tokio::test]
+async fn a_memory_touched_in_this_session_is_as_fresh_as_the_touch_and_one_touched_in_another_is_not() -> Result<()> {
+    let t = two().await?;
+    let sam = agent(&t.alpha, t.subagent, SAM).await?;
+    let (role, subject) = (Some(AgentRole::Implementer), "claude-code:s2/main");
+    let elsewhere = ops::add_principal(&t.alpha, "impl-tide", role, None, None, None, Some(subject)).await?;
+    let tide = agent(&t.alpha, elsewhere, subject).await?;
+    let ours = memory(&t.alpha, &sam, "Reads alone are retried").await?;
+    let theirs = memory(&t.alpha, &sam, "Writes are not").await?;
+    memories::attach(&t.alpha, &tide, &[ours.clone(), theirs.clone()]).await?;
+    let now = fwd_core::now_ms();
+    for hour in 1..=3 {
+        opens_an_hour(&t.alpha, SAM, now + hour * HOUR).await?;
+    }
+    let ages = async || {
+        let json = view(&t.alpha, Reader::Identity("tester")).await?;
+        let aged = |row: &&Value| (row["title"].as_str().unwrap().to_string(), row["age"]["active_hours"].clone());
+        anyhow::Ok(rows(&json, "memories").iter().map(aged).collect::<BTreeMap<_, _>>())
+    };
+    let titled = |ours: usize, theirs: usize| {
+        let ages = [("Reads alone are retried", ours), ("Writes are not", theirs)];
+        BTreeMap::from(ages.map(|(title, age)| (title.to_string(), json!(age))))
+    };
+    assert_eq!(ages().await?, titled(3, 3));
+    touch(&t.alpha, &sam, &ours, now + 2 * HOUR).await?;
+    touch(&t.alpha, &tide, &theirs, now + 2 * HOUR).await?;
+    assert_eq!(ages().await?, titled(1, 3));
+    Ok(())
+}
+
 /// What a store in use holds of the session before its first memory: an active intention in
 /// someone's words, a task of the lead's, one that a retired subagent left on hold with its reason,
 /// a question the lead asks the person with a reply in its thread, and a former id, so that every
 /// property that the view reads by has a column. None of its relations has a time of a last use,
 /// and no record is a memory.
-async fn before_the_first_memory(t: &Two) -> Result<()> {
+pub(super) async fn before_the_first_memory(t: &Two) -> Result<()> {
     let words = "The list stays where I left it.".to_string();
     let it = intentions::create(&t.alpha, t.tester, "Readers keep their place", words, Some(t.tester)).await?;
     intentions::assign(&t.alpha, t.lead, &it, t.lead).await?;

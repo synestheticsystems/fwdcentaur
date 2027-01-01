@@ -9,6 +9,7 @@
 pub mod past;
 
 use crate::calendar::hour_of;
+use crate::live_read::LiveRead;
 use crate::model::ActiveHour;
 use crate::project_graph::{ProjectGraph, ProjectGraphError};
 use crate::subject::Session;
@@ -42,8 +43,28 @@ pub async fn of_session(
     session: &Session,
     since: i64,
 ) -> Result<BTreeSet<i64>, ProjectGraphError> {
-    let records = graph.active_hours_of_any(&recorded_under(graph, session).await?, hour_of(since)).await?;
-    records.iter().map(|record| Ok(record.hour()?)).collect()
+    recorded_since(graph, &recorded_under(graph, session).await?, hour_of(since)).await
+}
+
+/// What [`of_session`] gives, with what a reader that keeps it current listens to
+/// ([`LiveRead::active_hours_of`]).
+pub(crate) async fn of_session_followed(
+    graph: &ProjectGraph,
+    session: &Session,
+    since: i64,
+) -> Result<(BTreeSet<i64>, LiveRead), ProjectGraphError> {
+    let (names, from) = (recorded_under(graph, session).await?, hour_of(since));
+    let hours = recorded_since(graph, &names, from).await?;
+    Ok((hours, LiveRead::active_hours_of(graph, names, from).await?))
+}
+
+/// The hours from `from` on that are recorded under any of `names`, each once.
+async fn recorded_since(
+    graph: &ProjectGraph,
+    names: &BTreeSet<Session>,
+    from: i64,
+) -> Result<BTreeSet<i64>, ProjectGraphError> {
+    graph.active_hours_of_any(names, from).await?.iter().map(|record| Ok(record.hour()?)).collect()
 }
 
 /// `session`, named by its key as it is now, and as each conversation recorded for it names it: what an

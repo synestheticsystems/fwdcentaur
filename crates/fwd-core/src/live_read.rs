@@ -7,10 +7,11 @@
 
 use crate::model::*;
 use crate::project_graph::{ProjectGraph, ProjectRecord};
-use crate::subject::SessionSubjects;
+use crate::subject::{Session, SessionSubjects};
 use crate::working_set::questions_by_name;
 use ankurah::component::Views;
 use ankurah::core::livequery::EntityLiveQuery;
+use ankurah::error::RetrievalError;
 use ankurah::signals::{Listener, ListenerGuard, Signal};
 use ankurah::{EntityId, LiveQuery};
 use ankurah_commons::cognition::IntentionView;
@@ -33,6 +34,13 @@ pub enum LiveRead {
     /// holds none: any one made, by whichever command, says that the conversation a reader waits
     /// for may be recorded, and that [`LiveRead::SessionOfConversation`] can be listened to.
     AnySessionConversation,
+    /// The active hours of a session from one of them on, in every project: each that its agents open, and
+    /// each of the past that is recorded later. Only [`LiveRead::active_hours_of`] gives it, where the node
+    /// holds an active hour.
+    ActiveHours(FollowedHours),
+    /// Every active hour, of every session and project, while the node holds none: the first recorded, of
+    /// whichever session, says that [`LiveRead::ActiveHours`] can be listened to.
+    AnyActiveHour,
     /// The principals of a project bound to an agent of a session, by the subjects a reader of the
     /// session listens to: one that names itself or is bound, retires, is renamed or selects another
     /// role.
@@ -56,8 +64,8 @@ pub enum LiveRead {
     /// The open questions of a project that ask a principal by its name, and, for a triage agent
     /// (`of_no_one`), those asked of no one in particular ([`questions_by_name`]).
     QuestionsByName { project: ProjectRecord, handle: String, of_no_one: bool },
-    /// The answers in the threads of any of several questions, wherever they were written: of those
-    /// whose answers a session's view reads, which hears of an answer to any by this one read.
+    /// The answers in the threads of any of several questions, wherever they were written: of those that
+    /// the agents of a session asked or are asked, whose view hears of an answer to any by this one read.
     AnswersToAny(BTreeSet<EntityId>),
     /// The task a row is about, a question's where it was asked about one, wherever the task is:
     /// its title, its finishing, or its move to another project, each of which the row shows.
@@ -83,6 +91,17 @@ pub enum LiveRead {
 /// holds (`ProjectGraph::holds_session_conversations`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FollowedConversation(String);
+
+/// The hours that [`LiveRead::ActiveHours`] listens to, which only [`LiveRead::active_hours_of`] gives, where
+/// the node holds an active hour: where it holds none, the store would answer a read by session or by hour by
+/// loading every record it holds (`ProjectGraph::holds_active_hours`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FollowedHours {
+    /// The session, by each name an hour of its own may be recorded under.
+    names: BTreeSet<Session>,
+    /// The first of the hours, by its first millisecond.
+    from: i64,
+}
 
 /// A live read open on the daemon, which calls the listener it was opened with at each change of
 /// its results, its first results included, until it is dropped.
@@ -114,6 +133,21 @@ impl LiveRead {
         })
     }
 
+    /// What a reader of the active hours recorded under any of `names`, a session's, from `from` on, the first
+    /// millisecond of an hour, listens to through `graph`, any project's graph of the node: those hours where
+    /// the node holds an hour, and any hour where it holds none, whose first one wakes the reader to read
+    /// again and listen to the session's own.
+    pub(crate) async fn active_hours_of(
+        graph: &ProjectGraph,
+        names: BTreeSet<Session>,
+        from: i64,
+    ) -> Result<LiveRead, RetrievalError> {
+        Ok(match graph.holds_active_hours().await? {
+            true => LiveRead::ActiveHours(FollowedHours { names, from }),
+            false => LiveRead::AnyActiveHour,
+        })
+    }
+
     /// Opens the live query through `graph`, any project's graph of the node, calling `listener`
     /// at each change.
     pub fn listen(&self, graph: &ProjectGraph, listener: Listener) -> Result<Listening> {
@@ -123,6 +157,10 @@ impl LiveRead {
                 listening(graph.query_sessions_of_conversation(conversation)?, listener)
             }
             LiveRead::AnySessionConversation => listening(graph.query_every_session_conversation()?, listener),
+            LiveRead::ActiveHours(FollowedHours { names, from }) => {
+                listening(graph.query_active_hours_of_any(names, *from)?.into(), listener)
+            }
+            LiveRead::AnyActiveHour => listening(graph.query_every_active_hour()?.into(), listener),
             LiveRead::SessionPrincipals { project, subjects } => {
                 let bound = graph.graph_of_project(project).query::<PrincipalView>(subjects.selection()?)?;
                 listening(bound.into(), listener)

@@ -139,7 +139,13 @@ fn held(holdings: Vec<Holding>, person: Person) -> Held {
     Held {
         conversation_records: Some(LiveRead::AnySessionConversation),
         session: session(),
-        records: HeldRecords { holdings, left_on_hold: Vec::new(), retired: BTreeSet::new(), person },
+        records: HeldRecords {
+            holdings,
+            left_on_hold: Vec::new(),
+            retired: BTreeSet::new(),
+            last_replies: HashMap::new(),
+            person,
+        },
         projects: vec![project(0), project(1), project(2)],
         names,
         cited: Cited::default(),
@@ -149,6 +155,8 @@ fn held(holdings: Vec<Holding>, person: Person) -> Held {
         quoted: Vec::new(),
         memories: Vec::new(),
         unreadable_memories: 0,
+        hours: BTreeSet::new(),
+        hours_followed: None,
     }
 }
 

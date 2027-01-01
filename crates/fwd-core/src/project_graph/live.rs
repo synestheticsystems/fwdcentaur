@@ -178,7 +178,7 @@ pub struct SelectedQuery<R: Views> {
 
 impl<R: Views> SelectedQuery<R> {
     /// Opens the query on what `args` selects of `P`, whose views are `R`.
-    fn open<P: Projection<Views = R>>(
+    pub(super) fn open<P: Projection<Views = R>>(
         ctx: &Context,
         args: impl Into<MatchArgs<Parsed>>,
     ) -> Result<Self, RetrievalError> {

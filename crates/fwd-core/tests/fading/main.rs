@@ -3,15 +3,24 @@
 
 mod age;
 
+// What this suite shares with others of the crate lies beside this folder, not in it.
+#[path = "../common/message.rs"]
+mod message;
+
 use ankurah::policy::DEFAULT_CONTEXT;
+use ankurah::property::Json;
+use ankurah::EntityId;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::{Context, Result};
 use fwd_core::active_hours;
 use fwd_core::durable;
 use fwd_core::fading;
-use fwd_core::model::ActiveHour;
+use fwd_core::model::{ActiveHour, AgentRole, MessageRouting};
+use fwd_core::ops;
 use fwd_core::project_graph::ProjectGraph;
+use fwd_core::session_view::{self, List, Reader, RowAge};
 use fwd_core::subject::{Agent, Issuer, Session, MAIN};
+use serde_json::json;
 use uuid::Uuid;
 
 /// The issuer of the tests' sessions, a word no source holds, so that what is asserted here is so of an
@@ -41,6 +50,15 @@ async fn project() -> Result<ProjectGraph> {
 async fn runs_a_command(graph: &ProjectGraph, session: &Session, id: &str, at: i64) -> Result<()> {
     let agent = Agent::read(&format!("{session}/{id}")).context("an agent's subject")?;
     Ok(active_hours::open(graph, agent.session(), at).await?)
+}
+
+/// A question that `by` asks of no one in particular at `at`.
+async fn asked_at(graph: &ProjectGraph, by: EntityId, at: i64) -> Result<()> {
+    let (placement, said, made, routing) = message::by_hand(graph.project(), by, at, "Is the retry capped?");
+    let trx = graph.begin();
+    let asking = MessageRouting { context: Json::new(json!({"asks": "project"})), ..routing };
+    trx.create(&(placement, said, made, asking)).await?;
+    Ok(trx.commit().await?)
 }
 
 /// The age in `session` of a thing last used there at `last_use`.

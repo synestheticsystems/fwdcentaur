@@ -59,6 +59,14 @@ pub(super) async fn held_by_own_thread(graph: &ProjectGraph, holdings: &[Holding
     Ok(held)
 }
 
+/// An intention's row, made as the intention is read, with when it was last touched, in milliseconds since the
+/// epoch, which its age is counted from once the session's hours are read.
+#[derive(Debug, Clone)]
+pub(super) struct IntentionRow {
+    pub(super) row: Row,
+    pub(super) touched: Option<i64>,
+}
+
 impl HeldIntention {
     /// The id of the record it followed, by which the view listens to it: another than the one its
     /// assignment holds where that is an id the intention had before it was renumbered. For one that
@@ -90,7 +98,7 @@ impl HeldIntention {
         person: &Person,
         names: &HashMap<EntityId, String>,
         quoted: &mut Vec<EntityId>,
-    ) -> Option<Row> {
+    ) -> Option<IntentionRow> {
         match &self.followed {
             Followed::Held { project, found, .. } => self.read_row(project, found, person, names, quoted).await.ok(),
             Followed::NotHeld => None,
@@ -106,7 +114,7 @@ impl HeldIntention {
         person: &Person,
         names: &HashMap<EntityId, String>,
         quoted: &mut Vec<EntityId>,
-    ) -> Result<Row> {
+    ) -> Result<IntentionRow> {
         let (there, (placement, (_, title, description, made))) = (&self.there, record);
         let placed_in = match project {
             Whose::This => &self.read_in,
@@ -154,7 +162,7 @@ impl HeldIntention {
         let (actions, why_not) =
             intention_actions(person, placement.id(), placed_in, ended.is_none(), speaking, &self.holding);
         lines.extend(why_not);
-        Ok(Row {
+        let row = Row {
             id: placement.id(),
             kind: RowKind::Intention,
             title: plain(&title.title()?, TITLE_LIMIT),
@@ -164,12 +172,14 @@ impl HeldIntention {
             agent: None,
             hold_reason: None,
             tags,
+            age: None,
             lines,
             attribution,
             holders: Some(holders),
             path: None,
             actions,
-        })
+        };
+        Ok(IntentionRow { row, touched })
     }
 }
 

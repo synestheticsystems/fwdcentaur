@@ -1,4 +1,4 @@
-//! The answers in the threads of the questions a session asked the person: which of them wake a view that
+//! The answers in the threads of the questions a session holds: which of them wake a view that
 //! stands, by the one read it listens to them by, and what the view says once it is read again.
 
 use super::*;

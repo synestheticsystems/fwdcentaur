@@ -41,7 +41,8 @@ async fn things_used_at_different_times_are_aged_by_the_same_hours() -> Result<(
     Ok(())
 }
 
-/// Two records of one hour, as two first commands at once make them, age a thing by one hour.
+/// Two records of one hour, as two first commands at once make them, age a thing by one hour, and the row that
+/// the person's view of the session shows of it.
 #[tokio::test]
 async fn an_hour_recorded_twice_counts_once() -> Result<()> {
     let graph = project().await?;
@@ -53,6 +54,14 @@ async fn an_hour_recorded_twice_counts_once() -> Result<()> {
     }
     trx.commit().await?;
     assert_eq!(age_in(&graph, &session, at(FRIDAY, 10, 50)).await?, 1);
+
+    let subject = Some(format!("{session}/{MAIN}"));
+    let lead =
+        ops::add_principal(&graph, "lead-sam", Some(AgentRole::Lead), None, None, None, subject.as_deref()).await?;
+    asked_at(&graph, lead, at(FRIDAY, 10, 50)).await?;
+    let document = session_view::read(&graph, "s1", Reader::Identity("tester")).await?.document("");
+    let ages: Vec<_> = document.sections.iter().flat_map(List::rows).map(|row| row.age.clone()).collect();
+    assert_eq!(ages, [Some(RowAge { active_hours: 1, last_use: "2026-11-13T10:50:00Z".into() })]);
     Ok(())
 }
 
