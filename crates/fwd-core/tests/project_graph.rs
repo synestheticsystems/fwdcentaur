@@ -6,7 +6,8 @@
 //! relations that touch a record, whichever project made them, which only that project changes; the
 //! ids of every project, and the former ids that start with what someone types, which an id someone
 //! types may name; a read of the project's own, its former ids that start with an id, which answers
-//! on a store too large to read whole, with none of another project's; and last, the record that an
+//! on a store too large to read whole, with none of another project's; every record of one kind a
+//! project holds, more than one read takes among them, in parts; and last, the record that an
 //! id from before a renumbering names now, the project's own before another's, and none, by any read
 //! and also on such a store, where no project keeps a former id.
 
@@ -18,7 +19,7 @@ use ankurah_storage_sqlite::{SqliteConnectionManager, SqliteStorageEngine};
 use anyhow::Result;
 use fwd_core::durable;
 use fwd_core::model::Project;
-use fwd_core::project_graph::{Followed, ProjectGraph, ProjectGraphError};
+use fwd_core::project_graph::{Followed, ProjectGraph, ProjectGraphError, RECORDS_PER_READ};
 use std::sync::Mutex;
 
 /// A context on a store in memory.
@@ -287,6 +288,51 @@ async fn trace(store: &bb8::Pool<SqliteConnectionManager>) -> Result<()> {
 /// of this one's.
 fn statements_naming(id: EntityId) -> usize {
     STATEMENTS.lock().unwrap().iter().filter(|statement| statement.contains(&id.to_base64())).count()
+}
+
+/// Every record of one kind that a project holds is read in parts: in one read while that finds fewer
+/// than a part takes, and once a part comes back full in two more, one for each half of its ids, so that
+/// more than one statement takes values for (`common`), where one read of them all fails, are each given
+/// once, and none of another project's.
+#[tokio::test]
+async fn a_part_that_comes_back_full_is_read_again_as_its_halves_and_gives_each_record_once() -> Result<()> {
+    use fwd_core::model::{FormerId, FormerIdView};
+    let (store, cap) = common::store_to_cap().await?;
+    trace(store.pool()).await?;
+    let ctx = durable::open(store).await?.context_async(DEFAULT_CONTEXT).await?;
+    let alpha = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "alpha").await?;
+    let beta = ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "beta").await?;
+    let keep = async |graph: &ProjectGraph, count: usize| {
+        let trx = graph.begin();
+        let mut kept = Vec::with_capacity(count);
+        for _ in 0..count {
+            let former = EntityId::random().to_base64();
+            kept.push(trx.create(&FormerId { project: graph.project(), former, record: graph.record() }).await?.id());
+        }
+        trx.commit().await?;
+        anyhow::Ok(kept)
+    };
+    // The records read, and in how many reads, each of which selects by alpha's id.
+    let read = async || {
+        let before = statements_naming(alpha.record());
+        let found: Vec<FormerIdView> = alpha.all_in_parts().await?;
+        let mut ids: Vec<EntityId> = found.iter().map(|f| f.id()).collect();
+        ids.sort();
+        anyhow::Ok((ids, statements_naming(alpha.record()) - before))
+    };
+    keep(&beta, 8).await?;
+    let mut kept = keep(&alpha, RECORDS_PER_READ - 1).await?;
+    kept.sort();
+    assert!(read().await? == (kept.clone(), 1), "fewer than a part takes, in one read");
+
+    kept.extend(keep(&alpha, 200).await?);
+    kept.sort();
+    cap.lower_to(RECORDS_PER_READ as i32 + 50).await?;
+    let refused = alpha.all::<FormerIdView>().await.map(|all| all.len()).expect_err("more than one read takes");
+    assert!(refused.to_string().contains("too many SQL variables"), "{refused}");
+    let (found, reads) = read().await?;
+    assert_eq!((found.len(), found == kept, reads), (kept.len(), true, 3), "the whole range, and its halves");
+    Ok(())
 }
 
 /// The record that an id from before a renumbering names now, for a page that shows alpha: the one
