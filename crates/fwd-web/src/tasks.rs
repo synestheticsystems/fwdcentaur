@@ -502,11 +502,12 @@ fn TaskThread(id: EntityId, me: EntityId) -> impl IntoView {
 }
 
 /// A task's readiness with its reasons, each task a reason names leading to it: a task of another
-/// project named with its project's name, as the command line names it, and leading there.
+/// project named with its project's name, as the command line names it, and leading there. A ready task says
+/// what was measured: that no other task blocks it. A question on it may hold its work up all the same.
 fn readiness_view(r: &Readiness) -> AnyView {
     let link = |id: EntityId| lozenges::link_to_task(id, store::task_title(id));
     match r {
-        Readiness::Ready => view! { <p class="ready ready-yes">"Ready: nothing blocks it."</p> }.into_any(),
+        Readiness::Ready => view! { <p class="ready ready-yes">"Ready: no other task blocks it."</p> }.into_any(),
         Readiness::NotReady(reasons) => {
             let items = reasons
                 .iter()
@@ -545,6 +546,16 @@ fn readiness_view(r: &Readiness) -> AnyView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A task that no other blocks, whatever its thread asks; and one on hold, which says that alone.
+    #[test]
+    fn a_ready_task_says_that_no_other_task_blocks_it() {
+        let ready = readiness_view(&Readiness::Ready).to_html();
+        assert!(ready.contains(">Ready: no other task blocks it.<"), "{ready}");
+        let held = Readiness::NotReady(vec![NotReadyReason::Status(TaskStatus::OnHold)]);
+        let held = readiness_view(&held).to_html();
+        assert!(held.contains("status is ") && !held.contains("Ready"), "{held}");
+    }
 
     #[test]
     fn the_list_goes_by_status_priority_and_the_latest_change_and_by_id_where_tasks_are_alike() {
