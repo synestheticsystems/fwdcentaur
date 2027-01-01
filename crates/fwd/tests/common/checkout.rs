@@ -6,6 +6,9 @@
 // makes.
 #![allow(dead_code)]
 
+#[path = "environment.rs"]
+mod environment;
+
 use ankurah::EntityId;
 use anyhow::{anyhow, Result};
 use fwd_core::anchoring::git;
@@ -44,18 +47,7 @@ impl Checkout {
             .env("FWD_RUNTIME_DIR", self.dir.path().join("run"))
             .env("FWD_DATA_DIR", self.dir.path().join("data"))
             .env("FWD_DEV_RUNNER_DIR", self.dir.path().join("dev-runner"));
-        for name in [
-            "FWD_PROJECT",
-            "FWD_AS",
-            "FWD_SCOPE",
-            "FWD_DAEMON_BIN",
-            "FWD_HANDLE",
-            "FWD_CLAUDE_SESSION",
-            "FWD_CLAUDE_AGENT",
-            "FWD_CLAUDE_APP_SESSION",
-            "CLAUDE_CODE_SESSION_ID",
-            "CLAUDE_CODE_HOST_SESSION_ID",
-        ] {
+        for name in environment::OF_THE_CALLER {
             command.env_remove(name);
         }
         command.args(["--format", format]).args(args);

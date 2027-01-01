@@ -1,0 +1,114 @@
+//! The recognizer of a Codex thread's shell: which thread a command was typed in the shell of, and
+//! whether the command carries that thread in the project it runs in.
+//!
+//! Codex sets two variables for every command a thread runs in its shell. Nothing attests them: a
+//! process running as the same user sets them as easily as it runs `fwd --as`. So a typed `--as` is
+//! not held against the thread's own principal, as it is against a stamped agent's: `--as` and FWD_AS
+//! name whom the command acts as, as in any other shell, and a command acts as the thread's own
+//! principal only where neither is given and the thread has one at work ([`here`]).
+//!
+//! A Codex thread has no session key (`fwd_core::session_key`): no conversation is recorded for it,
+//! and no principal is moved to its subject.
+
+use super::{bound_agent, refuse_split, ISSUER};
+use crate::carried_agent::AgentHere;
+use crate::{Command, PrincipalCommand};
+use anyhow::Result;
+use fwd_core::model::PrincipalView;
+use fwd_core::project_graph::ProjectGraph;
+use fwd_core::subject::{self, Agent};
+use fwd_core::{naming, ops};
+
+/// The variable Codex sets, for every command a thread runs, to the id of the thread at the root of
+/// its session tree.
+const SESSION_VAR: &str = "CODEX_SESSION_ID";
+
+/// The variable Codex sets, for every command a thread runs, to the thread's own id.
+const THREAD_VAR: &str = "CODEX_THREAD_ID";
+
+/// The thread whose shell this command was typed in, from this process's environment ([`from_env`]).
+pub fn thread_here() -> Option<Agent> {
+    let var = |name: &str| std::env::var(name).ok();
+    from_env(var(SESSION_VAR).as_deref(), var(THREAD_VAR).as_deref())
+}
+
+/// The thread whose shell runs a command, given the values of [`SESSION_VAR`] and [`THREAD_VAR`], by
+/// the subject the daemon's MCP endpoint gives it. None unless both are ids a subject can hold: what
+/// one of them alone names is no thread, and the command runs as in any other shell.
+fn from_env(session: Option<&str>, thread: Option<&str>) -> Option<Agent> {
+    ISSUER.agent(session?, thread?).ok()
+}
+
+/// `thread` as `command`, typed in its shell with a principal named by `--as` or FWD_AS or with none
+/// (`named`), carries it in the project of `graph`. None where the command runs there as one that
+/// carries no agent:
+///
+/// - with a principal named, which it acts as. `principal bind` alone carries the thread then, since
+///   it binds the principal named to it, and is refused where that would split the thread in two
+///   ([`refuse_split`]);
+/// - with none named, while no principal at work is bound to the thread in the project. `principal
+///   add` carries the thread by a rule of its own ([`adds_itself`]).
+pub(crate) async fn here(
+    thread: &Agent,
+    graph: &ProjectGraph,
+    command: &Command,
+    named: bool,
+) -> Result<Option<AgentHere>> {
+    let binds = matches!(command, Command::Principal { command: PrincipalCommand::Bind { .. } });
+    if named && !binds {
+        return Ok(None);
+    }
+    let principals = ops::principals(graph).await?;
+    let subject = thread.to_string();
+    if binds {
+        refuse_split(&principals, thread)?;
+    } else if let Command::Principal { command: PrincipalCommand::Add { handle, .. } } = command {
+        if !adds_itself(thread, graph, &principals, handle).await? {
+            return Ok(None);
+        }
+    } else if !subject::bound_to(&principals, &subject).iter().any(|p| p.active().unwrap_or(false)) {
+        return Ok(None);
+    }
+    let principal = subject::principal_among(&principals, &subject)?;
+    Ok(Some(AgentHere { subject, principal }))
+}
+
+/// Whether `fwd principal add <name>`, typed in the shell of `thread` with no principal named to act
+/// as, is the thread naming itself: where none of `principals`, the project's, is bound to the thread's
+/// id, retired or under another session, so that the one it makes is the thread's; or where `name` is
+/// one that is bound to the thread, which then adds itself again, to come back or to change its role. A
+/// thread that is a principal already and gives another name makes one for somebody else.
+async fn adds_itself(thread: &Agent, graph: &ProjectGraph, principals: &[PrincipalView], name: &str) -> Result<bool> {
+    let has_its_id = |bound: Agent| bound == *thread || thread.has_its_id_in_another_session(&bound);
+    if !principals.iter().filter_map(bound_agent).any(has_its_id) {
+        return Ok(true);
+    }
+    let named = naming::principal_named(graph, naming::bare(name), None).await?;
+    Ok(named.as_ref().and_then(bound_agent).is_some_and(|bound| bound == *thread))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_is_a_threads_where_both_variables_hold_an_id() {
+        let root = from_env(Some("s1"), Some("s1")).expect("a thread");
+        assert_eq!(root.to_string(), "codex:s1/s1");
+        assert!(root.is_own_thread());
+        let spawned = from_env(Some("s1"), Some("t2")).expect("a thread");
+        assert_eq!(spawned.to_string(), "codex:s1/t2");
+        assert!(!spawned.is_own_thread());
+        for (session, thread) in [
+            (None, None),
+            (Some("s1"), None),
+            (None, Some("t2")),
+            (Some(""), Some("t2")),
+            (Some("s1"), Some("")),
+            (Some("s/1"), Some("t2")),
+            (Some("s1"), Some("t 2")),
+        ] {
+            assert_eq!(from_env(session, thread), None, "{session:?} {thread:?}");
+        }
+    }
+}

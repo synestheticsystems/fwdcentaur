@@ -3,6 +3,9 @@
 //! names, `fwd capabilities` gives it as `build`, and the daemon the binary starts gives the same
 //! on `/health`, so that an agent or a person can tell one build from another by asking fwd.
 
+#[path = "common/environment.rs"]
+mod environment;
+
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 use std::io::{Read, Write};
@@ -20,14 +23,17 @@ impl Scratch {
     /// this binary (with no `FWD_DAEMON_BIN` naming another).
     fn fwd(&self, args: &[&str]) -> Result<String> {
         let dir = self.0.path();
-        let out = Command::new(env!("CARGO_BIN_EXE_fwd"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_fwd"));
+        command
             .current_dir(dir)
             .env("FWD_RUNTIME_DIR", dir.join("run"))
             .env("FWD_DATA_DIR", dir.join("data"))
             .env("FWD_DEV_RUNNER_DIR", dir.join("dev-runner"))
-            .env_remove("FWD_DAEMON_BIN")
-            .args(args)
-            .output()?;
+            .args(args);
+        for name in environment::OF_THE_CALLER {
+            command.env_remove(name);
+        }
+        let out = command.output()?;
         if !out.status.success() {
             bail!("fwd {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr));
         }

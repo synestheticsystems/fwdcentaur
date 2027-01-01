@@ -38,7 +38,7 @@ use fwd_core::ops;
 use fwd_core::project::{NamedProject, Paths};
 use fwd_core::project_graph::{ProjectGraph, Whose};
 use fwd_core::signed_in;
-use fwd_core::subject::{self, Agent};
+use fwd_core::subject;
 use rmcp::model::Tool;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -272,7 +272,8 @@ impl Operations {
                 None => None,
             };
             if let Caller::Thread(thread) = caller {
-                refuse_split(&graph, thread).await?;
+                let calling = codex::ISSUER.agent(&thread.session, &thread.thread)?;
+                codex::refuse_split(&ops::principals(&graph).await?, &calling)?;
             }
             // An agent that names itself, or names itself as another's successor, is made by its own
             // command with the name and role it gives, as the CLI makes it, and no principal is made
@@ -465,36 +466,6 @@ fn help(args: &Map<String, Value>) -> Result<Value> {
     }
     let named = args.get("command").and_then(Value::as_str).context("`command` is a tool's name or its CLI words")?;
     Ok(json!({"help": tools::long_help(named).map_err(|e| anyhow!(e))?}))
-}
-
-/// Refuses a call from a thread that a principal is bound to under another session than the one
-/// this call carries: Codex keeps a thread's session across resumes in the build tested, and should
-/// another build or path report another, the thread would otherwise get a second principal, its
-/// inbox and its work split between two. A retired principal counts for nothing here, so a person
-/// who retires the old one lets the thread be made anew; no command moves a principal to another
-/// session. It is a rule of this door's alone: a Codex thread's id is its own in every session, where
-/// the own thread of another harness's session may have the same id in each (`subject::MAIN`).
-async fn refuse_split(graph: &ProjectGraph, caller: &Thread) -> Result<()> {
-    let calling = codex::ISSUER.agent(&caller.session, &caller.thread)?;
-    for p in ops::principals(graph).await? {
-        // A retired principal does not split the thread: the person retired it.
-        if !p.active().unwrap_or(false) {
-            continue;
-        }
-        let Some(bound) = p.subject().ok().flatten().and_then(|bound| Agent::read(&bound)) else { continue };
-        if calling.has_its_id_in_another_session(&bound) {
-            bail!(
-                "this thread, {}, is bound to @{} as {bound}, under another session than this call's ({}): fwd refuses rather than make the thread a second principal. No command moves a principal to another session; a person can retire @{} in a terminal (`fwd principal retire {}`), and the thread's next call that needs one then makes it anew under this session, its earlier work staying with @{}",
-                caller.thread,
-                p.handle()?,
-                caller.session,
-                p.handle()?,
-                p.id().to_base64(),
-                p.handle()?
-            );
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

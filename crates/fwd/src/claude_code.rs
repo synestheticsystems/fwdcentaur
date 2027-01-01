@@ -35,19 +35,13 @@ pub(crate) mod app_record;
 pub(crate) mod principals;
 
 pub use agent_ids::{AgentIds, ISSUER};
+
+use crate::carried_agent::NOT_FOR_AN_AGENT;
 use anyhow::{anyhow, Context as _, Result};
 use fwd_core::session_key::AppRecord;
 use fwd_core::subject;
 use serde_json::{json, Value};
 use std::io::{IsTerminal, Read};
-
-/// fwd's commands the hook never approves: they act for the machine or its person, not for an
-/// agent, so they need no agent's stamp, and approving them without a prompt would give away more
-/// than an agent's own work. Maintenance (`admin`), the daemon (`daemon`), joining or creating a
-/// project and recording the person (`init`), the page, which can put the daemon on the LAN
-/// (`ui`), and the machine's index of projects (`project`). They run unstamped, under the normal
-/// permission flow.
-const NOT_FOR_AN_AGENT: &[&str] = &["admin", "daemon", "init", "ui", "project"];
 
 /// fwd's global options that take the next word as their value, before a command's words.
 const GLOBAL_WITH_VALUE: &[&str] = &["--project", "--format", "--as", "--scope"];
@@ -180,7 +174,9 @@ pub fn app_record_here(app_session: &str) -> AppRecord {
 /// that reads only its standard input ([`reads_only_input`]), at least one of them `fwd`; they are
 /// joined by `|`, `&&`, `||`, `;` or a newline; and nothing in it asks the shell for more: no `$`
 /// or backtick outside single quotes, no globbing, grouping, background or history, no variable
-/// set before a program, and no redirection but `2>&1` and to or from `/dev/null`.
+/// set before a program, and no redirection but `2>&1` and to or from `/dev/null`. A command that is
+/// not for an agent needs no agent's stamp, and approving it without a prompt would give away more
+/// than an agent's own work: it runs unstamped, under the normal permission flow.
 pub fn stampable(command: &str) -> bool {
     let Some(tokens) = tokens(command) else { return false };
     // Each command's words, and what joins it to the next.

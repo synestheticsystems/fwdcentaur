@@ -13,6 +13,8 @@
 //! command's own node alone; and one whose socket closed before it began to write begins nothing.
 
 mod common;
+#[path = "common/environment.rs"]
+mod environment;
 
 use ankurah::EntityId;
 use ankurah_commons::records::TitleView;
@@ -262,16 +264,16 @@ async fn a_project_created_while_the_daemon_runs_is_hosted_without_a_restart() -
 
     let repo = dir.path().join("later");
     std::fs::create_dir_all(&repo)?;
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_fwd"))
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_fwd"));
+    command
         .args(["init", "--new", "--name", "later", "--handle", "d", "--format", "json"])
         .current_dir(&repo)
         .env("FWD_RUNTIME_DIR", &paths.runtime_dir)
-        .env("FWD_DATA_DIR", &paths.data_dir)
-        .env_remove("FWD_PROJECT")
-        .env_remove("FWD_AS")
-        .env_remove("FWD_SCOPE")
-        .env_remove("FWD_DAEMON_BIN")
-        .output()?;
+        .env("FWD_DATA_DIR", &paths.data_dir);
+    for name in environment::OF_THE_CALLER {
+        command.env_remove(name);
+    }
+    let out = command.output()?;
     assert!(out.status.success(), "fwd init --new failed: {}", String::from_utf8_lossy(&out.stderr));
     let init: serde_json::Value = serde_json::from_slice(&out.stdout)?;
     assert_eq!(init["project"]["created"], true);
@@ -482,16 +484,16 @@ struct Watch {
 impl Watch {
     /// Starts `fwd --as impl-watch watch --format json` with `args`, against the daemon of `paths`.
     fn start(dir: &Path, paths: &Paths, args: &[&str]) -> Result<Watch> {
-        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_fwd"))
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_fwd"));
+        for name in environment::OF_THE_CALLER {
+            command.env_remove(name);
+        }
+        let mut child = command
             .args(["--as", "impl-watch", "watch", "--format", "json"])
             .args(args)
             .current_dir(dir.join("repo"))
             .env("FWD_RUNTIME_DIR", &paths.runtime_dir)
             .env("FWD_DATA_DIR", &paths.data_dir)
-            .env_remove("FWD_PROJECT")
-            .env_remove("FWD_AS")
-            .env_remove("FWD_SCOPE")
-            .env_remove("FWD_DAEMON_BIN")
             // The CLI's own log filter, which keeps a restart quiet, applies only without RUST_LOG.
             .env_remove("RUST_LOG")
             .stdout(Stdio::piped())
@@ -807,6 +809,9 @@ async fn caught_on_the_way(caught: Caught) -> Result<()> {
 /// checkout, against the daemon of `paths`, with its output piped, and killed when dropped.
 fn fwd(dir: &Path, paths: &Paths, args: &[&str]) -> tokio::process::Command {
     let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_fwd"));
+    for name in environment::OF_THE_CALLER {
+        command.env_remove(name);
+    }
     command
         .args(["--no-autostart", "--format", "json"])
         .args(args)
@@ -814,15 +819,6 @@ fn fwd(dir: &Path, paths: &Paths, args: &[&str]) -> tokio::process::Command {
         .env("FWD_RUNTIME_DIR", &paths.runtime_dir)
         .env("FWD_DATA_DIR", &paths.data_dir)
         .env("FWD_HANDLE", "dnorman")
-        .env_remove("FWD_PROJECT")
-        .env_remove("FWD_AS")
-        .env_remove("FWD_SCOPE")
-        .env_remove("FWD_DAEMON_BIN")
-        .env_remove("FWD_CLAUDE_SESSION")
-        .env_remove("FWD_CLAUDE_AGENT")
-        .env_remove("FWD_CLAUDE_APP_SESSION")
-        .env_remove("CLAUDE_CODE_SESSION_ID")
-        .env_remove("CLAUDE_CODE_HOST_SESSION_ID")
         // The CLI's own log filter applies only without RUST_LOG.
         .env_remove("RUST_LOG")
         .stdout(Stdio::piped())
