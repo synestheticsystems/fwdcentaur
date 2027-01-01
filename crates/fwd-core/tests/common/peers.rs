@@ -64,10 +64,30 @@ where
     F: Future<Output = ()> + Send + 'static,
 {
     let client = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
-    client.register_peer(daemon.presence().await?, way_to(daemon, first)).await?;
-    daemon.register_peer(client.presence().await?, way_to(&client, |_| ready(()))).await?;
+    join(&client, daemon, first).await?;
     client.wait_ready().await?;
     Ok(client)
+}
+
+/// Joins `client` to `daemon` as [`client_of`] does, for the first time or after they were parted
+/// ([`part`]).
+pub async fn join<F>(
+    client: &SqliteNode,
+    daemon: &SqliteNode,
+    first: impl FnMut(&NodeMessage) -> F + Send + 'static,
+) -> Result<()>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    client.register_peer(daemon.presence().await?, way_to(daemon, first)).await?;
+    daemon.register_peer(client.presence().await?, way_to(client, |_| ready(()))).await?;
+    Ok(())
+}
+
+/// Takes the connection between `client` and `daemon` away, as a socket that closed does.
+pub fn part(client: &SqliteNode, daemon: &SqliteNode) {
+    client.deregister_peer(daemon.id);
+    daemon.deregister_peer(client.id);
 }
 
 /// A client's node as [`client_of`] gives one, and `meanwhile` done once, before the daemon takes the first

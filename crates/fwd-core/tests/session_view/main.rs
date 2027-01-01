@@ -17,6 +17,7 @@
 //! alone. How a read becomes a document is tested beside it (src/session_view/tests.rs).
 
 mod active_intentions;
+mod answers;
 mod any_harness;
 mod conversations;
 mod hold_reasons;
@@ -49,6 +50,8 @@ use tokio::sync::mpsc;
 mod common;
 #[path = "../common/message.rs"]
 mod message;
+#[path = "../common/peers.rs"]
+mod peers;
 #[path = "../common/relation_of_a_word.rs"]
 mod relation_of_a_word;
 #[path = "../common/unreadable_message.rs"]
@@ -76,7 +79,11 @@ async fn two() -> Result<Two> {
 
 /// [`two`] over `store`.
 async fn two_over(store: SqliteStorageEngine) -> Result<Two> {
-    let node = durable::open(store).await?;
+    two_of(&durable::open(store).await?).await
+}
+
+/// [`two`] on the daemon's node `node`.
+async fn two_of(node: &peers::SqliteNode) -> Result<Two> {
     let ctx = node.context_async(DEFAULT_CONTEXT).await?;
     let alpha = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "alpha").await?;
     let beta = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "beta").await?;

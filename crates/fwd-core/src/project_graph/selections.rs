@@ -115,16 +115,22 @@ pub(super) fn open_questions_to(principal: EntityId) -> anyhow::Result<Selection
     with_string(&asking, &principal.to_base64())
 }
 
-/// The messages that reply to `message` or are of the thread it opens, of every project.
-pub(super) fn answers_to(message: EntityId) -> anyhow::Result<Selection<Parsed>> {
+/// The messages that reply to any of `messages` or are of the thread one of them opens, of every
+/// project; none for no message: what
+/// [`ProjectGraph::answers_to_any`](super::ProjectGraph::answers_to_any) reads, and its live form.
+pub(super) fn answers_to_any(messages: &BTreeSet<EntityId>) -> anyhow::Result<Selection<Parsed>> {
     // Guarded by IS NOT NULL for Ankurah task g5M3ZVqe, as `open_questions_by` is: a message that
     // opens a thread has neither.
-    with_ids("(reply_to IS NOT NULL AND reply_to = ?) OR (thread IS NOT NULL AND thread = ?)", &[message, message])
+    let naming_one = |field: &str| -> anyhow::Result<Box<Predicate<Parsed>>> {
+        let given = with_ids(&format!("{field} IS NOT NULL"), &[])?.predicate;
+        Ok(Box::new(Predicate::And(Box::new(given), Box::new(among(field, messages)))))
+    };
+    Ok(selecting(Predicate::Or(naming_one("reply_to")?, naming_one("thread")?)))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{answers_to, open_questions_by, open_questions_to, unfinished_tasks_assigned_to_any};
+    use super::{answers_to_any, open_questions_by, open_questions_to, unfinished_tasks_assigned_to_any};
     use crate::query::evaluate;
     use ankurah::{EntityId, Value};
     use std::collections::BTreeSet;
@@ -167,16 +173,20 @@ mod tests {
         assert_eq!(evaluate(&assigned, &[status("open"), ("assignee", Value::Ref(id(3)))]), Ok(false));
     }
 
-    /// The answers in a question's thread skip a message that opens a thread, which has no
-    /// `reply_to` and no `thread`, and keep a reply to the question and a later message of its thread
-    /// (Ankurah task g5M3ZVqe).
+    /// The answers in the threads of several questions skip a message that opens a thread, which has
+    /// no `reply_to` and no `thread`, and keep a reply to any of the questions and a later message of
+    /// its thread (Ankurah task g5M3ZVqe), and none of another thread.
     #[test]
-    fn the_answers_to_a_question_skip_a_message_that_opens_a_thread() {
-        let question = EntityId::from_bytes([2; 32]);
-        let answers = answers_to(question).expect("a selection");
+    fn the_answers_to_any_of_several_questions_skip_a_message_that_opens_a_thread() {
+        let id = |n: u8| Value::Ref(EntityId::from_bytes([n; 32]));
+        let questions = [2, 3].map(|n| EntityId::from_bytes([n; 32])).into();
+        let answers = answers_to_any(&questions).expect("a selection");
         let status = || ("status", Value::String("active".into()));
         assert_eq!(evaluate(&answers, &[status()]), Ok(false));
-        assert_eq!(evaluate(&answers, &[status(), ("reply_to", Value::Ref(question))]), Ok(true));
-        assert_eq!(evaluate(&answers, &[status(), ("thread", Value::Ref(question))]), Ok(true));
+        for question in [2, 3] {
+            assert_eq!(evaluate(&answers, &[status(), ("reply_to", id(question))]), Ok(true));
+            assert_eq!(evaluate(&answers, &[status(), ("thread", id(question))]), Ok(true));
+        }
+        assert_eq!(evaluate(&answers, &[status(), ("reply_to", id(4)), ("thread", id(4))]), Ok(false));
     }
 }

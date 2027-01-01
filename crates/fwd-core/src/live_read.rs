@@ -56,8 +56,9 @@ pub enum LiveRead {
     /// The open questions of a project that ask a principal by its name, and, for a triage agent
     /// (`of_no_one`), those asked of no one in particular ([`questions_by_name`]).
     QuestionsByName { project: ProjectRecord, handle: String, of_no_one: bool },
-    /// The answers in a question's thread, wherever they were written.
-    AnswersTo(EntityId),
+    /// The answers in the threads of any of several questions, wherever they were written: of those
+    /// whose answers a session's view reads, which hears of an answer to any by this one read.
+    AnswersToAny(BTreeSet<EntityId>),
     /// The task a row is about, a question's where it was asked about one, wherever the task is:
     /// its title, its finishing, or its move to another project, each of which the row shows.
     AboutTask(EntityId),
@@ -145,7 +146,7 @@ impl LiveRead {
                     listener,
                 )
             }
-            LiveRead::AnswersTo(question) => listening(graph.query_answers_to(*question)?, listener),
+            LiveRead::AnswersToAny(questions) => listening(graph.query_answers_to_any(questions)?.into(), listener),
             LiveRead::AboutTask(task) => listening(graph.query_followed::<TaskView>(*task)?, listener),
             LiveRead::IntentionsAssignedTo(principal) => {
                 listening(graph.query_relations_to(*principal, Some(RelationKind::AssignedTo))?, listener)

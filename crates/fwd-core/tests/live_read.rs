@@ -1,7 +1,7 @@
 //! The live forms of the reads of what an agent holds (`ProjectGraph::query_unfinished_tasks_assigned_to`,
 //! `query_unfinished_tasks_assigned_to_any`, `query_relations_to_any`, `query_open_questions_by`,
-//! `query_open_questions_to`, `query_answers_to`, `query_messages_about`), over two projects of one
-//! node: each holds what its read reads, by the principal's id, several principals', the question's or
+//! `query_open_questions_to`, `query_answers_to_any`, `query_messages_about`), over two projects of one
+//! node: each holds what its read reads, by the principal's id, several principals', the questions' or
 //! the task's, wherever the records are, and lets a record go once it no longer matches, so that a view
 //! following a session hears of what was added, changed or closed in any project; and the live form of
 //! following an id one of those records holds (`query_followed`), which holds the record that id
@@ -198,10 +198,11 @@ async fn the_questions_by_and_to_a_principal_are_followed_wherever_they_are_unti
     Ok(())
 }
 
-/// The answers to a question are followed wherever they are written: a reply to it, and a reply
-/// to a reply in the thread it opens; a message of another thread is not among them.
+/// The answers to several questions are followed by one read wherever they are written: a reply to any
+/// of them, and a reply to a reply in the thread it opens; a message of another thread is not among
+/// them.
 #[tokio::test]
-async fn the_answers_in_a_questions_thread_are_followed_wherever_they_are_written() -> Result<()> {
+async fn the_answers_in_the_threads_of_several_questions_are_followed_wherever_they_are_written() -> Result<()> {
     let t = two().await?;
     let question = ops::post_message(
         &t.alpha,
@@ -211,7 +212,9 @@ async fn the_answers_in_a_questions_thread_are_followed_wherever_they_are_writte
         asking(t.person),
     )
     .await?;
-    let answers = t.alpha.query_answers_to(question)?;
+    let another =
+        ops::post_message(&t.beta, t.agent, "How long a wait?", MessagePriority::Next, asking(t.person)).await?;
+    let answers = t.alpha.query_answers_to_any(&BTreeSet::from([question, another]))?;
     assert_eq!(held(&answers).await?, ids(&[]));
     let reply = MessageContext { reply_to: Some(question), ..Default::default() };
     let first = ops::post_message(&t.beta, t.person, "Not yet.", MessagePriority::Next, reply).await?;
@@ -219,7 +222,9 @@ async fn the_answers_in_a_questions_thread_are_followed_wherever_they_are_writte
     let second =
         ops::post_message(&t.beta, t.person, "No: the pane links there.", MessagePriority::Next, again).await?;
     ops::post_message(&t.beta, t.person, "Another thread.", MessagePriority::Next, MessageContext::default()).await?;
-    assert_eq!(held(&answers).await?, ids(&[first, second]));
+    let reply = MessageContext { reply_to: Some(another), ..Default::default() };
+    let to_another = ops::post_message(&t.alpha, t.person, "A minute.", MessagePriority::Next, reply).await?;
+    assert_eq!(held(&answers).await?, ids(&[first, second, to_another]));
     Ok(())
 }
 

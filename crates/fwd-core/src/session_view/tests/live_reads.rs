@@ -4,10 +4,10 @@ use super::*;
 
 /// What the view listens to: the projects, the records of the conversation the view was asked for
 /// by, which say the session it belongs to, every project's principals of the session, each
-/// principal's working set, the thread of each question that asks the person, answered or not, the
-/// intentions assigned to the principal of the session's own thread, each of those intentions, one
-/// that could not be read included, with the relations that join its quotations to it, and each
-/// record they join. Asked for by the key of a session some conversation is recorded for, it
+/// principal's working set, the threads of the questions that ask the person, answered or not, as one
+/// read, the intentions assigned to the principal of the session's own thread, each of those
+/// intentions, one that could not be read included, with the relations that join its quotations to it,
+/// and each record they join. Asked for by the key of a session some conversation is recorded for, it
 /// listens to no conversation's records. The task a question is about is listened to where fwd
 /// holds it, which is read from a node, in crates/fwd-core/tests/session_view/; one fwd cannot
 /// find gives nothing to listen to. The tasks of the session's retired principals are listened to
@@ -20,7 +20,7 @@ use super::*;
 fn the_live_reads_cover_what_the_document_is_made_from() {
     let mut about_a_task = ask(11, by(to(30)), 0);
     about_a_task.about = Some(id(98));
-    let asked = vec![ask(10, by(to(1)), 0), about_a_task];
+    let asked = vec![ask(10, by(to(1)), 0), about_a_task, ask(13, by(to(1)), 0)];
     let assigned = vec![on_hold(41, "waits for the review", ""), task(42, TaskStatus::InProgress, "", 0)];
     let unread = Section { unreadable: vec![id(43)], ..section(SectionKind::Assigned, assigned) };
     let sections = vec![section(SectionKind::YouAsked, asked), unread];
@@ -52,7 +52,7 @@ fn the_live_reads_cover_what_the_document_is_made_from() {
         LiveRead::CommentsOnTask(id(40)),
         LiveRead::CommentsOnTask(id(41)),
         LiveRead::CommentsOnTask(id(43)),
-        LiveRead::AnswersTo(id(10)),
+        LiveRead::AnswersToAny(BTreeSet::from([id(10), id(13)])),
         LiveRead::IntentionsAssignedTo(id(20)),
         LiveRead::AssignedIntention(id(50)),
         LiveRead::AssignedIntention(id(51)),
@@ -65,6 +65,14 @@ fn the_live_reads_cover_what_the_document_is_made_from() {
     let of_a_conversation =
         |read: &LiveRead| matches!(read, LiveRead::SessionOfConversation(_) | LiveRead::AnySessionConversation);
     assert!(!view.live_reads().iter().any(of_a_conversation));
+}
+
+/// A session none of whose agents asked the person anything listens to no thread.
+#[test]
+fn a_session_that_asked_the_person_nothing_listens_to_no_thread() {
+    let asked = vec![section(SectionKind::YouAsked, vec![ask(11, by(to(30)), 0)])];
+    let view = held(vec![holding(20, "lead-sam", "main", asked)], person(&[]));
+    assert!(!view.live_reads().iter().any(|read| matches!(read, LiveRead::AnswersToAny(_))));
 }
 
 /// The attachments of memories to the session's principals are one live read whatever the number of

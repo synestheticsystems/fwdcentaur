@@ -258,9 +258,9 @@ impl Held {
     /// working set, with the comments on its tasks on hold, the tasks of the session's retired
     /// principals, read at once, with the comments on those they left on hold, the memories
     /// attached to any of the session's principals, active or retired, read at once, the threads of
-    /// the questions asked of the person, the task each question is about, the intentions assigned
-    /// to the principals of the session's own thread, each of those intentions with the relations
-    /// that join its quotations to it, and each record they join.
+    /// the questions asked of the person, read at once, the task each question is about, the
+    /// intentions assigned to the principals of the session's own thread, each of those intentions
+    /// with the relations that join its quotations to it, and each record they join.
     pub fn live_reads(&self) -> BTreeSet<LiveRead> {
         let mut reads = BTreeSet::from([LiveRead::Projects]);
         reads.extend(self.conversation_records.clone());
@@ -273,14 +273,15 @@ impl Held {
         }
         for h in &self.records.holdings {
             reads.extend(h.live_reads());
-            reads.extend(
-                h.asked_by().filter(|(r, to)| self.records.person.asked(r, to)).map(|(r, _)| LiveRead::AnswersTo(r.id)),
-            );
             if h.is_own_thread() {
                 reads.insert(LiveRead::IntentionsAssignedTo(h.principal));
             }
             let about = h.sections.iter().flat_map(|s| &s.records).filter_map(|r| r.about);
             reads.extend(about.filter_map(|task| self.cited.about_record(task)).map(LiveRead::AboutTask));
+        }
+        let questions = self.records.asked_of_the_person();
+        if !questions.is_empty() {
+            reads.insert(LiveRead::AnswersToAny(questions));
         }
         // Those with no task on hold too: a hold put on a task of one of them brings it into view.
         if !self.records.retired.is_empty() {

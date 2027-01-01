@@ -38,7 +38,7 @@
 //!   ([`ProjectGraph::open_questions_by`]) and those asked of it by its id
 //!   ([`ProjectGraph::open_questions_to`]) in every project, each with its project, which the
 //!   reader names beside it (`working_set`); a fourth, given a question's id, the answers in its
-//!   thread ([`ProjectGraph::answers_to`]), wherever they were written (`session_view`); and a
+//!   thread ([`ProjectGraph::answers_to_any`]), wherever they were written (`session_view`); and a
 //!   fifth, given several principals' ids, the unfinished tasks assigned to any of them
 //!   ([`ProjectGraph::unfinished_tasks_assigned_to_any`]), which reads those of a session's retired
 //!   principals at once, however many it has. Each has a live form that follows the same rule. The
@@ -104,7 +104,7 @@ use ankurah::{BaseComponent, Context, Entity, EntityId, MatchArgs, Ref, Value, V
 use ankurah_commons::cognition::IntentionView;
 use ankurah_commons::messaging::{Message, MessageView};
 use ankurah_commons::records::{Created, TitleView};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 mod active_hours;
@@ -129,14 +129,15 @@ pub use transaction::ProjectTransaction;
 
 use ownership::Owner;
 use selections::{
-    among, answers_to, equals, named_by_start, open_questions_by, open_questions_to, relations_to_any, touching,
+    among, answers_to_any, equals, named_by_start, open_questions_by, open_questions_to, relations_to_any, touching,
     unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
 };
 use write_gate::WriteGate;
 
-/// The most ids one read of [`ProjectGraph::messages_about_any`] selects by. SQLite binds 32,766 values at
-/// most in one statement, and Ankurah's engine binds one for each id a read selects by and then, in a
-/// statement of its own, one for each record found. This keeps the first far below that, however many ids a
+/// The most ids one read of [`ProjectGraph::messages_about_any`] or [`ProjectGraph::answers_to_any`]
+/// selects by. SQLite binds 32,766 values at most in one statement, and Ankurah's engine binds one for each
+/// id a read selects by, each time it names it, and then, in a statement of its own, one for each record
+/// found. This keeps the first far below that, however many ids a
 /// caller names; it bounds nothing that is found, so a read whose ids have more messages between them than
 /// that fails whole, as any read of the engine's that finds so many records does.
 pub const IDS_PER_READ: usize = 100;
@@ -886,11 +887,24 @@ impl ProjectGraph {
         self.messages(open_questions_to(principal)?).await
     }
 
-    /// The messages that answer `message` in its thread, whichever project wrote them: those that
-    /// reply to it, and those of the thread it opens. A question asked of the person has been
-    /// answered once one of these is theirs (`session_view`), as the page's Waiting on you counts it.
-    pub async fn answers_to(&self, message: EntityId) -> anyhow::Result<Vec<(PlacementView, MessageParts)>> {
-        self.messages(answers_to(message)?).await
+    /// The messages that answer any of `messages` in its thread, whichever project wrote them: those
+    /// that reply to it, and those of the thread it opens, in one read for each [`IDS_PER_READ`] of
+    /// them; none for no message. They come in no order, each once, and a caller tells which it
+    /// answers by its `reply_to` and its `thread`. A question asked of the person has been answered
+    /// once one of its answers is theirs (`session_view`), as the page's Waiting on you counts it.
+    pub async fn answers_to_any(
+        &self,
+        messages: &BTreeSet<EntityId>,
+    ) -> anyhow::Result<Vec<(PlacementView, MessageParts)>> {
+        let messages: Vec<EntityId> = messages.iter().copied().collect();
+        // By its id, since one that replies to a message of one part may be of the thread that a
+        // message of another opens.
+        let mut answers = BTreeMap::new();
+        for part in messages.chunks(IDS_PER_READ) {
+            let part = BTreeSet::from_iter(part.iter().copied());
+            answers.extend(self.messages(answers_to_any(&part)?).await?.into_iter().map(|a| (a.0.id(), a)));
+        }
+        Ok(answers.into_values().collect())
     }
 
     /// The messages `selection` names, whole, whichever project wrote them.

@@ -5,12 +5,11 @@
 
 use super::person::{Person, Reader};
 use crate::former_ids::FormerIds;
-use crate::messages::MessageParts;
-use crate::model::PlacementView;
 use crate::project_graph::ProjectGraph;
 use crate::subject::Session;
 use crate::working_set::{self, Extent, Holding, Known, SectionKind, SessionHoldings};
 use ankurah::EntityId;
+use ankurah_commons::messaging::MessageView;
 use anyhow::Result;
 use std::collections::BTreeSet;
 
@@ -60,27 +59,30 @@ impl HeldRecords {
             Some(start) => FormerIds::from_views(&graph.former_ids_starting(start).await?),
             None => FormerIds::default(),
         };
-        let mut person = Person::resolve(known, reader, &former);
+        let person = Person::resolve(known, reader, &former);
         let SessionHoldings { active: holdings, left_on_hold, retired } = match session {
             Some(session) => working_set::read_session(graph, known, session, &extent()).await?,
             None => SessionHoldings::default(),
         };
-        let asked: Vec<EntityId> = holdings
-            .iter()
-            .flat_map(Holding::asked_by)
-            .filter(|(r, to)| person.asked(r, to))
-            .map(|(r, _)| r.id)
-            .collect();
-        for question in asked {
-            let answers = graph.answers_to(question).await?;
+        let mut held = HeldRecords { holdings, left_on_hold, retired, person };
+        let questions = held.asked_of_the_person();
+        for (_, (said, written, _)) in graph.answers_to_any(&questions).await? {
             // An answer whose author cannot be read is not known to be the person's.
-            let by_the_person = |(_, (_, written, _)): &(PlacementView, MessageParts)| {
-                written.by().ok().and_then(|r| r.id().ok()).is_some_and(|author| person.is(author))
-            };
-            if answers.iter().any(by_the_person) {
-                person.answered.insert(question);
+            if written.by().ok().and_then(|by| by.id().ok()).is_some_and(|author| held.person.is(author)) {
+                held.person.answered.extend(answered_by(&said).filter(|id| questions.contains(id)));
             }
         }
-        Ok(HeldRecords { holdings, left_on_hold, retired, person })
+        Ok(held)
     }
+
+    /// The questions the session's agents asked the person, answered or not.
+    pub(super) fn asked_of_the_person(&self) -> BTreeSet<EntityId> {
+        let asked = self.holdings.iter().flat_map(Holding::asked_by);
+        asked.filter(|(r, to)| self.person.asked(r, to)).map(|(r, _)| r.id).collect()
+    }
+}
+
+/// The messages `said` answers: the one it replies to, and the one that opens its thread.
+fn answered_by(said: &MessageView) -> impl Iterator<Item = EntityId> {
+    [said.reply_to(), said.thread()].into_iter().filter_map(|to| to.ok()??.id().ok())
 }
