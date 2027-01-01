@@ -33,7 +33,10 @@ pub const HOURS_PER_TRANSACTION: usize = 200;
 /// The hours of the past that a project holds once [`record`] has run, by what the store holds then.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Recorded {
-    /// Each session that the project's records show an hour of, by its key as it is now.
+    /// Each session that the project holds an hour of the past of, by its key as it is now, whether or not the
+    /// project's records still show one: an hour stays once it is recorded, also where the act that showed it
+    /// was taken back since. An hour recorded under a conversation that is recorded for several sessions now
+    /// stands under the conversation's id, so that each is counted once.
     pub sessions: BTreeMap<Session, Counts>,
     pub left_out: LeftOut,
 }
@@ -41,9 +44,10 @@ pub struct Recorded {
 /// How many hours of the past a project holds of one session.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Counts {
-    /// Those the project held no record of before this run.
+    /// Those of `held` that the project held no record of before this run.
     pub written: usize,
-    /// All of them. An hour that a command opened too is none of them.
+    /// Every one the project holds, each once, whichever run recorded it. An hour that a command opened too is
+    /// none of them.
     pub held: usize,
 }
 
@@ -73,8 +77,10 @@ pub struct NotAllRecorded {
 /// only what that one left. What it gives is counted from the store once it has written, and so is whether a
 /// transaction was kept: a commit can be answered with an error although the store has it.
 pub async fn record(graph: &ProjectGraph) -> Result<Recorded> {
-    let Shown { sessions, left_out } = shown(graph).await?;
+    let mut keys = KeysNow::default();
+    let Shown { sessions, left_out } = shown(graph, &mut keys).await?;
     let before = Held::read(graph).await?;
+    let of_each_before = before.of_each_session(graph, &mut keys).await?;
     let mut refused = None;
     for part in before.missing(&sessions).chunks(HOURS_PER_TRANSACTION) {
         if let Err(error) = write(graph, part).await {
@@ -91,8 +97,22 @@ pub async fn record(graph: &ProjectGraph) -> Result<Recorded> {
         let shown = sessions.iter().map(|session| session.hours.len()).sum();
         return Err(NotAllRecorded { missing, shown, refused }.into());
     }
-    let counted = sessions.iter().map(|shown| (shown.session.clone(), after.counts(shown, &before)));
-    Ok(Recorded { sessions: counted.collect(), left_out })
+    Ok(Recorded { sessions: counts(after.of_each_session(graph, &mut keys).await?, &of_each_before), left_out })
+}
+
+/// How many hours of the past are among those the project holds, of each session that has one, and how many of
+/// them the project did not hold `before`.
+fn counts(held: BTreeMap<Session, Hours>, before: &BTreeMap<Session, Hours>) -> BTreeMap<Session, Counts> {
+    let mut counts = BTreeMap::new();
+    for (session, hours) in held {
+        let before = before.get(&session);
+        let past: Vec<i64> = hours.into_iter().filter_map(|(hour, past)| past.then_some(hour)).collect();
+        if !past.is_empty() {
+            let written = past.iter().filter(|hour| !before.is_some_and(|before| before.contains_key(hour))).count();
+            counts.insert(session, Counts { written, held: past.len() });
+        }
+    }
+    counts
 }
 
 /// Records each of `hours` in one transaction.
@@ -115,27 +135,21 @@ struct Shown {
 struct OfSession {
     /// The session by its key as it is now.
     session: Session,
-    /// What an hour of it may be recorded under ([`recorded_under`]), as a record writes each.
-    recorded_under: BTreeSet<String>,
+    /// What an hour of it may be recorded under ([`recorded_under`]).
+    recorded_under: BTreeSet<Session>,
     hours: BTreeSet<i64>,
 }
 
-async fn shown(graph: &ProjectGraph) -> Result<Shown> {
+async fn shown(graph: &ProjectGraph, keys: &mut KeysNow) -> Result<Shown> {
     let mut wrote = wrote(graph).await?;
     let mut found: BTreeMap<Session, BTreeSet<i64>> = BTreeMap::new();
     let mut left_out = LeftOut::default();
-    // A session has many principals, a subagent's each, and its key is asked for once.
-    let mut now_named: BTreeMap<Session, Option<Session>> = BTreeMap::new();
     for principal in graph.all_in_parts_if_any::<PrincipalView>().await? {
         let Some(hours) = wrote.remove(&principal.id()) else { continue };
         let subject = principal.subject().with_context(|| format!("the subject of principal {}", principal.id()))?;
         let Some(agent) = subject.as_deref().and_then(Agent::read) else { continue };
-        let bound = agent.session();
-        if !now_named.contains_key(bound) {
-            now_named.insert(bound.clone(), by_its_key_now(graph, bound).await?);
-        }
-        match &now_named[bound] {
-            Some(session) => found.entry(session.clone()).or_default().extend(hours),
+        match keys.of(graph, agent.session()).await? {
+            Some(session) => found.entry(session).or_default().extend(hours),
             None => {
                 left_out.principals += 1;
                 left_out.hours += hours.len();
@@ -144,14 +158,30 @@ async fn shown(graph: &ProjectGraph) -> Result<Shown> {
     }
     let mut sessions = Vec::new();
     for (session, hours) in found {
-        let names = recorded_under(graph, &session).await?;
-        sessions.push(OfSession { recorded_under: names.iter().map(Session::to_string).collect(), session, hours });
+        let recorded_under = recorded_under(graph, &session).await?;
+        sessions.push(OfSession { session, recorded_under, hours });
     }
     Ok(Shown { sessions, left_out })
 }
 
-/// `session`, which a principal's subject names, by its key as it is now: where the key is the id of a
-/// conversation recorded for a session since, that session's. None where the conversation is recorded for several.
+/// Each session that a principal's subject or the record of an hour names, by its key as it is now
+/// ([`by_its_key_now`]), which is asked for once: a session has many principals, a subagent's each.
+#[derive(Default)]
+struct KeysNow(BTreeMap<Session, Option<Session>>);
+
+impl KeysNow {
+    async fn of(&mut self, graph: &ProjectGraph, session: &Session) -> Result<Option<Session>> {
+        if let Some(now) = self.0.get(session) {
+            return Ok(now.clone());
+        }
+        let now = by_its_key_now(graph, session).await?;
+        self.0.insert(session.clone(), now.clone());
+        Ok(now)
+    }
+}
+
+/// `session`, as a stored record names it, by its key as it is now: where the key is the id of a conversation
+/// recorded for a session since, that session's. None where the conversation is recorded for several.
 async fn by_its_key_now(graph: &ProjectGraph, session: &Session) -> Result<Option<Session>> {
     match session_key::named(graph, session.key()).await {
         Ok(key) => Ok(Some(session.issuer().session(&key.id))),
@@ -240,51 +270,53 @@ impl Wrote {
     }
 }
 
-/// The active hours a project holds, by what each is recorded under, with whether every record of it carries
-/// the mark of the past: one that a command opened as well is the command's.
-struct Held(BTreeMap<String, BTreeMap<i64, bool>>);
+/// Hours that a project holds, each with whether every record of it carries the mark of the past: one that a
+/// command opened as well is the command's.
+type Hours = BTreeMap<i64, bool>;
+
+/// The active hours a project holds, by what each is recorded under.
+struct Held(BTreeMap<Session, Hours>);
 
 impl Held {
     async fn read(graph: &ProjectGraph) -> Result<Held> {
-        let mut held: BTreeMap<String, BTreeMap<i64, bool>> = BTreeMap::new();
+        let mut held: BTreeMap<Session, Hours> = BTreeMap::new();
         for record in graph.all_in_parts_if_any::<ActiveHourView>().await? {
             let past = graph.component_of::<MigratedView>(&record).await?.is_some();
-            take_hour(held.entry(record.session()?).or_default(), record.hour()?, past);
+            let session = Session::read(&record.session()?)
+                .with_context(|| format!("the active hour {} names no session", record.id()))?;
+            take_hour(held.entry(session).or_default(), record.hour()?, past);
         }
         Ok(Held(held))
     }
 
-    /// Those of the session that `shown` is of, under whichever of its names each is recorded.
-    fn of(&self, shown: &OfSession) -> BTreeMap<i64, bool> {
-        let mut held = BTreeMap::new();
-        for (hour, past) in shown.recorded_under.iter().filter_map(|name| self.0.get(name)).flatten() {
-            take_hour(&mut held, *hour, *past);
-        }
-        held
-    }
-
-    /// The hours shown of each of `sessions` that the project has no record of.
+    /// The hours shown of each of `sessions` that the project has no record of, under whichever of its names.
     fn missing<'a>(&self, sessions: &'a [OfSession]) -> Vec<(&'a Session, i64)> {
         let mut missing = Vec::new();
         for shown in sessions {
-            let held = self.of(shown);
-            let not_held = shown.hours.iter().filter(|hour| !held.contains_key(hour));
+            let held: Vec<&Hours> = shown.recorded_under.iter().filter_map(|name| self.0.get(name)).collect();
+            let not_held = shown.hours.iter().filter(|hour| !held.iter().any(|hours| hours.contains_key(hour)));
             missing.extend(not_held.map(|hour| (&shown.session, *hour)));
         }
         missing
     }
 
-    /// How many hours of the past the project holds of the session that `shown` is of, and how many of them
-    /// it did not hold at `before`.
-    fn counts(&self, shown: &OfSession, before: &Held) -> Counts {
-        let before = before.of(shown);
-        let held: Vec<i64> = self.of(shown).into_iter().filter_map(|(hour, past)| past.then_some(hour)).collect();
-        Counts { written: held.iter().filter(|hour| !before.contains_key(hour)).count(), held: held.len() }
+    /// Those of each session, by its key as it is now, under whichever of its names each is recorded. What is
+    /// recorded under a conversation that is recorded for several sessions stays under the conversation's id.
+    async fn of_each_session(&self, graph: &ProjectGraph, keys: &mut KeysNow) -> Result<BTreeMap<Session, Hours>> {
+        let mut of_each: BTreeMap<Session, Hours> = BTreeMap::new();
+        for (name, hours) in &self.0 {
+            let session = keys.of(graph, name).await?.unwrap_or_else(|| name.clone());
+            let held = of_each.entry(session).or_default();
+            for (hour, past) in hours {
+                take_hour(held, *hour, *past);
+            }
+        }
+        Ok(of_each)
     }
 }
 
 /// Takes a record of `hour` into `hours`, which stays one of the past only where no other record of it is a
 /// command's.
-fn take_hour(hours: &mut BTreeMap<i64, bool>, hour: i64, past: bool) {
+fn take_hour(hours: &mut Hours, hour: i64, past: bool) {
     hours.entry(hour).and_modify(|all| *all &= past).or_insert(past);
 }

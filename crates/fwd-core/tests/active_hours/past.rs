@@ -136,6 +136,41 @@ async fn an_hour_of_the_past_is_its_sessions_by_the_key_it_has_now() -> Result<(
     Ok(())
 }
 
+/// What a run says is of every session that the project holds an hour of the past of, by what it holds: also of
+/// one whose only act was taken back since, as a resolving is, and of one that lost an act among others, as an
+/// edit that another's replaced; and of none whose hours commands opened. An hour recorded under a conversation's own id is its session's once the
+/// conversation is recorded for one, and stands under that id alone where it is recorded for two.
+#[tokio::test]
+async fn a_run_says_what_the_project_holds_of_a_session_whose_acts_were_taken_back() -> Result<()> {
+    let (alpha, sam) = with_an_agent().await?;
+    let ada = person(&alpha).await?;
+    let tide = agent(&alpha, "impl-tide", &ISSUER.session("s2"), "main").await?;
+    let ines = agent(&alpha, "lead-ines", &ISSUER.session("c1"), "main").await?;
+    let resolved = commented(&alpha, ada, 50, None, Some(closed(sam, 0))).await?;
+    let reworded = commented(&alpha, ada, 50, Some(edited(Some(tide), 1)), None).await?;
+    make(&alpha, task(&alpha, tide, 2)).await?;
+    make(&alpha, task(&alpha, ines, 3)).await?;
+    active_hours::open(&alpha, &ISSUER.session("s3"), at(0)).await?;
+    let (s1, s2, c1, app) = (ISSUER.session("s1"), ISSUER.session("s2"), ISSUER.session("c1"), ISSUER.session("app-1"));
+    let first = past::record(&alpha).await?;
+    assert_eq!(first, recorded_of(&[(&s1, 1, 1), (&s2, 2, 2), (&c1, 1, 1)], LeftOut::default()));
+    let all = marked(&alpha).await?;
+
+    ops::unresolve_message(&alpha, ada, resolved).await?;
+    ops::edit_message(&alpha, ada, reworded, "At two minutes?").await?;
+    record_conversation(&alpha, "c1", &app).await?;
+    let again = past::record(&alpha).await?;
+    assert_eq!(again, recorded_of(&[(&s1, 0, 1), (&s2, 0, 2), (&app, 0, 1)], LeftOut::default()));
+
+    let (project, conversation) = (alpha.project(), "c1".to_string());
+    let record = SessionConversation { project, conversation, session: "app-2".into(), first_carried: None };
+    make(&alpha, record).await?;
+    let again = past::record(&alpha).await?;
+    assert_eq!(again, recorded_of(&[(&s1, 0, 1), (&s2, 0, 2), (&c1, 0, 1)], LeftOut::default()));
+    assert_eq!(marked(&alpha).await?, all, "no run changes what is recorded");
+    Ok(())
+}
+
 /// A principal bound under a conversation that is recorded for two sessions has its hours written for neither,
 /// and is counted with them; every other principal's are written.
 #[tokio::test]

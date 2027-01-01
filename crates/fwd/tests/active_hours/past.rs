@@ -67,6 +67,34 @@ Left out, since their conversation is recorded for more than one session and fwd
     Ok(())
 }
 
+/// The command says what the project holds of a session whose only act was taken back after its hour was
+/// written: it resolved a question of a person, who set the question active again.
+#[tokio::test]
+async fn the_command_says_what_is_held_of_a_session_whose_only_act_was_taken_back() -> Result<()> {
+    early_in_an_hour();
+    let project = Checkout::new("hours")?;
+    let client = project.client().await?;
+    let bound = bound_to("s1", "main");
+    let role = Some(AgentRole::Implementer);
+    let sam = ops::add_principal(&client.graph, "impl-sam", role, None, None, None, Some(&bound)).await?;
+    let (tester, next) = (project.tester()?, MessagePriority::Next);
+    let asked = ops::post_message(&client.graph, tester, "Is it done?", next, MessageContext::default()).await?;
+    ops::resolve_message(&client.graph, sam, asked).await?;
+    assert_eq!(
+        project.text(&RECORD)?.trim_end(),
+        "Past hours written now: 1. Past hours the project holds: 1, by session:
+  claude-code:s1: 1 now, 1 held"
+    );
+
+    project.json(&["message", "unresolve", &asked.to_base64()])?;
+    assert_eq!(
+        project.text(&RECORD)?.trim_end(),
+        "Past hours written now: 0. Past hours the project holds: 1, by session:
+  claude-code:s1: 0 now, 1 held"
+    );
+    Ok(())
+}
+
 /// Where the store takes no record of an hour the command fails, saying how many are missing, why, and that
 /// running it again writes those; once the store takes them, it does.
 #[tokio::test]

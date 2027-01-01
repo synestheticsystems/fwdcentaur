@@ -546,8 +546,9 @@ enum AdminCommand {
     /// An hour is taken from who made, edited or ended a record, and when; one in which an agent only
     /// read shows nowhere and is not found, and no writer is guessed. Each is marked as written by a
     /// migration. Running it again writes nothing twice, and finishes a run that was cut off. It prints,
-    /// for each session, how many it wrote and how many the project holds, and counts the principals it
-    /// left out because their conversation is recorded for more than one session.
+    /// for each session that the project holds such an hour of, how many it wrote and how many the project
+    /// holds, and counts the principals it left out because their conversation is recorded for more than
+    /// one session.
     RecordPastHours,
     /// Copy every project's graph, with the files beside it in the data folder, into a new dated
     /// folder while the daemon runs, and remove the oldest backups beyond --keep.

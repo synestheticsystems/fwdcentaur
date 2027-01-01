@@ -51,7 +51,8 @@ fn of_s1(written: usize, held: usize) -> Recorded {
 }
 
 /// On such a store the past is written while it holds none of the kinds of record that show an hour, and as
-/// it comes to hold one of each, before the store's first hour and after.
+/// it comes to hold one of each, before the store's first hour and after, and is said of each session before
+/// the store's first conversation of one and after.
 #[tokio::test]
 async fn the_past_is_written_on_a_store_too_large_to_read_whole_whichever_kinds_of_record_it_holds() -> Result<()> {
     let (store, cap) = common::store_to_cap().await?;
@@ -76,6 +77,11 @@ async fn the_past_is_written_on_a_store_too_large_to_read_whole_whichever_kinds_
     assert_eq!(past::record(&alpha).await?, of_s1(1, 8));
     commented(&alpha, sam, 8, Some(edited(Some(sam), 9)), Some(closed(sam, 10))).await?;
     assert_eq!(past::record(&alpha).await?, of_s1(3, 11));
+
+    // The session an hour is counted for is found while the store holds no conversation of one, and then one.
+    record_conversation(&alpha, "s1", &ISSUER.session("app-1")).await?;
+    let of_its_key = [(ISSUER.session("app-1"), Counts { written: 0, held: 11 })].into();
+    assert_eq!(past::record(&alpha).await?, Recorded { sessions: of_its_key, ..Default::default() });
     assert_eq!(recorded(&alpha).await?.len(), 11);
     Ok(())
 }
