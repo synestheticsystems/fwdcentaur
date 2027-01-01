@@ -702,7 +702,7 @@ table.list.decisions td.title { width: 34%; }
 .split.resizable.full-screen > .graph-pane { display: none; }
 
 /* The bar above the header once the daemon has restarted on a newer build than the page came
-   from (task pNkDAdfq, session.rs's follow_restarts): what happened, and the button that loads
+   from (task pNkDAdfq, session/restarts.rs's follow_restarts): what happened, and the button that loads
    the new page, or in the VS Code webview reloads the window. */
 .newer-build { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 16px; background: var(--unread); border-bottom: 1px solid var(--line); font-size: calc(13rem / 14); }
 .newer-build-text { flex: 1 1 20em; min-width: 0; }

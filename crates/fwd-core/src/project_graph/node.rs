@@ -1,5 +1,6 @@
 //! The reads of every project's records at once, which routing alone makes.
 
+use super::ownership::Owner;
 use super::{InProjectView, ProjectGraph, RecordViews};
 use crate::model::*;
 use crate::query::selecting;
@@ -40,12 +41,12 @@ impl NodeGraph {
 
     /// The graph of the project `record` is in, by whose rules a change to it is routed.
     pub fn graph_of<V: InProjectView>(&self, record: &V) -> Result<ProjectGraph, PropertyAccessError> {
-        Ok(ProjectGraph::bound(self.ctx.clone(), record.project_id()?))
+        Ok(ProjectGraph::bound(self.ctx.clone(), record.project_id()?, Owner::not_known()))
     }
 
     /// The graph of every project the node holds a record of.
     pub async fn projects(&self) -> Result<Vec<ProjectGraph>, RetrievalError> {
         let every = self.ctx.fetch::<Project>(selecting(Predicate::True)).await?;
-        Ok(every.iter().map(|p| ProjectGraph::bound(self.ctx.clone(), p.id())).collect())
+        Ok(every.iter().map(|p| ProjectGraph::bound(self.ctx.clone(), p.id(), Owner::not_known())).collect())
     }
 }

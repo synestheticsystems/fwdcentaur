@@ -351,16 +351,39 @@ since a daemon makes one by itself where its build has another name for a model.
   `installed` and `undone` in what the script said. Once a run has ended with `done`, each looks whether its write is
   there, and makes it again where it is not. The folder is kept as it is.
 
-Two things that a command writes are not in the store, so the number says nothing of them. A project that one registered
-meanwhile (`fwd init`) is in the folder's own index, and it takes no daemon to register one:
+Two things that a command writes are not in the store, so the number says nothing of them. The binding of a checkout to a
+scope (`fwd scope attach-dir`) is in the folder's `projects/<project id>/checkouts.json`. A session that made one
+meanwhile looks with `"$fwd" checkouts`, in that checkout, whether it is there, and makes it again where it is not. And
+what a command changed of the projects themselves (one was registered, joined by a repository or renamed, or a claim was
+withdrawn) is in the folder's own index:
+[look for a project that a command registered or changed](#look-for-a-project-that-a-command-registered-or-changed).
+
+### Look for a project that a command registered or changed
+
+A command registers or changes a project (`fwd init`, `fwd project rename`, `fwd project unclaim`) by a write to the
+index of the folder that is in place, and it takes no daemon to do so. `<folder>` is the one of which the script said
+that it `was in place for a time`, by the name that it has now.
 
 ```sh
 diff "$data/projects.toml" "<folder>/projects.toml"
 ```
 
-The binding of a checkout to a scope (`fwd scope attach-dir`) is in the folder's `projects/<project id>/checkouts.json`.
-A session that made one meanwhile looks with `"$fwd" checkouts`, in that checkout, whether it is there, and makes it
-again where it is not.
+A line that begins with `>` is in `<folder>` alone, and one that begins with `<` in `$data` alone. Each `id` in such a
+line is of a project that the other folder does not have, and the lines of its entry come with it:
+
+- With `>`: the project was registered in `<folder>` meanwhile. Register it again with `"$fwd" init`, in its checkout.
+- With `<`: nothing is done. After a `back` that undid itself, it was registered since the switch.
+
+Any other line is of a project that both folders have. It was changed in `<folder>` meanwhile or in `$data` since, which
+the lines do not tell: ask those that ran a command of `fwd` while the script was at work. What was changed in `$data`
+since stays as it is. For what was changed in `<folder>` meanwhile, read the project's entry in both files, where its
+`id` is too:
+
+- An upstream that `<folder>` alone lists: a repository joined the project. It joins it again with
+  `"$fwd" init --project <project id>`, in its checkout.
+- An upstream that `$data` alone lists: its claim was withdrawn. Withdraw it again with
+  `"$fwd" project unclaim <project id> <upstream>`.
+- Another `name`: the project was renamed. Rename it again with `"$fwd" project rename <name>`, in its checkout.
 
 ### Move a converted folder aside
 
@@ -386,11 +409,17 @@ After a `forward` that undid itself, the backup that it made has the files as th
 name, the newest that `ls "$backups"` lists. This is run once the other daemon is gone, and before any command of `fwd`:
 
 ```sh
-diff -rqN -x 'store*' "$backups/<name>" "$data" | grep 'checkouts.json differ'
+backup="$backups/<name>"
+if [ -f "$backup/projects.toml" ]; then
+  diff -rqN -x 'store*' "$backup" "$data" | grep 'checkouts.json differ'
+else
+  echo "nothing was looked at: $backup is no backup"
+fi
 ```
 
 It prints nothing where the files are alike, and names a file too that only one of the two has. While no daemon serves
-`$data`, each that it names is put back by a `cp` from the backup, or moved away where the backup has none.
+`$data`, each that it names is put back by a `cp` from the backup, or moved away where the backup has none. Where it says
+`nothing was looked at`, `<name>` is not as `ls` lists it, and nothing is known of the files yet.
 
 If a command of `fwd` was run first, a difference can be its daemon's own. After a `back` that undid itself, and after
 `done`, no backup need have the ids of the folder at `$data`. Go then by what `"$fwd" --project <project id> checkouts`

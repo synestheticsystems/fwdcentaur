@@ -14,7 +14,7 @@ from cutover_run.system.locks import LOCK_WAIT
 from cutover_run.system.programs import READ_LIMIT, READ_TRIES
 from cutover_testing.by_hand_file import BY_HAND, below, headings, places_linked, rows_of_the_runs_undone
 from cutover_testing.case import CutoverTest
-from cutover_testing.machine import ANOTHER_PROJECT, PROJECT, is_running, wait_until
+from cutover_testing.machine import ANOTHER_PROJECT, GIVES_UP_AFTER, PROJECT, is_running, wait_until
 from cutover_testing.states import (
     BACK_EXCHANGED, BACK_RENAMED, BEFORE_FORWARD, CONVERTED, DIRECTIONS, FORWARD_COPIED, FORWARD_EXCHANGED, FORWARD_LINKED,
     FORWARD_RENAMED, NEW_PAIR,
@@ -57,6 +57,10 @@ class StepsByHandWithoutAKill(CutoverTest):
                 wait_until(lambda: written.exists() and machine.new in written.read_text(), "the other daemon to write by the path that it began with")
                 (named,) = steps.run("Look after the checkouts", name=backup.name).splitlines()
                 self.assertIn(str(written), named)
+                for mistyped in (f"{backup.name}0", ""):  # the second is the folder of all backups
+                    said = steps.run("Look after the checkouts", name=mistyped)
+                    self.assertIn("nothing was looked at", said)
+                    self.assertNotIn("checkouts.json", said)
                 as_it_was = backup / written.relative_to(machine.data)
                 if as_it_was.exists():
                     shutil.copy(as_it_was, written)
@@ -199,7 +203,7 @@ class StepsByHandWithoutAKill(CutoverTest):
 
         def call_fwd_again_and_again():
             while not undone.is_set():
-                subprocess.run([machine.fwd, "graph", "--all"], env=env, capture_output=True, timeout=60)
+                subprocess.run([machine.fwd, "graph", "--all"], env=env, capture_output=True, timeout=GIVES_UP_AFTER)
 
         session = threading.Thread(target=call_fwd_again_and_again)
         session.start()

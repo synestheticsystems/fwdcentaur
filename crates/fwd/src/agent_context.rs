@@ -19,8 +19,8 @@ mod store_too_large;
 use crate::claude_code::agent_ids::AgentIds;
 use crate::nudges::Nudge;
 use crate::{
-    autostart, bound_here, format_of, lead_guidance, project_here, runs_in, scope_for_checkout, subject_of,
-    thread_hook_stand_in, unbound_notice, App, Cli, Command, Format, Output,
+    autostart, bound_here, daemon_page, format_of, lead_guidance, project_here, runs_in, scope_for_checkout,
+    subject_of, thread_hook_stand_in, unbound_notice, App, Cli, Command, Format, Output,
 };
 use ankurah::EntityId;
 use ankurah_commons::records::{ClosedView, TitleView};
@@ -53,11 +53,6 @@ use uuid::Uuid;
 const LISTED_READY: usize = 10;
 /// How many unread notifications `fwd context` lists, for the same reason.
 const LISTED_UNREAD: usize = 20;
-
-/// The budget of `--format hook` when `--max-chars` gives none: Claude Code keeps the first 10,000
-/// characters of a SessionStart hook's output, and a longer one would lose its end, where the line
-/// saying what was left out stands.
-const HOOK_CHARS: usize = 10_000;
 
 /// The two ways an agent no principal is bound to comes to hold something, the second told only to
 /// an agent whose session fwd may not know ([`WayIn`]).
@@ -190,7 +185,8 @@ pub(crate) async fn for_agent(
         let project = resolved.as_ref().map(|r| (r.project.id, r.project.name.as_str()));
         let whole = whole_command(project, directory, typed_as, session.as_deref());
         let contents =
-            Contents::new(graph, format, held, Some(&read_for), directory, scope, client.port, whole).await?;
+            Contents::new(graph, format, held, Some(&read_for), directory, scope, daemon_page(client.port), whole)
+                .await?;
         anyhow::Ok((contents, notices))
     };
     let (contents, notices) = client.while_connected(read).await?;
@@ -212,18 +208,22 @@ pub(crate) async fn for_agent(
 }
 
 /// `fwd context` run as the principal `app` acts as: the person, the principal `--as` names, or the
-/// thread an MCP call comes from, which is an agent and is read as one.
+/// thread an MCP call comes from, which is an agent and is read as one. For a caller that acts as no
+/// one ([`App::about`]) it says that nothing is held, and where the page is.
 pub(crate) async fn for_app(app: &App, max_chars: Option<usize>, include: &[Section]) -> Result<()> {
+    let Some(caller) = app.about(None).await? else {
+        return app.print(json!({"state": "empty", "page": app.page}));
+    };
     let graph = app.graph();
     let held = Held::read(graph, app.holder(), include, Some(graph.record())).await?;
-    let notices = Notices::to(graph, app.me, app.scope).await?;
+    let notices = Notices::to(graph, caller, app.scope).await?;
     // An MCP call runs in the daemon, whose directory is no caller's.
     let directory = match app.out {
         Output::Captured(_) => None,
         Output::Stdout => directory_project(&app.paths),
     };
     let whole = whole_command(Some((app.project.id, &app.project.name)), directory, app.typed_as.as_deref(), None);
-    let contents = Contents::new(graph, app.format, held, None, directory, app.scope, app.daemon_port, whole).await?;
+    let contents = Contents::new(graph, app.format, held, None, directory, app.scope, app.page.clone(), whole).await?;
     match (contents.answer(max_chars, &notices.lines()), &app.out) {
         (Answer::Text(text), _) => write_answer(&text)?,
         (Answer::Json(value, cut), Output::Captured(_)) => {
@@ -362,8 +362,8 @@ struct Contents {
     directory: Option<Uuid>,
     /// The scope the command works in: the record of its project, and its title.
     scope: Option<(EntityId, String)>,
-    /// The page's address, as `fwd ui --no-open` prints it without a project, for a panel that
-    /// links to what it draws.
+    /// The page's address, for a panel that links to what it draws: the daemon's
+    /// ([`daemon_page`]), or the one the MCP endpoint that runs the command gives.
     page: String,
     /// The command that prints the questions, the assigned tasks and the memories whole
     /// ([`whole_command`]).
@@ -387,7 +387,7 @@ impl Contents {
         agent: Option<&ReadFor>,
         directory: Option<Uuid>,
         scope: Option<EntityId>,
-        port: u16,
+        page: String,
         whole_command: String,
     ) -> Result<Contents> {
         let scope = match scope {
@@ -409,43 +409,42 @@ impl Contents {
             agent: agent.cloned(),
             directory,
             scope,
-            page: format!("http://127.0.0.1:{port}/"),
+            page,
             whole_command,
         })
     }
 
-    /// What to print, fitted to `max_chars`, or with `--format hook` to [`HOOK_CHARS`]; a hook's
+    /// What to print, fitted to `max_chars`, or with `--format hook` to [`Budget::Start`]; a hook's
     /// text ends with `notices` before its last lines, as other commands say them beside their
-    /// answer. Which intentions keep their words is chosen first, against the budget with every
-    /// other record left out, since every record is left out before any intention's words; the
+    /// answer. Which intentions keep their words is chosen first ([`Contents::fit_words`]), since the
+    /// standing directions are shortened and every record is left out before any intention's words; the
     /// records then fill what room those words leave. Where leaving out every record still leaves
     /// it longer than the budget, its last line says so, with both numbers.
     fn answer(&self, max_chars: Option<usize>, notices: &[String]) -> Answer {
         let budget = max_chars.map(Budget::MaxChars).or((self.format == Format::Hook).then_some(Budget::Start));
-        let chars = budget.map(Budget::chars);
-        // Counted as printed, its last newline with it.
-        let size = |out: &str| out.chars().count() + 1;
-        let none = Shown { sections: self.holdings.iter().map(|h| vec![0; h.sections.len()]).collect(), memories: 0 };
+        let room = budget.map(Budget::room);
+        // Compared with `room` alone, so nothing where there is no budget.
+        let size = |out: &str| budget.map_or(0, |budget| budget.size(out));
         match self.format {
             Format::Pane => unreachable!("run_cli refuses --format pane for every command but reply"),
             Format::Json => {
                 // The JSON holds the words of an intention since ended too.
                 let most = self.intentions.len();
-                let words = self.fit_words(chars, most, |words| size(&pretty(&self.json(&none, words))));
-                let shown = self.fit(chars, |shown| size(&pretty(&self.json(shown, words))));
+                let words = self.fit_words(room, most, |shown, words| size(&pretty(&self.json(shown, words))));
+                let shown = self.fit(room, |shown| size(&pretty(&self.json(shown, words))));
                 let json = self.json(&shown, words);
                 let length = size(&pretty(&json));
-                let too_long = chars.filter(|chars| length > *chars).map(|_| length);
+                let too_long = room.filter(|room| length > *room).map(|_| length);
                 Answer::Json(json, self.last_line(&shown, words, budget, too_long))
             }
             Format::Text | Format::Hook => {
                 let notices = if self.format == Format::Hook { notices } else { &[] };
                 let most = self.active();
                 let text = |shown: &Shown, words, too_long| self.text(shown, words, notices, budget, too_long);
-                let words = self.fit_words(chars, most, |words| size(&text(&none, words, None)));
-                let shown = self.fit(chars, |shown| size(&text(shown, words, None)));
+                let words = self.fit_words(room, most, |shown, words| size(&text(shown, words, None)));
+                let shown = self.fit(room, |shown| size(&text(shown, words, None)));
                 let mut fitted = text(&shown, words, None);
-                if chars.is_some_and(|chars| size(&fitted) > chars) {
+                if room.is_some_and(|room| size(&fitted) > room) {
                     // The line states the length of the text that holds it, so its count is found
                     // by writing it until it states its own length.
                     let mut stated = 0;
@@ -490,7 +489,8 @@ impl Contents {
     /// hold, when it has any, and what of each section could not be read; then the agent's memories
     /// ([`Memories::lines`]); then what asks it to go through what its session holds, where that is many
     /// ([`Contents::nudges`]), which no budget leaves out; then what it is told of keeping these lists true
-    /// ([`Contents::upkeep`]), `notices`, how to go on, and the last line ([`Contents::last_line`]):
+    /// ([`Contents::upkeep`]), `notices`, how to go on, the two in one line where a budget shortened them
+    /// ([`Contents::short_directions`]), and the last line ([`Contents::last_line`]):
     /// that `budget` left something out, or that a list was held to its limit, and, given `too_long`
     /// (the text's length), that it is longer than the budget.
     fn text(
@@ -542,9 +542,10 @@ impl Contents {
         }
         lines.extend(self.memories.iter().flat_map(|m| m.lines(shown.memories)));
         lines.extend(self.nudges().map(|nudge| nudge.says));
-        lines.push(self.upkeep());
+        let whole = self.gives_directions_whole(shown, words);
+        lines.push(if whole { self.upkeep() } else { self.short_directions() });
         lines.extend(notices.iter().cloned());
-        lines.extend(self.next());
+        lines.extend(self.next().filter(|_| whole));
         lines.extend(self.last_line(shown, words, budget, too_long));
         lines.join("\n")
     }
@@ -1129,9 +1130,10 @@ mod tests {
         }
     }
 
-    /// The first of each section's records, as many as `sections` gives for each holding, and no memory.
+    /// The first of each section's records, as many as `sections` gives for each holding, no memory, and
+    /// the standing directions whole.
     pub(super) fn of_sections<const HOLDINGS: usize>(sections: [Vec<usize>; HOLDINGS]) -> Shown {
-        Shown { sections: sections.into(), memories: 0 }
+        Shown { sections: sections.into(), memories: 0, directions_whole: true }
     }
 
     use SectionKind::*;

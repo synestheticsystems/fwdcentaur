@@ -8,7 +8,7 @@ mod follow;
 
 pub(crate) use follow::Ended;
 
-use crate::{autostart, Cli, Format, Identity};
+use crate::{autostart, daemon_page, Cli, Format, Identity};
 use anyhow::{bail, Context as _, Result};
 use fwd_core::daemon::{self, Autostart, Client};
 use fwd_core::project::{NamedProject, Paths};
@@ -27,7 +27,7 @@ pub(crate) async fn print(cli: &Cli, paths: Paths, session: &str, follow: bool) 
     }
     let (client, _) = join(&paths, &autostart).await?;
     let held = client.while_connected(viewing.read(&client)).await?;
-    let line = line_of(&held.document_for_pane(&page(&client)));
+    let line = line_of(&held.document_for_pane(&daemon_page(client.port)));
     let mut out = std::io::stdout().lock();
     writeln!(out, "{line}").and_then(|()| out.flush()).context("writing the view on standard output")
 }
@@ -88,12 +88,6 @@ fn identity(paths: &Paths) -> Result<String> {
     let identity: Identity =
         toml::from_str(&text).with_context(|| format!("reading the person's identity from {}", path.display()))?;
     Ok(identity.handle)
-}
-
-/// The page's address on the daemon `client` joined, as `fwd ui --no-open` prints it without a
-/// project.
-fn page(client: &Client) -> String {
-    format!("http://127.0.0.1:{}/", client.port)
 }
 
 /// Joins the daemon, started first when `autostart` says so, through the first project it hosts,

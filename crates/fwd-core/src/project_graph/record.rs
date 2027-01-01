@@ -13,9 +13,11 @@
 
 use super::{InProject, InProjectView, ProjectGraph};
 use crate::model::{Memory, MemoryView, MessageRouting, MessageRoutingView, Migrated, MigratedView, Project};
-use ankurah::component::{Component, Components, Projection, Views};
+use ankurah::component::{Component, Components, Mutable, Projection, Views};
 use ankurah::error::RetrievalError;
-use ankurah::{Ref, View};
+#[cfg(all(test, feature = "native"))]
+use ankurah::{types::ComponentStructDescriptor, BaseComponent};
+use ankurah::{Entity, Ref, View};
 use ankurah_commons::cognition::{Intention, IntentionView};
 use ankurah_commons::git::{Repository, RepositoryView};
 use ankurah_commons::messaging::{Message, MessageView};
@@ -75,7 +77,15 @@ macro_rules! parts {
             type Components = $component;
         }
         const _: () = names_no_project!($view);
-    )*};
+    )*
+
+    /// The components listed here, as a store's catalog describes them, by which a test holds
+    /// `durable::bind_all` to this list.
+    #[cfg(all(test, feature = "native"))]
+    pub(crate) fn components_of_parts() -> Vec<&'static ComponentStructDescriptor> {
+        vec![$(<$component>::descriptor()),*]
+    }
+    };
 }
 
 /// Compiles for a view that names no project alone, so that the build refuses one that does where
@@ -167,14 +177,29 @@ parts_of_tuples!(A, B, C, D, E, F, G, H, I, J, K);
 ///     Ok(())
 /// }
 /// ```
-pub trait NewRecord: Components {
+///
+/// It is `Clone` because a record of an owned project is given its components after its `Ownership`
+/// (`ownership`), and Ankurah takes components added to a record by value.
+pub trait NewRecord: Components + Clone {
+    /// The component that names the record's project.
+    type Own: InProject;
+
     /// The project the record names.
     fn project_ref(&self) -> Ref<Project>;
+
+    /// The record that was made, as the transaction that made it has it.
+    fn record(made: &Self::Mutables<'_>) -> Entity;
 }
 
 impl<C: InProject> NewRecord for C {
+    type Own = C;
+
     fn project_ref(&self) -> Ref<Project> {
         InProject::project_ref(self)
+    }
+
+    fn record(made: &Self::Mutables<'_>) -> Entity {
+        made.entity().read()
     }
 }
 
@@ -182,11 +207,17 @@ impl<C: InProject> NewRecord for C {
 /// project is asked of the first alone, so no other may name one.
 macro_rules! new_records_of_tuples {
     ($first:ident $(, $rest:ident)*) => {
-        impl<Own: InProject, $first: Component<View: Parts> $(, $rest: Component<View: Parts>)*> NewRecord
+        impl<Own: InProject, $first: Component<View: Parts> + Clone $(, $rest: Component<View: Parts> + Clone)*> NewRecord
             for (Own, $first $(, $rest)*)
         {
+            type Own = Own;
+
             fn project_ref(&self) -> Ref<Project> {
                 InProject::project_ref(&self.0)
+            }
+
+            fn record(made: &Self::Mutables<'_>) -> Entity {
+                made.0.entity().read()
             }
         }
         new_records_of_tuples!($($rest),*);

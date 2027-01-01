@@ -84,6 +84,15 @@ class Notices(unittest.TestCase):
         self.assertIn('Apache License', text, 'the license texts the crates ship follow')
         self.assertIn('\nCopyright (c) 2022 Greg Johnston\n', text, 'the MIT notice of Leptos, whose packages ship none')
 
+    def test_the_hosted_bundles_notice_names_what_only_it_compiles_in_and_where_its_license_is_served(self):
+        hosted, launcher = (wallboard_notices.notice(REPO, wallboard_notices.metadata(REPO, bundle), bundle)
+                            for bundle in (wallboard_notices.HOSTED, wallboard_notices.LAUNCHER))
+        for crate in ('ankurah-jwt-auth', 'qrcode'):
+            self.assertRegex(hosted, rf'\n- {crate} \S+, \S', f'{crate} is compiled into the hosted bundle')
+            self.assertNotRegex(launcher, rf'\n- {crate} ', f'{crate} is no part of the launcher\'s')
+        self.assertIn('LICENSE.txt, beside this notice', hosted)
+        self.assertNotIn('launcher', hosted.split('It contains these works')[0], 'no launcher stands beside it')
+
 
 if __name__ == '__main__':
     unittest.main()

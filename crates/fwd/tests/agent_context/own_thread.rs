@@ -168,8 +168,9 @@ fn a_session_with_nobody_at_work_on_its_own_thread_has_nothing_to_show() -> Resu
 }
 
 /// A key two sessions have names neither: the command says both full ids and reads nothing. By its
-/// full id each is read, and the command the text gives for the records it left out names the
-/// session so too: run as printed, it prints them.
+/// full id each is read, and a cut text names the session so too in the command it gives for the
+/// standing directions whole and in the one for the records it left out: run as printed, it prints
+/// both.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_key_several_sessions_have_is_refused_and_each_is_read_by_its_full_id() -> Result<()> {
     let s = Scratch::new()?;
@@ -188,11 +189,13 @@ async fn a_key_several_sessions_have_is_refused_and_each_is_read_by_its_full_id(
     assert!(sams.contains("lead-sam") && !sams.contains("lead-same-key"), "{sams}");
     let cut = of_session(&s, &same_key, &["--max-chars", "10"])?;
     assert!(!cut.contains("Resume a stream"), "{cut}");
-    let given = cut.split('`').find(|quoted| quoted.contains(" --session "));
-    let given = given.ok_or_else(|| anyhow!("no command for the rest: {cut}"))?;
-    assert_eq!(given, format!("fwd context --session {same_key} --format text"));
+    let given = format!("fwd context --session {same_key} --format text");
+    let short = format!("Keep these lists true as you work, not at the end: `{given}` says how.");
+    assert!(cut.lines().any(|line| line == short), "{cut}");
+    assert!(cut.lines().last().is_some_and(|last| last.contains(&format!("`{given}`"))), "{cut}");
     let rest = s.text(&s.alpha, None, &given.split(' ').skip(1).collect::<Vec<_>>())?;
     assert!(rest.contains("lead-same-key") && rest.contains("Resume a stream"), "{rest}");
+    assert!(rest.lines().any(|line| line == UPKEEP), "{rest}");
     Ok(())
 }
 

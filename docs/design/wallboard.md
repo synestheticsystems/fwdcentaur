@@ -18,7 +18,7 @@ how to build, configure, connect and run it, and what to do when something is wr
 - **The page is an ephemeral Ankurah node**, as the web UI is (`web-ui.md`), with no durable node of
   its own. `crates/fwd-web` built with its `wallboard` feature, from `crates/fwd-web/wallboard.html`,
   mounts the wallboard in place of the app. It starts one node for the page's whole life on the
-  project its configuration names (`session.rs`, `wallboard_node`), whose connector retries while no
+  project its configuration names (`session/daemon.rs`, `wallboard_node`), whose connector retries while no
   daemon answers, waits for it to join with no deadline, and opens that project's graph, which every
   query of the wallboard goes through (`wallboard_graph`). It asks for no
   `/health`, lists no projects, acts as no principal and never reloads for a new daemon build.
@@ -28,6 +28,18 @@ how to build, configure, connect and run it, and what to do when something is wr
   and passes on one WebSocket, the configured project's, to the daemon, rewriting its Host and
   Origin to the daemon's own (`daemon.md`, the Host and Origin checks). Everything else answers 404.
   The page reaches the daemon only through it, on loopback, directly or through an SSH tunnel.
+- **The hosted wallboard** is the same page for a server that people sign in to, with no launcher:
+  `crates/fwd-web` built with `cloud` and `wallboard`, from `crates/fwd-web/wallboard-cloud.html`, by
+  `scripts/build-wallboard-cloud.sh`, into `deploy/wallboard-cloud/dist`, which the server serves under
+  `/wallboard/`. Only its start differs (`wallboard/hosted.rs` beside `wallboard/launched.rs`). It reads
+  the server's address from `/config.json`, and its settings from the `wallboard-config.json` in its
+  bundle, by the same contract. With no pairing kept, it asks the server for a code, shows it, in
+  letters and as a QR code, and waits until a person approves it from a browser of their own that is
+  signed in (RFC 8628's device authorization). It keeps the token and the project it is given in local
+  storage, so a display that starts again shows its project without pairing. Its node presents that
+  token (`session/cloud/wallboard.rs`), and the server decides what it may read. A token the server
+  refuses ends the pairing, and the page pairs anew. After any other start that fails, and each time
+  its connection comes back, the page loads itself again.
 - **Rust** draws: `wallboard.rs` fetches the configuration and mounts the display, and works out each
   card's availability from its prerequisites, which the store follows wherever they are; its child `wallboard/settings.rs` holds the
   typed settings; the renderer, `graph/wallboard_render.rs`, and the packing,
@@ -73,7 +85,7 @@ how to build, configure, connect and run it, and what to do when something is wr
   its WebAssembly, with the license texts each ships. A crate whose package ships none is taken
   under Apache-2.0 when its license offers that; otherwise the notice carries its MIT text, kept in
   `crates/fwd-web/licenses` as taken from its repository at the version locked (SPDX's for erased,
-  whose repository holds none), and it refuses to be written while a crate has no text. An official build sets
+  whose repository holds none, and for blake2b_simd, which only the hosted bundle compiles in), and it refuses to be written while a crate has no text. An official build sets
   `WALLBOARD_REMAP_PATHS=1`, which remaps the builder's home, Cargo home and checkout in the paths
   rustc writes into the WebAssembly's panic messages, where they would otherwise name the builder's
   directories. Such a build refuses `RUSTFLAGS` and `CARGO_ENCODED_RUSTFLAGS`, which Cargo would take

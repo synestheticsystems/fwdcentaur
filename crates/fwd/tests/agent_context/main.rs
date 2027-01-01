@@ -867,7 +867,8 @@ fn a_project_named_on_the_command_is_read_where_the_directory_finds_several() ->
 }
 
 /// The command the last line names for the active tasks a budget left out reads the same working set:
-/// it carries the `--project` and the `--as` the caller typed.
+/// it carries the `--project` and the `--as` the caller typed. So does the one that the short line on
+/// keeping the lists true names, which prints the standing directions whole.
 #[test]
 fn the_command_that_prints_the_rest_reads_the_same_working_set() -> Result<()> {
     let s = Scratch::new()?;
@@ -886,6 +887,10 @@ fn the_command_that_prints_the_rest_reads_the_same_working_set() -> Result<()> {
         last.contains(": `fwd --project 'beta' --as 'lead-b' context --format text` prints every active task"),
         "{text}"
     );
+    let short = "Keep these lists true as you work, not at the end: `fwd --project 'beta' --as 'lead-b' context --format text` says how.";
+    assert!(text.lines().any(|line| line == short), "{text}");
+    let whole = s.text(&s.alpha, None, &["--project", "beta", "--as", "lead-b", "context", "--format", "text"])?;
+    assert!(whole.lines().any(|line| line == UPKEEP), "{whole}");
     Ok(())
 }
 
