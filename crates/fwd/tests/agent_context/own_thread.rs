@@ -4,7 +4,7 @@
 use super::*;
 use fwd_core::memories::{self, Actor, NewMemory, ATTACHED_TO_SESSION_THRESHOLD};
 use fwd_core::working_set::Holder;
-use fwd_core::{intentions, ops};
+use fwd_core::{intentions, ops, rules::short_id};
 
 /// Makes the agent `name` of alpha with `role`, bound to `subject`, whatever its issuer.
 async fn bound(client: &Client, name: &str, role: AgentRole, subject: &str) -> Result<EntityId> {
@@ -213,20 +213,20 @@ async fn a_key_several_sessions_have_is_refused_and_each_is_read_by_its_full_id(
 }
 
 /// An own thread that two principals at work are bound to, one by each of its spellings, is refused by
-/// either name of its session, which the refusal gives as the command did; once one of them has
-/// retired, the other is read for.
+/// either name of its session, which the refusal gives as the command did. It names each principal by
+/// its id: once one of them is retired by it, as the refusal says, the other is read for.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_own_thread_bound_under_both_its_spellings_is_refused_until_one_retires() -> Result<()> {
     let s = Scratch::new()?;
     let client = s.client(&s.alpha).await?;
-    bound(&client, "lead-main", AgentRole::Lead, "zed9:t1/main").await?;
-    bound(&client, "impl-key", AgentRole::Implementer, "zed9:t1/t1").await?;
+    let lead = short_id(&bound(&client, "lead-main", AgentRole::Lead, "zed9:t1/main").await?);
+    let by_key = short_id(&bound(&client, "impl-key", AgentRole::Implementer, "zed9:t1/t1").await?);
     for name in ["t1", "zed9:t1"] {
         let said = refused(&s, name)?;
-        let spelled = format!("the own thread of the session {name} is bound under two spellings, zed9:t1/main and zed9:t1/t1, and this command reads for one agent");
-        assert!(said.contains(&spelled), "{said}");
+        let whole = format!("the own thread of the session {name} is bound under two spellings, zed9:t1/main to {lead} (@lead-main in alpha), and zed9:t1/t1 to {by_key} (@impl-key in alpha). Both name one agent, and this command reads the principals of one spelling: retire each principal of the spelling the agent does not run as, with `fwd principal retire <its id>` in its project");
+        assert!(said.contains(&whole), "{said}");
     }
-    s.json(&s.alpha, None, &["--as", "lead-main", "principal", "retire", "lead-main"])?;
+    s.json(&s.alpha, None, &["principal", "retire", &lead])?;
     for name in ["t1", "zed9:t1"] {
         let text = of_session(&s, name, &[])?;
         assert!(text.contains("impl-key") && !text.contains("lead-main"), "{text}");

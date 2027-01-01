@@ -2,9 +2,11 @@
 //! whoever runs it.
 
 use anyhow::{bail, Result};
+use fwd_core::ops::and_list;
+use fwd_core::rules::short_id;
 use fwd_core::subject::{Agent, NamedSession, Session, SessionFound};
 use fwd_core::working_set::Known;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 /// A session's own thread, by the principals of every project that are bound to it.
 pub(super) enum OwnThread {
@@ -18,9 +20,10 @@ pub(super) enum OwnThread {
 
 impl OwnThread {
     /// The own thread of the session `named` names, found among `known`'s principals as the person's
-    /// view of the session finds it. Refused for a key that several sessions have, and for an own
-    /// thread that principals at work are bound to by both spellings its subject can have, since the
-    /// command reads for one agent.
+    /// view of the session finds it. Refused for a key that several sessions have, since the command
+    /// reads for one agent; and for an own thread that principals at work are bound to by both the
+    /// spellings its subject can have, which are one agent's (`Agent::is_same`), since the command
+    /// reads the principals of one subject: each is named by its id, which retires it.
     pub(super) fn find(named: &NamedSession, known: &Known) -> Result<OwnThread> {
         let session = match &named.found {
             SessionFound::One(session) => session,
@@ -30,26 +33,36 @@ impl OwnThread {
                 bail!("`{}` is the key of several sessions, {}: name one by its full id", named.name, each.join(", "))
             }
         };
-        let (mut spelled, mut any_retired) = (BTreeSet::new(), false);
-        for principal in known.projects.iter().flat_map(|(_, principals)| session.principals(principals)) {
-            let agent = principal.subject()?.as_deref().and_then(Agent::read);
-            if let Some(own_thread) = agent.filter(Agent::is_own_thread) {
-                if principal.active()? {
-                    spelled.insert(own_thread.to_string());
-                } else {
+        let (mut at_work, mut any_retired) = (BTreeMap::<String, Vec<_>>::new(), false);
+        for (project, principals) in &known.projects {
+            for principal in session.principals(principals) {
+                let agent = principal.subject()?.as_deref().and_then(Agent::read);
+                let Some(own_thread) = agent.filter(Agent::is_own_thread) else { continue };
+                if !principal.active()? {
                     any_retired = true;
+                    continue;
                 }
+                at_work.entry(own_thread.to_string()).or_default().push((project, principal));
             }
         }
-        match &Vec::from_iter(spelled)[..] {
-            [] if any_retired => Ok(OwnThread::AllRetired),
-            [] => Ok(OwnThread::NeverBound),
-            [subject] => Ok(OwnThread::AtWork(subject.clone())),
-            several => bail!(
-                "the own thread of the session {} is bound under two spellings, {}, and this command reads for one agent",
+        if at_work.len() > 1 {
+            let mut spelled = Vec::new();
+            for (subject, bound) in &at_work {
+                let each = bound.iter().map(|(project, principal)| {
+                    Ok(format!("{} (@{} in {})", short_id(&principal.id()), principal.handle()?, project.name))
+                });
+                spelled.push(format!("{subject} to {}", and_list(&each.collect::<Result<Vec<_>>>()?)));
+            }
+            bail!(
+                "the own thread of the session {} is bound under two spellings, {}. Both name one agent, and this command reads the principals of one spelling: retire each principal of the spelling the agent does not run as, with `fwd principal retire <its id>` in its project",
                 named.name,
-                several.join(" and ")
-            ),
+                spelled.join(", and ")
+            );
         }
+        Ok(match at_work.into_keys().next() {
+            Some(subject) => OwnThread::AtWork(subject),
+            None if any_retired => OwnThread::AllRetired,
+            None => OwnThread::NeverBound,
+        })
     }
 }
