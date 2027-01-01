@@ -181,25 +181,33 @@ fn an_own_thread_with_nobody_at_work_has_nothing_to_show_and_a_retired_one_is_to
 }
 
 /// A key two sessions have names neither: the command says both full ids and reads nothing. By its
-/// full id each is read, and a cut text names the session so too in the command it gives for the
-/// standing directions whole and in the one for the records it left out: run as printed, it prints
-/// both.
+/// full id each is read, and nothing of the other's with it; and a cut text names the session so too
+/// in the command it gives for the standing directions whole and in the one for the records it left
+/// out: run as printed, it prints both.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_key_several_sessions_have_is_refused_and_each_is_read_by_its_full_id() -> Result<()> {
     let s = Scratch::new()?;
     s.json(&s.alpha, Some("main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
     let same_key = format!("zed9:{SESSION}");
-    bound(&s.client(&s.alpha).await?, "lead-same-key", AgentRole::Lead, &format!("{same_key}/main")).await?;
-    let task = s.made(&s.alpha, None, &["--as", "lead-same-key", "task", "create", "Resume a stream"])?;
-    s.json(&s.alpha, None, &["--as", "lead-same-key", "task", "start", &task])?;
+    bound(&s.client(&s.alpha).await?, "lead-kim", AgentRole::Lead, &format!("{same_key}/main")).await?;
+    for (agent, by, title) in
+        [(Some("main"), &[][..], "Draw the panel"), (None, &["--as", "lead-kim"], "Resume a stream")]
+    {
+        let task = s.made(&s.alpha, agent, &[by, &["task", "create", title]].concat())?;
+        s.json(&s.alpha, agent, &[by, &["task", "start", &task]].concat())?;
+    }
     let said = refused(&s, SESSION)?;
     let several = format!(
         "`{SESSION}` is the key of several sessions, claude-code:{SESSION}, {same_key}: name one by its full id"
     );
     assert!(said.contains(&several), "{said}");
 
-    let sams = of_session(&s, &format!("claude-code:{SESSION}"), &[])?;
-    assert!(sams.contains("lead-sam") && !sams.contains("lead-same-key"), "{sams}");
+    let holds = |read: &str, whose: [&str; 2], others: [&str; 2]| {
+        assert!(whose.iter().all(|held| read.contains(held)), "{whose:?}: {read}");
+        assert!(!others.iter().any(|held| read.contains(held)), "{others:?}: {read}");
+    };
+    let (sams, kims) = (["lead-sam", "Draw the panel"], ["lead-kim", "Resume a stream"]);
+    holds(&of_session(&s, &format!("claude-code:{SESSION}"), &[])?, sams, kims);
     let cut = of_session(&s, &same_key, &["--max-chars", "10"])?;
     assert!(!cut.contains("Resume a stream"), "{cut}");
     let given = format!("fwd context --session {same_key} --format text");
@@ -207,7 +215,7 @@ async fn a_key_several_sessions_have_is_refused_and_each_is_read_by_its_full_id(
     assert!(cut.lines().any(|line| line == short), "{cut}");
     assert!(cut.lines().last().is_some_and(|last| last.contains(&format!("`{given}`"))), "{cut}");
     let rest = s.text(&s.alpha, None, &given.split(' ').skip(1).collect::<Vec<_>>())?;
-    assert!(rest.contains("lead-same-key") && rest.contains("Resume a stream"), "{rest}");
+    holds(&rest, kims, sams);
     assert!(rest.lines().any(|line| line == UPKEEP), "{rest}");
     Ok(())
 }

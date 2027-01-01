@@ -162,14 +162,19 @@ async fn bind_takes_over_a_principal_from_before_the_plugin_once_and_on_purpose(
     );
     // A person is never bound; a name no principal has is no one to take over.
     let person = refusal(ops::bind_principal(&graph, "dnorman", &agent("a3"), Some(daniel)).await);
-    assert!(person.starts_with("`@dnorman` is a person, and a person acts from their own terminal"), "{person}");
+    assert!(
+        person.starts_with("`@dnorman` is a person, and a person acts from their own terminal, never as an agent: "),
+        "{person}"
+    );
     let nobody = refusal(ops::bind_principal(&graph, "ghost", &agent("a3"), None).await);
     assert!(
         nobody.starts_with("no principal of this project is named `ghost`, so there is none to take over"),
         "{nobody}"
     );
-    // A name another principal has, given to `add` by an agent that has not named itself, says it
-    // may be taken over, when it is an agent no agent is bound to.
+    // A name another principal has, given to `add` by an agent that has not named itself, is that
+    // principal's alone, from the agent bound to it; and the refusal says it may be taken over, when
+    // it is an agent no agent is bound to.
+    let only_its_own = "only that principal, acting as itself (from the agent bound to it), adds itself again";
     let lead2 = ops::add_principal(&graph, "pilot-lead", Some(AgentRole::Implementer), None, None, None, None).await?;
     let taken_name = refusal(
         ops::add_principal(&graph, "pilot-lead", Some(AgentRole::Implementer), None, None, None, Some(&agent("a4")))
@@ -177,10 +182,20 @@ async fn bind_takes_over_a_principal_from_before_the_plugin_once_and_on_purpose(
     );
     assert!(
         taken_name.starts_with("the name `pilot-lead` is taken")
+            && taken_name.contains(only_its_own)
             && taken_name.ends_with("if it is yours from before the fwd plugin, take it over, once: `fwd --as pilot-lead principal bind pilot-lead`"),
         "{taken_name}"
     );
     assert_eq!(subject_of(&graph, lead2).await?, None);
+    let name_of_a_bound_one = refusal(
+        ops::add_principal(&graph, "claude", Some(AgentRole::Implementer), None, None, None, Some(&agent("a4"))).await,
+    );
+    assert!(
+        name_of_a_bound_one.starts_with("the name `claude` is taken")
+            && name_of_a_bound_one.contains(only_its_own)
+            && !name_of_a_bound_one.contains("take it over"),
+        "{name_of_a_bound_one}"
+    );
     Ok(())
 }
 
