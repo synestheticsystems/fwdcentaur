@@ -52,6 +52,7 @@
 
 use crate::empty::{Empty, Nothing};
 use crate::layout::{self, Order, H, W};
+use crate::lozenges::{self, Target};
 use crate::panel::{FullScreenToggle, PanelEdge, PanelSize};
 use crate::route::{self, Route};
 use crate::scope_filter::{PageScope, ScopeChoice};
@@ -115,6 +116,7 @@ pub fn GraphPage(selected: Memo<Option<EntityId>>, scope: PageScope) -> impl Int
             state.show_not_yet_due = show_not_yet_due;
         });
     });
+    lozenges::open_in_its_project(selected, Target::Task);
     let canvas = NodeRef::<leptos::html::Div>::new();
     let keep_scroll = move |_| {
         if let Some(canvas) = canvas.get_untracked() {

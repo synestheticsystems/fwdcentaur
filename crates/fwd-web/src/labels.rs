@@ -9,7 +9,9 @@
 //! a label is. What the page offers, and in what order, is worked out as data first and tested
 //! natively.
 
+use crate::fmt::FieldGroup;
 use crate::session::{self, graph};
+use crate::thread::unsent::Apart;
 use crate::{fmt, keys, store};
 use ankurah::EntityId;
 use ankurah_commons::records::LabelsView;
@@ -142,11 +144,14 @@ pub fn LabelFilter(chosen: RwSignal<Option<String>>) -> impl IntoView {
 /// pressed or the box is left (as a picker's box on the form for a new task chooses), suggesting
 /// `bug` and `feature` first, then the other labels in use, less those the task has. The writes
 /// are `ops::label_task` and `ops::unlabel_task`, which change a task's labels by the rule
-/// `fwd task amend --label` and `--unlabel` follow, and a refusal shows beside the box.
+/// `fwd task amend --label` and `--unlabel` follow; a refusal shows beside the box, with the
+/// labels not yet written back in it (`thread/unsent.rs`). Where the page may not change the task
+/// (`may_change`), its labels stand alone ([`drawn`]), and nothing for a task that has none.
 #[component]
-pub fn TaskLabels(task: EntityId) -> impl IntoView {
+pub fn TaskLabels(task: EntityId, #[prop(into)] may_change: Signal<bool>) -> impl IntoView {
     let text = RwSignal::new(String::new());
     let error = RwSignal::new(None::<String>);
+    let unsent = Apart::new();
     // Nothing to say about a task that has not arrived yet.
     let loaded = Memo::new(move |_| store::task(task).is_some());
     let labels =
@@ -160,9 +165,10 @@ pub fn TaskLabels(task: EntityId) -> impl IntoView {
         // Whoever the page acts as labels the task, though `ops::label_task` takes no principal.
         let me = session::me();
         spawn_local(async move {
-            for label in wanted {
-                if let Err(e) = session::write(ops::label_task(&graph(), task, &label)).await {
-                    error.try_set(Some(e.to_string()));
+            for (written, label) in wanted.iter().enumerate() {
+                if let Err(e) = session::while_writing(ops::label_task(&graph(), task, label)).await {
+                    let unwritten = wanted[written..].join(", ");
+                    error.try_set(unsent.put_back(Some(text), unwritten, e.to_string()));
                     return;
                 }
                 me.into_iter().for_each(session::wrote);
@@ -170,10 +176,10 @@ pub fn TaskLabels(task: EntityId) -> impl IntoView {
             error.try_set(None);
         });
     };
-    let take_off = move |label: String| {
+    let take_off = Callback::new(move |label: String| {
         let me = session::me();
         spawn_local(async move {
-            match session::write(ops::unlabel_task(&graph(), task, &label)).await {
+            match session::while_writing(ops::unlabel_task(&graph(), task, &label)).await {
                 Ok(()) => {
                     me.into_iter().for_each(session::wrote);
                     error.try_set(None)
@@ -181,32 +187,13 @@ pub fn TaskLabels(task: EntityId) -> impl IntoView {
                 Err(e) => error.try_set(Some(e.to_string())),
             };
         });
-    };
-    let shown = move || {
-        labels
-            .get()
-            .into_iter()
-            .map(|label| {
-                let off = label.clone();
-                let name = format!("take the label {label} off");
-                view! {
-                    <span class="pill label">
-                        {label}
-                        <button class="unlabel" title="Take it off" aria-label=name on:click=move |_| take_off(off.clone())>
-                            "×"
-                        </button>
-                    </span>
-                }
-            })
-            .collect::<Vec<_>>()
-    };
+    });
     let list = format!("labels-for-{}", fmt::short(task));
     let suggested = move || suggestions(&text.get(), &in_use(), &labels.get());
-    view! {
-        <div class="task-labels" hidden=move || !loaded.get()>
-            <span class="field-label">"labels"</span>
-            {shown}
-            <input type="text" list=list.clone() aria-label="add a label" placeholder="add a label: bug, feature…"
+    let offered = list.clone();
+    let add_box = move || {
+        view! {
+            <input type="text" list=offered.clone() aria-label="add a label" placeholder="add a label: bug, feature…"
                 prop:value=move || text.get()
                 on:input=move |ev| text.set(event_target_value(&ev))
                 on:keydown=move |ev| {
@@ -216,9 +203,44 @@ pub fn TaskLabels(task: EntityId) -> impl IntoView {
                     }
                 }
                 on:change=move |_| add()/>
-            {datalist(list, suggested)}
-            {move || error.get().map(|e| view! { <span class="error">{e}</span> })}
+        }
+        .into_any()
+    };
+    let left_out = Signal::derive(move || !may_change.get() && labels.with(Vec::is_empty));
+    view! {
+        <div class="task-labels" hidden=move || !loaded.get() || left_out.get()>
+            <FieldGroup label="labels">
+                {drawn(labels, may_change, take_off, add_box)}
+                {datalist(list, suggested)}
+                {move || error.get().map(|e| view! { <span class="error">{e}</span> })}
+                {unsent.view()}
+            </FieldGroup>
         </div>
+    }
+}
+
+/// A task's labels as pills, and where they `may_change` a button on each that takes it off, by
+/// `take_off`, and after them the box that adds one, as `add_box` draws it.
+fn drawn(
+    labels: Memo<Vec<String>>,
+    may_change: Signal<bool>,
+    take_off: Callback<String>,
+    add_box: impl Fn() -> AnyView + Send + Sync + 'static,
+) -> impl IntoView {
+    let pill = move |label: String| {
+        let button = may_change.get().then(|| {
+            let (off, name) = (label.clone(), format!("take the label {label} off"));
+            view! {
+                <button class="unlabel" title="Take it off" aria-label=name on:click=move |_| take_off.run(off.clone())>
+                    "×"
+                </button>
+            }
+        });
+        view! { <span class="pill label">{label}{button}</span> }
+    };
+    view! {
+        {move || labels.get().into_iter().map(pill).collect::<Vec<_>>()}
+        {move || may_change.get().then(&add_box)}
     }
 }
 
@@ -259,6 +281,22 @@ mod tests {
         assert_eq!(suggestions("bug, fe", &in_use, &[]), strings(&["bug, feature", "bug, ui"]));
         assert_eq!(suggestions("ui,bu", &in_use, &[]), strings(&["ui,bug", "ui,feature"]));
         assert_eq!(suggestions("Bug, ui,  ", &in_use, &[]), strings(&["Bug, ui,  feature"]));
+    }
+
+    /// A task labelled `bug`, of the page's project and of another: both say the label, and only the one
+    /// has a button that takes it off and the box that adds another.
+    #[test]
+    fn a_task_of_another_project_shows_its_labels_and_no_way_to_change_them() {
+        let owner = Owner::new();
+        owner.set();
+        for may_change in [true, false] {
+            let labels = Memo::new(|_| strings(&["bug"]));
+            let add_box = || view! { <input type="text"/> }.into_any();
+            let drawn = drawn(labels, Signal::stored(may_change), Callback::new(|_| {}), add_box);
+            let html = view! { <div>{drawn}</div> }.to_html();
+            assert!(html.contains("bug"), "{html}");
+            assert_eq!((html.contains("<button"), html.contains("<input")), (may_change, may_change), "{html}");
+        }
     }
 
     #[test]

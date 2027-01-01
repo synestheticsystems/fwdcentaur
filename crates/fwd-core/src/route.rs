@@ -4,11 +4,12 @@
 //! `#/questions/<id>`, which show the acting principal's own, and with `?for=<handle>` after them
 //! another principal's, `#/tasks/<id>`, `#/decisions/<id>`, `#/graph/<id>`, `#/scopes` with its
 //! panel for a new scope, `#/scopes/new`, or for editing one, `#/scopes/<id>/edit`, a highlight's
-//! page `#/anchors/<id>`, the form for a new task, `#/tasks/new`, and a session's companion
-//! view, `#/sessions/<key>` or `#/sessions/<issuer>:<key>`; the routes of the Questions,
-//! Tasks, Decisions and Graph pages, the form's among them, carry the header's scope choice last,
-//! `?scope=<id>`, `?scope=none` or `?scope=all`, and `&scope=` after a `?for=`). The page follows
-//! its route as it changes (crates/fwd-web/src/route.rs).
+//! page `#/anchors/<id>`, the form for a new task, `#/tasks/new`, and a session's companion view,
+//! `#/sessions/<key>` or `#/sessions/<issuer>:<key>`, with what is open over it after that, oldest
+//! first, `?open=<id>,<id>` ([`SessionPage`]); the routes of the Questions, Tasks, Decisions and
+//! Graph pages, the form's among them, carry the header's scope choice last, `?scope=<id>`,
+//! `?scope=none` or `?scope=all`, and `&scope=` after a `?for=`). The page follows its route as it
+//! changes (crates/fwd-web/src/route.rs).
 
 use crate::subject::SessionName;
 use ankurah::EntityId;
@@ -51,8 +52,8 @@ pub enum Route {
     Anchor(EntityId),
     /// The companion view of the session it names, by the session's key or its full id
     /// (`subject::SessionName`): what the session holds, beside its chat, with none of the app's
-    /// navigation (crates/fwd-web/src/companion.rs).
-    Session(String),
+    /// navigation (crates/fwd-web/src/companion.rs), and what is open over it.
+    Session(SessionPage),
 }
 
 /// What the Scopes page's panel shows (`DECISIONS.md`, "A scope is created and edited in a side
@@ -63,6 +64,74 @@ pub enum ScopePanel {
     New,
     /// This scope's fields, to edit, where a row's Edit control leads.
     Edit(EntityId),
+}
+
+/// How many things a session's page keeps open, one over the other; past that the oldest goes.
+const MOST_OPEN: usize = 8;
+
+/// The address of a session's companion view: the session it shows, and the things open over it,
+/// each once and [`MOST_OPEN`] at the most, so that a reload shows the same things and the
+/// browser's Back undoes the last step. Each step ([`opening`](Self::opening), [`back`](Self::back),
+/// [`closed`](Self::closed)) gives the page to go to, always the same session's.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SessionPage {
+    session: String,
+    /// Oldest first: the last is the one that shows.
+    open: Vec<EntityId>,
+}
+
+impl SessionPage {
+    /// The page of `session` with nothing open over it.
+    pub fn new(session: impl Into<String>) -> SessionPage {
+        SessionPage { session: session.into(), open: Vec::new() }
+    }
+
+    /// The same session's page with `open` over it, oldest first: a thing named again is left out,
+    /// and past [`MOST_OPEN`] the oldest are.
+    fn holding(&self, open: impl IntoIterator<Item = EntityId>) -> SessionPage {
+        let mut held: Vec<EntityId> = Vec::new();
+        for thing in open {
+            if !held.contains(&thing) {
+                held.push(thing);
+            }
+        }
+        held.drain(..held.len().saturating_sub(MOST_OPEN));
+        SessionPage { session: self.session.clone(), open: held }
+    }
+
+    /// The name the page's address gives the session: its key, or its full id (`subject::SessionName`).
+    pub fn session(&self) -> &str {
+        &self.session
+    }
+
+    /// The things open over the page, oldest first: the last is the one that shows.
+    pub fn open(&self) -> &[EntityId] {
+        &self.open
+    }
+
+    /// The page once `thing` is opened over what is open; where `thing` is open already, the page
+    /// gone back to it.
+    pub fn opening(&self, thing: EntityId) -> SessionPage {
+        let beneath = self.open.iter().take_while(|open| **open != thing).copied();
+        self.holding(beneath.chain([thing]))
+    }
+
+    /// The page gone back one: to what is beneath the thing that shows, or to the page alone.
+    pub fn back(&self) -> SessionPage {
+        let beneath = self.open.split_last().map_or(&[][..], |(_, beneath)| beneath);
+        SessionPage { session: self.session.clone(), open: beneath.to_vec() }
+    }
+
+    /// The page with nothing open over it.
+    pub fn closed(&self) -> SessionPage {
+        SessionPage::new(self.session.clone())
+    }
+
+    /// The page with each thing open by the id `current` gives it, opened again in the same order: one
+    /// that is open by two ids is one, and what shows is still what was opened last.
+    fn with_ids(&self, current: impl Fn(EntityId) -> EntityId) -> SessionPage {
+        self.open.iter().fold(self.closed(), |page, thing| page.opening(current(*thing)))
+    }
 }
 
 impl Route {
@@ -94,9 +163,29 @@ impl Route {
         Route::Tasks { task: None, scope: Some(ScopeChoice::Scope(scope)) }
     }
 
+    /// The companion view of `session` with nothing open over it: where a link from outside the page
+    /// to a session leads.
+    pub fn session(session: impl Into<String>) -> Route {
+        Route::Session(SessionPage::new(session))
+    }
+
     /// The Tasks page with `task` in its panel, if any, its list keeping `scope`.
     pub fn tasks(task: Option<EntityId>, scope: Option<ScopeChoice>) -> Route {
         Route::Tasks { task, scope }
+    }
+
+    /// The one thing the route names: what its page shows of it, or the scope whose tasks the Tasks page
+    /// lists, as a link to a scope leads there. None for a list, for a form, whatever it edits, and for a
+    /// session's page.
+    pub fn thing(&self) -> Option<EntityId> {
+        match self {
+            Route::Questions { question, .. } => *question,
+            Route::Tasks { task: None, scope } => scope.and_then(ScopeChoice::scope),
+            Route::Tasks { task, .. } | Route::Graph { task, .. } => *task,
+            Route::Decisions { decision, .. } => *decision,
+            Route::Anchor(id) => Some(*id),
+            Route::Inbox { .. } | Route::NewTask { .. } | Route::Scopes(_) | Route::Session(_) => None,
+        }
     }
 
     /// Whether the route's page lists by the header's scope choice: the Questions, Tasks (with
@@ -163,7 +252,7 @@ impl Route {
             Route::Scopes(Some(ScopePanel::Edit(id))) => Route::Scopes(Some(ScopePanel::Edit(current(*id)))),
             Route::Scopes(panel) => Route::Scopes(*panel),
             Route::Anchor(id) => Route::Anchor(current(*id)),
-            Route::Session(session) => Route::Session(session.clone()),
+            Route::Session(page) => Route::Session(page.with_ids(current)),
         }
     }
 
@@ -201,7 +290,11 @@ impl Route {
             Route::Scopes(Some(ScopePanel::New)) => "#/scopes/new".into(),
             Route::Scopes(Some(ScopePanel::Edit(scope))) => format!("#/scopes/{}/edit", scope.to_base64()),
             Route::Anchor(anchor) => format!("#/anchors/{}", anchor.to_base64()),
-            Route::Session(session) => format!("#/sessions/{session}"),
+            Route::Session(SessionPage { session, open }) if open.is_empty() => format!("#/sessions/{session}"),
+            Route::Session(SessionPage { session, open }) => {
+                let open: Vec<String> = open.iter().map(|id| id.to_base64()).collect();
+                format!("#/sessions/{session}?open={}", open.join(","))
+            }
         }
     }
 
@@ -253,11 +346,15 @@ impl Route {
             },
             // A highlight has a page; there is no list of them.
             Some("anchors") => id(parts.next()).map_or_else(Route::inbox, Route::Anchor),
-            // A session's companion view.
-            Some("sessions") => parts
-                .next()
-                .filter(|session| SessionName::parse(session).is_ok())
-                .map_or_else(Route::inbox, |session| Route::Session(session.to_string())),
+            // A session's companion view. An id among those open that does not parse opens nothing.
+            Some("sessions") => {
+                let open = query.split('&').find_map(|pair| pair.strip_prefix("open=")).unwrap_or("");
+                let open = open.split(',').filter_map(|thing| id(Some(thing)));
+                parts
+                    .next()
+                    .filter(|session| SessionName::parse(session).is_ok())
+                    .map_or_else(Route::inbox, |session| Route::Session(SessionPage::new(session).holding(open)))
+            }
             _ => Route::inbox(),
         }
     }
@@ -329,10 +426,53 @@ mod tests {
     use super::Route::{self, *};
     use super::ScopeChoice;
     use super::ScopePanel;
+    use super::SessionPage;
     use ankurah::EntityId;
 
     /// An invented session's key.
     const SESSION: &str = "0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b";
+
+    /// The page of [`SESSION`] with the things `numbers` open over it, opened in that order.
+    fn session_page(numbers: &[u8]) -> SessionPage {
+        numbers.iter().fold(SessionPage::new(SESSION), |page, n| page.opening(thing(*n)))
+    }
+
+    fn thing(n: u8) -> EntityId {
+        EntityId::from_bytes([n; 32])
+    }
+
+    /// The numbers of the things open over `page`, oldest first.
+    fn open(page: &SessionPage) -> Vec<u8> {
+        page.open().iter().map(|id| id.to_bytes()[0]).collect()
+    }
+
+    /// A route names the one thing its page shows; the Tasks page listing a scope's tasks names the scope,
+    /// but the task where it shows one. A list, a form and a session's page, whatever is open over it,
+    /// name nothing.
+    #[test]
+    fn a_route_names_the_thing_its_page_shows_and_a_scope_by_its_tasks() {
+        let scope = Some(ScopeChoice::Scope(thing(2)));
+        for (route, names) in [
+            (Route::question(thing(1)), Some(1)),
+            (Route::task(thing(1)), Some(1)),
+            (Route::tasks(Some(thing(1)), scope), Some(1)),
+            (Route::scope_tasks(thing(2)), Some(2)),
+            (Route::decision(thing(1)), Some(1)),
+            (Graph { task: Some(thing(1)), scope }, Some(1)),
+            (Anchor(thing(1)), Some(1)),
+            (Route::inbox(), None),
+            (Questions { question: None, whose: None, scope }, None),
+            (Tasks { task: None, scope: Some(ScopeChoice::All) }, None),
+            (NewTask { scope }, None),
+            (Decisions { decision: None, scope }, None),
+            (Graph { task: None, scope }, None),
+            (Scopes(None), None),
+            (Scopes(Some(ScopePanel::Edit(thing(2)))), None),
+            (Session(session_page(&[1])), None),
+        ] {
+            assert_eq!(route.thing(), names.map(thing), "{}", route.hash());
+        }
+    }
 
     #[test]
     fn a_route_naming_a_former_id_names_the_record_it_was_renumbered_to() {
@@ -348,6 +488,25 @@ mod tests {
         assert_eq!(Scopes(Some(ScopePanel::Edit(former))).with_ids(current), Scopes(Some(ScopePanel::Edit(record))));
         let untouched = Questions { question: Some(other), whose: Some("claude".into()), scope: scope(other) };
         assert_eq!(untouched.with_ids(current), untouched, "a route naming current ids is left as it is");
+    }
+
+    /// Thing 2 had the id 1 before it was renumbered. It is open by that id alone; over another; over
+    /// itself with another between, which is then gone back to; and beneath itself, where what was opened
+    /// last still shows.
+    #[test]
+    fn a_thing_open_by_a_former_id_is_open_once_by_the_one_it_has_now_and_what_shows_still_shows() {
+        let current = |id: EntityId| if id == thing(1) { thing(2) } else { id };
+        for (opened, names) in [
+            (&[1][..], &[2][..]),
+            (&[3, 1], &[3, 2]),
+            (&[2, 3, 1], &[2]),
+            (&[1, 3, 2], &[2]),
+            (&[1, 2, 3], &[2, 3]),
+            (&[2, 3], &[2, 3]),
+        ] {
+            let now = Session(session_page(opened)).with_ids(current);
+            assert_eq!(now, Session(session_page(names)), "{opened:?}");
+        }
     }
 
     #[test]
@@ -387,7 +546,9 @@ mod tests {
             Scopes(Some(ScopePanel::New)),
             Scopes(Some(ScopePanel::Edit(scope))),
             Anchor(task),
-            Session(SESSION.into()),
+            Session(session_page(&[])),
+            Session(session_page(&[1])),
+            Session(session_page(&[1, 2, 3, 4, 5, 6, 7, 8])),
         ] {
             assert_eq!(Route::parse(&route.hash()), route, "{}", route.hash());
         }
@@ -442,7 +603,7 @@ mod tests {
             Scopes(None),
             Scopes(Some(ScopePanel::Edit(scope))),
             Anchor(anchor),
-            Session(SESSION.into()),
+            Session(session_page(&[1])),
         ] {
             assert!(!route.filtered(), "{}", route.hash());
             assert_eq!(route.with_scope(ScopeChoice::All), route, "{}", route.hash());
@@ -523,13 +684,78 @@ mod tests {
 
     #[test]
     fn a_session_is_named_by_its_key_or_its_issuer_and_key_and_otherwise_the_route_names_no_page() {
-        assert_eq!(Session(SESSION.into()).hash(), format!("#/sessions/{SESSION}"));
-        assert_eq!(Session("a:b".into()).hash(), "#/sessions/a:b");
-        assert_eq!(Route::parse("#/sessions/a:b"), Session("a:b".into()));
+        assert_eq!(Route::session(SESSION).hash(), format!("#/sessions/{SESSION}"));
+        assert_eq!(Route::session("a:b").hash(), "#/sessions/a:b");
+        assert_eq!(Route::parse("#/sessions/a:b"), Route::session("a:b"));
         for nothing in ["", "/", "/one%20session", "/one session", "/a:b:c", "/a:", "/:b"] {
             let nothing = &format!("#/sessions{nothing}");
             assert_eq!(Route::parse(nothing), Route::inbox(), "{nothing}");
         }
+    }
+
+    /// The page of a session with things open over it, as a hash writes it: ids with commas
+    /// between them, oldest first.
+    #[test]
+    fn what_is_open_over_a_session_reads_from_its_route_each_thing_once_and_the_eight_newest_at_the_most() {
+        let read = |written: &str| match Route::parse(&format!("#/sessions/{SESSION}{written}")) {
+            Session(page) => {
+                assert_eq!(page.session(), SESSION, "{written}");
+                open(&page)
+            }
+            other => panic!("{written} names {other:?}"),
+        };
+        let ids = |numbers: &[u8]| numbers.iter().map(|n| thing(*n).to_base64()).collect::<Vec<_>>().join(",");
+        assert_eq!(Session(session_page(&[2, 1])).hash(), format!("#/sessions/{SESSION}?open={}", ids(&[2, 1])));
+        assert_eq!(read(&format!("?open={}", ids(&[2, 1]))), [2, 1]);
+        assert_eq!(read(&format!("?open={}", ids(&[1, 2, 1, 3]))), [1, 2, 3], "a repeat is dropped");
+        assert_eq!(read(&format!("?open={},nonsense,,{}", ids(&[1]), ids(&[2]))), [1, 2], "and so is no id");
+        assert_eq!(read(&format!("?open={}", ids(&[1, 2, 3, 4, 5, 6, 7, 8, 9]))), [2, 3, 4, 5, 6, 7, 8, 9]);
+        for nothing in ["", "?", "?open=", "?open=nonsense"] {
+            assert!(read(nothing).is_empty(), "{nothing}");
+        }
+    }
+
+    /// The steps a person makes on a session's page, each from what was open before it.
+    #[test]
+    fn a_step_over_a_sessions_page_opens_one_more_goes_back_to_one_beneath_or_closes_all_and_stays_on_the_session() {
+        let page = session_page(&[1, 2, 3]);
+        let steps = [
+            ("from the page alone", session_page(&[]).opening(thing(1)), vec![1]),
+            ("from the list, alone, whatever was open", page.closed().opening(thing(4)), vec![4]),
+            ("from the panel, over what is there", page.opening(thing(4)), vec![1, 2, 3, 4]),
+            ("the thing that shows already", page.opening(thing(3)), vec![1, 2, 3]),
+            ("a thing beneath: back to it", page.opening(thing(1)), vec![1]),
+            (
+                "a ninth: the oldest goes",
+                session_page(&[1, 2, 3, 4, 5, 6, 7, 8]).opening(thing(9)),
+                vec![2, 3, 4, 5, 6, 7, 8, 9],
+            ),
+            ("back one", page.back(), vec![1, 2]),
+            ("back from the only one", session_page(&[1]).back(), vec![]),
+            ("back with nothing open", session_page(&[]).back(), vec![]),
+            ("closed", page.closed(), vec![]),
+        ];
+        for (step, after, left) in steps {
+            assert_eq!(open(&after), left, "{step}");
+            assert_eq!(after.session(), SESSION, "{step}");
+        }
+    }
+
+    /// A session of any issuer, named in full: its page keeps that name whatever is opened over it, gone
+    /// back to or closed, reads back with what is open, takes a thing's present id for a former one, and is
+    /// no thing of its own.
+    #[test]
+    fn a_session_named_in_full_keeps_its_name_whatever_is_open_over_its_page() {
+        let named = format!("zed9:{SESSION}");
+        let page = SessionPage::new(&named).opening(thing(1)).opening(thing(2));
+        for (page, left) in [(page.clone(), vec![1, 2]), (page.back(), vec![1]), (page.closed(), vec![])] {
+            assert_eq!((page.session(), open(&page)), (named.as_str(), left.clone()));
+            assert_eq!(Route::parse(&Session(page.clone()).hash()), Session(page.clone()), "{left:?}");
+            assert_eq!(Session(page).thing(), None, "{left:?}");
+        }
+        let current = |id: EntityId| if id == thing(1) { thing(3) } else { id };
+        let now = SessionPage::new(&named).opening(thing(3)).opening(thing(2));
+        assert_eq!(Session(page).with_ids(current), Session(now));
     }
 
     #[test]

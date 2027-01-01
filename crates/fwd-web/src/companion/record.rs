@@ -14,8 +14,8 @@
 //! agents a memory is attached to, all by name, where its line cuts one's or only counts several
 //! ([`attached_to`]), then what the person can do with it: with an intention, what `intention.rs`
 //! offers; with a question, its Answer where the document offers one (`answer.rs`); with a memory,
-//! nothing yet; and a link to its page in the app, in a new tab, where it has one. A title cut from
-//! the text the first line holds gives way to that line when the record opens, so that nothing is
+//! nothing yet; and, with a question or a task, "open", which opens it in full over the page. A title
+//! cut from the text the first line holds gives way to that line when the record opens, so that nothing is
 //! said twice (Daniel: "we need to be extremely efficient with layout, ergonomics, and
 //! non-repetition"), and no tag says again what the heading above it says ([`shown_tags`]). Every
 //! record opens, so that its short id, which copies its whole id, shows in the opened record and
@@ -25,8 +25,9 @@
 use super::answer::Answer;
 use super::follow::ReadCount;
 use super::intention::{Intention, RemovalReceipt, Removals};
-use super::mark::{priority_said, row_mark};
+use super::mark::row_mark;
 use super::markdown;
+use super::this_page::{OpenLink, ThisPage};
 use super::Minute;
 use crate::fmt::{self, CopyId};
 use ankurah::EntityId;
@@ -37,13 +38,9 @@ use fwd_core::session_view::{
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
-/// What a link to a record's page says: the word the app's lozenge preview has for that link. An
-/// arrow after it says the page opens in a new tab.
-const OPEN: &str = "open";
-
 /// The record `id` of the section `section` of the document `doc` shows, open from the start when
 /// `opened`: an intention with what the person can do with it (`intention.rs`), a question, a
-/// task or a memory with its Answer or the link to its page, where it has one, or, where the person
+/// task or a memory with its Answer or what opens it in full, where it has one, or, where the person
 /// removed an intention from this session, the removal, in the row's place
 /// (`intention/removals.rs`).
 #[component]
@@ -69,7 +66,7 @@ pub fn Record(doc: Signal<Option<Document>>, section: ListKind, id: EntityId, op
             view! { <Intention doc=doc section=section id=id row=row opened=opened/> }.into_any()
         }
         (false, Some(RowKind::Ask | RowKind::Task | RowKind::Memory)) => {
-            view! { <QuestionTaskOrMemory doc=doc section=section id=id row=row opened=opened/> }.into_any()
+            view! { <QuestionTaskOrMemory section=section id=id row=row opened=opened/> }.into_any()
         }
         // Gone from the document, and no removal keeps its place.
         (false, None) => ().into_any(),
@@ -84,22 +81,12 @@ fn row_in(document: &Document, section: ListKind, id: EntityId) -> Option<&Row> 
 
 /// The record `id`, a question, a task or a memory, as `row` says it: opened, its words, then whom
 /// a memory is attached to, where its line says so ([`attached_to`]), a question's Answer where the
-/// document offers one, and, on the line of the Answer's button where it has one, its short id and
-/// the link to its page.
+/// document offers one, and, on the line of the Answer's button where it has one, its short id and,
+/// but for a memory, which the page has no view of in full, "open".
 #[component]
-fn QuestionTaskOrMemory(
-    doc: Signal<Option<Document>>,
-    section: ListKind,
-    id: EntityId,
-    row: Memo<Option<Row>>,
-    opened: bool,
-) -> impl IntoView {
-    let page = Memo::new(move |_| doc.with(|d| d.as_ref().and_then(|d| d.page.clone())));
+fn QuestionTaskOrMemory(section: ListKind, id: EntityId, row: Memo<Option<Row>>, opened: bool) -> impl IntoView {
     let title = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.title.clone()).unwrap_or_default()));
-    let link = Memo::new(move |_| {
-        let path = row.with(|r| r.as_ref().and_then(|r| r.path.clone()))?;
-        page.get().map(|page| format!("{page}{path}"))
-    });
+    let opens = Memo::new(move |_| row.with(|r| r.as_ref().is_some_and(|r| opens_in_full(r.kind))));
     let agents = Memo::new(move |_| row.with(|r| r.as_ref().and_then(attached_to)));
     let answer = Memo::new(move |_| {
         row.with(|r| r.as_ref().and_then(answer_of).map(|(label, input)| (label.clone(), input.clone())))
@@ -107,19 +94,21 @@ fn QuestionTaskOrMemory(
     view! {
         <li class="record">
             <details open=opened>
-                <Head doc=doc row=row section=section hidden=false/>
+                <Head row=row section=section hidden=false/>
                 <div class="record-body">
                     <Words row=row/>
                     {move || agents.get().map(|agents| view! { <p class="attached-to">{agents}</p> })}
                     {move || match answer.get() {
-                        // The Answer's own footer holds the question's short id and the link to its
-                        // page.
+                        // The Answer's own footer holds the question's short id and its "open".
                         Some((label, input)) => view! {
-                            <Answer question=id title=title.into() label=label input=input writing=opened link=link.into()/>
+                            <Answer question=id title=title.into() label=label input=input writing=opened/>
                         }
                         .into_any(),
                         None => view! {
-                            <div class="record-footer"><CopyId id=id/><PageLink link=link.into()/></div>
+                            <div class="record-footer">
+                                <CopyId id=id/>
+                                {move || opens.get().then(|| view! { <OpenLink thing=id/> })}
+                            </div>
                         }
                         .into_any(),
                     }}
@@ -129,24 +118,25 @@ fn QuestionTaskOrMemory(
     }
 }
 
+/// Whether a row of the kind `kind` has "open", which opens its record in full over the page: the app
+/// has no view of an intention or of a memory in full.
+fn opens_in_full(kind: RowKind) -> bool {
+    match kind {
+        RowKind::Ask | RowKind::Task => true,
+        RowKind::Intention | RowKind::Memory => false,
+    }
+}
+
 /// A record's line, which opens and closes it: its caret, its mark ([`row_mark`]), its title, the
-/// lozenge of the task it is about, and its tags, in the section `section`, as `row` says them, the
-/// task's lozenge leading into the page `doc` names; out of sight while something takes its place,
-/// as `hidden` says. The first words of the reason of a task's hold, where the row carries them
-/// (`Row::hold_reason`), stand after the tags, which float, so that the tags keep to the title's
-/// last line; the stylesheet hides them once the record is opened.
+/// lozenge of the task it is about, and its tags, in the section `section`, as `row` says them; out of
+/// sight while something takes its place, as `hidden` says. The first words of the reason of a task's
+/// hold, where the row carries them (`Row::hold_reason`), stand after the tags, which float, so that the
+/// tags keep to the title's last line; the stylesheet hides them once the record is opened.
 #[component]
-pub(super) fn Head(
-    doc: Signal<Option<Document>>,
-    row: Memo<Option<Row>>,
-    section: ListKind,
-    #[prop(into)] hidden: Signal<bool>,
-) -> impl IntoView {
+pub(super) fn Head(row: Memo<Option<Row>>, section: ListKind, #[prop(into)] hidden: Signal<bool>) -> impl IntoView {
     let kind = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.kind)));
-    let about = Memo::new(move |_| {
-        let about = row.with(|r| r.as_ref().and_then(|r| r.about.clone()))?;
-        Some((about, doc.with(|d| d.as_ref().and_then(|d| d.page.clone()))))
-    });
+    let page = StoredValue::new(expect_context::<ThisPage>());
+    let about = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.about.clone())));
     let priority = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.priority)));
     let title = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.title.clone()).unwrap_or_default()));
     let tags =
@@ -155,7 +145,8 @@ pub(super) fn Head(
     let cut = Memo::new(move |_| row.with(|r| r.as_ref().is_some_and(|r| r.title_is_cut)));
     // The first line takes the title's place once the record opens, where it holds the title's text.
     let full = Memo::new(move |_| {
-        row.with(|r| r.as_ref().filter(|r| r.title_is_cut).and_then(|r| r.lines.first()).map(|l| markdown::html(l)))
+        let line = row.with(|r| r.as_ref().filter(|r| r.title_is_cut)?.lines.first().cloned())?;
+        Some(page.with_value(|page| markdown::html(&line, page)))
     });
     view! {
         <summary class="record-head" hidden=move || hidden.get() on:click=keep_selection>
@@ -164,7 +155,7 @@ pub(super) fn Head(
             <span class="record-title">
                 <span class="closed-title" class:cut=cut>{title}</span>
                 {move || full.get().map(|html| view! { <span class="open-title md" inner_html=html></span> })}
-                {move || about.get().map(|(about, page)| about_lozenge(&about, page.as_deref()))}
+                {move || about.get().map(|about| page.with_value(|page| about_lozenge(&about, page)))}
             </span>
             <Tags tags=tags.into()/>
             {move || reason.get().map(|reason| view! { <span class="hold-reason">{reason}</span> })}
@@ -173,43 +164,37 @@ pub(super) fn Head(
 }
 
 /// The task a row is about, as that task's lozenge: its whole title, which the stylesheet cuts
-/// where the row's room ends, and whole on hover, in the look and leading where [`about_look`]
-/// says, in a new tab, as the view's other links do.
-fn about_lozenge(about: &About, page: Option<&str>) -> impl IntoView {
-    let (tone, href) = about_look(about, page);
+/// where the row's room ends, and whole on hover, in the look [`about_tone`] gives it. It opens the task
+/// over `page`, and leads nowhere for one fwd could not find.
+fn about_lozenge(about: &About, page: &ThisPage) -> impl IntoView {
     view! {
-        <a class=format!("loz alone {tone}") href=href target="_blank" rel="noopener noreferrer" title=about.title.clone()>
+        <a class=format!("loz alone {}", about_tone(about)) href=about.id.map(|task| page.link_to(task))
+            title=about.title.clone()>
             <span class="loz-name">{about.title.clone()}</span>
         </a>
     }
 }
 
 /// How the lozenge of the task a row is about looks, by the name the page's styles give a
-/// lozenge's tone, and where it leads: a task that has ended is struck through, as a finished task
-/// is wherever the page draws its lozenge, and one fwd could not find, which the document names
-/// no page for, is quiet. It leads to the task's page, after the page's address `page`, and
-/// nowhere for a task with no page and while the document names no address, the daemon out of
-/// reach.
-fn about_look(about: &About, page: Option<&str>) -> (&'static str, Option<String>) {
-    let tone = match (&about.path, about.tone) {
+/// lozenge's tone: a task that has ended is struck through, as a finished task is wherever the page
+/// draws its lozenge, and one fwd could not find is quiet.
+fn about_tone(about: &About) -> &'static str {
+    match (about.id, about.tone) {
         (None, _) => "quiet",
         (Some(_), Some(Tone::Ended)) => "done",
         (Some(_), _) => "link",
-    };
-    (tone, about.path.as_ref().zip(page).map(|(path, page)| format!("{page}{path}")))
+    }
 }
 
 /// A record's words, as `row` says them: its lines, less one its title gave way to, and the
 /// attribution of an intention or a memory, which the stylesheet sets at the right of their last line.
 #[component]
 pub(super) fn Words(row: Memo<Option<Row>>) -> impl IntoView {
+    let page = expect_context::<ThisPage>();
     let lines = Memo::new(move |_| {
         row.with(|r| {
-            r.as_ref()
-                .map(|r| {
-                    r.lines.iter().skip(usize::from(r.title_is_cut)).map(|l| markdown::html(l)).collect::<Vec<_>>()
-                })
-                .unwrap_or_default()
+            let Some(r) = r else { return Vec::new() };
+            r.lines.iter().skip(usize::from(r.title_is_cut)).map(|l| markdown::html(l, &page)).collect()
         })
     });
     let byline = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.attribution.clone())));
@@ -323,21 +308,6 @@ pub(super) fn answer_of(row: &Row) -> Option<(&String, &Input)> {
     Some((&answer.label, answer.input.as_ref()?))
 }
 
-/// The link to a record's page, in a new tab, so that the view stays beside the chat.
-#[component]
-pub(super) fn PageLink(link: Signal<Option<String>>) -> impl IntoView {
-    move || {
-        link.get().map(|href| {
-            view! {
-                <a class="page-link" href=href target="_blank" rel="noopener noreferrer">
-                    {OPEN}
-                    <span aria-hidden="true">" ↗"</span>
-                </a>
-            }
-        })
-    }
-}
-
 /// A selection made in a record's title, to copy its words, neither opens nor closes the record.
 fn keep_selection(ev: web_sys::MouseEvent) {
     if ev.detail() == 0 {
@@ -390,7 +360,9 @@ fn shown_tags(section: ListKind, row: &Row, instant: impl Fn(&str) -> Option<i64
         (ListKind::Backlog, RowKind::Task) => Some(status_words(TaskStatus::Open)),
         _ => None,
     };
-    let priority = row.priority.map(|priority| Shown::Priority(priority_said(priority)));
+    // The word beside the row's mark: who reads the page by touch, with nothing to hover, learns from it
+    // what the mark means.
+    let priority = row.priority.map(|priority| Shown::Priority(fmt::question_priority_label(priority)));
     let tags = row
         .tags
         .iter()
@@ -407,6 +379,7 @@ fn shown_tags(section: ListKind, row: &Row, instant: impl Fn(&str) -> Option<i64
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::companion::this_page::tests::{id, page};
     use fwd_core::model::MessagePriority;
     use fwd_core::session_view::{Action, AgentWork, List, Prominence, WAITING_THRESHOLD};
 
@@ -552,20 +525,29 @@ mod tests {
         }
     }
 
-    /// The lozenge of the task a row is about looks as what the task is, whether or not the page has
-    /// an address to lead to: a task under way leads to its page, a finished one is struck through,
-    /// and one fwd could not find is quiet and leads nowhere.
+    /// The lozenge of the task a question is about looks as what the task is and opens it over this page:
+    /// a task under way as a link does, a finished one struck through. One fwd could not find is quiet and
+    /// leads nowhere.
     #[test]
-    fn the_lozenge_of_the_task_a_row_is_about_looks_as_the_task_is_and_leads_to_its_page() {
-        let about = |tone, path: Option<&str>| About { title: "Retry".into(), tone, path: path.map(str::to_string) };
-        let (page, path) = ("http://127.0.0.1:7878/", "?p=1#/tasks/2");
-        let leads = Some(format!("{page}{path}"));
-        assert_eq!(about_look(&about(None, Some(path)), Some(page)), ("link", leads.clone()));
-        assert_eq!(about_look(&about(Some(Tone::Ended), Some(path)), Some(page)), ("done", leads));
-        assert_eq!(about_look(&about(None, None), Some(page)), ("quiet", None));
-        // The daemon out of reach, the document names no address: the look stays, the link goes.
-        assert_eq!(about_look(&about(Some(Tone::Ended), Some(path)), None), ("done", None));
-        assert_eq!(about_look(&about(None, Some(path)), None), ("link", None));
+    fn the_lozenge_of_the_task_a_row_is_about_looks_as_the_task_is_and_opens_it_over_the_page() {
+        let drawn = |id, tone| {
+            let about = About { id, title: "Retry".into(), tone, path: None };
+            view! { <div>{about_lozenge(&about, &page())}</div> }.to_html()
+        };
+        let opens = format!("href=\"#/sessions/s1?open={}\"", id(2).to_base64());
+        for (tone, look) in [(None, "loz alone link"), (Some(Tone::Ended), "loz alone done")] {
+            let html = drawn(Some(id(2)), tone);
+            assert!(html.contains(look) && html.contains(&opens) && !html.contains("target"), "{html}");
+        }
+        let html = drawn(None, None);
+        assert!(html.contains("loz alone quiet") && !html.contains("href"), "{html}");
+    }
+
+    /// "open" is a question's and a task's, which the app has a view of in full.
+    #[test]
+    fn a_question_and_a_task_open_in_full_and_an_intention_and_a_memory_do_not() {
+        let opening = [RowKind::Ask, RowKind::Task, RowKind::Intention, RowKind::Memory].map(opens_in_full);
+        assert_eq!(opening, [true, true, false, false]);
     }
 
     /// The word for a question's priority stands once in its row, first of all, before the asker's

@@ -17,11 +17,8 @@
 //! width says, so a width chosen in a wide window fits a narrower one, and comes back when the
 //! window widens again.
 
-use crate::{keys, lozenges};
+use crate::keys;
 use leptos::prelude::*;
-use send_wrapper::SendWrapper;
-use wasm_bindgen::prelude::*;
-use wasm_bindgen::JsCast;
 
 /// The narrowest the panel gets and the narrowest it leaves the list, in CSS pixels: the bounds
 /// the stylesheet's `.split.resizable` rule keeps the panel within as the window changes.
@@ -55,7 +52,9 @@ impl PanelSize {
             dragging: RwSignal::new(false),
             key,
         };
-        size.listen_for_escape();
+        // Escape gives the list its place back while the panel fills the page, unless something else on
+        // the page takes the key first.
+        keys::on_escape(move || size.full.get_untracked(), move || size.full.set(false));
         size
     }
 
@@ -65,63 +64,6 @@ impl PanelSize {
     /// there, the dragged width never applied in the webview.
     pub fn width_property(self) -> Option<String> {
         self.width.get().map(|w| format!("{w:.0}px"))
-    }
-
-    /// Escape gives the list its place back while the panel fills the page, unless something else
-    /// on the page takes the key first: a reply box, a text field, a lozenge's open preview
-    /// (`Escape`). The listener is on the document, which a key reaches after the page's own
-    /// elements and before the window, where the lozenge preview listens, so the preview is still
-    /// open when this one looks. It goes with the page.
-    fn listen_for_escape(self) {
-        let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
-        let on_key = Closure::<dyn Fn(web_sys::KeyboardEvent)>::new(move |ev: web_sys::KeyboardEvent| {
-            if ev.key() != "Escape" {
-                return;
-            }
-            let active = web_sys::window().and_then(|w| w.document()).and_then(|d| d.active_element());
-            let escape = Escape {
-                used: ev.default_prevented(),
-                modified: !keys::is_plain(&ev),
-                full: self.full.get_untracked(),
-                typing: active.is_some_and(|a| keys::is_text_field(&a)),
-                previewing: lozenges::previewing(),
-            };
-            if escape.restores() {
-                ev.prevent_default();
-                self.full.set(false);
-            }
-        })
-        .into_js_value();
-        if document.add_event_listener_with_callback("keydown", on_key.unchecked_ref()).is_err() {
-            return;
-        }
-        let (document, on_key) = (SendWrapper::new(document), SendWrapper::new(on_key));
-        on_cleanup(move || {
-            let _ = document.remove_event_listener_with_callback("keydown", on_key.unchecked_ref());
-        });
-    }
-}
-
-/// Escape pressed on the page, with what decides whether the panel takes it: the key gives the
-/// list its place back only while the panel fills the page and nothing else on the page takes it.
-#[derive(Clone, Copy, Default)]
-struct Escape {
-    /// A handler on the page used the key already: a reply box's Escape leaves the box for its row.
-    used: bool,
-    /// A modifier key was held with it.
-    modified: bool,
-    /// The panel fills the page, the list hidden.
-    full: bool,
-    /// A text field has the keyboard, and Escape there is the field's.
-    typing: bool,
-    /// A lozenge's preview is open, and Escape closes it first.
-    previewing: bool,
-}
-
-impl Escape {
-    /// Whether this press gives the list its place back.
-    fn restores(self) -> bool {
-        self.full && !(self.used || self.modified || self.typing || self.previewing)
     }
 }
 
@@ -269,21 +211,6 @@ mod tests {
         assert_eq!(bounded(100.0, 1400.0), MIN_PANEL, "the panel keeps its minimum");
         assert_eq!(bounded(1300.0, 1400.0), 1400.0 - MIN_LIST, "the list keeps its minimum");
         assert_eq!(bounded(500.0, 500.0), MIN_PANEL, "the panel's minimum wins in a split too narrow for both");
-    }
-
-    #[test]
-    fn escape_gives_the_list_back_only_while_the_panel_fills_the_page_and_nothing_else_takes_it() {
-        let full = Escape { full: true, ..Escape::default() };
-        assert!(full.restores());
-        for (what, escape) in [
-            ("the panel shares the page with the list", Escape::default()),
-            ("a reply box used it to leave the box", Escape { used: true, ..full }),
-            ("a modifier key was held", Escape { modified: true, ..full }),
-            ("a text field has the keyboard", Escape { typing: true, ..full }),
-            ("a lozenge's preview is open", Escape { previewing: true, ..full }),
-        ] {
-            assert!(!escape.restores(), "{what}");
-        }
     }
 
     #[test]

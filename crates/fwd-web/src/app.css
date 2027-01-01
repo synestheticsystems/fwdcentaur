@@ -197,10 +197,11 @@ ul.batch-items > li > .list-item { margin-left: 4px; }
 .ask-waits { color: var(--muted); font-size: calc(13rem / 14); margin: 8px 0 0; }
 .field { display: flex; align-items: center; gap: 4px; color: var(--muted); }
 .field select { font: inherit; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
-/* The scope filter (scope_filter.rs) is never wider than its page: a long scope name is cut short
-   in the closed select, and the list it opens is whole. */
-.field.scope-filter { min-width: 0; max-width: 100%; }
-.field.scope-filter select { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
+/* The scope filter (scope_filter.rs) is never wider than its page, nor the choice of the scope a
+   ruling governs (decisions.rs) than its panel: a long scope name is cut short in the closed select,
+   and the list it opens is whole. */
+.field.scope-filter, .field.scope-choice { min-width: 0; max-width: 100%; }
+.field.scope-filter select, .field.scope-choice select { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
 
 /* The Inbox's sections, stacked one above another, each opening and closing on its own (D137;
    accordion.rs): Waiting on you, each of its groups as a box of its own, and the conversations. A
@@ -429,8 +430,6 @@ svg.dag .node .also { font: italic 10px var(--font); fill: var(--muted); }
 .decision-full[open] > summary { color: var(--ink); }
 .decision-full .prose { margin: 4px 0; }
 .decision-full .prose p { white-space: pre-wrap; }
-/* A decision's panel shows the whole record above its row, so the row's folded copy of it goes. */
-.decision-detail .decision-full { display: none; }
 .scope-name { font-weight: 600; }
 .pill.decision-accepted { color: var(--ok); border-color: var(--ok); }
 .pill.decision-proposed { border-style: dashed; }
@@ -477,12 +476,21 @@ a.loz:hover { text-decoration: none; border-color: var(--accent); }
 .loz-section.empty { display: none; }
 .loz-section .loz-strip { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .loz-section .loz-group { margin-left: 0; }
+/* The ruling that replaced a fallen one, under its heading: its title whole, on as many lines as it takes
+   beside the label. */
+.loz-section .loz-group:has(> .loz.whole) { flex-wrap: nowrap; }
+.loz-section .loz.whole { max-width: 100%; white-space: normal; }
+.loz-section .loz.whole > .loz-num { flex: none; }
 /* The preview of the lozenge the pointer rests on or the keyboard is on (on a touch screen, the
    one tapped once): beside it, inside the viewport. */
 .loz-preview { position: fixed; z-index: 20; max-width: min(360px, calc(100vw - 16px)); padding: 8px 10px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, .18); font-size: calc(13rem / 14); overflow-wrap: anywhere; }
 .loz-preview[hidden] { display: none; }
 .loz-preview .pills { margin: 4px 0; }
 .loz-preview p { margin: 4px 0 0; }
+/* An address on the web (lozenges/address_card.rs): one longer than the card has room for scrolls in it, so
+   that its buttons stay in reach. */
+.loz-preview .web-address { margin: 0; max-height: 9em; overflow: auto; }
+.web-address-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .loz-preview .loz-open { display: inline-block; margin-top: 6px; }
 .loz-preview-head { font-size: calc(13rem / 14); }
 .clamp { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
@@ -496,9 +504,14 @@ a.loz:hover { text-decoration: none; border-color: var(--accent); }
 }
 .copy-id { font: inherit; font-family: var(--mono); font-size: calc(11rem / 14); color: var(--muted); background: none; border: 1px dashed var(--line); border-radius: 6px; padding: 0 5px; cursor: copy; }
 .copy-id:hover { color: var(--accent); border-color: var(--accent); }
-.copy-id .copied { margin-left: 4px; color: var(--ok); font-family: var(--font); }
-.copy-id .copy-failed { margin-left: 4px; color: var(--danger); font-family: var(--font); }
+.copy-id .copied, .reply-apart-actions .copied { margin-left: 4px; color: var(--ok); font-family: var(--font); }
+.copy-id .copy-failed, .reply-apart-actions .copy-failed { margin-left: 4px; color: var(--danger); font-family: var(--font); }
 .note-box select { font: inherit; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); max-width: 40%; }
+/* The form of a decision's move (decision_row/moves.rs) has up to four parts, which wrap whole where a
+   panel is too narrow for them in one line. */
+.move-form { flex-wrap: wrap; }
+.move-form input { flex: 1 1 8em; min-width: 0; }
+.move-form .btn { flex: none; white-space: nowrap; }
 
 /* A lozenge standing alone (modes.rs, the lozenge mode): a reference in a message's text, the
    assignee beside a task's scope. It sits in the line of text around it. A person's is the
@@ -531,8 +544,9 @@ pre.anchor-text.preview-text { padding: 4px 6px; max-height: 7em; }
 .row-line > .anchor-row { flex: 1; min-width: 0; }
 .anchor-page > .detail { max-width: 1000px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; }
 .anchor-page .detail-head h3 { overflow-wrap: anywhere; }
-/* A task's steps (steps.rs): a check box and the step's list item on each line, the expander
-   before them showing the step in place beneath its line. */
+/* A task's steps (steps.rs): on each line a check box, what names the step, on as many lines as it
+   needs, and at the right of the last of them its state and the control that takes it off; the
+   expander before them shows the step in place beneath its line. */
 .steps.empty { display: none; }
 .steps h4 .step-progress { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 4px; }
 ul.step-list { list-style: none; margin: 0; padding: 0; }
@@ -542,10 +556,17 @@ li.step:focus > .step-line { outline: 2px solid var(--accent); outline-offset: 1
 .step-line { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; }
 .step-line .caret { background: none; border: 0; font: inherit; padding: 0; }
 .step-line input[type=checkbox] { flex: none; margin: 0; position: relative; top: 2px; }
-.step-body { flex: 1; min-width: 0; cursor: pointer; }
+.step-said, .step-body { flex: 1; min-width: 0; display: flex; align-items: last baseline; gap: 6px; }
+/* An empty word on the first line, whose baseline the expander and the check box stand on: without it they
+   stand on the last, as what is at the right does. */
+.step-said::before { content: "\200b"; align-self: first baseline; width: 0; margin-right: -6px; }
+.step-body { cursor: pointer; }
+.step-name { flex: 1; min-width: 0; }
+.step-state { flex: none; }
 li.step.checked > .step-line .step-body { opacity: .6; }
-/* The state of a highlight's first thread, beside the box that moves it with the step. */
-.step-line .thread-state { flex: none; }
+/* The state of a highlight's first thread, beside the box that moves it with the step, and that a step
+   is checked where there is no box. */
+.step-said > .pill { flex: none; }
 .pill.thread-state.resolved { color: var(--ok); border-color: var(--ok); }
 .step-embedded { margin: 2px 0 8px 36px; padding-left: 10px; border-left: 2px solid var(--line); }
 /* Taking a step off its checklist (steps.rs), for the task's creator and its assignee: the control
@@ -575,19 +596,22 @@ a.attached-body:focus-visible { outline: 2px solid var(--accent); outline-offset
 .attached-embedded > ul.thread-rows[role=tree] { padding-left: 0; }
 .anchor-page .attached-embedded .anchor-row pre.anchor-text { display: block; }
 .anchor-page .attached-embedded .anchor-row .anchor-text-none { display: block; }
-/* Where a task is worked and who is assigned, side by side on its panel. */
-.assignment { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; margin: 6px 0 2px; }
-.assignment[hidden] { display: none; }
-.assignment .field-label { font-size: calc(11rem / 14); text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
-.assignment .field-label ~ .field-label { margin-left: 8px; }
+/* A label in a record's head and what belongs to it (fmt.rs, `FieldGroup`). The values wrap beside the
+   label and not with it, so that it never ends a line without the first of them. */
+.field-group { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.field-group[hidden] { display: none; }
+.field-group > .field-label { flex: none; font-size: calc(11rem / 14); text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.field-values { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; min-width: 0; }
+/* Where a task is worked and who is assigned, side by side on its panel while both fit. */
+.assignment { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin: 6px 0 2px; }
+.assignment[hidden], .assignment:not(:has(> .field-group:not([hidden]))) { display: none; }
 /* A task's labels (labels.rs): small pills after its title wherever the task is drawn, filled
    rather than outlined, so a label never reads as a status. On the panel, beneath where the task is
    worked, each pill has a button that takes it off, and a box beside them adds one. */
 .pill.label { color: var(--ink); background: var(--bg); font-weight: 400; }
-.task-labels { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin: 6px 0 2px; }
-.task-labels[hidden] { display: none; }
-.task-labels .field-label { font-size: calc(11rem / 14); text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
-.task-labels .pill.label { padding-right: 3px; }
+.task-labels { margin: 6px 0 2px; }
+.task-labels .field-group, .task-labels .field-values { gap: 6px; }
+.task-labels .pill.label:has(> .unlabel) { padding-right: 3px; }
 .unlabel { font: inherit; line-height: 1; margin-left: 2px; padding: 0 2px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
 .unlabel:hover { color: var(--danger); }
 .unlabel:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -599,6 +623,15 @@ a.attached-body:focus-visible { outline: 2px solid var(--accent); outline-offset
 .scope-full p { flex: 0 0 100%; margin: 2px 0 0; }
 .scope-edit { font-size: calc(12rem / 14); }
 ul.plain-list { list-style: none; margin: 0; padding: 0; }
+/* Rows with a thin rule between them, in the measures of a companion view's (.record-head): the title on
+   as many lines as it needs, and what is said of it (.row-tags) always at the right of the last, which
+   the title gives the room for. The whole row is the link. */
+.ruled-rows > li + li { border-top: 1px solid var(--line); }
+.ruled-row { display: flex; align-items: last baseline; padding: 8px 4px; border-radius: 4px; color: var(--ink); text-decoration: none; }
+.ruled-row > .record-title { flex: 1; min-width: 0; }
+.ruled-row > .row-tags { flex: none; margin-top: 0; }
+.ruled-row:hover { background: var(--bg); text-decoration: none; }
+.ruled-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* The forms in a panel (a scope's, scope_panel.rs): a name above each field, each field as wide
    as the panel, and the buttons with what they did beneath. */
 .panel-close { float: right; margin: 0 0 6px 10px; }
@@ -694,6 +727,8 @@ table.list.decisions td.title { width: 34%; }
    panel's first line, Back at its start and the toggle at its end, above the task. */
 .panel-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
 .panel-bar .full-screen-toggle { float: none; margin: 0; }
+/* Close stands at the end of the line whether or not Back stands at its start. */
+.panel-bar .panel-close { float: none; margin: 0 0 0 auto; }
 
 /* The Graph page's task panel and the Decisions page's decision panel (task CyqBDRUz) take the
    task panel's edge and Full screen button from the rules above (panel.rs). On the Graph page the
@@ -730,7 +765,16 @@ table.list.decisions td.title { width: 34%; }
 /* A Claude Code session's companion view (companion.rs): one column, for the pane beside the chat
    at 380 to 720 px and the same column centred in a wider window, under the view's title and none
    of the app's navigation. */
-.companion { max-width: 760px; min-height: 100%; margin: 0 auto; background: var(--panel); }
+.companion { width: 100%; max-width: 760px; margin: 0 auto; background: var(--panel); }
+/* What stands around the view, the panel over it and the lozenges' preview, for the guard that hears every
+   click on them (companion/guard.rs), makes no box: the view is as tall as the window by the body's
+   height, and the panel and the preview are fixed to the window. */
+.companion-root { display: contents; }
+/* The room the view has, which its layout goes by and not by the window's width, since the panel over
+   the view (below) takes a part of a wide window: an element of its own, since none can be asked for its
+   own width. It is as tall as the window at the least, and the view as tall as it. */
+.companion-column { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 100%; }
+.companion-column, .overlay { container: companion / inline-size; }
 /* The measures of a record's line (.record-head, below): the room at its sides, the width of its
    caret and of its mark, and the gap after each. Its title's text starts after them, at
    --record-inset, and so does what stands under a title: an opened record's body, the box an
@@ -748,14 +792,14 @@ table.list.decisions td.title { width: 34%; }
 /* While the connection to the daemon is lost: a quiet line under the title, above what the page
    last showed. */
 .connection-note { margin: 0; padding: 8px 16px; color: var(--muted); background: var(--bg); border-bottom: 1px solid var(--line); font-size: calc(12rem / 14); }
-@media (min-width: 600px) {
+@container companion (min-width: 600px) {
   .connection-note { padding-inline: 20px; }
 }
 .companion-content { padding: 18px 16px 24px; }
-@media (min-width: 600px) {
+@container companion (min-width: 600px) {
   .companion-header, .companion-content { padding-inline: 20px; }
 }
-@media (min-width: 761px) {
+@container companion (min-width: 761px) {
   .companion { border-inline: 1px solid var(--line); }
 }
 /* The document's words, each a Markdown block, and what is said of the whole view or of a section,
@@ -765,6 +809,9 @@ table.list.decisions td.title { width: 34%; }
 .companion .md code, .companion .md pre { font-family: var(--mono); font-size: var(--code-size); }
 .companion .md pre { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .companion .md ul, .companion .md ol { margin: 0 0 8px; padding-left: 20px; }
+/* A thing of fwd's that the words name (companion/markdown.rs) is a lozenge among them, whole however
+   long its name is, on as many lines as it takes and as wide as its line at the most. */
+.companion .md .loz.alone { max-width: 100%; white-space: normal; }
 /* What an empty box asks for, in the muted colour, which holds 4.5 to 1 on the box in either theme,
    where a browser's own grey does not in the dark; some browsers fade it too, unless told not to. */
 .companion ::placeholder { color: var(--muted); opacity: 1; }
@@ -863,6 +910,12 @@ details[open] > summary .chevron { margin-top: 5px; transform: rotate(45deg); }
 .priority-mark.soon::before { border-left-width: 6px; }
 .priority-mark.blocker::before { border-left-width: 10px; }
 .record-head > .priority-mark { padding: 5px 0 4px; }
+/* In a thread (message_row.rs) the mark stands before its word and on one line with it. The space after
+   the dot and the dot's margin make the room that a mark has before it in a row of the view, and stay
+   behind where the two begin a line. */
+.before-flag { margin-right: 4px; }
+.question-priority { white-space: nowrap; }
+.question-priority > .priority-mark { display: inline-block; margin-right: 4px; vertical-align: -1px; }
 /* How many of a section's questions are blockers, beside its heading (companion/section.rs): the
    header's filled badge, whose margins are for its place after a link, with a blocker's mark in the
    colour of its words. */
@@ -915,7 +968,7 @@ details:not([open]) > summary > .row-tags.priority-alone { display: none; }
    whole, so its line does not say it. */
 .hold-reason { min-width: 120px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; margin-top: 3px; color: var(--muted); font-size: calc(12rem / 14); overflow-wrap: anywhere; }
 details[open] > summary > .hold-reason { display: none; }
-@media (min-width: 600px) {
+@container companion (min-width: 600px) {
   .hold-reason { -webkit-line-clamp: 1; line-clamp: 1; }
 }
 /* How fresh a row is (fwd_core::session_view::Freshness), as a subtle difference in the colour of
@@ -928,7 +981,7 @@ details[open] > summary > .hold-reason { display: none; }
 .row-tags time.recent { color: var(--age-recent); }
 .row-tags time.old { color: var(--age-old); }
 /* An opened record: its lines, which start under its title's text, an intention's behind a rule
-   that stands there; then its short id and the link to its page at the right of its footer. */
+   that stands there; then its short id and "open" at the right of its footer. */
 .record-body { margin: 1px var(--record-pad) 9px var(--record-inset); overflow-wrap: anywhere; }
 .companion-section.primary .record-body { margin-top: 2px; margin-bottom: 10px; padding-left: 10px; border-left: 2px solid var(--line); }
 /* Whose words an intention holds and since when, or who wrote a memory down and when, smaller and
@@ -943,10 +996,10 @@ details[open] > summary > .hold-reason { display: none; }
 /* The agents a memory is attached to, under its words, as small as who wrote it down. */
 .attached-to { margin: 6px 0 0; color: var(--muted); font-size: calc(11rem / 14); }
 .record-footer { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 9px; }
-.page-link { font-size: calc(12rem / 14); white-space: nowrap; }
+.open-link { font-size: calc(12rem / 14); white-space: nowrap; }
 /* A question's Answer (companion/answer.rs): its button, which opens the box, or the box, which
    says the document's prompt while it is empty, with its button, and on the button's line, at the
-   right, the question's short id and the link to its page; and why a reply failed. The box stands
+   right, the question's short id and "open"; and why a reply failed. The box stands
    close under the question's words, which it answers. An intention's Respond
    (companion/intention/respond.rs) is the same box with more room, among the other things the
    person can do there. */
@@ -1007,18 +1060,59 @@ summary.record-head[hidden] { display: none; }
   /* It reaches into the header's padding, so that the header is no taller for it. */
   .waiting-count { margin-block: -12px; }
 }
-/* A reply the daemon has not confirmed whose question's row is gone (companion/replies.rs): under
-   the title, above what the view shows, with its words as sent, why, and what the person can do. */
+/* What the person wrote that is out of sight and not with the daemon (companion/replies/apart.rs), under
+   the title, above what the view shows: a reply not confirmed whose box is gone, with its words as sent,
+   why, and what the person can do; and a line for a thing closed over words typed there and not sent. */
 .replies-apart { padding: 10px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
 .reply-apart + .reply-apart { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+/* One beside the box it was sent from, or above what its thing shows where that box is gone. */
+.reply-beside { margin-top: 14px; }
+.overlay-level .reply-beside { margin-bottom: 14px; }
+.overlay-level-content > .reply-beside:first-child { margin-top: 0; }
 .reply-apart p { margin: 0; }
 .reply-apart .error, .reply-apart .muted { margin-top: 4px; font-size: calc(12rem / 14); }
 .reply-apart .reply-apart-words { margin-top: 7px; padding: 6px 9px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
 .reply-apart-footer { justify-content: space-between; }
+.typed-in-panel { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.typed-in-panel p { min-width: 0; overflow-wrap: anywhere; }
 .reply-apart-actions { display: flex; gap: 8px; }
-@media (min-width: 600px) {
+@container companion (min-width: 600px) {
   .replies-apart { padding-inline: 20px; }
 }
 @media (forced-colors: active) {
   .chevron, .kind-mark.task::before, .kind-mark.intention::before, .kind-mark.memory::before, .kind-mark.memory::after, .record-head > .priority-mark::before, .record-head > .priority-mark::after { border-color: ButtonText; }
+}
+/* What is open over the view (companion/overlay.rs), in a layer fixed to the window and beneath a
+   lozenge's preview, so that the view beneath keeps its layout and its place, and with nothing open is
+   as if the layer were not there. Each thing open has a level, whose content scrolls by itself under
+   the panel's bar, and under the note where one stands; the last shows, and the others are invisible as
+   they stand, which keeps the place each is scrolled to. Up to 900 px the panel fills the window under
+   the view's own title line, and the view beneath is invisible and holds still; wider, it stands at the
+   right edge, 560 px wide or what leaves the view 380, and the view keeps the room at its left. */
+.companion-column, .overlay { --overlay-width: min(560px, 100vw - 380px); }
+.overlay { position: fixed; z-index: 10; inset: 0; display: flex; flex-direction: column; background: var(--panel); visibility: hidden; }
+.overlay.open, .overlay.open .overlay-level.shown { visibility: visible; }
+.overlay:focus { outline: none; }
+.overlay-head { flex: none; width: 100%; max-width: 760px; margin: 0 auto; }
+.overlay > .panel-bar { flex: none; margin: 0; padding: 9px 16px; border-bottom: 1px solid var(--line); }
+.overlay-levels { flex: 1; position: relative; min-height: 0; }
+.overlay-level { position: absolute; inset: 0; display: flex; flex-direction: column; visibility: hidden; }
+.overlay-level-content { flex: 1; position: relative; min-height: 0; padding: 16px 16px 24px; overflow: auto; overscroll-behavior: contain; }
+.overlay-level-content > .reading-note { margin-top: 0; }
+/* The note over a thread that may hold a reply of this page's own alone: a band above what scrolls. In a window
+   so low that it would take more than two fifths of the level it scrolls by itself, its button with it, and the
+   thread keeps the rest. */
+.overlay-level > .reading-note { flex: none; max-height: 40%; overflow: auto; overscroll-behavior: contain; margin: 0; padding: 8px 16px 8px 13px; border-bottom: 1px solid var(--line); background: var(--bg); }
+@container companion (min-width: 600px) {
+  .overlay > .panel-bar, .overlay-level-content { padding-inline: 20px; }
+  .overlay-level > .reading-note { padding-inline: 17px 20px; }
+}
+@media (max-width: 900px) {
+  .companion-column.beneath { visibility: hidden; }
+  :root:has(.overlay.open) { overflow: hidden; }
+}
+@media not all and (max-width: 900px) {
+  .companion-column.beneath { margin-right: var(--overlay-width); }
+  .overlay { left: auto; width: var(--overlay-width); border-left: 1px solid var(--line); }
+  .overlay-head { display: none; }
 }

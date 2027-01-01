@@ -21,14 +21,15 @@ mod verbs;
 use crate::comment_box::{CommentBox, Subject};
 use crate::empty::{Empty, Nothing};
 use crate::fmt::CopyId;
-use crate::lozenges::Facet;
+use crate::lozenges::{Facet, Target};
 use crate::panel::{FullScreenToggle, PanelEdge, PanelSize};
 use crate::referents::Models;
 use crate::route::{self, Route};
 use crate::scope_filter::{PageScope, ScopeChoice};
 use crate::session::{self, graph};
 use crate::steps::{self, Steps};
-use crate::thread::{self, Hooks, Model, ThreadState};
+use crate::thread::unsent::Apart;
+use crate::thread::{self, Hooks, Model, ReplyKeeper, ThreadState};
 use crate::{
     assignee, back, claim, fmt, keys, labels, lozenges, modes, new_task, page_state, references, scope_row, store,
     task_scopes,
@@ -57,6 +58,7 @@ const PANEL_WIDTH: &str = "fwd.web.task-panel-width";
 pub fn TasksPage(selected: Memo<Option<EntityId>>, scope: PageScope, new_task: Memo<bool>) -> impl IntoView {
     let size = PanelSize::new(PANEL_WIDTH);
     let back = session::locked().then(|| back::follow(size, selected, scope));
+    lozenges::open_in_its_project(selected, Target::Task);
     // What was written for a new task, kept while the panel shows a task and back.
     let draft = new_task::Draft::empty();
     let open = move || new_task.get() || selected.with(Option::is_some);
@@ -301,23 +303,26 @@ fn readiness_mark(r: &Readiness) -> impl IntoView {
 pub fn TaskDetail(id: EntityId) -> impl IntoView {
     let error = RwSignal::new(None::<String>);
     let note = RwSignal::new(String::new());
+    let unsent = Apart::new();
     // The move whose note is being written, and what that note is called.
     let pending = RwSignal::new(None::<(verbs::Button, &'static str)>);
     // The scope chosen in Start's picker, kept while the panel redraws.
     let chosen_scope = RwSignal::new(None::<EntityId>);
-    Effect::new(move |_| lozenges::open_in_its_project(lozenges::Target::Task(id)));
 
     let act = move |verb: Verb, note_text: Option<String>| {
         let Some(me) = session::me() else { return };
         spawn_local(async move {
-            match session::write(ops::transition(&graph(), me, id, verb, note_text.as_deref())).await {
+            match session::while_writing(ops::transition(&graph(), me, id, verb, note_text.as_deref())).await {
                 Ok(_) => {
                     session::wrote(me);
                     error.set(None);
                     pending.set(None);
                     note.set(String::new());
                 }
-                Err(e) => error.set(Some(e.to_string())),
+                Err(e) => error.set(match note_text {
+                    Some(sent) => unsent.put_back(Some(note), sent, e.to_string()),
+                    None => Some(e.to_string()),
+                }),
             }
         });
     };
@@ -333,6 +338,9 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
     };
 
     let on_hold_for = hold::reason(id);
+    // Only a task of the page's project can be changed here, since the page's writes go to that project
+    // and the core refuses them on another's.
+    let may_change = Memo::new(move |_| store::task(id).is_some_and(|(t, _)| store::is_this_projects(&t)));
 
     // The task's title, id, status and who made it, redrawn whenever the task changes.
     let head = move || {
@@ -372,11 +380,7 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
         let why = ops::text(why.reason()).unwrap_or_default();
         let done_when = ops::text(done_when.criteria()).unwrap_or_default();
         let evidence = context["evidence"].as_str().unwrap_or("").to_string();
-        let closed_reason = t.closed_reason().unwrap_or(None).filter(|note| !note.trim().is_empty());
-
-        let prose = |label: &'static str, text: String| {
-            (!text.is_empty()).then(|| view! { <section class="prose"><h4>{label}</h4><p>{text}</p></section> })
-        };
+        let closed_reason = t.closed_reason().unwrap_or(None).unwrap_or_default();
 
         let action_buttons = verbs::offered(status, needs_review)
             // The submitter never accepts their own work (rules::can_accept).
@@ -401,11 +405,17 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
         let start_view = (store::standing_loaded() && claim::shows(status, assignee, me))
             .then(|| claim::control(id, claim::offer(id), chosen_scope, error));
 
+        let actions = may_change.get().then(|| {
+            view! {
+                <div class="actions">
+                    {start_view}
+                    {action_buttons}
+                </div>
+            }
+        });
+
         view! {
-            <div class="actions">
-                {start_view}
-                {action_buttons}
-            </div>
+            {actions}
             {move || pending.get().map(|(button, wanted)| view! {
                 <div class="note-box">
                     <input type="text" placeholder=wanted prop:value=move || note.get()
@@ -421,23 +431,17 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
                 </div>
             })}
             {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
+            {unsent.view()}
             <section class="prose">
                 <h4>"Readiness"</h4>
                 {readiness_view(&readiness)}
             </section>
-            {prose("What", what)}
-            {prose("Why", why)}
-            {prose("Done when", done_when)}
-            {prose("Evidence", evidence)}
+            {references::labelled("What", what)}
+            {references::labelled("Why", why)}
+            {references::labelled("Done when", done_when)}
+            {references::labelled("Evidence", evidence)}
             {hold::section(on_hold_for)}
-            // So that a closing note reads as the names of what it names: the note the task was
-            // closed with, each whole id or handle in it drawn as the lozenge of what it names, as
-            // the decision panel draws why a ruling closed (`decision_row::closing_section`; task
-            // aHAMvPU1, "Draw names wherever a closing note or a closed reason still prints raw").
-            // A task's close keeps its note as typed, unresolved, so the start of an id stays text.
-            {closed_reason.map(|note| view! {
-                <section class="prose"><h4>"Closed because"</h4><p>{references::content(&note)}</p></section>
-            })}
+            {references::labelled("Closed because", closed_reason)}
         }
         .into_any()
     };
@@ -448,10 +452,10 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
             // Outside the closures that redraw with every change to the task, so the picker and
             // the labels' box keep their state, the steps their focus and the groups opened here
             // stay open.
-            <Assignment task=id/>
-            <labels::TaskLabels task=id/>
+            <Assignment task=id may_change=may_change/>
+            <labels::TaskLabels task=id may_change=may_change/>
             {summary}
-            <Steps task=id/>
+            <Steps task=id may_change=may_change/>
             // The scope shows beside the assignee above, so its lozenge is left out here.
             {lozenges::section(id, "Relations", &[Facet::WorkedIn])}
             <section class="prose">
@@ -473,15 +477,16 @@ pub fn full(id: EntityId) -> AnyView {
 /// an optional field on the task, never an edge; the scope edge means where the work happens",
 /// 2026-09-28): the scopes it is worked in, any number since D136 ("A task may be worked in several
 /// scopes"), as tags a click takes off, with "+ scope" to add one (`task_scopes.rs`); then the
-/// assignee, as one control that unassigns the task or assigns it (`assignee.rs`).
+/// assignee, as one control that unassigns the task or assigns it (`assignee.rs`). Where the page may
+/// not change the task (`may_change`), what it has of the two stands alone.
 #[component]
-fn Assignment(task: EntityId) -> impl IntoView {
+fn Assignment(task: EntityId, may_change: Memo<bool>) -> impl IntoView {
     // Nothing to say about a task that has not arrived yet.
     let loaded = Memo::new(move |_| store::task(task).is_some());
     view! {
         <div class="assignment" hidden=move || !loaded.get()>
-            <task_scopes::TaskScopes task=task/>
-            <assignee::TaskAssignee task=task/>
+            <task_scopes::TaskScopes task=task may_change=may_change/>
+            <assignee::TaskAssignee task=task may_change=may_change/>
         </div>
     }
 }
@@ -493,15 +498,17 @@ fn Assignment(task: EntityId) -> impl IntoView {
 /// task. that is redundant."), and whose lozenges show under "Relations".
 #[component]
 fn TaskThread(id: EntityId, me: EntityId) -> impl IntoView {
-    thread::rows_beneath(ThreadState::new(me), id, id, Models::one(Model::Task), Hooks::default())
+    let hooks = Hooks { reply_keeper: ReplyKeeper::given(), ..Hooks::default() };
+    thread::rows_beneath(ThreadState::new(me), id, id, Models::one(Model::Task), hooks)
 }
 
 /// A task's readiness with its reasons, each task a reason names leading to it: a task of another
-/// project named with its project's name, as the command line names it, and leading there.
+/// project named with its project's name, as the command line names it, and leading there. A ready task says
+/// what was measured: that no other task blocks it. A question on it may hold its work up all the same.
 fn readiness_view(r: &Readiness) -> AnyView {
     let link = |id: EntityId| lozenges::link_to_task(id, store::task_title(id));
     match r {
-        Readiness::Ready => view! { <p class="ready ready-yes">"Ready: nothing blocks it."</p> }.into_any(),
+        Readiness::Ready => view! { <p class="ready ready-yes">"Ready: no other task blocks it."</p> }.into_any(),
         Readiness::NotReady(reasons) => {
             let items = reasons
                 .iter()
@@ -540,6 +547,16 @@ fn readiness_view(r: &Readiness) -> AnyView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A task that no other blocks, whatever its thread asks; and one on hold, which says that alone.
+    #[test]
+    fn a_ready_task_says_that_no_other_task_blocks_it() {
+        let ready = readiness_view(&Readiness::Ready).to_html();
+        assert!(ready.contains(">Ready: no other task blocks it.<"), "{ready}");
+        let held = Readiness::NotReady(vec![NotReadyReason::Status(TaskStatus::OnHold)]);
+        let held = readiness_view(&held).to_html();
+        assert!(held.contains("status is ") && !held.contains("Ready"), "{held}");
+    }
 
     #[test]
     fn the_list_goes_by_status_priority_and_the_latest_change_and_by_id_where_tasks_are_alike() {

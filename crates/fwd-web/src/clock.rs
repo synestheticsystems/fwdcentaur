@@ -91,7 +91,8 @@ pub fn still_to_come(status: TaskStatus, date: i64, now: i64) -> Option<i64> {
 }
 
 /// Starts the checks, until the component it is called in goes (in `App`, for as long as the page
-/// lives). They read the store, so the store must already be open.
+/// lives), or the owner it is called under (a companion view's, `companion/overlay/app_store.rs`). They
+/// read the store, so the store must already be open.
 pub fn keep_time() {
     let check_in_view = || {
         if web_sys::window().and_then(|w| w.document()).is_some_and(|d| !d.hidden()) {

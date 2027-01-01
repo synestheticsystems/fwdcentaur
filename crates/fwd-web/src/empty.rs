@@ -185,7 +185,7 @@ pub fn absent(id: EntityId, model: Option<Model>) -> String {
 /// then that no entity of the kind `model` names, or of any kind for none, can be followed here, as
 /// the command line says of a record the node does not hold; or why the page cannot tell, when the
 /// read failed.
-fn says_absent(model: Option<Model>, answer: &Answer) -> String {
+pub fn says_absent(model: Option<Model>, answer: &Answer) -> String {
     says_of_id(answer, || {
         let kind = match model {
             Some(Model::Task) => "task",

@@ -74,15 +74,20 @@ impl Cited {
     }
 
     /// The task `id` that a row is about, as its lozenge names it: by its title, as ended once it
-    /// is done, cancelled or rejected, with its page. One fwd cannot find, or that is no task, is
-    /// named as a reference that names nothing is, with no page.
+    /// is done, cancelled or rejected, with its present id and its page. One fwd cannot find, or that is
+    /// no task, is named as a reference that names nothing is, with neither.
     pub(in crate::session_view) fn about(&self, id: EntityId) -> About {
         match self.found.get(&id).and_then(Option::as_ref) {
-            Some(Found { referent: Referent::Task { title, status }, .. }) => {
+            Some(Found { record, referent: Referent::Task { title, status }, .. }) => {
                 let finished = matches!(status, TaskStatus::Done | TaskStatus::Cancelled | TaskStatus::Rejected);
-                About { title: plain(title, TITLE_LIMIT), tone: finished.then_some(Tone::Ended), path: self.place(id) }
+                About {
+                    id: Some(*record),
+                    title: plain(title, TITLE_LIMIT),
+                    tone: finished.then_some(Tone::Ended),
+                    path: self.place(id),
+                }
             }
-            _ => About { title: NOT_FOUND.into(), tone: None, path: None },
+            _ => About { id: None, title: NOT_FOUND.into(), tone: None, path: None },
         }
     }
 
