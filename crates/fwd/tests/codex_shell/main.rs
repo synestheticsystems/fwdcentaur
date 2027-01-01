@@ -2,9 +2,9 @@
 //! command a thread runs (`crates/fwd/src/codex/shell.rs`): whom it acts as in the project it runs in,
 //! the two commands by which a thread gets a principal, and the commands that are no thread's. Where the
 //! thread changes nothing, a command is held to answer, to the byte, as the same command run from a
-//! shell without the variables, but for what the thread is told of itself (told.rs). Each test runs the CLI against a scratch daemon of its own, which hosts
-//! two projects, alpha and beta, that the person `tester` made. The same threads at the daemon's MCP
-//! endpoint are in mcp.rs.
+//! shell without the variables, but for what the thread is told of itself (told.rs). Each test runs the
+//! CLI against a scratch daemon of its own, which hosts two projects, alpha and beta, that the person
+//! `tester` made. The same threads at the daemon's MCP endpoint are in mcp.rs.
 
 #[path = "../common/environment.rs"]
 mod environment;
@@ -59,6 +59,26 @@ struct Ended {
     err: String,
 }
 
+impl Ended {
+    /// Runs `command`, with nothing on its standard input.
+    fn of(mut command: Command) -> Result<Ended> {
+        let out = command.stdin(Stdio::null()).output()?;
+        Ok(Ended {
+            status: out.status.code(),
+            out: String::from_utf8(out.stdout)?,
+            err: String::from_utf8(out.stderr)?,
+        })
+    }
+}
+
+/// The one command line `said` prints between backticks that holds `part`.
+fn printed<'a>(said: &'a str, part: &str) -> Result<&'a str> {
+    match said.split('`').filter(|piece| piece.starts_with("fwd ") && piece.contains(part)).collect::<Vec<_>>()[..] {
+        [one] => Ok(one),
+        _ => Err(anyhow!("not one command with {part} in: {said}")),
+    }
+}
+
 /// A scratch folder holding a daemon's runtime and data folders, a checkout of each of its two
 /// projects, and the home folder a Claude Code session's record is read under. The daemon is stopped
 /// when the test ends.
@@ -71,24 +91,35 @@ struct Scratch {
 impl Scratch {
     fn new() -> Result<Scratch> {
         let dir = tempfile::tempdir()?;
-        let checkout = |name: &str| -> Result<PathBuf> {
-            let root = dir.path().join(name);
-            std::fs::create_dir_all(&root)?;
-            git(&root, &["init", "-q", "-b", "main"])?;
-            git(&root, &["remote", "add", "origin", &format!("git@example.com:t/{name}.git")])?;
-            Ok(root)
-        };
-        let (alpha, beta) = (checkout("alpha")?, checkout("beta")?);
+        let (alpha, beta) = (dir.path().join("alpha"), dir.path().join("beta"));
         let s = Scratch { dir, alpha, beta };
-        s.json(&s.alpha, &[], &["init", "--name", "alpha", "--handle", "tester"])?;
-        s.json(&s.beta, &[], &["init", "--name", "beta", "--handle", "tester"])?;
+        s.makes_project(&s.alpha, "alpha")?;
+        s.makes_project(&s.beta, "beta")?;
         Ok(s)
+    }
+
+    /// Makes the project `name` of a new checkout in `root`, as the person `tester`.
+    fn makes_project(&self, root: &Path, name: &str) -> Result<()> {
+        std::fs::create_dir_all(root)?;
+        git(root, &["init", "-q", "-b", "main"])?;
+        let folder = root.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        git(root, &["remote", "add", "origin", &format!("git@example.com:t/{folder}.git")])?;
+        self.json(root, &[], &["init", "--name", name, "--handle", "tester"])?;
+        Ok(())
     }
 
     /// `fwd --format <format> <args>` in `dir`, reaching this scratch daemon only, with `env` and
     /// nothing else that says who runs it.
     fn command(&self, dir: &Path, format: &str, env: &[(&str, &str)], args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_fwd"));
+        let mut command = self.reaching(env!("CARGO_BIN_EXE_fwd"), dir, env);
+        command.args(["--format", format]).args(args);
+        command
+    }
+
+    /// The program `program` in `dir`, whose fwd commands reach this scratch daemon only, with `env` and
+    /// nothing else that says who runs it.
+    fn reaching(&self, program: &str, dir: &Path, env: &[(&str, &str)]) -> Command {
+        let mut command = Command::new(program);
         command
             .current_dir(dir)
             .env("HOME", self.dir.path().join("home"))
@@ -98,17 +129,22 @@ impl Scratch {
         for name in environment::OF_THE_CALLER {
             command.env_remove(name);
         }
-        command.envs(env.iter().copied()).args(["--format", format]).args(args);
+        command.envs(env.iter().copied());
         command
     }
 
     fn ended(&self, dir: &Path, format: &str, env: &[(&str, &str)], args: &[&str]) -> Result<Ended> {
-        let out = self.command(dir, format, env, args).stdin(Stdio::null()).output()?;
-        Ok(Ended {
-            status: out.status.code(),
-            out: String::from_utf8(out.stdout)?,
-            err: String::from_utf8(out.stderr)?,
-        })
+        Ended::of(self.command(dir, format, env, args))
+    }
+
+    /// How the command line `printed`, which fwd printed for its reader to run, ends when it is typed in a
+    /// shell in `dir` as it was printed.
+    fn typed(&self, dir: &Path, env: &[(&str, &str)], printed: &str) -> Result<Ended> {
+        let fwds = Path::new(env!("CARGO_BIN_EXE_fwd")).parent().ok_or_else(|| anyhow!("no folder"))?;
+        let path = format!("{}:{}", fwds.display(), std::env::var("PATH").unwrap_or_default());
+        let mut shell = self.reaching("/bin/sh", dir, env);
+        shell.env("PATH", path).args(["-c", printed]);
+        Ended::of(shell)
     }
 
     /// The JSON `fwd <args>` prints, which must succeed.
@@ -238,7 +274,8 @@ fn a_thread_that_named_itself_acts_as_its_principal_with_no_name_typed() -> Resu
 }
 
 /// Two principals at work bound to one thread: a bare command is refused as any such agent's is, since
-/// it cannot choose, and with no word of a way out that is Claude Code's. One with a name typed runs.
+/// it cannot choose, with the way out a thread has of its own and no word of Claude Code's. One with a
+/// name typed runs, and so the thread retires the one it is not.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_thread_two_principals_at_work_are_bound_to_runs_only_with_a_name() -> Result<()> {
     let s = Scratch::new()?;
@@ -249,10 +286,15 @@ async fn a_thread_two_principals_at_work_are_bound_to_runs_only_with_a_name() ->
     for args in bare {
         let refused = s.refusal(&env, args)?;
         assert!(refused.contains("2 principals of this project that are not retired are bound to"), "{refused}");
-        assert!(!refused.contains("env -u") && !refused.contains("Claude"), "{refused}");
+        let its_own = "or the thread itself does from its shell, where a command given `--as` is not refused, naming the one it is (`fwd --as <its id> principal retire <the other's id>`): ";
+        assert!(refused.contains(its_own) && !refused.contains("env fwd"), "{refused}");
     }
     s.same_from(&s.alpha, env, &[], &["--as", "impl-two", "whoami"])?;
     assert_eq!(s.files_as(&env, &["--as", "impl-two"])?, s.principal("impl-two")?["id"]);
+    let id = |name: &str| -> Result<String> { Ok(s.principal(name)?["id"].as_str().unwrap_or_default().to_string()) };
+    let (one, two) = (id("impl-one")?, id("impl-two")?);
+    s.json(&s.alpha, &env, &["--as", &one, "principal", "retire", &two])?;
+    assert_eq!(s.whoami(&s.alpha, &env)?, (json!("impl-one"), json!(subject(ROOT, ROOT))));
     Ok(())
 }
 
@@ -390,7 +432,7 @@ async fn a_thread_names_itself_once_and_then_adds_others_or_itself_again() -> Re
 /// A thread whose id a principal at work is bound to under another session, as another build of Codex
 /// might report it: a bind is refused as the daemon's MCP endpoint refuses the thread's calls, and a
 /// principal it adds is bound to nothing, so that no command gives the thread a second. Once the first
-/// has retired, the thread binds one.
+/// has retired, by the command the refusal prints, the refused command run again binds one, as it says.
 #[test]
 fn a_thread_bound_under_another_session_is_not_split_in_two() -> Result<()> {
     let s = Scratch::new()?;
@@ -407,7 +449,10 @@ fn a_thread_bound_under_another_session_is_not_split_in_two() -> Result<()> {
     assert_eq!(s.principal("impl-old")?["subject"], Value::Null);
     assert_eq!(s.adds(&now, &[], "impl-new")?, Value::Null);
 
-    s.json(&s.alpha, &[], &["principal", "retire", "impl-zed"])?;
+    let again = "and the thread then runs this same command again, which gives it one under this session, its earlier work staying with @impl-zed";
+    assert!(refused.contains(again), "{refused}");
+    let retired = s.typed(&s.alpha, &[], printed(&refused, "principal retire")?)?;
+    assert_eq!(retired.status, Some(0), "{retired:?}");
     assert_eq!(s.adds(&now, &[], "impl-beside-one-retired-there")?, Value::Null);
     assert_eq!(s.json(&s.alpha, &now, &bind)?["subject"], subject(OTHER, SPAWNED));
     Ok(())
@@ -429,7 +474,7 @@ fn a_retired_principal_does_not_come_back_beside_one_of_another_session() -> Res
     let refused = s.refusal(&first, &come_back)?;
     assert!(refused.contains(&format!("is bound to @impl-old as {}", subject(OTHER, SPAWNED))), "{refused}");
     assert_eq!(s.principal("impl-zed")?["active"], false);
-    s.json(&s.alpha, &second, &["principal", "retire", "impl-old"])?;
+    assert_eq!(s.typed(&s.alpha, &[], printed(&refused, "principal retire")?)?.status, Some(0));
     s.json(&s.alpha, &first, &come_back)?;
     assert_eq!(s.whoami(&s.alpha, &first)?, (json!("impl-zed"), json!(subject(ROOT, SPAWNED))));
     Ok(())

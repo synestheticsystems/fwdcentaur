@@ -5,7 +5,7 @@ use ankurah::EntityId;
 use ankurah_commons::git::RepositoryView;
 use ankurah_commons::records::{EditedView, TitleView};
 use anyhow::{anyhow, bail, Context as _, Result};
-use carried_agent::{AgentHere, CarriedAgent};
+use carried_agent::{with_its_own_way_out, AgentHere, CarriedAgent};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
@@ -1771,6 +1771,8 @@ struct App {
     /// ([`App::needed_scope`]).
     several: Option<(Option<String>, Vec<EntityId>)>,
     format: Format,
+    /// Whether `--project` was typed on the command line ([`App::project_flag`]).
+    project_typed: bool,
     /// The name of the project the command was placed in because the record it acts on, or the
     /// scope it works in, is a record of that project (docs/DECISIONS.md, D181; [`App::place_in`]),
     /// which its answer names; none for a command that runs in the project it started in.
@@ -1791,6 +1793,17 @@ impl App {
     fn place_in(&mut self, because: &str, project: &str) {
         self.note(format!("NOTE: {because} is from project `{project}`, so this command ran there"));
         self.placed_in = Some(project.to_string());
+    }
+
+    /// The flag, with the space after it, that a command this one suggests needs to run in the same
+    /// project when it is typed where this one was: empty where this one runs in the project it started
+    /// in and no `--project` was typed.
+    fn project_flag(&self) -> String {
+        if self.project_typed || self.placed_in.is_some() {
+            format!("{} ", runs_in::project_flag(&self.project.name))
+        } else {
+            String::new()
+        }
     }
 
     /// Anchors are made from files, so this needs a checkout of one of the project's repositories:
@@ -2513,13 +2526,13 @@ fn format_of(cli: &Cli) -> Format {
 
 /// Runs the command line ([`run_cli`]) and adds to an error that ends it what is the same whichever
 /// read of the command raised it: first what the agent's harness alone can say of it
-/// (`claude_code::principals::with_its_own_way_out`), which finds the error by its type; then,
+/// ([`with_its_own_way_out`]), which finds the error by its type; then,
 /// where the command was placed, where it ran, and that what it suggests runs there
 /// (`runs_in::RanIn::failure`), which can make a new error of its text.
 async fn run_and_explain() -> Result<()> {
     let mut ran_in = None;
     let ran = run_cli(&mut ran_in).await;
-    ran.map_err(claude_code::principals::with_its_own_way_out).map_err(|error| match ran_in {
+    ran.map_err(with_its_own_way_out).map_err(|error| match ran_in {
         Some(ran_in) => ran_in.failure(error),
         None => error,
     })
@@ -2848,7 +2861,7 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
                         },
                     };
                     if let Some(me) = named {
-                        refuse_retired(&client.graph, me, typed_as.is_some(), None).await?;
+                        refuse_retired(&client.graph, me, typed_as.is_some(), "", "").await?;
                         refuse_without_role(&client.graph, me).await?;
                         // Ended with an error when the socket closed meanwhile, as any other write
                         // is (`run_cli`).
@@ -2952,7 +2965,7 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
         }
         Whose::This => (resolved, client),
     };
-    let calling = Calling { carried, session_key, typed_as, thread_hook, scope_typed };
+    let calling = Calling { carried, session_key, typed_as, project_typed, thread_hook, scope_typed };
     let mut app = connect(&cli, paths, resolved, client, format, calling, placed.typed).await?;
     app.moving = placed.moving.take();
     if let Whose::Other(there) = &placed.project {
@@ -2987,7 +3000,7 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     }
     let client = app.client.as_ref().expect("the CLI connected through its client");
     let told = match &app.codex_thread {
-        Some(thread) => client.while_connected(Told::after(thread, &app, &cli, project_typed)).await?,
+        Some(thread) => client.while_connected(Told::after(thread, &app, &cli)).await?,
         None => None,
     };
     let command = cli.command;
@@ -3018,8 +3031,10 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     stamped.context(STAMP_FAILED)?;
     if let Some(told) = told {
         // The command has done its work, which a line that cannot be read does not fail.
-        if let Ok(Some(line)) = client.while_connected(told.line(&app)).await {
-            app.note(line);
+        match client.while_connected(told.line(&app)).await {
+            Ok(Some(line)) => app.note(line),
+            Ok(None) => {}
+            Err(error) => tracing::debug!("what the Codex thread would be told after its command: {error:#}"),
         }
     }
     Ok(())
@@ -3199,6 +3214,8 @@ struct Calling {
     session_key: Option<Key>,
     /// The `--as` typed on the command line, told apart from FWD_AS ([`App::typed_as`]).
     typed_as: Option<String>,
+    /// Whether `--project` was typed on the command line ([`App::project_typed`]).
+    project_typed: bool,
     /// Whether the command is the hook of a Claude Code session's own thread.
     thread_hook: bool,
     /// Whether `--scope` was typed on the command line ([`App::scope_typed`]).
@@ -3221,7 +3238,7 @@ async fn connect(
 ) -> Result<App> {
     let Caller { me, me_handle, acting, subject, scope, several } =
         client.while_connected(caller(cli, &paths, &client, &resolved, &calling, &typed)).await?;
-    let Calling { carried, session_key, typed_as, scope_typed, .. } = calling;
+    let Calling { carried, session_key, typed_as, project_typed, scope_typed, .. } = calling;
     let codex_thread = match carried {
         Some((CarriedAgent::Codex(thread), _)) => Some(thread),
         Some((CarriedAgent::ClaudeCode(_), _)) | None => None,
@@ -3248,6 +3265,7 @@ async fn connect(
         scope_typed,
         several,
         format,
+        project_typed,
         placed_in: None,
         typed,
         moving: None,
@@ -3536,11 +3554,14 @@ pub(crate) async fn refuse_by_identity(app: &App, command: &Command, writes: boo
         None => {}
     }
     let comes_back = matches!(command, Command::Principal { command: PrincipalCommand::Add { .. } });
-    let binds = matches!(command, Command::Principal { command: PrincipalCommand::Bind { .. } });
-    let binding = app.codex_thread.as_ref().filter(|_| binds);
-    match app.acting {
-        Some(me) if writes && !comes_back => refuse_retired(app.graph(), me, app.typed_as.is_some(), binding).await,
-        _ => Ok(()),
+    let Some(me) = app.acting.filter(|_| writes && !comes_back) else { return Ok(()) };
+    match &app.codex_thread {
+        // A name in the thread's FWD_AS would make the command that brings its principal back another's.
+        Some(thread) => {
+            let another = codex::shell::principals::held_still(app, thread, command).await?;
+            refuse_retired(app.graph(), me, true, &app.project_flag(), &another).await
+        }
+        None => refuse_retired(app.graph(), me, app.typed_as.is_some(), "", "").await,
     }
 }
 
@@ -4051,16 +4072,17 @@ async fn refuse_without_role(graph: &ProjectGraph, principal: EntityId) -> Resul
 /// picker offers it from then on, while a write of its would not bring it back, so an agent resumed
 /// after it retired itself would write on as an author the pickers hide. The sentence names the way
 /// back, `fwd principal add` run as the principal, which [`refuse_by_identity`] lets through: with
-/// `--as` in it where the refused command named the principal by a typed `--as` (`typed_as`), with
+/// `--as` in it where `named`, as where the refused command named the principal by a typed `--as`, with
+/// `project`, the flag of the project it is to run in where it needs one ([`App::project_flag`]), with
 /// the role the principal holds, and for one succeeded, which holds none since its role moved, with
-/// the roles to choose from and the name of its successor, which carries on its job. A Codex thread
-/// that asks to be bound to another principal (`binding`) is told too who does that, since neither
-/// its retired principal, while it holds the thread, nor that one brought back leaves it to the thread.
+/// the roles to choose from and the name of its successor, which carries on its job. `another` ends the
+/// sentence: what the harness of the agent that runs the command alone says of it, or nothing.
 async fn refuse_retired(
     graph: &ProjectGraph,
     principal: EntityId,
-    typed_as: bool,
-    binding: Option<&Agent>,
+    named: bool,
+    project: &str,
+    another: &str,
 ) -> Result<()> {
     let p: PrincipalView = graph.get(principal).await?;
     if p.active()? {
@@ -4079,13 +4101,9 @@ async fn refuse_retired(
         }
         None => String::new(),
     };
-    let as_it = if typed_as { format!("--as {handle} ") } else { String::new() };
-    let another = match binding {
-        Some(thread) => format!("; it still holds this thread, to which only a person binds another, a lead, with `fwd admin bind <its name> --subject {thread}`"),
-        None => String::new(),
-    };
+    let as_it = if named { format!("--as {handle} ") } else { String::new() };
     bail!(
-        "`@{handle}` is retired{succeeded}, and a retired principal writes nothing, since no picker offers it: to write again, bring it back first with `fwd {as_it}principal add {handle}{role}`, run as it{another}"
+        "`@{handle}` is retired{succeeded}, and a retired principal writes nothing, since no picker offers it: to write again, bring it back first with `fwd {as_it}{project}principal add {handle}{role}`, run as it{another}"
     )
 }
 
@@ -5489,7 +5507,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             PrincipalCommand::Bind { handle } => {
                 let Some(subject) = app.subject.as_deref() else {
                     bail!(
-                        "`fwd principal bind` ties a principal to the agent that runs it, and this command carries none: run it from a Codex thread's shell, or from a Claude Code session with the fwd plugin installed, which names the agent in the command (integrations/claude-code/README.md)"
+                        "`fwd principal bind` ties a principal to the agent that runs it, and this command carries none: run it from the shell of a Codex thread that was not started inside a Claude Code session, or from a Claude Code session with the fwd plugin installed, which names the agent in the command (integrations/claude-code/README.md)"
                     );
                 };
                 // The principal the typed `--as` names, which must be the one bound: it is said twice.
@@ -5531,7 +5549,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             };
             let codex_thread = match &app.codex_thread {
                 Some(thread) => {
-                    let said = codex::shell::thread_json(thread, graph).await?;
+                    let said = codex::shell::thread_json(thread, graph).await;
                     if app.format == Format::Text {
                         json!(codex::shell::thread_line(&said))
                     } else {

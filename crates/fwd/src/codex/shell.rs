@@ -11,15 +11,16 @@
 //! and no principal is moved to its subject.
 
 mod bind_hint;
+pub(crate) mod principals;
 pub(crate) mod told;
 
 use super::{bound_agent, refuse_split, ISSUER};
-use crate::carried_agent::AgentHere;
+use crate::carried_agent::{with_its_own_way_out, AgentHere};
 use crate::{principal_json, Command, PrincipalCommand};
 use anyhow::Result;
 use fwd_core::model::{PrincipalKind, PrincipalView};
 use fwd_core::project_graph::ProjectGraph;
-use fwd_core::subject::{self, Agent, SeveralNotRetired};
+use fwd_core::subject::{self, Agent};
 use fwd_core::{naming, ops};
 use serde_json::{json, Value};
 
@@ -29,6 +30,10 @@ const SESSION_VAR: &str = "CODEX_SESSION_ID";
 
 /// The variable Codex sets, for every command a thread runs, to the thread's own id.
 const THREAD_VAR: &str = "CODEX_THREAD_ID";
+
+/// What a thread does in its shell, where nothing makes it a principal by itself, once the principal that
+/// would split it in two has retired ([`refuse_split`]).
+const RUNS_IT_AGAIN: &str = "runs this same command again, which gives it one under this session";
 
 /// The thread whose shell this command was typed in, from this process's environment ([`from_env`]).
 pub fn thread_here() -> Option<Agent> {
@@ -43,9 +48,9 @@ fn from_env(session: Option<&str>, thread: Option<&str>) -> Option<Agent> {
     ISSUER.agent(session?, thread?).ok()
 }
 
-/// `thread` as `command`, typed in its shell with a principal named by `--as` or FWD_AS or with none
-/// (`named`), carries it in the project of `graph`. None where the command runs there as one that
-/// carries no agent:
+/// `thread`, whose subject is `subject`, as `command`, typed in its shell with a principal named by `--as`
+/// or FWD_AS or with none (`named`), carries it in the project of `graph`. None where the command runs
+/// there as one that carries no agent:
 ///
 /// - with a principal named, which it acts as. `principal bind` alone carries the thread then, since
 ///   it binds the principal named to it, and is refused where that would split the thread in two
@@ -55,6 +60,7 @@ fn from_env(session: Option<&str>, thread: Option<&str>) -> Option<Agent> {
 ///   thread's retired principal back it is refused as a bind is where that would split the thread.
 pub(crate) async fn here(
     thread: &Agent,
+    subject: &str,
     graph: &ProjectGraph,
     command: &Command,
     named: bool,
@@ -64,23 +70,22 @@ pub(crate) async fn here(
         return Ok(None);
     }
     let principals = ops::principals(graph).await?;
-    let subject = thread.to_string();
-    let at_work = subject::bound_to(&principals, &subject).iter().any(|p| p.active().unwrap_or(false));
+    let at_work = subject::bound_to(&principals, subject).iter().any(|p| p.active().unwrap_or(false));
     if binds {
-        refuse_split(&principals, thread)?;
+        refuse_split(&principals, thread, RUNS_IT_AGAIN)?;
     } else if let Command::Principal { command: PrincipalCommand::Add { handle, .. } } = command {
         if !adds_itself(thread, graph, &principals, handle).await? {
             return Ok(None);
         }
         // What it makes or brings back is then at work.
         if !at_work {
-            refuse_split(&principals, thread)?;
+            refuse_split(&principals, thread, RUNS_IT_AGAIN)?;
         }
     } else if !at_work {
         return Ok(None);
     }
-    let principal = subject::principal_among(&principals, &subject)?;
-    Ok(Some(AgentHere { subject, principal }))
+    let principal = subject::principal_among(&principals, subject)?;
+    Ok(Some(AgentHere { subject: subject.to_string(), principal }))
 }
 
 /// Whether `fwd principal add <name>`, typed in the shell of `thread` with no principal named to act
@@ -105,20 +110,28 @@ async fn adds_itself(thread: &Agent, graph: &ProjectGraph, principals: &[Princip
 
 /// What `fwd whoami` says of `thread` in the project of `graph`, whoever the command acts as: its
 /// subject; its session by the name `fwd session view` takes; and the principal bound to it, or none.
-/// Where two or more at work are bound to it none of them is the thread's, and `why` says so.
-pub(crate) async fn thread_json(thread: &Agent, graph: &ProjectGraph) -> Result<Value> {
+/// Where two or more at work are bound to it none of them is the thread's, and `why` says so, as it says
+/// whatever else kept the principal from being read: the command has found whom it acts as, which what
+/// the thread is beside that does not fail.
+pub(crate) async fn thread_json(thread: &Agent, graph: &ProjectGraph) -> Value {
     let subject = thread.to_string();
-    let (principal, why) = match subject::principal_of(graph, &subject).await {
-        Ok(Some(bound)) => (principal_json(graph, &bound).await?, None),
-        Ok(None) => (Value::Null, None),
-        Err(error) => (Value::Null, Some(error.downcast::<SeveralNotRetired>()?.to_string())),
+    let bound = async {
+        match subject::principal_of(graph, &subject).await? {
+            Some(bound) => principal_json(graph, &bound).await,
+            None => Ok(Value::Null),
+        }
     };
-    Ok(json!({"subject": subject, "session": thread.session().to_string(), "principal": principal, "why": why}))
+    let (principal, why) = match bound.await {
+        Ok(principal) => (principal, None),
+        Err(error) => (Value::Null, Some(format!("{:#}", with_its_own_way_out(error)))),
+    };
+    json!({"subject": subject, "session": thread.session().to_string(), "principal": principal, "why": why})
 }
 
 /// What [`thread_json`] gives, `thread`, as the one line `fwd whoami` prints of it for people.
 pub(crate) fn thread_line(thread: &Value) -> String {
     let bound = match (thread["principal"]["handle"].as_str(), thread["why"].as_str()) {
+        (Some(handle), _) if thread["principal"]["active"] == false => format!("bound to @{handle}, which is retired"),
         (Some(handle), _) => format!("bound to @{handle}"),
         (None, Some(why)) => why.to_string(),
         (None, None) => "bound to no principal of this project".to_string(),

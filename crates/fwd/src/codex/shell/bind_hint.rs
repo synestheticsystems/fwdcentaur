@@ -1,7 +1,7 @@
 //! The line that tells a Codex thread how to become the principal it works as by `--as`: a thread
 //! nobody is bound to runs every such command as it always did, so nothing else would tell it.
 
-use super::refuse_split;
+use crate::codex::bound_elsewhere;
 use crate::{App, Cli};
 use anyhow::Result;
 use fwd_core::model::PrincipalView;
@@ -14,22 +14,13 @@ pub(crate) struct BindHint {
     thread: Agent,
     /// The name `--as` or FWD_AS gives.
     named: String,
-    /// The project the command ran in, where a command typed in the same place next runs in another
-    /// unless it names this one.
-    elsewhere: Option<String>,
 }
 
 impl BindHint {
-    /// What the line is decided by once the command `cli`, typed in the shell of `thread` and run as
-    /// `app` says without carrying the thread, has run: none for one that names nobody to act as.
-    /// `project_typed` is whether `--project` was typed.
-    pub(super) fn after(thread: &Agent, app: &App, cli: &Cli, project_typed: bool) -> Option<BindHint> {
-        let elsewhere = project_typed || app.placed_in.is_some();
-        Some(BindHint {
-            thread: thread.clone(),
-            named: cli.act_as.clone()?,
-            elsewhere: elsewhere.then(|| app.project.name.clone()),
-        })
+    /// What the line is decided by once the command `cli`, typed in the shell of `thread` and run without
+    /// carrying the thread, has run: none for one that names nobody to act as.
+    pub(super) fn after(thread: &Agent, cli: &Cli) -> Option<BindHint> {
+        Some(BindHint { thread: thread.clone(), named: cli.act_as.clone()? })
     }
 
     /// The line, where the command it names would bind the principal to the thread: none where that
@@ -38,7 +29,7 @@ impl BindHint {
     pub(super) async fn line(&self, app: &App) -> Result<Option<String>> {
         let principals = ops::principals(app.graph()).await?;
         let Some(p) = self.acted_as(app, &principals) else { return Ok(None) };
-        if !p.active()? || refuse_split(&principals, &self.thread).is_err() {
+        if !p.active()? || bound_elsewhere(&principals, &self.thread).is_some() {
             return Ok(None);
         }
         let subject = self.thread.to_string();
@@ -50,7 +41,7 @@ impl BindHint {
         if naming::by_name(&principals, &handle, None).len() > 1 {
             return Ok(None);
         }
-        let project = self.elsewhere.as_ref().map(|name| format!("--project '{name}' ")).unwrap_or_default();
+        let project = app.project_flag();
         Ok(Some(format!(
             "fwd: @{handle} is bound to no agent. If it is this thread's own principal, `fwd --as {handle} {project}principal bind {handle}` binds it to this thread ({subject}), once: the session's page then shows its work, and its commands need no `--as`."
         )))

@@ -589,28 +589,28 @@ async fn an_agents_own_way_out_is_said_whichever_read_refuses_it_for_its_two_pri
     Ok(())
 }
 
-/// An agent of another issuer that two principals which are not retired are bound to is refused in the
-/// same words, less the way out that Claude Code's agents alone have: a command starting with `env`,
-/// which their plugin does not stamp.
+/// An agent of an issuer the command line knows no harness by, that two principals which are not retired
+/// are bound to, is refused in the same words, less a way out of its own: Claude Code's agents have one,
+/// a command starting with `env`, which their plugin does not stamp, and Codex's threads another.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_agent_of_another_issuer_is_not_told_claude_codes_way_out() -> Result<()> {
+async fn an_agent_of_an_unknown_issuer_is_told_no_way_out_of_its_own() -> Result<()> {
     let s = Scratch::new()?;
     let client = s.client().await?;
     client
         .while_writing(async {
             for name in ["impl-one", "impl-two"] {
-                let subject = Some("codex:t1/t1");
+                let subject = Some("zed9:t1/t1");
                 ops::add_principal(&client.graph, name, Some(AgentRole::Implementer), None, None, None, subject)
                     .await?;
             }
             anyhow::Ok(())
         })
         .await?;
-    let refused = s.refusal(&s.alpha, &[], &["context", "--session", "codex:t1"])?;
-    let two = "2 principals of this project that are not retired are bound to the agent codex:t1/t1";
+    let refused = s.refusal(&s.alpha, &[], &["context", "--session", "zed9:t1"])?;
+    let two = "2 principals of this project that are not retired are bound to the agent zed9:t1/t1";
     assert!(refused.contains(two), "{refused}");
     assert!(refused.contains("another agent retires the ones it is not (`fwd principal retire <id>`): "), "{refused}");
-    assert!(!refused.contains("stamp") && !refused.contains("env fwd"), "{refused}");
+    assert!(!refused.contains("itself"), "{refused}");
     Ok(())
 }
 

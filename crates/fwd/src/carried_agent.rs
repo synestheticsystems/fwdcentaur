@@ -9,7 +9,7 @@ use anyhow::Result;
 use fwd_core::daemon::Client;
 use fwd_core::model::PrincipalView;
 use fwd_core::session_key::Key;
-use fwd_core::subject::Agent;
+use fwd_core::subject::{Agent, SeveralNotRetired};
 
 /// fwd's commands that are no agent's, by their first word: they act for the machine or its person.
 /// Maintenance (`admin`), the daemon (`daemon`), joining or creating a project and recording the
@@ -80,8 +80,24 @@ impl CarriedAgent {
                 Ok(Some(AgentHere { subject: subject.to_string(), principal }))
             }
             CarriedAgent::Codex(thread) => {
-                codex::shell::here(thread, &client.graph, &cli.command, cli.act_as.is_some()).await
+                codex::shell::here(thread, subject, &client.graph, &cli.command, cli.act_as.is_some()).await
             }
         }
     }
+}
+
+/// `error`, which a command ends with or says, with what the agent's harness alone can say of it added:
+/// where it refuses an agent that several principals are bound to, how the agent retires one itself, for
+/// an agent of a harness that has a recognizer.
+pub(crate) fn with_its_own_way_out(mut error: anyhow::Error) -> anyhow::Error {
+    if let Some(several) = error.downcast_mut::<SeveralNotRetired>() {
+        several.by_itself = if claude_code::agent_ids::ISSUER.issued(&several.subject) {
+            Some(claude_code::principals::RETIRES_ONE_BY_ITSELF)
+        } else if codex::ISSUER.issued(&several.subject) {
+            Some(codex::shell::principals::RETIRES_ONE_BY_ITSELF)
+        } else {
+            None
+        };
+    }
+    error
 }

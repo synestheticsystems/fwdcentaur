@@ -27,6 +27,7 @@ pub mod person;
 mod tools;
 mod transport;
 
+use crate::carried_agent::with_its_own_way_out;
 use crate::{codex, runs_in, App, Captured, Command, Format, Output, PrincipalCommand};
 use ankurah::EntityId;
 use anyhow::{anyhow, bail, Context as _, Result};
@@ -122,6 +123,10 @@ fn printed(mut values: Vec<Value>) -> Value {
     }
 }
 
+/// What a thread whose principal under another session has retired does here to have one under its present
+/// session: nothing but call, since the first call that needs one makes it ([`Operations::attach`]).
+const GETS_ONE_ANEW: &str = "gets one anew under this session";
+
 impl Operations {
     pub fn new(endpoint: Endpoint, seen: Arc<dyn Seen>) -> Operations {
         Operations { endpoint, seen, tools: tools::specs(), attaching: tokio::sync::Mutex::new(()) }
@@ -195,9 +200,9 @@ impl Operations {
                 v["first_write_makes"] =
                     json!({"handle": free_handle(&graph, thread).await?, "role": thread.default_role().to_string()});
                 v["bind_instead"] = json!(format!(
-                    "a principal this thread worked as by --as, which no agent is bound to, is carried over to it by the thread itself, from its shell: fwd --as <its name> --project '{project}' principal bind <its name>; or, where it is a lead, by a person in a terminal: fwd admin bind <its name> --subject {} --project '{project}'. Bind it before this thread's first call that writes or reads its own inbox or tasks, even one that is refused, which makes the thread a principal of its own; if that happened, retire that one first (fwd principal retire <its id>), and only the person's command then binds",
+                    "a principal this thread worked as by --as, which no agent is bound to, is carried over to it by the thread itself, from its shell, in a Codex not started inside a Claude Code session: fwd --as <its name> {project} principal bind <its name>; or, where it is a lead, by a person in a terminal: fwd admin bind <its name> --subject {} {project}. Bind it before this thread's first call that writes or reads its own inbox or tasks, even one that is refused, which makes the thread a principal of its own; if that happened, retire that one first (fwd principal retire <its id>), and only the person's command then binds",
                     thread.subject,
-                    project = project.name
+                    project = runs_in::project_flag(&project.name)
                 ));
             }
         }
@@ -274,7 +279,7 @@ impl Operations {
             };
             if let Caller::Thread(thread) = caller {
                 let calling = codex::ISSUER.agent(&thread.session, &thread.thread)?;
-                codex::refuse_split(&ops::principals(&graph).await?, &calling)?;
+                codex::refuse_split(&ops::principals(&graph).await?, &calling, GETS_ONE_ANEW)?;
             }
             // An agent that names itself, or names itself as another's successor, is made by its own
             // command with the name and role it gives, as the CLI makes it, and no principal is made
@@ -340,6 +345,7 @@ impl Operations {
                 scope_typed: scope.is_some(),
                 several: None,
                 format: Format::Json,
+                project_typed: false,
                 placed_in: None,
                 typed: placed.typed,
                 moving: placed.moving.take(),
@@ -399,7 +405,7 @@ impl Operations {
 /// thread's subject, or a person's own.
 async fn principal_of(graph: &ProjectGraph, caller: &Caller) -> Result<Option<PrincipalView>> {
     match caller {
-        Caller::Thread(thread) => subject::principal_of(graph, &thread.subject).await,
+        Caller::Thread(thread) => subject::principal_of(graph, &thread.subject).await.map_err(with_its_own_way_out),
         Caller::Person(person) => signed_in::principal(graph, &person.id).await,
     }
 }

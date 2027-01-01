@@ -21,28 +21,25 @@ pub const A_THREADS_SUBJECT: &str = "a Codex thread's subject, `codex:<session i
 /// session, where the own thread of another harness's session may have the same id in each
 /// (`subject::MAIN`). Codex keeps a thread's session across resumes in the build tested, and should
 /// another build or path report another, the thread would otherwise get a second principal, its inbox
-/// and its work split between two. A retired principal counts for nothing here, so a person who retires
-/// the old one lets the thread be made anew; no command moves a principal to another session.
-pub fn refuse_split(principals: &[PrincipalView], thread: &Agent) -> Result<()> {
-    for p in principals {
-        // A retired principal does not split the thread: the person retired it.
-        if !p.active().unwrap_or(false) {
-            continue;
-        }
-        let Some(bound) = bound_agent(p) else { continue };
-        if thread.has_its_id_in_another_session(&bound) {
-            bail!(
-                "this thread, {}, is bound to @{} as {bound}, under another session than its present one ({}): fwd refuses rather than make the thread a second principal. No command moves a principal to another session; a person can retire @{} in a terminal (`fwd principal retire {}`), and the thread then gets one anew under this session, its earlier work staying with @{}",
-                thread.id(),
-                p.handle()?,
-                thread.session().key(),
-                p.handle()?,
-                p.id().to_base64(),
-                p.handle()?
-            );
-        }
-    }
-    Ok(())
+/// and its work split between two. No command moves a principal to another session; once a person has
+/// retired the old one, `then` is what the thread does, at the door it came through, to have one under
+/// this session.
+pub fn refuse_split(principals: &[PrincipalView], thread: &Agent, then: &str) -> Result<()> {
+    let Some((p, bound)) = bound_elsewhere(principals, thread) else { return Ok(()) };
+    let handle = p.handle()?;
+    bail!(
+        "this thread, {}, is bound to @{handle} as {bound}, under another session than its present one ({}): fwd refuses rather than make the thread a second principal. No command moves a principal to another session; a person can retire @{handle} in a terminal (`fwd principal retire {}`), and the thread then {then}, its earlier work staying with @{handle}",
+        thread.id(),
+        thread.session().key(),
+        p.id().to_base64()
+    )
+}
+
+/// The one of `principals` at work that is bound to `thread`'s id under another session than the one the
+/// thread carries, and the agent it is bound to as. A retired one does not split the thread.
+fn bound_elsewhere<'a>(principals: &'a [PrincipalView], thread: &Agent) -> Option<(&'a PrincipalView, Agent)> {
+    let at_work = principals.iter().filter(|p| p.active().unwrap_or(false));
+    at_work.filter_map(|p| Some((p, bound_agent(p)?))).find(|(_, bound)| thread.has_its_id_in_another_session(bound))
 }
 
 /// The agent `principal` is bound to: none where it is bound to none, or to what is no agent's subject.
