@@ -33,7 +33,7 @@ use cross_out::CrossOut;
 use fwd_core::intentions::IntentionParts;
 use fwd_core::model::PlacementView;
 use fwd_core::ops::and_list;
-use fwd_core::project_graph::{Followed, ProjectGraph};
+use fwd_core::project_graph::{Followed, ProjectGraph, ProjectGraphError};
 use fwd_core::session_view::{Act, Action, Document, ListKind, Row, Tone};
 use leptos::prelude::*;
 use respond::Respond;
@@ -235,9 +235,8 @@ enum Written<T> {
     /// The connection to the daemon dropped while it was written, so the daemon may have it or not,
     /// whether the act was made in the page's own store or failed there.
     Unconfirmed,
-    /// The act was refused, or the connection was lost before it began, as the reason says. On a
-    /// server's page, whose graph answers itself what became of a write, the reason is also the graph's
-    /// answer that the act may not have been saved, which sends the person to reload the page.
+    /// Nothing was written, for this reason: the act was refused, or the connection was lost before
+    /// it began.
     Failed(anyhow::Error),
 }
 
@@ -258,12 +257,17 @@ async fn write<T>(act: impl Future<Output = anyhow::Result<T>>) -> Written<T> {
 /// and what the write as a whole answered, `done`, which says otherwise only when the connection to
 /// the daemon dropped while it ran, a reason the write path keeps to itself: confirmed; unconfirmed,
 /// where the act was made, or failed with the connection gone, since the daemon may have it all the
-/// same; else failed, as the act or the write said.
+/// same; else failed, as the act or the write said. On a server's page the graph holds the act to the
+/// connection, and the act itself then answers that it may not have reached the server
+/// (`ProjectGraphError::MayNotHaveReached`): unconfirmed too, and no refusal.
 fn written<T>(made: Option<Result<(), String>>, done: anyhow::Result<T>) -> Written<T> {
     match (made, done) {
         (_, Ok(answered)) => Written::Confirmed(answered),
         (Some(Ok(())), Err(_)) => Written::Unconfirmed,
         (Some(Err(own)), Err(why)) if own != format!("{why:#}") => Written::Unconfirmed,
+        (_, Err(why)) if matches!(why.downcast_ref(), Some(ProjectGraphError::MayNotHaveReached(_))) => {
+            Written::Unconfirmed
+        }
         (_, Err(why)) => Written::Failed(why),
     }
 }
@@ -284,6 +288,7 @@ fn stamp(there: ProjectGraph, by: EntityId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ankurah::error::MutationError;
     use anyhow::anyhow;
     use fwd_core::session_view::{Input, RowKind};
 
@@ -388,8 +393,9 @@ mod tests {
     }
 
     /// A write is confirmed once the write path says so; where the connection dropped while it ran,
-    /// whether the act was made or failed, it is unconfirmed, never a refusal; a refusal, and a
-    /// write that never began, fail as the act or the write said.
+    /// whether the act was made or failed, it is unconfirmed, never a refusal, also where the act
+    /// itself answers so, as on a server's page; a refusal, and a write that never began, fail as the
+    /// act or the write said, as one does that a page whose writes have stopped did not begin.
     #[test]
     fn a_write_the_connections_drop_left_unconfirmed_is_no_refusal() {
         let refused = "the intention is withdrawn already";
@@ -403,6 +409,12 @@ mod tests {
         let failed_as_it_dropped = Err(anyhow!(refused).context(dropped));
         assert!(matches!(written::<()>(Some(Err(refused.into())), failed_as_it_dropped), Written::Unconfirmed));
         assert_eq!(failed(written(Some(Err(refused.into())), Err(anyhow!(refused)))), refused);
+        for cause in [None, Some(Box::new(MutationError::General("the answer was lost".into())))] {
+            let answered = anyhow::Error::from(ProjectGraphError::MayNotHaveReached(cause)).context("the comment");
+            assert!(matches!(written::<()>(Some(Err(format!("{answered:#}"))), Err(answered)), Written::Unconfirmed));
+        }
+        let stopped = ProjectGraphError::WritesStopped;
+        assert_eq!(failed(written(None, Err(stopped.into()))), ProjectGraphError::WritesStopped.to_string());
         let lost = "the connection to the daemon is lost, so nothing was sent";
         assert_eq!(failed(written(None, Err(anyhow!(lost)))), lost);
     }
