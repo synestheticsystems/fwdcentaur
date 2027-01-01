@@ -16,7 +16,7 @@ use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction, RecordVie
 use crate::query::{with_id, with_ids, with_string};
 use crate::references::Named;
 use crate::rules::{self, DecisionMove, Edge, Readiness, TaskSnapshot, Verb};
-use crate::subject;
+use crate::subject::{self, Agent, Session};
 use ankurah::property::{Json, PropertyAccessError, PropertyError, Ref};
 use ankurah::EntityId;
 use ankurah_commons::cognition::IntentionView;
@@ -396,14 +396,13 @@ fn serving_after(
 
 /// Refuses lead, when `role` is lead, for the principal named `handle`, which is bound to `subject`
 /// or is being bound to it, while another principal that is not retired holds lead and is bound to
-/// an agent of the same Claude Code session: a session has one lead, its own thread, and the agents
-/// a lead dispatches select implementer, reviewer or triage, while a project has as many leads as
-/// sessions coordinate its work (Daniel, 2026-09-30: "it's one lead per worktree/top level agent
-/// session, not per project"; docs/DECISIONS.md, D119; docs/design/agents-and-inbox.md, "Roles").
+/// an agent of the same session: a session has one lead, its own thread, and the agents a lead
+/// dispatches select implementer, reviewer or triage, while a project has as many leads as sessions
+/// coordinate its work (docs/DECISIONS.md, D119; docs/design/agents-and-inbox.md, "Roles").
 /// `besides` never count: the principal itself, and the predecessor a succession retires, whose
-/// successor takes its lead as before. A principal with no subject, made where the fwd plugin
-/// stamped no command (by a script, a typed `--as`, another harness's agent), is not checked, since
-/// fwd cannot tell its session from another's.
+/// successor takes its lead as before. A principal with no subject, made by a script, by a typed
+/// `--as` or by an agent no recognizer hands over, is not checked, since fwd cannot tell its session
+/// from another's.
 async fn one_lead_per_session(
     graph: &ProjectGraph,
     role: Option<AgentRole>,
@@ -411,37 +410,34 @@ async fn one_lead_per_session(
     handle: &str,
     besides: &[EntityId],
 ) -> Result<()> {
-    let (Some(AgentRole::Lead), Some(subject)) = (role, subject.filter(|s| subject::session_of(s).is_some())) else {
+    let (Some(AgentRole::Lead), Some(agent)) = (role, subject.and_then(Agent::read)) else {
         return Ok(());
     };
     let leads = holding(graph, AgentRole::Lead).await?;
-    let bound = leads.iter().filter_map(|p| Some((p, p.subject().ok().flatten()?)));
-    if let Some(held) = lead_of_session(bound, subject, besides) {
+    let bound = leads.iter().filter_map(|p| Some((p, Agent::read(&p.subject().ok().flatten()?)?)));
+    if let Some(held) = lead_of_session(bound, agent.session(), besides) {
         let held = held.handle().unwrap_or_default();
         bail!(
-            "{} has a lead already, @{held}, and a session has one lead, its own thread: an agent a lead dispatches selects implementer, reviewer or triage instead; `@{handle}` may hold lead in this session once @{held} holds another role or is retired",
-            subject::session_words(subject)
+            "the session {} has a lead already, @{held}, and a session has one lead, its own thread: an agent a lead dispatches selects implementer, reviewer or triage instead; `@{handle}` may hold lead in this session once @{held} holds another role or is retired",
+            agent.session()
         );
     }
     Ok(())
 }
 
-/// The lead of the session `subject` is an agent of, among `principals`, each given with the
-/// subject it is bound to: the one that holds lead and is not retired, bound to an agent of the same
-/// session ([`subject::same_session`]), other than `besides`, the first by name and then by id where
-/// several do. What keeps a session to one lead ([`one_lead_per_session`]), read too where principals
-/// are bound to other subjects than they hold now, as the move of a session's principals to its key
-/// does (`crate::session_key`).
+/// The lead of the session `session` among `principals`, each given with the agent it is bound to:
+/// the one that holds lead and is not retired, bound to an agent of the session, other than
+/// `besides`, the first by name and then by id where several do. What keeps a session to one lead
+/// ([`one_lead_per_session`]), read too where principals are bound to other agents than they are
+/// now, as the move of a session's principals to its key does (`crate::session_key`).
 pub fn lead_of_session<'a>(
-    principals: impl IntoIterator<Item = (&'a PrincipalView, String)>,
-    subject: &str,
+    principals: impl IntoIterator<Item = (&'a PrincipalView, Agent)>,
+    session: &Session,
     besides: &[EntityId],
 ) -> Option<&'a PrincipalView> {
     principals
         .into_iter()
-        .filter(|(p, bound)| {
-            holds(p, AgentRole::Lead) && !besides.contains(&p.id()) && subject::same_session(bound, subject)
-        })
+        .filter(|(p, bound)| holds(p, AgentRole::Lead) && !besides.contains(&p.id()) && bound.session() == session)
         .min_by_key(|(p, _)| (p.handle().unwrap_or_default(), p.id()))
         .map(|(p, _)| p)
 }
@@ -480,7 +476,7 @@ pub async fn join(graph: &ProjectGraph, principal: EntityId) -> Result<bool> {
 /// scope only where the command names it ([`serving_after`]). Triage is refused to an agent that
 /// would serve nothing, and where another principal that is not retired serves one of its scopes,
 /// or the whole project when it is to ([`one_triage_per_scope`]); lead where another that is not
-/// retired holds it bound to an agent of the same Claude Code session ([`one_lead_per_session`]);
+/// retired holds it bound to an agent of the same session ([`one_lead_per_session`]);
 /// each naming that principal: for the role given, or, for a retired principal brought back without
 /// one, the role it held and what it served, which count again once it is back. Another role given
 /// to a triage agent frees what it served.
@@ -691,7 +687,7 @@ pub async fn bind_principal(
 /// principal bound to the subject is unbound as the lead is bound, its work staying attributed to it. Lead is refused while another lead is bound to a thread of
 /// the subject's session ([`one_lead_per_session`]).
 pub async fn admin_bind(graph: &ProjectGraph, name: &str, subject: &str) -> Result<EntityId> {
-    if !subject.starts_with("codex:") || subject::session_of(subject).is_none() {
+    if !subject::is_codex_thread(subject) {
         bail!(
             "`{subject}` is not a Codex thread's subject, `codex:<session id>/<thread id>`, which `whoami` over the daemon's MCP endpoint gives the thread that calls it; a Claude Code agent takes over a principal from before the plugin itself, with `fwd --as <name> principal bind <name>`"
         );

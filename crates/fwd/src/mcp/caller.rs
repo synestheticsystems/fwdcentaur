@@ -13,7 +13,8 @@
 
 use anyhow::{bail, Result};
 use fwd_core::model::AgentRole;
-use fwd_core::{signed_in, subject};
+use fwd_core::signed_in;
+use fwd_core::subject::{self, Agent};
 use serde_json::{Map, Value};
 
 /// The `_meta` key Codex puts the thread's turn metadata under: an object, on every call a model
@@ -80,7 +81,7 @@ impl Thread {
     /// Whether this is the thread at the root of its session tree, which coordinates the
     /// session's work as a Claude Code session's own thread does, rather than a subagent.
     pub fn main_thread(&self) -> bool {
-        subject::is_main_thread(&self.subject)
+        Agent::read(&self.subject).is_some_and(|agent| agent.is_own_thread())
     }
 
     /// The role an agent made for this thread on its first call takes: implementer, whatever the
@@ -185,7 +186,7 @@ mod tests {
             (json!({"threadId": "a", "sessionId": "other", TURN_METADATA: turn}), "are not the thread_id"),
             (
                 json!({"threadId": "a/b", "sessionId": "s", TURN_METADATA: {"thread_id": "a/b", "session_id": "s"}}),
-                "not a Codex thread id",
+                "`a/b` is not an agent's id",
             ),
         ] {
             let refused = Thread::from_codex_meta(&meta(m.clone())).expect_err("refused").to_string();

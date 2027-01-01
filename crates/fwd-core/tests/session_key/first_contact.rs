@@ -12,7 +12,8 @@ use super::*;
 /// Principals bound under a conversation's id, as every principal was before the app's id was read,
 /// move to the key once, in every project, as the first command that carries the conversation with
 /// the key records it; a second command reads the graph alone and writes nothing. A retired
-/// principal moves too, and a Codex thread's subject is no Claude Code agent's.
+/// principal moves too. The principals of another issuer's session under the same id stay, its own
+/// thread's by either spelling and a subagent's.
 #[tokio::test]
 async fn principals_bound_under_a_conversations_id_move_to_the_key_once_in_every_project() -> Result<()> {
     let t = two().await?;
@@ -21,14 +22,14 @@ async fn principals_bound_under_a_conversations_id_move_to_the_key_once_in_every
     let gone = name(&t.alpha, &under(C1, "a0ld"), "impl-gone", AgentRole::Implementer).await?;
     ops::retire_principal(&t.alpha, "impl-gone").await?;
     let their_lead = name(&t.beta, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await?;
-    let codex = name(&t.alpha, &format!("codex:{C1}/{C1}"), "lead-codex", AgentRole::Lead).await?;
+    let theirs = of_another_issuer(&t.alpha, C1).await?;
 
     assert_eq!(command(&t.alpha, C1, Some(X), lists(&[C1])).await?, (app_key(), Vec::new()));
     assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(X, MAIN)));
     assert_eq!(bound_subject(&t.alpha, sub).await?, Some(under(X, "a7b8a42")));
     assert_eq!(bound_subject(&t.beta, their_lead).await?, Some(under(X, MAIN)), "in the other project too");
     assert_eq!(bound_subject(&t.alpha, gone).await?, Some(under(X, "a0ld")), "a retired principal moves too");
-    assert_eq!(bound_subject(&t.alpha, codex).await?, Some(format!("codex:{C1}/{C1}")));
+    unmoved(&t.alpha, &theirs).await?;
     assert_eq!(records(&t).await?, 1);
 
     assert_eq!(recorded_key(&t.alpha, C1, Some(X)).await?, app_key());
@@ -139,7 +140,7 @@ async fn a_first_contact_moves_every_projects_principals_and_records_the_session
     let lead = name(&t.alpha, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await?;
     let their_lead = name(&t.beta, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await?;
     let found = session_key::find(&t.alpha, C1, Some(X), |_| lists(&[C1])).await?;
-    let mut first_contact = std::pin::pin!(found.recording.expect("to record").write(&t.alpha));
+    let mut first_contact = std::pin::pin!(found.recording.expect("to record").write(&t.alpha, &ISSUER));
     let mut paused_before_the_commit = false;
     while step(&mut first_contact).await.transpose()?.is_none() {
         let theirs_moved = bound_to(&t.beta, &under(X, MAIN)).await? == vec![their_lead];
@@ -168,9 +169,9 @@ async fn a_first_contact_that_fails_moves_no_principal_and_records_nothing() -> 
     let t = two().await?;
     let lead = name(&t.alpha, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await?;
     let their_lead = name(&t.beta, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await?;
-    name(&t.alpha, &format!("claude-code:{C1}/not an id"), "impl-odd", AgentRole::Implementer).await?;
+    name(&t.alpha, &format!("{}/not an id", ISSUER.session(C1)), "impl-odd", AgentRole::Implementer).await?;
     let failed = command(&t.alpha, C1, Some(X), lists(&[C1])).await.expect_err("alpha's move cannot be planned");
-    assert!(failed.to_string().contains("`not an id` is not a Claude Code agent id"), "{failed}");
+    assert!(failed.to_string().contains("`not an id` is not an agent's id"), "{failed}");
     assert_eq!(bound_subject(&t.beta, their_lead).await?, Some(under(C1, MAIN)));
     assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(C1, MAIN)));
     assert_eq!(records(&t).await?, 0);
@@ -207,7 +208,7 @@ async fn two_first_commands_at_once_leave_harmless_duplicates() -> Result<()> {
     let first = session_key::find(&t.alpha, C1, Some(X), |_| lists(&[C1])).await?;
     let second = session_key::find(&t.beta, C1, Some(X), |_| lists(&[C1])).await?;
     let (a, b) = (first.recording.expect("to record"), second.recording.expect("to record"));
-    let (left_a, left_b) = tokio::join!(a.write(&t.alpha), b.write(&t.beta));
+    let (left_a, left_b) = tokio::join!(a.write(&t.alpha, &ISSUER), b.write(&t.beta, &ISSUER));
     assert!(left_a?.is_empty() && left_b?.is_empty());
     // Where both committed before either saw the other, as two daemons' clients can: a duplicate.
     let trx = t.beta.begin();

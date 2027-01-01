@@ -4,7 +4,9 @@
 //! node: each holds what its read reads, by the principal's id, several principals', the question's or
 //! the task's, wherever the records are, and lets a record go once it no longer matches, so that a view
 //! following a session hears of what was added, changed or closed in any project; and the live form of
-//! following an id one of those records holds (`query_followed`), which holds the record that id names.
+//! following an id one of those records holds (`query_followed`), which holds the record that id
+//! names; and the live read of the principals bound to a session's agents, by either name of the
+//! session.
 
 use ankurah::changes::{ChangeSet, ItemChange};
 use ankurah::property::{Json, Ref};
@@ -18,6 +20,8 @@ use fwd_core::model::*;
 use fwd_core::ops::{self, CreateTask, MessageContext};
 use fwd_core::project_graph::{ProjectGraph, RecordViews};
 use fwd_core::rules::Verb;
+use fwd_core::subject::SessionName;
+use fwd_core::working_set::Known;
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -268,22 +272,49 @@ async fn a_task_followed_by_its_id_is_held_wherever_it_is_and_once_finished_too(
     Ok(())
 }
 
-/// The principals bound to an agent of one Claude Code session, its own thread's and its
-/// subagents', are followed in their project, and a principal of another session, even one whose
-/// id starts with this one's, of a Codex thread, or of no agent, is not among them.
+/// The principals a reader of the session `name` listens to in alpha, by the subjects the node holds
+/// now.
+async fn bound_to_session(t: &Two, name: &str) -> Result<LiveQuery<PrincipalView>> {
+    let named = SessionName::parse(name)?.find(&t.alpha, &Known::read(&t.alpha).await?).await?;
+    let [listened] = &named.listened[..] else { panic!("one: {named:?}") };
+    Ok(t.alpha.query::<PrincipalView>(listened.selection()?)?)
+}
+
+/// Names an implementer of alpha `name`, bound to `subject`.
+async fn add(t: &Two, name: &str, subject: &str) -> Result<EntityId> {
+    ops::add_principal(&t.alpha, name, Some(AgentRole::Implementer), None, None, None, Some(subject)).await
+}
+
+/// The principals bound to an agent of a session named in full, its own thread's and its subagent's,
+/// are followed in their project, and a principal of another session, one whose key starts with this
+/// one's or another issuer's under the same key, or of no agent, is not among them.
 #[tokio::test]
-async fn the_principals_of_a_session_are_followed_and_no_others() -> Result<()> {
+async fn the_principals_of_a_session_named_in_full_are_followed_and_no_others() -> Result<()> {
     let t = two().await?;
-    let add = |name: &'static str, subject: &'static str| {
-        let alpha = t.alpha.clone();
-        async move { ops::add_principal(&alpha, name, Some(AgentRole::Implementer), None, None, None, Some(subject)).await }
-    };
-    let bound = t.alpha.query::<PrincipalView>(fwd_core::subject::of_session_selection("s1")?)?;
+    let bound = bound_to_session(&t, "zed9:s1").await?;
     assert_eq!(held(&bound).await?, ids(&[]));
-    let main = add("lead-s1", "claude-code:s1/main").await?;
-    let subagent = add("impl-s1", "claude-code:s1/a1").await?;
-    add("impl-s10", "claude-code:s10/main").await?;
-    add("impl-codex", "codex:s1/s1").await?;
+    let main = add(&t, "lead-s1", "zed9:s1/main").await?;
+    let subagent = add(&t, "impl-s1", "zed9:s1/a1").await?;
+    add(&t, "impl-s10", "zed9:s10/main").await?;
+    add(&t, "impl-theirs", "yak3:s1/s1").await?;
+    ops::ensure_principal(&t.alpha, "tester", "tester", PrincipalKind::Human, None).await?;
     assert_eq!(held(&bound).await?, ids(&[main, subagent]));
+    Ok(())
+}
+
+/// The same key followed alone holds the principals bound to it under each issuer the node holds,
+/// and none of another session of those issuers, nor of no agent.
+#[tokio::test]
+async fn the_principals_of_a_key_alone_are_followed_under_each_issuer_the_node_holds() -> Result<()> {
+    let t = two().await?;
+    let main = add(&t, "lead-s1", "zed9:s1/main").await?;
+    let theirs = add(&t, "impl-theirs", "yak3:s1/s1").await?;
+    let bound = bound_to_session(&t, "s1").await?;
+    add(&t, "impl-s10", "zed9:s10/main").await?;
+    add(&t, "impl-s2", "yak3:s2/s2").await?;
+    ops::ensure_principal(&t.alpha, "tester", "tester", PrincipalKind::Human, None).await?;
+    assert_eq!(held(&bound).await?, ids(&[main, theirs]));
+    let subagent = add(&t, "impl-s1", "zed9:s1/a1").await?;
+    assert_eq!(held(&bound).await?, ids(&[main, theirs, subagent]));
     Ok(())
 }

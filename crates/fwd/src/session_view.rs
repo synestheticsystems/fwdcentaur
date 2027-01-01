@@ -1,4 +1,4 @@
-//! `fwd session view`: the person's view of a Claude Code session, for a pane beside the chat, as
+//! `fwd session view`: the person's view of a session, for a pane beside the chat, as
 //! one JSON document on one line (`fwd_core::session_view` makes it), and with `--follow` again
 //! whenever it changes ([`follow`]). It reads every project of the node, so it runs from any
 //! directory and joins the daemon through any project it hosts, and it reads for the person,
@@ -13,7 +13,7 @@ use anyhow::{bail, Context as _, Result};
 use fwd_core::daemon::{self, Autostart, Client};
 use fwd_core::project::{NamedProject, Paths};
 use fwd_core::session_view::{self, Document, Held, Reader};
-use fwd_core::subject;
+use fwd_core::subject::SessionName;
 use std::io::Write;
 
 /// Prints the view of the session `session` once, or with `follow` for as long as the process
@@ -46,12 +46,12 @@ enum Named {
 }
 
 impl Viewing {
-    /// The view the command line asks for: a Claude Code session's id, which is refused when it is
-    /// none, read for the principal --as or FWD_AS names, else for the person this machine's
+    /// The view the command line asks for: that of a session, by a name of it, which is refused when
+    /// it is none, read for the principal --as or FWD_AS names, else for the person this machine's
     /// identity names ([`identity`]). The view is JSON alone, so another `--format` is refused
     /// rather than ignored.
     fn of(cli: &Cli, paths: &Paths, session: &str) -> Result<Viewing> {
-        subject::claude_code(session, subject::MAIN)?;
+        SessionName::parse(session)?;
         if let Some(format) = cli.format.filter(|format| *format != Format::Json) {
             bail!("`fwd session view` prints JSON alone, for a pane to draw; `--format {format:?}` is refused: leave it off");
         }

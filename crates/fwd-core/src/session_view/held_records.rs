@@ -8,6 +8,7 @@ use crate::former_ids::FormerIds;
 use crate::messages::MessageParts;
 use crate::model::PlacementView;
 use crate::project_graph::ProjectGraph;
+use crate::subject::Session;
 use crate::working_set::{self, Extent, Holding, Known, SectionKind, SessionHoldings};
 use ankurah::EntityId;
 use anyhow::Result;
@@ -44,13 +45,14 @@ fn extent() -> Extent {
 }
 
 impl HeldRecords {
-    /// Reads what the principals bound to the session whose key is `session` hold in the projects
-    /// `known` holds, for the person `reader` names, and which of the questions that ask that
-    /// person they have answered.
+    /// Reads what the principals bound to the session `session` hold in the projects `known` holds,
+    /// for the person `reader` names, and which of the questions that ask that person they have
+    /// answered. With no session the records are none, and the person is read all the same, since
+    /// what keeps them from answering is said of any view.
     pub(super) async fn read(
         graph: &ProjectGraph,
         known: &Known,
-        session: &str,
+        session: Option<&Session>,
         reader: Reader<'_>,
     ) -> Result<HeldRecords> {
         // Every project's, as `known` holds every project's principals.
@@ -59,8 +61,10 @@ impl HeldRecords {
             None => FormerIds::default(),
         };
         let mut person = Person::resolve(known, reader, &former);
-        let SessionHoldings { active: holdings, left_on_hold, retired } =
-            working_set::read_session(graph, known, session, &extent()).await?;
+        let SessionHoldings { active: holdings, left_on_hold, retired } = match session {
+            Some(session) => working_set::read_session(graph, known, session, &extent()).await?,
+            None => SessionHoldings::default(),
+        };
         let asked: Vec<EntityId> = holdings
             .iter()
             .flat_map(Holding::asked_by)

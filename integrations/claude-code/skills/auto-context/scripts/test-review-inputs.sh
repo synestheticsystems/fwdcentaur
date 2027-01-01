@@ -70,7 +70,7 @@ check 'the intentions come before the user’s messages' test "$(grep -m1 -oE 'R
 fake_fwd none 'printf "fwdcentaur context for lead-demo (lead) in demo.\nUse \`fwd inbox pop\` to read notifications.\n"'
 check 'with no intentions recorded for the session it says (none)' test "$(intentions <<< "$(with none short)")" = '(none)'
 
-fake_fwd unbound 'echo "fwd: nothing to show: no principal is bound to the Claude Code agent claude-code:short/main in any project; name yourself with \`fwd principal add <name> --role <role>\`"'
+fake_fwd unbound 'echo "fwd: nothing to show: no principal is bound to the agent claude-code:short/main in any project; name yourself with \`fwd principal add <name> --role <role>\`"'
 check 'a session with no principal in fwd is said not to use it, with no hint to join a project' \
   test "$(intentions <<< "$(with unbound short)")" = '(none: this session has no principal in fwd)'
 

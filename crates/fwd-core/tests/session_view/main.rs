@@ -13,10 +13,11 @@
 //! recorded one, followed through a record that gives the conversation to another session, and the
 //! memories attached to the session, followed as one is attached, touched or detached, on such a
 //! store too, and the counts held against the threshold, read without the view
-//! (`session_view::waiting`). How a read becomes a document is tested beside it
-//! (src/session_view/tests.rs).
+//! (`session_view::waiting`), and the view of a session of any harness, by its full id or its key
+//! alone. How a read becomes a document is tested beside it (src/session_view/tests.rs).
 
 mod active_intentions;
+mod any_harness;
 mod conversations;
 mod hold_reasons;
 mod memories;
@@ -36,7 +37,7 @@ use fwd_core::model::*;
 use fwd_core::ops::{self, CreateTask, MessageContext};
 use fwd_core::project_graph::{ProjectGraph, ProjectGraphError};
 use fwd_core::rules::Verb;
-use fwd_core::session_view::{self, Document, Reader};
+use fwd_core::session_view::{self, Document, Held, Reader};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -153,6 +154,15 @@ fn rows<'a>(json: &'a Value, kind: &str) -> Vec<&'a Value> {
     section["records"].as_array().into_iter().flatten().collect()
 }
 
+/// The live read, of those a view opens, of the principals of the project named `project` that are
+/// bound to the session's agents; fails the test where the view opens none.
+fn principals_read(reads: &BTreeSet<LiveRead>, project: &str) -> LiveRead {
+    let of_project =
+        |read: &&LiveRead| matches!(read, LiveRead::SessionPrincipals { project: p, .. } if p.name == project);
+    let read = reads.iter().find(of_project);
+    read.unwrap_or_else(|| panic!("the view does not listen to the session's principals: {reads:?}")).clone()
+}
+
 /// How long a test waits for a live read to call before it fails as one that never came.
 const NEVER: Duration = Duration::from_secs(60);
 
@@ -199,4 +209,15 @@ impl Following {
         *self.heard.entry(read.clone()).or_default() += 1;
         Some(read)
     }
+}
+
+/// The live reads of `held`, opened as a follower that has just read it opens them, each past its
+/// first results, so that the next call is a change's.
+async fn follow(graph: &ProjectGraph, held: &Held) -> Result<Following> {
+    let reads = held.live_reads();
+    let mut following = Following::open(graph, reads.clone())?;
+    for read in &reads {
+        following.until(read, 1).await;
+    }
+    Ok(following)
 }
