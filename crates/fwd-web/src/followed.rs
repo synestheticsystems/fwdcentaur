@@ -20,6 +20,8 @@
 //!
 //! Nothing that lists records reads through these queries: a list is its project's alone.
 
+use crate::kept_query::Keeping;
+use ankurah::error::RetrievalError;
 use ankurah::EntityId;
 use fwd_core::project_graph::{LiveFollow, RecordViews};
 use leptos::prelude::{on_cleanup, ArcTrigger, Notify, Owner, Track};
@@ -155,11 +157,24 @@ pub struct Following<R: RecordViews> {
     reading: Arc<Mutex<Reading>>,
     /// Runs again each reader that asked about an id, once the daemon answers the query.
     answers: ArcTrigger,
+    _keeping: Keeping,
 }
 
 impl<R: RecordViews> Following<R> {
     pub fn new(live: LiveFollow<R>) -> Following<R> {
-        Following { live, reading: Arc::default(), answers: ArcTrigger::new() }
+        let (reading, answers) = (Arc::<Mutex<Reading>>::default(), ArcTrigger::new());
+        let _keeping = Keeping::of(live.live().error(), {
+            let (live, reading, answers) = (live.clone(), reading.clone(), answers.clone());
+            move || {
+                let (live, reading, answers) = (live.clone(), reading.clone(), answers.clone());
+                // The ids as they are when it asks: its readers may have named others since.
+                async move {
+                    let ids = lock(&reading).asked.clone();
+                    read_for(&ids, &live, &reading, &answers).await
+                }
+            }
+        });
+        Following { live, reading, answers, _keeping }
     }
 
     /// The live query, to read the records it holds.
@@ -197,25 +212,45 @@ impl<R: RecordViews> Following<R> {
         spawn_local(async move {
             let this = following();
             let Some(ids) = lock(&this.reading).next_ids() else { return };
-            let answered = match this.live.follow_ids(&ids) {
-                Ok(()) => this.live.live().wait_durable_answered().await,
-                Err(e) => Err(e),
-            };
-            match answered {
-                Ok(()) => lock(&this.reading).answered(),
-                Err(e) => {
-                    tracing::warn!("a read of the records the page names failed: {e}");
-                    lock(&this.reading).failed(e.to_string());
-                }
+            if let Err(e) = read_for(&ids, &this.live, &this.reading, &this.answers).await {
+                tracing::warn!("a read of the records the page names failed: {e}");
             }
-            this.answers.notify();
         });
     }
+}
+
+/// Has `live` read for `ids` and records the daemon's answer in `reading`, for the readers that
+/// `answers` runs again.
+async fn read_for<R: RecordViews>(
+    ids: &BTreeSet<EntityId>,
+    live: &LiveFollow<R>,
+    reading: &Mutex<Reading>,
+    answers: &ArcTrigger,
+) -> Result<(), RetrievalError> {
+    let answer = match live.follow_ids(ids) {
+        Ok(()) => live.live().wait_durable_answered().await,
+        Err(e) => Err(e),
+    };
+    match &answer {
+        Ok(()) => lock(reading).answered(),
+        Err(e) => lock(reading).failed(e.to_string()),
+    }
+    answers.notify();
+    answer
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "cloud")]
+    use {
+        crate::kept_query::tests::{until, Hosted},
+        ankurah::signals::Peek,
+        ankurah_commons::records::TitleView,
+        fwd_core::model::ScopeView,
+        leptos::prelude::untrack,
+        std::sync::atomic::Ordering::Relaxed,
+    };
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
@@ -265,5 +300,31 @@ mod tests {
         assert_eq!(reading.answer_for(id(1)), Answer::Failed("the daemon refused".into()), "it cannot tell");
         reading.answered();
         assert_eq!((reading.answer_for(id(1)), reading.answer_for(id(2))), (Answer::NotHeld, Answer::NotHeld));
+    }
+
+    /// The server refuses a read of a record the page names by its id when the page is back: the page asks
+    /// again for the ids its readers name, and can tell of them again.
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn a_read_given_up_at_a_return_is_asked_for_again_for_the_ids_its_readers_name() -> anyhow::Result<()> {
+        let mut hosted = Hosted::open().await?;
+        let named = hosted.write("Named").await?;
+        let following = Following::<(ScopeView, TitleView)>::new(hosted.graph.follow_live(&BTreeSet::new())?);
+        let (named_by, none) = (Owner::new(), id(9));
+        assert!(named_by.with(|| following.name(named, || ())), "the query must be told of a new id");
+        named_by.with(|| following.name(none, || ()));
+        let ids = lock(&following.reading).next_ids().expect("ids to read for");
+        read_for(&ids, &following.live, &following.reading, &following.answers).await?;
+        let held = || following.live().live().peek().iter().map(|(scope, _)| scope.id()).collect::<Vec<_>>();
+        assert_eq!(held(), [named]);
+
+        hosted.come_back("While away", true).await?;
+        let answer = || untrack(|| following.answer_for(none));
+        until("the page cannot tell", || matches!(answer(), Answer::Failed(_))).await;
+        hosted.refuses.store(false, Relaxed);
+        until("it can again", || answer() == Answer::NotHeld).await;
+        assert!(following.live().live().error().peek().is_none());
+        assert_eq!(held(), [named], "read for the ids its readers name");
+        Ok(())
     }
 }

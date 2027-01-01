@@ -23,6 +23,7 @@
 //! keyed by appearance, so a live update never resets it.
 
 use crate::empty::LOADING;
+use crate::kept_query::KeptQuery;
 use crate::mentions::{MentionList, Mentions};
 use crate::navigation::{self, Head, Mounted, PendingFocus, Press, RowFacts, Step, Stop};
 use crate::query_cache::{Hold, QueryCache, QueryLayer};
@@ -30,10 +31,11 @@ use crate::referents::{self, Appearance, Appearances, Child, Level, Listing, Mod
 use crate::session::{self, graph};
 use crate::{anchor_row, decision_row, fmt, keys, lozenges, message_row, modes, person, scope_row, task_row};
 use ankurah::signals::Get as AnkurahGet;
-use ankurah::{EntityId, LiveQuery};
+use ankurah::EntityId;
 use futures::future::{FutureExt, RemoteHandle};
 use fwd_core::messages::MessageParts;
 use fwd_core::model::PlacementView;
+use fwd_core::project_graph::SelectedQuery;
 use leptos::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -109,7 +111,7 @@ pub enum Query {
 /// arrives an empty result means not yet rather than none, and a row says it is loading rather
 /// than that nothing hangs beneath it (task tcUrcN1T).
 pub struct Live {
-    query: LiveQuery<(PlacementView, MessageParts)>,
+    query: KeptQuery<(PlacementView, MessageParts)>,
     /// Set once the daemon has answered the query, or the query has failed.
     answered: ArcRwSignal<bool>,
     /// The wait for the daemon's answer, which ends when this is dropped: once the last row
@@ -120,7 +122,7 @@ pub struct Live {
 impl Live {
     /// `query`, with a wait beside it for the daemon's answer. A failure ends the wait too; the
     /// query's own error says what failed.
-    fn new(query: LiveQuery<(PlacementView, MessageParts)>) -> Live {
+    fn new(query: SelectedQuery<(PlacementView, MessageParts)>) -> Live {
         let answered = ArcRwSignal::new(false);
         let (wait, waiting) = {
             let (query, answered) = (query.clone(), answered.clone());
@@ -131,7 +133,7 @@ impl Live {
         }
         .remote_handle();
         spawn_local(wait);
-        Live { query, answered, _waiting: waiting }
+        Live { query: KeptQuery::new(query), answered, _waiting: waiting }
     }
 }
 

@@ -5,18 +5,20 @@
 //! (`store::standing_loaded`).
 
 use crate::followed::Answer;
+use crate::kept_query::KeptQuery;
 use ankurah::component::Views;
 use ankurah::error::RetrievalError;
 use ankurah::signals::Get as _;
 use ankurah::LiveQuery;
 use futures::future::{join_all, FutureExt, LocalBoxFuture};
+use fwd_core::project_graph::SelectedQuery;
 use leptos::prelude::{ArcRwSignal, Get as _, Set};
 use std::future::Future;
 use std::ops::Deref;
 
 /// A standing query, read as the live query it is.
 pub struct StandingQuery<R: Views + Clone + 'static> {
-    live: LiveQuery<R>,
+    live: KeptQuery<R>,
     /// Whether the daemon has answered it, or it failed.
     answered: ArcRwSignal<bool>,
 }
@@ -30,14 +32,16 @@ impl<R: Views + Clone + 'static> Deref for StandingQuery<R> {
 }
 
 impl<R: Views + Clone + 'static> StandingQuery<R> {
-    pub fn new(live: LiveQuery<R>) -> StandingQuery<R> {
-        StandingQuery { live, answered: ArcRwSignal::new(false) }
+    pub fn new(live: SelectedQuery<R>) -> StandingQuery<R> {
+        StandingQuery { live: KeptQuery::new(live), answered: ArcRwSignal::new(false) }
     }
 
     /// What the page can say of a record the query does not hold: read inside a closure, which then
-    /// runs again when that changes.
+    /// runs again when that changes. While a query that failed is asked for again, its record may be on
+    /// its way as at first.
     pub fn answer(&self) -> Answer {
-        answer_by(self.live.error().get().map(|error| error.to_string()), &self.answered)
+        let failure = self.live.error().get().map(|error| error.to_string());
+        answer_by(failure, &self.answered, self.live.is_behind())
     }
 
     /// Notes that the daemon has answered the query, which the log calls `what`, once it has.
@@ -47,12 +51,12 @@ impl<R: Views + Clone + 'static> StandingQuery<R> {
 }
 
 /// What the page can say of a record that a standing query does not hold, given why the query failed,
-/// if it did, and whether the daemon has answered it: the query keeps its own failure, which counts as
-/// an answer.
-fn answer_by(failure: Option<String>, answered: &ArcRwSignal<bool>) -> Answer {
+/// if it did, whether the daemon has answered it, and whether it is `behind`, given up since and not
+/// answered again: the query keeps its own failure, which counts as an answer.
+fn answer_by(failure: Option<String>, answered: &ArcRwSignal<bool>, behind: bool) -> Answer {
     match failure {
         Some(why) => Answer::Failed(why),
-        None if answered.get() => Answer::NotHeld,
+        None if answered.get() && !behind => Answer::NotHeld,
         None => Answer::Waiting,
     }
 }
@@ -92,7 +96,7 @@ mod tests {
     fn a_query_the_daemon_has_answered_waits_for_no_other() {
         let signal = || ArcRwSignal::new(false);
         let (tasks, messages, all) = (signal(), signal(), signal());
-        let of = |answered: &ArcRwSignal<bool>| untrack(|| answer_by(None, answered));
+        let of = |answered: &ArcRwSignal<bool>| untrack(|| answer_by(None, answered, false));
         let (tasks_come, tasks_answer) = oneshot::channel();
         let (messages_come, messages_answer) = oneshot::channel();
         let noted = |what, answered: &ArcRwSignal<bool>, answer: oneshot::Receiver<Result<(), RetrievalError>>| {
@@ -115,6 +119,8 @@ mod tests {
         page.run_until_stalled();
         assert!(all.get_untracked());
         let why = "the daemon is away".to_string();
-        assert_eq!(untrack(|| answer_by(Some(why.clone()), &messages)), Answer::Failed(why));
+        assert_eq!(untrack(|| answer_by(Some(why.clone()), &messages, true)), Answer::Failed(why));
+        // Asked for again, it has yet to answer, whatever it answered before.
+        assert_eq!(untrack(|| answer_by(None, &messages, true)), Answer::Waiting);
     }
 }

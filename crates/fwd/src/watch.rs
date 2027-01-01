@@ -163,7 +163,8 @@ impl Session {
     /// not only the local store's (empty on a new node), so that what the caller's snapshot does
     /// not hold arrives through the subscription.
     async fn open(client: Client, who: EntityId, tx: mpsc::UnboundedSender<NotificationView>) -> Result<Session> {
-        let query = client.graph.query::<NotificationView>(with_id("recipient = ? AND status = 'unread'", who)?)?;
+        let unread = with_id("recipient = ? AND status = 'unread'", who)?;
+        let query: LiveQuery<NotificationView> = client.graph.query(unread)?.into();
         tokio::time::timeout(ANSWER_TIMEOUT, query.wait_durable_answered()).await.map_err(|_| {
             anyhow!("the daemon did not answer the watch's query within {}s", ANSWER_TIMEOUT.as_secs())
         })??;

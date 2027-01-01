@@ -37,6 +37,7 @@
 //! badge counts the rows the page shows.
 
 use crate::cards::id_at;
+use crate::kept_query::KeptQuery;
 use crate::session::graph;
 use crate::store;
 use ankurah::signals::Get as AnkurahGet;
@@ -873,6 +874,7 @@ pub fn answers(reader: EntityId) -> (Memo<HashSet<EntityId>>, RwSignal<bool>) {
     } else {
         answered.set(true);
     }
+    let query = query.map(KeptQuery::new);
     let set = Memo::new(move |_| {
         let Some(query) = &query else { return HashSet::new() };
         answered_by(

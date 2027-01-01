@@ -280,7 +280,7 @@ async fn a_client_reads_an_intention_through_each_of_its_views_and_hears_it_rewo
         other => panic!("alpha's intention, followed from beta: {other:?}"),
     }
 
-    let project = ours.graph.query_all::<Whole>()?;
+    let project: ankurah::LiveQuery<Whole> = ours.graph.query_all()?.into();
     let named = theirs.graph.follow_live::<Whole>(&BTreeSet::from([id]))?;
     let (tx, mut retitled) = mpsc::unbounded_channel();
     let mut hearing = Vec::new();
