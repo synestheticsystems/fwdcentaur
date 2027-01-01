@@ -35,7 +35,8 @@ async fn a_second_write_rule_lets_through_a_record_that_is_not_the_persons() -> 
 
         let (ada, ines) = (shared.new_person("ada").await?, shared.new_person("ines").await?);
         let ctx = shared.signed_in(ada, Role::Person).await?;
-        let theirs = ProjectGraph::create_owned(shared.root.clone(), Uuid::new_v4(), "alpha", ines).await?;
+        let theirs =
+            ProjectGraph::create_owned(shared.root.clone(), Uuid::new_v4(), "alpha", ines, "ines", "Ines").await?;
         let placement = Placement { project: theirs.project() };
 
         let trx = ctx.begin();
@@ -69,7 +70,7 @@ async fn ownership_in_a_later_event_does_not_make_a_record_owned() -> Result<()>
     let shared = SharedNode::in_memory(&policy()).await?;
     let ada = shared.new_person("ada").await?;
     let ctx = shared.signed_in(ada, Role::Person).await?;
-    let graph = ProjectGraph::create_owned(ctx.clone(), Uuid::new_v4(), "alpha", ada).await?;
+    let graph = ProjectGraph::create_owned(ctx.clone(), Uuid::new_v4(), "alpha", ada, "ada", "Ada").await?;
     let placement = Placement { project: graph.project() };
 
     let trx = ctx.begin();
