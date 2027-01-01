@@ -100,6 +100,12 @@ pub fn session_ids_here() -> Option<SessionIds> {
     session_from_env(var(CLAUDE_CODE_SESSION_VAR).as_deref(), host_session_here().as_deref())
 }
 
+/// Whether this command runs in a Claude Code session: whether [`CLAUDE_CODE_SESSION_VAR`] holds
+/// anything in this process's environment, an id or not, where [`session_ids_here`] reads which.
+pub fn in_a_session() -> bool {
+    std::env::var_os(CLAUDE_CODE_SESSION_VAR).is_some_and(|value| !value.is_empty())
+}
+
 /// What [`CLAUDE_CODE_HOST_SESSION_VAR`] holds in this process's environment, a hook's or a command's.
 pub(super) fn host_session_here() -> Option<String> {
     var(CLAUDE_CODE_HOST_SESSION_VAR)

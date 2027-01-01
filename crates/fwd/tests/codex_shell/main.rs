@@ -17,7 +17,9 @@ use fwd_core::model::AgentRole;
 use fwd_core::project::{NamedProject, Paths};
 use fwd_core::{ops, session_key};
 use serde_json::{json, Value};
+use std::ffi::OsStr;
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -376,7 +378,8 @@ async fn a_thread_names_itself_once_and_then_adds_others_or_itself_again() -> Re
     s.json(&s.alpha, &env, &["principal", "retire", "impl-zed"])?;
     assert_eq!(s.adds(&env, &[], "impl-beside-one-retired")?, Value::Null);
     assert_eq!(s.whoami(&s.alpha, &env)?, (json!("tester"), Value::Null));
-    assert_eq!(s.adds(&env, &[], "impl-zed")?, own);
+    let back = s.json(&s.alpha, &env, &["principal", "add", "impl-zed"])?;
+    assert_eq!((&back["record"]["subject"], &back["record"]["agent_role"]), (&own, &json!("implementer")), "{back}");
     assert_eq!(s.whoami(&s.alpha, &env)?, (json!("impl-zed"), own));
 
     s.bind_beside("impl-two", &subject(ROOT, ROOT)).await?;
@@ -405,7 +408,74 @@ fn a_thread_bound_under_another_session_is_not_split_in_two() -> Result<()> {
     assert_eq!(s.adds(&now, &[], "impl-new")?, Value::Null);
 
     s.json(&s.alpha, &[], &["principal", "retire", "impl-zed"])?;
+    assert_eq!(s.adds(&now, &[], "impl-beside-one-retired-there")?, Value::Null);
     assert_eq!(s.json(&s.alpha, &now, &bind)?["subject"], subject(OTHER, SPAWNED));
+    Ok(())
+}
+
+/// A thread's own retired principal does not come back while another at work is bound to the thread's id
+/// under another session: two at work would make it two agents, and the daemon's MCP endpoint would
+/// refuse it under both. Once the other has retired, it comes back.
+#[test]
+fn a_retired_principal_does_not_come_back_beside_one_of_another_session() -> Result<()> {
+    let s = Scratch::new()?;
+    let (first, second) = (shell(ROOT, SPAWNED), shell(OTHER, SPAWNED));
+    s.json(&s.alpha, &first, &["principal", "add", "impl-zed", "--role", "implementer"])?;
+    s.json(&s.alpha, &first, &["principal", "retire", "impl-zed"])?;
+    s.unbound("impl-old", "implementer")?;
+    s.json(&s.alpha, &second, &["--as", "impl-old", "principal", "bind", "impl-old"])?;
+
+    let come_back = ["principal", "add", "impl-zed"];
+    let refused = s.refusal(&first, &come_back)?;
+    assert!(refused.contains(&format!("is bound to @impl-old as {}", subject(OTHER, SPAWNED))), "{refused}");
+    assert_eq!(s.principal("impl-zed")?["active"], false);
+    s.json(&s.alpha, &second, &["principal", "retire", "impl-old"])?;
+    s.json(&s.alpha, &first, &come_back)?;
+    assert_eq!(s.whoami(&s.alpha, &first)?, (json!("impl-zed"), json!(subject(ROOT, SPAWNED))));
+    Ok(())
+}
+
+/// A thread names itself as another's successor in one step, as any agent does: the successor is bound
+/// to it.
+#[test]
+fn a_thread_names_itself_as_the_successor_of_another() -> Result<()> {
+    let s = Scratch::new()?;
+    let env = shell(ROOT, ROOT);
+    s.unbound("lead-old", "lead")?;
+    let made = s.json(&s.alpha, &env, &["principal", "add", "lead-next", "--succeeds", "lead-old"])?;
+    assert_eq!(made["record"]["subject"], subject(ROOT, ROOT), "{made}");
+    assert_eq!(made["succeeded"]["active"], false, "{made}");
+    assert_eq!(s.whoami(&s.alpha, &env)?, (json!("lead-next"), json!(subject(ROOT, ROOT))));
+    Ok(())
+}
+
+/// A session has one lead, so a thread that names itself as one in a session that has a lead is
+/// refused: the one command typed without a name to act as that another shell would run and a thread's
+/// does not. With the name typed it makes a lead bound to nothing, as from any shell.
+#[test]
+fn a_thread_does_not_name_itself_a_second_lead_of_its_session() -> Result<()> {
+    let s = Scratch::new()?;
+    s.json(&s.alpha, &shell(ROOT, ROOT), &["principal", "add", "lead-zed", "--role", "lead"])?;
+    let spawned = shell(ROOT, SPAWNED);
+    let add = ["principal", "add", "lead-two", "--role", "lead"];
+    let refused = s.refusal(&spawned, &add)?;
+    assert!(refused.contains(&format!("the session codex:{ROOT} has a lead already, @lead-zed")), "{refused}");
+    assert_eq!(s.principals("lead-two")?, Vec::<Value>::new());
+    let made = s.json(&s.alpha, &spawned, &[&["--as", "lead-two"][..], &add].concat())?;
+    assert_eq!(made["record"]["subject"], Value::Null, "{made}");
+    Ok(())
+}
+
+/// A person's name is no thread's to take: `fwd principal add` with one adds the person again, as from
+/// any shell, though nobody is bound to the thread.
+#[test]
+fn a_thread_that_adds_a_person_adds_the_person_again() -> Result<()> {
+    let s = Scratch::new()?;
+    let person = s.principal("tester")?["id"].clone();
+    let added = s.ended(&s.alpha, "json", &shell(ROOT, ROOT), &["principal", "add", "tester"])?;
+    assert_eq!((added.status, added.err.as_str()), (Some(0), ""), "{added:?}");
+    let record = serde_json::from_str::<Value>(&added.out)?["record"].clone();
+    assert_eq!((&record["id"], &record["subject"]), (&person, &Value::Null), "{record}");
     Ok(())
 }
 
@@ -430,6 +500,17 @@ fn half_a_thread_and_a_thread_inside_claude_code_are_not_recognized() -> Result<
         s.same_from(&s.alpha, shell(ROOT, ROOT), &inside, args)?;
     }
     assert_eq!(s.whoami(&s.alpha, &[&inside[..], &shell(ROOT, ROOT)].concat())?, (json!("tester"), Value::Null));
+    // What Claude Code sets is the sign of its session, be it an id or not.
+    for no_id in [OsStr::new("no id/at all"), OsStr::from_bytes(b"\xff")] {
+        let out = s
+            .command(&s.alpha, "json", &shell(ROOT, ROOT), &["whoami"])
+            .env("CLAUDE_CODE_SESSION_ID", no_id)
+            .stdin(Stdio::null())
+            .output()?;
+        assert!(out.status.success(), "{out:?}");
+        let me: Value = serde_json::from_slice(&out.stdout)?;
+        assert_eq!((&me["principal"]["handle"], &me["codex_thread"]), (&json!("tester"), &Value::Null), "{no_id:?}");
+    }
     Ok(())
 }
 
@@ -483,7 +564,8 @@ fn the_persons_commands_are_not_the_threads() -> Result<()> {
 /// No move of a session's key runs for a thread. The store is one in which the move that a Claude Code
 /// agent's command makes would take a principal to the thread's subject: the thread's session has the
 /// id of a desktop session, a conversation is recorded for it, and a principal is bound to the same
-/// thread's id under that conversation. The thread's commands leave it bound where it is.
+/// thread's id under that conversation. It stays bound where it is whether a command of the thread's runs
+/// as any shell's or carries the thread: as the principal bound to it, to name the thread or to bind it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_threads_command_moves_no_principal_to_it() -> Result<()> {
     let s = Scratch::new()?;
@@ -500,14 +582,39 @@ async fn a_threads_command_moves_no_principal_to_it() -> Result<()> {
     let principals = ops::principals(&client.graph).await?;
     let would = session_key::catch_up(&client.graph, &subject(app, SPAWNED), &principals).await?;
     assert!(would.moves(), "the store is one in which the move would take the principal");
+    let stays = |after: &str| -> Result<()> {
+        assert_eq!(s.principal("impl-zed")?["subject"], subject(conversation, SPAWNED), "{after}");
+        Ok(())
+    };
 
     let env = shell(app, SPAWNED);
     for args in READS {
         s.same_from(&s.alpha, env, &[], args)?;
     }
     assert_eq!(s.adds(&env, &[], "impl-new")?, Value::Null);
-    assert_eq!(s.principal("impl-zed")?["subject"], subject(conversation, SPAWNED));
-    Ok(())
+    stays("commands that carry no thread")?;
+
+    assert_eq!(s.files_as(&shell(conversation, SPAWNED), &[])?, s.principal("impl-zed")?["id"]);
+    stays("a command as the principal itself")?;
+    for (session, thread, name) in [(app, OTHER, "impl-of-app"), (conversation, ROOT, "impl-of-conversation")] {
+        let env = shell(session, thread);
+        assert_eq!(s.adds(&env, &[], name)?, subject(session, thread));
+        assert_eq!(s.files_as(&env, &[])?, s.principal(name)?["id"]);
+        assert_eq!(s.principal(name)?["subject"], subject(session, thread));
+    }
+    stays("a thread of the session that names itself")?;
+
+    // Retired, it leaves the thread's id free to be bound, and the move would take it still.
+    s.json(&s.alpha, &[], &["principal", "retire", "impl-zed"])?;
+    let client = s.client().await?;
+    let principals = ops::principals(&client.graph).await?;
+    assert!(session_key::catch_up(&client.graph, &subject(app, SPAWNED), &principals).await?.moves());
+    s.unbound("impl-old", "implementer")?;
+    let bound = s.json(&s.alpha, &env, &["--as", "impl-old", "principal", "bind", "impl-old"])?;
+    assert_eq!(bound["subject"], subject(app, SPAWNED), "{bound}");
+    stays("the thread's bind")?;
+    assert_eq!(s.files_as(&env, &[])?, s.principal("impl-old")?["id"]);
+    stays("a command as the principal bound to the thread")
 }
 
 /// Whom a thread's command acts as is found in the project the command runs in: as the thread's

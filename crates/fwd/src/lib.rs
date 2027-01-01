@@ -9,7 +9,7 @@ use carried_agent::{AgentHere, CarriedAgent};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
-use codex::shell::bind_hint::BindHint;
+use codex::shell::told::Told;
 use fwd_core::anchor_name::{self, AnchorName};
 use fwd_core::anchoring::Resolution;
 use fwd_core::backup;
@@ -2985,7 +2985,11 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
         // The watch ends the process itself, after its last line or an error (`watch::run`).
         match watch::run(app, who, timeout.map(Duration::from_secs), count).await {}
     }
-    let bind_hint = BindHint::after(&app, &cli, project_typed);
+    let client = app.client.as_ref().expect("the CLI connected through its client");
+    let told = match &app.codex_thread {
+        Some(thread) => client.while_connected(Told::after(thread, &app, &cli, project_typed)).await?,
+        None => None,
+    };
     let command = cli.command;
     if app.format == Format::Pane {
         return pressed(&app, command, joining, stamping).await;
@@ -3000,7 +3004,6 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     // hook printed when the hook exits 7, and the notifications whose mark did reach the daemon
     // would reach no one.
     // A move run again finishes what it began, so its loss says to run it again.
-    let client = app.client.as_ref().expect("the CLI connected through its client");
     let stamped = if words == "task move" {
         client.while_finishing(body).await
     } else if writes && words != "inbox pop" {
@@ -3013,9 +3016,9 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     // running the command again, which would make the work twice: the error says that the work
     // is recorded.
     stamped.context(STAMP_FAILED)?;
-    if let Some(hint) = bind_hint {
-        // The command has done its work, which a hint that cannot be read does not fail.
-        if let Ok(Some(line)) = client.while_connected(hint.line(&app)).await {
+    if let Some(told) = told {
+        // The command has done its work, which a line that cannot be read does not fail.
+        if let Ok(Some(line)) = client.while_connected(told.line(&app)).await {
             app.note(line);
         }
     }

@@ -10,13 +10,14 @@
 //! A Codex thread has no session key (`fwd_core::session_key`): no conversation is recorded for it,
 //! and no principal is moved to its subject.
 
-pub(crate) mod bind_hint;
+mod bind_hint;
+pub(crate) mod told;
 
 use super::{bound_agent, refuse_split, ISSUER};
 use crate::carried_agent::AgentHere;
 use crate::{principal_json, Command, PrincipalCommand};
 use anyhow::Result;
-use fwd_core::model::PrincipalView;
+use fwd_core::model::{PrincipalKind, PrincipalView};
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::subject::{self, Agent, SeveralNotRetired};
 use fwd_core::{naming, ops};
@@ -50,7 +51,8 @@ fn from_env(session: Option<&str>, thread: Option<&str>) -> Option<Agent> {
 ///   it binds the principal named to it, and is refused where that would split the thread in two
 ///   ([`refuse_split`]);
 /// - with none named, while no principal at work is bound to the thread in the project. `principal
-///   add` carries the thread by a rule of its own ([`adds_itself`]).
+///   add` carries the thread by a rule of its own ([`adds_itself`]), and where it would bring the
+///   thread's retired principal back it is refused as a bind is where that would split the thread.
 pub(crate) async fn here(
     thread: &Agent,
     graph: &ProjectGraph,
@@ -63,13 +65,18 @@ pub(crate) async fn here(
     }
     let principals = ops::principals(graph).await?;
     let subject = thread.to_string();
+    let at_work = subject::bound_to(&principals, &subject).iter().any(|p| p.active().unwrap_or(false));
     if binds {
         refuse_split(&principals, thread)?;
     } else if let Command::Principal { command: PrincipalCommand::Add { handle, .. } } = command {
         if !adds_itself(thread, graph, &principals, handle).await? {
             return Ok(None);
         }
-    } else if !subject::bound_to(&principals, &subject).iter().any(|p| p.active().unwrap_or(false)) {
+        // What it makes or brings back is then at work.
+        if !at_work {
+            refuse_split(&principals, thread)?;
+        }
+    } else if !at_work {
         return Ok(None);
     }
     let principal = subject::principal_among(&principals, &subject)?;
@@ -80,13 +87,19 @@ pub(crate) async fn here(
 /// as, is the thread naming itself: where none of `principals`, the project's, is bound to the thread's
 /// id, retired or under another session, so that the one it makes is the thread's; or where `name` is
 /// one that is bound to the thread, which then adds itself again, to come back or to change its role. A
-/// thread that is a principal already and gives another name makes one for somebody else.
+/// thread that is a principal already and gives another name makes one for somebody else, and a person's
+/// name is no thread's: the command adds the person again.
 async fn adds_itself(thread: &Agent, graph: &ProjectGraph, principals: &[PrincipalView], name: &str) -> Result<bool> {
+    let named = naming::principal_named(graph, naming::bare(name), None).await?;
+    if let Some(p) = &named {
+        if p.kind()? == PrincipalKind::Human {
+            return Ok(false);
+        }
+    }
     let has_its_id = |bound: Agent| bound == *thread || thread.has_its_id_in_another_session(&bound);
     if !principals.iter().filter_map(bound_agent).any(has_its_id) {
         return Ok(true);
     }
-    let named = naming::principal_named(graph, naming::bare(name), None).await?;
     Ok(named.as_ref().and_then(bound_agent).is_some_and(|bound| bound == *thread))
 }
 

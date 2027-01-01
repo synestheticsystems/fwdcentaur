@@ -2,7 +2,7 @@
 //! nobody is bound to runs every such command as it always did, so nothing else would tell it.
 
 use super::refuse_split;
-use crate::{App, Cli, Format};
+use crate::{App, Cli};
 use anyhow::Result;
 use fwd_core::model::PrincipalView;
 use fwd_core::subject::Agent;
@@ -20,17 +20,13 @@ pub(crate) struct BindHint {
 }
 
 impl BindHint {
-    /// What the line is decided by once the command `cli`, which runs as `app` says, has run: none for
-    /// a command that is no thread's, or that carries its thread, as `principal bind` does, or that
-    /// names nobody to act as. None for a hook's command either, whose standard error nobody reads
-    /// while it succeeds. `project_typed` is whether `--project` was typed.
-    pub(crate) fn after(app: &App, cli: &Cli, project_typed: bool) -> Option<BindHint> {
-        if app.subject.is_some() || app.format == Format::Hook {
-            return None;
-        }
+    /// What the line is decided by once the command `cli`, typed in the shell of `thread` and run as
+    /// `app` says without carrying the thread, has run: none for one that names nobody to act as.
+    /// `project_typed` is whether `--project` was typed.
+    pub(super) fn after(thread: &Agent, app: &App, cli: &Cli, project_typed: bool) -> Option<BindHint> {
         let elsewhere = project_typed || app.placed_in.is_some();
         Some(BindHint {
-            thread: app.codex_thread.clone()?,
+            thread: thread.clone(),
             named: cli.act_as.clone()?,
             elsewhere: elsewhere.then(|| app.project.name.clone()),
         })
@@ -39,7 +35,7 @@ impl BindHint {
     /// The line, where the command it names would bind the principal to the thread: none where that
     /// principal is retired, which binding would not bring back, or where the bind is refused. Read from
     /// the project's principals as the command left them.
-    pub(crate) async fn line(&self, app: &App) -> Result<Option<String>> {
+    pub(super) async fn line(&self, app: &App) -> Result<Option<String>> {
         let principals = ops::principals(app.graph()).await?;
         let Some(p) = self.acted_as(app, &principals) else { return Ok(None) };
         if !p.active()? || refuse_split(&principals, &self.thread).is_err() {

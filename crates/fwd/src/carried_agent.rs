@@ -49,7 +49,7 @@ impl CarriedAgent {
             return Ok(Some(CarriedAgent::ClaudeCode(ids)));
         }
         let no_agents = words.split(' ').next().is_some_and(|word| NOT_FOR_AN_AGENT.contains(&word));
-        if no_agents || claude_code::agent_ids::session_ids_here().is_some() {
+        if no_agents || claude_code::agent_ids::in_a_session() {
             return Ok(None);
         }
         Ok(codex::shell::thread_here().map(CarriedAgent::Codex))

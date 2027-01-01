@@ -110,6 +110,55 @@ async fn a_thread_is_told_of_no_bind_that_would_not_serve_it() -> Result<()> {
     Ok(())
 }
 
+/// The lead of a thread's session is one at work that holds lead: an implementer at work there and a lead
+/// that has retired keep no thread of it from being told, or from binding the lead it works as.
+#[test]
+fn a_session_with_no_lead_at_work_takes_the_one_a_thread_binds() -> Result<()> {
+    let s = Scratch::new()?;
+    s.json(&s.alpha, &shell(ROOT, SPAWNED), &["principal", "add", "impl-zed", "--role", "implementer"])?;
+    s.json(&s.alpha, &shell(ROOT, OTHER), &["principal", "add", "lead-gone", "--role", "lead"])?;
+    s.json(&s.alpha, &[], &["principal", "retire", "lead-gone"])?;
+    s.unbound("lead-old", "lead")?;
+    let (env, thread) = (shell(ROOT, ROOT), subject(ROOT, ROOT));
+    let read = s.ended(&s.alpha, "json", &env, &["--as", "lead-old", "task", "list"])?;
+    assert_eq!(read.err, hint("lead-old", "", &thread));
+    let bound = s.json(&s.alpha, &env, &["--as", "lead-old", "principal", "bind", "lead-old"])?;
+    assert_eq!(bound["subject"], thread, "{bound}");
+    Ok(())
+}
+
+/// `fwd principal add` with no name to act as, by which a lead that works by `--as` may add a helper, says
+/// where it makes the principal the thread's: one it makes, as another's successor too, and one it brings
+/// back. It says nothing where the principal is bound to nothing, where it was at work on the thread
+/// already, or in a hook's output.
+#[test]
+fn a_thread_is_told_when_a_principal_it_adds_is_its_own() -> Result<()> {
+    let s = Scratch::new()?;
+    let bound = |name: &str, (session, thread): (&str, &str)| {
+        format!(
+            "fwd: @{name} is bound to this thread ({}) now: from here on the thread's commands in project `alpha` act as it where they give neither `--as` nor FWD_AS\n",
+            subject(session, thread)
+        )
+    };
+    let env = shell(ROOT, ROOT);
+    let said = |env: &[(&str, &str)], format: &str, args: &[&str]| -> Result<String> {
+        let ended = s.ended(&s.alpha, format, env, args)?;
+        assert_eq!(ended.status, Some(0), "{args:?}: {ended:?}");
+        Ok(ended.err)
+    };
+    let add = |name| ["principal", "add", name, "--role", "implementer"];
+    assert_eq!(said(&env, "json", &add("impl-1"))?, bound("impl-1", (ROOT, ROOT)));
+    assert_eq!(said(&env, "json", &add("impl-1"))?, "", "it was at work on the thread");
+    assert_eq!(said(&env, "json", &add("impl-2"))?, "", "it is bound to nothing");
+    s.json(&s.alpha, &env, &["principal", "retire", "impl-1"])?;
+    assert_eq!(said(&env, "text", &["principal", "add", "impl-1"])?, bound("impl-1", (ROOT, ROOT)));
+    let succeeds = ["principal", "add", "impl-3", "--succeeds", "impl-2"];
+    assert_eq!(said(&shell(ROOT, SPAWNED), "json", &succeeds)?, bound("impl-3", (ROOT, SPAWNED)));
+    assert_eq!(said(&shell(OTHER, OTHER), "hook", &add("impl-4"))?, "");
+    assert_eq!(s.principal("impl-4")?["subject"], subject(OTHER, OTHER));
+    Ok(())
+}
+
 /// `fwd whoami` says the thread, its session by the name `fwd session view` takes, and who is bound to
 /// it in the project, whoever the command acts as: nobody, one at work, or two, of whom neither is the
 /// thread's. A shell that is no thread's has none.
