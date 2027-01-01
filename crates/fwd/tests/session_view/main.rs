@@ -4,6 +4,8 @@
 //! projects, alpha and beta, that the person `tester` made.
 
 mod any_harness;
+#[path = "../common/environment.rs"]
+mod environment;
 mod follow;
 mod once;
 mod stream;
@@ -61,18 +63,7 @@ impl Scratch {
             .env("FWD_RUNTIME_DIR", self.dir.path().join("run"))
             .env("FWD_DATA_DIR", self.dir.path().join("data"))
             .env("FWD_DEV_RUNNER_DIR", self.dir.path().join("dev-runner"));
-        for name in [
-            "FWD_PROJECT",
-            "FWD_AS",
-            "FWD_SCOPE",
-            "FWD_DAEMON_BIN",
-            "FWD_HANDLE",
-            "FWD_CLAUDE_SESSION",
-            "FWD_CLAUDE_AGENT",
-            "FWD_CLAUDE_APP_SESSION",
-            "CLAUDE_CODE_SESSION_ID",
-            "CLAUDE_CODE_HOST_SESSION_ID",
-        ] {
+        for name in environment::OF_THE_CALLER {
             command.env_remove(name);
         }
         if let Some(agent) = agent {

@@ -1,10 +1,22 @@
 //! The daemon's MCP endpoint (crates/fwd/src/mcp.rs; task jDv1EY7K), called by a real MCP client,
 //! rmcp's Streamable HTTP client, against a scratch daemon of each test's own: the lead's and an
 //! implementer's work through it, each call attributed to the thread whose metadata it carries, and
-//! the same refusals the CLI gives, which the tests compare with the CLI's own where they can.
+//! the same refusals the CLI gives, which the tests compare with the CLI's own where they can; and the
+//! active hour that a thread's first call opens for its session.
+
+#[path = "common/clock.rs"]
+mod clock;
+
+#[path = "common/environment.rs"]
+mod environment;
 
 use anyhow::{anyhow, Result};
+use clock::early_in_an_hour;
 use fwd_core::anchoring::git;
+use fwd_core::daemon::{self, Autostart};
+use fwd_core::model::{ActiveHourView, AgentRole};
+use fwd_core::ops;
+use fwd_core::project::{NamedProject, Paths};
 use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorCode, RequestMetaObject};
 use rmcp::service::{RunningService, ServiceError};
 use rmcp::transport::StreamableHttpClientTransport;
@@ -46,18 +58,7 @@ impl Scratch {
             .env("FWD_RUNTIME_DIR", self.dir.path().join("run"))
             .env("FWD_DATA_DIR", self.dir.path().join("data"))
             .env("FWD_DEV_RUNNER_DIR", self.dir.path().join("dev-runner"));
-        for name in [
-            "FWD_PROJECT",
-            "FWD_AS",
-            "FWD_SCOPE",
-            "FWD_DAEMON_BIN",
-            "FWD_HANDLE",
-            "FWD_CLAUDE_SESSION",
-            "FWD_CLAUDE_AGENT",
-            "FWD_CLAUDE_APP_SESSION",
-            "CLAUDE_CODE_SESSION_ID",
-            "CLAUDE_CODE_HOST_SESSION_ID",
-        ] {
+        for name in environment::OF_THE_CALLER {
             command.env_remove(name);
         }
         command.envs(env.iter().copied());
@@ -499,7 +500,7 @@ async fn each_thread_is_one_principal_however_its_calls_arrive() -> Result<()> {
 }
 
 /// A lead from before automatic attachment, which worked by `--as` (lead-codex), is carried over to
-/// its thread by the person, in a terminal (`fwd admin bind`), never by the thread choosing it; the
+/// its thread by the person, in a terminal (`fwd admin bind`), and by no tool the thread calls; the
 /// bind takes only such a lead, and never replaces a principal the thread has already.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_person_binds_a_lead_from_before_to_its_thread_and_nothing_else() -> Result<()> {
@@ -509,8 +510,11 @@ async fn the_person_binds_a_lead_from_before_to_its_thread_and_nothing_else() ->
     let t = Thread::top("019a3333-0000-7000-8000-00000000000a");
     let whoami = ok(&client, &t, "whoami", json!({"project": "mcp"})).await?;
     assert_eq!(whoami["principal"], Value::Null);
-    assert!(whoami["bind_instead"].as_str().unwrap().contains(&format!("--subject {}", t.subject())), "{whoami}");
-    // A thread never takes over another principal itself: its name is another's.
+    let bind = whoami["bind_instead"].as_str().unwrap();
+    assert!(bind.contains(&format!("fwd admin bind <its name> --subject {} --project 'mcp'", t.subject())), "{whoami}");
+    let by_itself = "by the thread itself, from its shell, in a Codex not started inside a Claude Code session: fwd --as <its name> --project 'mcp' principal bind <its name>; or";
+    assert!(bind.contains(by_itself), "{whoami}");
+    // No tool lets a thread take over another principal: its name is another's.
     let why = refused(&client, Some(t.meta()), "principal_add", json!({"handle": "lead-old", "role": "lead"})).await?;
     assert!(why.contains("is taken"), "{why}");
 
@@ -565,6 +569,8 @@ async fn the_person_binds_a_lead_from_before_to_its_thread_and_nothing_else() ->
     let v = Thread::top("019a3333-0000-7000-8000-00000000000c");
     let not_lead = s.output(&["admin", "bind", "impl-x", "--subject", &v.subject()])?.expect_err("not a lead");
     assert!(not_lead.contains("is not a lead"), "{not_lead}");
+    let by_the_thread = "or is bound by the thread from its shell, `fwd --as <its name> principal bind <its name>`";
+    assert!(not_lead.contains(by_the_thread), "{not_lead}");
     for subject in ["claude-code:s/main", "zed9:s/main"] {
         let not_codexs = s.output(&["admin", "bind", "lead-two", "--subject", subject])?.expect_err("not Codex");
         let words = format!("`{subject}` is not a Codex thread's subject, `codex:<session id>/<thread id>`, which `whoami` over the daemon's MCP endpoint gives the thread that calls it; a Claude Code agent takes over a principal from before the plugin itself, with `fwd --as <name> principal bind <name>`");
@@ -576,6 +582,42 @@ async fn the_person_binds_a_lead_from_before_to_its_thread_and_nothing_else() ->
     let refused_agent =
         s.output_with(&["admin", "bind", "lead-two", "--subject", &v.subject()], &agent)?.expect_err("refused");
     assert!(refused_agent.contains("is the person's"), "{refused_agent}");
+    Ok(())
+}
+
+/// The commands `whoami` gives a thread nobody is bound to name its project quoted for a shell, whatever
+/// the name holds.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_binds_a_thread_is_given_quote_the_projects_name() -> Result<()> {
+    let s = Scratch::new()?;
+    s.run(&["project", "rename", "gamma's"])?;
+    let t = Thread::top("019a3333-0000-7000-8000-00000000000e");
+    let whoami = ok(&s.client().await?, &t, "whoami", json!({"project": "gamma's"})).await?;
+    let bind = whoami["bind_instead"].as_str().unwrap_or_default();
+    assert_eq!(bind.matches(r"--project 'gamma'\''s'").count(), 2, "{whoami}");
+    Ok(())
+}
+
+/// A thread two principals at work are bound to is refused at the endpoint with the way out it has in its
+/// shell.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_two_principals_are_bound_to_is_told_how_it_retires_one() -> Result<()> {
+    let s = Scratch::new()?;
+    let t = Thread::top("019a3333-0000-7000-8000-00000000000f");
+    let shown = s.json(&["project", "show"])?;
+    let project = NamedProject { id: shown["id"].as_str().unwrap_or_default().parse()?, name: "mcp".into() };
+    let paths = Paths { runtime_dir: s.dir.path().join("run"), data_dir: s.dir.path().join("data") };
+    let daemon = daemon::ensure_daemon(&paths, &project, Autostart::Never).await?;
+    for name in ["impl-one", "impl-two"] {
+        let (role, subject) = (Some(AgentRole::Implementer), t.subject());
+        let adding = ops::add_principal(&daemon.graph, name, role, None, None, None, Some(&subject));
+        daemon.while_writing(adding).await?;
+    }
+    let client = s.client().await?;
+    for (tool, args) in [("whoami", json!({"project": "mcp"})), ("task_create", json!({"title": "by whom"}))] {
+        let why = refused(&client, Some(t.meta()), tool, args).await?;
+        assert!(why.contains("or the thread itself does from its shell, where a command given `--as`"), "{why}");
+    }
     Ok(())
 }
 
@@ -722,5 +764,35 @@ async fn a_web_page_cannot_reach_the_endpoint() -> Result<()> {
     assert!(from_page.starts_with("HTTP/1.1 403"), "{from_page}");
     let from_process = send(None)?;
     assert!(from_process.starts_with("HTTP/1.1 200"), "{from_process}");
+    Ok(())
+}
+
+/// A thread's first tool call of an hour opens the hour for the thread's session, a read that makes no
+/// principal among them, and a call of a thread it spawned, which is of the same session, adds no record.
+/// What the endpoint answers of itself is no command, and opens none.
+#[tokio::test]
+async fn a_threads_first_call_of_an_hour_opens_it_for_its_session() -> Result<()> {
+    early_in_an_hour();
+    let s = Scratch::new()?;
+    let client = s.client().await?;
+    let shown = s.json(&["project", "show"])?;
+    let project = NamedProject { id: serde_json::from_value(shown["id"].clone())?, name: "mcp".into() };
+    let paths = Paths { runtime_dir: s.dir.path().join("run"), data_dir: s.dir.path().join("data") };
+    let joined = daemon::ensure_daemon(&paths, &project, Autostart::Never).await?;
+    let sessions = async || {
+        let hours = joined.graph.all::<ActiveHourView>().await?;
+        Ok::<_, anyhow::Error>(hours.iter().map(|hour| hour.session()).collect::<Result<Vec<_>, _>>()?)
+    };
+
+    let lead = Thread::top("019f2d3a-0000-7000-8000-0000000000c1");
+    ok(&client, &lead, "whoami", json!({})).await?;
+    assert_eq!(sessions().await?, [""; 0]);
+    ok(&client, &lead, "task_list", json!({})).await?;
+    assert!(s.bound_to(&lead.subject())?.is_empty(), "the read made a principal");
+    assert_eq!(sessions().await?, [format!("codex:{}", lead.session)]);
+
+    let spawned = Thread::spawned("019f2d3a-0000-7000-8000-0000000000c2", &lead);
+    ok(&client, &spawned, "task_create", json!({"title": "Retry on disconnect"})).await?;
+    assert_eq!(sessions().await?, [format!("codex:{}", lead.session)]);
     Ok(())
 }

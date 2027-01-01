@@ -5,10 +5,11 @@ use ankurah::EntityId;
 use ankurah_commons::git::RepositoryView;
 use ankurah_commons::records::{EditedView, TitleView};
 use anyhow::{anyhow, bail, Context as _, Result};
+use carried_agent::{with_its_own_way_out, AgentHere, CarriedAgent};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
-use claude_code::agent_ids::{self, AgentIds};
+use codex::shell::told::{self, Told};
 use fwd_core::anchor_name::{self, AnchorName};
 use fwd_core::anchoring::Resolution;
 use fwd_core::backup;
@@ -27,7 +28,7 @@ use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
 use fwd_core::question_priority;
 use fwd_core::rules::{self, DecisionMove, Verb};
 use fwd_core::session_key::{self, Key, Origin};
-use fwd_core::subject::{self, Session, SessionName};
+use fwd_core::subject::{self, Agent, Session, SessionName};
 use fwd_core::task_move;
 use fwd_core::working_set::Holder;
 use serde::{Deserialize, Serialize};
@@ -36,9 +37,17 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod active_hours;
 mod agent_context;
+mod carried_agent;
 mod claude_code;
+mod codex;
+// A store whose cap a test lowers, for the tests of each command that reads a store too large to read whole.
+#[cfg(test)]
+#[path = "../../fwd-core/tests/common/mod.rs"]
+mod common;
 mod dev_runner;
+mod fading;
 mod intentions;
 pub mod mcp;
 mod mcp_stdio;
@@ -116,12 +125,16 @@ struct Cli {
     /// Act as the project's principal with this name (`impl-alice`), which an agent gave itself with
     /// `fwd principal add <name> --role <role>`, or with this id (whole, or its first six characters
     /// or more); a name the project has no principal for is refused, never made, and a name two or
-    /// more principals share is refused, listing each by its id. Local trust only. A command the fwd
-    /// plugin stamped with a Claude Code agent (FWD_CLAUDE_SESSION and FWD_CLAUDE_AGENT), and a hook's
-    /// command given `--format hook` with the hook's JSON on standard input, acts as the principal
-    /// bound to that agent instead: there FWD_AS is not read, and --as is refused unless it names
-    /// that principal, except by `fwd principal bind`, which reads it, and by the hook of a session's
-    /// own thread that no principal is bound to, which acts as the principal --as or FWD_AS names.
+    /// more principals share is refused, listing each by its id. Local trust only. In a Codex thread's
+    /// shell, outside any Claude Code session, a command other than `ui` given neither this nor FWD_AS
+    /// acts as the principal at work bound to the thread, where there is one, else as the person;
+    /// given either, it acts as in any other shell.
+    /// A command the fwd plugin stamped with a Claude Code agent (FWD_CLAUDE_SESSION and
+    /// FWD_CLAUDE_AGENT), and a hook's command given `--format hook` with the hook's JSON on standard
+    /// input, acts as the principal bound to that agent instead: there FWD_AS is not read, and --as is
+    /// refused unless it names that principal, except by `fwd principal bind`, which reads it, and by
+    /// the hook of a session's own thread that no principal is bound to, which acts as the principal
+    /// --as or FWD_AS names.
     /// A command the plugin did not stamp, in a Claude Code session one of whose agents is bound,
     /// acts as the principal a --as typed on its command line names, a choice no agent inherits, and
     /// is refused its writes with FWD_AS alone, which every agent of the session inherits; with
@@ -464,10 +477,10 @@ enum Command {
     /// it, its unread notifications and the ready tasks it could start; then the memories attached to
     /// it.
     ///
-    /// Without an agent (no stamp, no hook's JSON, no --session), it reads for the principal the
-    /// command acts as, in its project. The text, and the JSON a panel draws, list each record on
-    /// one line by its id, and end, when they do not give a list whole, with a line that says so and
-    /// names the command that does.
+    /// Without an agent (no stamp, no hook's JSON, no Codex thread as its subject, no --session), it
+    /// reads for the principal the command acts as, in its project. The text, and the JSON a panel
+    /// draws, list each record on one line by its id, and end, when they do not give a list whole,
+    /// with a line that says so and names the command that does.
     // The name it had before is read as it, and listed nowhere (`agent_context::old_name`).
     #[command(alias = agent_context::old_name::NAME)]
     Context {
@@ -521,7 +534,8 @@ enum AdminCommand {
     /// Bind the lead from before automatic attachment, which worked by `--as` and is bound to no
     /// thread, to the Codex thread that now does its job, so that the thread's calls to the daemon's
     /// MCP endpoint act as that lead, keeping its name, history and inbox: the person's deliberate
-    /// step, since an agent never chooses another principal to act as.
+    /// step. A thread no principal is bound to can do it itself, from its shell: `fwd --as <lead>
+    /// principal bind <lead>`.
     ///
     /// The subject is `codex:<session id>/<thread id>`, which the `whoami` tool of the daemon's MCP
     /// endpoint gives the thread that calls it. Refused for anyone but a lead at work that is bound
@@ -538,6 +552,22 @@ enum AdminCommand {
         #[arg(long)]
         subject: String,
     },
+    /// Write down the hours in which each session's agents wrote in the project before fwd kept its
+    /// active hours, as its records show them: once in each project, after the first install of a build
+    /// that keeps them.
+    ///
+    /// It writes every hour that the records show and the project does not hold, whenever the act was. An
+    /// hour is taken from who made, edited or ended a record, and when, and is the session's that the
+    /// writer is bound to now; one in which an agent only read shows nowhere and is not found, and no
+    /// writer is guessed. Each is marked as written by a migration. Running it again finishes a run that
+    /// was cut off, and writes nothing unless the records have changed since and show more. Run it one at a
+    /// time in a project: two at once may each write the same hour.
+    ///
+    /// It prints, for each session that the project holds such an hour of, how many it wrote and how many
+    /// the project holds. `held` counts each hour once, and none that a command of the session recorded
+    /// too. It also counts the principals it left out because their conversation is recorded for more than
+    /// one session, with their hours: one in which two of them wrote is counted for each.
+    RecordPastHours,
     /// Copy every project's graph, with the files beside it in the data folder, into a new dated
     /// folder while the daemon runs, and remove the oldest backups beyond --keep.
     ///
@@ -692,16 +722,17 @@ enum PrincipalCommand {
         #[arg(long)]
         all: bool,
     },
-    /// Name yourself as an agent and select your role: the agent with this name belongs to the
-    /// project from now on, so the page's pickers offer it. Run from a Claude Code session with the
-    /// fwd plugin, it binds the principal to the agent that runs it, whose commands act as it from
-    /// then on with no `--as`; elsewhere `--as <name>` acts as it. Made when no principal has the
-    /// name. Choose a name no other principal of the project has (`fwd principal list --all`): a
-    /// name one principal has is refused, saying whose it is, unless you act as that principal (the
-    /// one your agent is bound to, or without the plugin `--as` or FWD_AS naming it), when it brings
-    /// it back after it retired, as a subagent that retired itself does when its lead resumes it, or
-    /// changes its role; a name two or more share is refused, listing each by its id, which this
-    /// takes too.
+    /// Name yourself as an agent and select your role: the agent with this name belongs to the project
+    /// from now on, so the page's pickers offer it. Run from a Claude Code session with the fwd
+    /// plugin, or with neither `--as` nor FWD_AS from the shell of a Codex thread, outside any Claude
+    /// Code session, that has no principal here, it binds the principal to the agent that runs it,
+    /// whose commands act as it from then on with no `--as`; elsewhere `--as <name>` acts as it. Made
+    /// when no principal has the name. Choose a name no other principal of the project has (`fwd principal list --all`): a name
+    /// one principal has is refused, saying whose it is, unless you act as that principal (the one
+    /// your agent is bound to, or without the plugin `--as` or FWD_AS naming it), when it brings it
+    /// back after it retired, as a subagent that retired itself does when its lead resumes it, or
+    /// changes its role; a name two or more share is refused, listing each by its id, which this takes
+    /// too.
     ///
     /// Every agent selects one role of the fixed set: lead (coordinates the project's work with its
     /// person), triage (answers first for the scopes it serves: the questions asked of no one about
@@ -794,13 +825,14 @@ enum PrincipalCommand {
         #[arg(allow_hyphen_values = true)]
         handle: String,
     },
-    /// Take over, from a Claude Code session with the fwd plugin, a principal from before the
-    /// plugin that no agent is bound to (`claude`, a pilot's lead), so that this agent's commands
-    /// act as it from now on. The name is said twice, `fwd --as claude principal bind claude`,
-    /// since it is done once and on purpose. Refused without the plugin's stamp, for an agent bound
-    /// already, for a person, and for a principal another agent is bound to, which a relaunched
-    /// agent succeeds instead; and for a lead while another lead is bound to an agent of the same
-    /// session, which has one.
+    /// Take over a principal that no agent is bound to, such as one you worked as by `--as`, from a
+    /// Codex thread's shell, outside any Claude Code session, or a Claude Code session with the fwd
+    /// plugin, so that this agent's commands act as it from now on. A retired one stays retired until `fwd principal add <its
+    /// name>`, given neither `--as` nor FWD_AS, brings it back. The name is said twice, `fwd --as
+    /// claude principal bind claude`, since it is done once and on purpose. Refused from any other
+    /// shell; and for an agent bound already, for a person, and for a principal another agent is bound
+    /// to, which a relaunched agent succeeds instead; and for a lead while another lead is bound to an
+    /// agent of the same session, which has one.
     Bind {
         /// The principal's name, or its id.
         #[arg(allow_hyphen_values = true)]
@@ -1690,6 +1722,20 @@ enum SessionCommand {
         #[arg(long)]
         follow: bool,
     },
+    /// What a session's agents hold, of any project, each thing with its age: how many of the session's
+    /// active hours have begun since the session last used it, and some more where that use is a mention,
+    /// which weighs less than work or a touch and makes no thing stand. With it go the hours of the clock
+    /// since that use, when the thing was last worked on, touched and mentioned, whether by its age it
+    /// stands, fades or is forgotten, and how many things of each kind do each. What could not be read is
+    /// not known, and is counted so. Nothing is hidden or ended for any of it, and no other command and no
+    /// page goes by it. It writes the active hour that an agent's own run of it opens, where it names no
+    /// session, and nothing else.
+    #[command(hide = true)]
+    Fading {
+        /// The session, as `fwd session view` takes one: its key, the id of any of its recorded
+        /// conversations, or its full id, `<issuer>:<key>`; your own where none is named.
+        session: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1735,11 +1781,16 @@ struct App {
     /// bound, since any of them may have run the command ([`caller`]). Only the principal itself
     /// adds an existing principal again (`ops::add_principal`).
     acting: Option<EntityId>,
-    /// The Claude Code agent the fwd plugin stamped the command with, or whose hook runs it,
-    /// `claude-code:<key>/<agent>`, the key its session's (`fwd_core::subject`), when there is one.
+    /// The subject (`fwd_core::subject`) of the agent the command carries in the project it runs in
+    /// ([`CarriedAgent::here`]), when it carries one: of the Claude Code agent the fwd plugin stamped
+    /// it with, or whose hook runs it, or of a Codex thread.
     subject: Option<String>,
+    /// The Codex thread whose shell the command was typed in, whoever it acts as, so also where it runs
+    /// as one that carries no agent (`codex::shell::here`) and `subject` is none. None for a command
+    /// the daemon runs for an MCP caller.
+    codex_thread: Option<Agent>,
     /// The key of the Claude Code session the command runs in, and where it comes from: the key in
-    /// `subject` for a command that carries an agent, else from the ids Claude Code sets in every
+    /// `subject` for a command that carries its agent, else from the ids Claude Code sets in every
     /// command it runs ([`session_here`]), where any of the session's agents may have run it
     /// ([`bound_session`]). None for a command run outside Claude Code, and for one the daemon runs
     /// for an MCP caller.
@@ -1760,6 +1811,10 @@ struct App {
     /// ([`App::needed_scope`]).
     several: Option<(Option<String>, Vec<EntityId>)>,
     format: Format,
+    /// The flag, with the space after it, that a command this one suggests needs to run in the same
+    /// project when it is typed where this one was: empty where this one runs in the project it started
+    /// in and no `--project` was typed, and for an MCP caller, which types nothing.
+    project_flag_if_needed: String,
     /// The name of the project the command was placed in because the record it acts on, or the
     /// scope it works in, is a record of that project (docs/DECISIONS.md, D181; [`App::place_in`]),
     /// which its answer names; none for a command that runs in the project it started in.
@@ -2378,7 +2433,10 @@ const JOINING: &[(&str, Writes)] = &[
     ("session stop-check", Writes::No),
     ("session stamp", Writes::No),
     ("session view", Writes::No),
+    ("session fading", Writes::No),
     ("admin bind", Writes::No),
+    // It writes what the agents' work shows, and none of it is work of whoever runs it.
+    ("admin record-past-hours", Writes::No),
     ("admin backup", Writes::No),
     ("admin restore", Writes::No),
 ];
@@ -2502,13 +2560,13 @@ fn format_of(cli: &Cli) -> Format {
 
 /// Runs the command line ([`run_cli`]) and adds to an error that ends it what is the same whichever
 /// read of the command raised it: first what the agent's harness alone can say of it
-/// (`claude_code::principals::with_its_own_way_out`), which finds the error by its type; then,
+/// ([`with_its_own_way_out`]), which finds the error by its type; then,
 /// where the command was placed, where it ran, and that what it suggests runs there
 /// (`runs_in::RanIn::failure`), which can make a new error of its text.
 async fn run_and_explain() -> Result<()> {
     let mut ran_in = None;
     let ran = run_cli(&mut ran_in).await;
-    ran.map_err(claude_code::principals::with_its_own_way_out).map_err(|error| match ran_in {
+    ran.map_err(with_its_own_way_out).map_err(|error| match ran_in {
         Some(ran_in) => ran_in.failure(error),
         None => error,
     })
@@ -2521,12 +2579,9 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     // The plugin's hook runs before every Bash command of every Claude Code session on the machine,
     // in any directory: it reads its input and prints its answer, and needs no data directory, no
-    // project and no daemon (`claude_code::stamp`).
+    // project and no daemon (`claude_code::stamp_here`).
     if let Command::Session { command: SessionCommand::Stamp } = &cli.command {
-        let mut input = String::new();
-        std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
-        let app_session = std::env::var(agent_ids::CLAUDE_CODE_HOST_SESSION_VAR).ok();
-        if let Some(out) = claude_code::stamp(&input, app_session.as_deref()) {
+        if let Some(out) = claude_code::stamp_here()? {
             println!("{out}");
         }
         return Ok(());
@@ -2825,7 +2880,7 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
                     // ([`refuse_unstamped`]). Retirement is asked first, as `run_cli` asks it before
                     // the role, since a succeeded principal holds no role, its role having moved to
                     // its successor, and the command that selects one would be refused as its write.
-                    let named = match stamped_here()? {
+                    let named = match claude_code::agent_ids::stamped_here()? {
                         Some(ids) => {
                             let (subject, _) = subject_of(&client, &ids).await?;
                             subject::caller(&client.graph, &subject, typed_as.as_deref()).await?
@@ -2840,7 +2895,9 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
                         },
                     };
                     if let Some(me) = named {
-                        refuse_retired(&client.graph, me, typed_as.is_some()).await?;
+                        let p: PrincipalView = client.graph.get(me).await?;
+                        let way_back = WayBack { named: typed_as.is_some(), ..WayBack::default() };
+                        refuse_retired(&client.graph, &p, way_back).await?;
                         refuse_without_role(&client.graph, me).await?;
                         // Ended with an error when the socket closed meanwhile, as any other write
                         // is (`run_cli`).
@@ -2890,19 +2947,20 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     // names, and without that JSON reads --as and FWD_AS, as a person's or a script's command does.
     // While no principal is bound to that agent, the session's own thread's hook acts for the
     // principal --as or FWD_AS names, and a subagent's, which the session's FWD_AS reaches too, for
-    // no one: it prints nothing (docs/design/agents-and-inbox.md, "The hooks").
-    let hooked = if format == Format::Hook { hook_ids_here()? } else { None };
-    let (hook, thread_hook) = (hooked.is_some(), hooked.as_ref().is_some_and(AgentIds::is_own_thread));
-    let carried = match hooked {
-        Some(ids) => Some(ids),
-        None => stamped_here()?,
-    };
-    // An agent's working set is read in every project, from any directory (`fwd context`).
+    // no one: it prints nothing (docs/design/agents-and-inbox.md, "The hooks"). A command that is no
+    // hook's carries the agent its stamp names, or else the Codex thread whose shell it is typed in.
+    let hooked = if format == Format::Hook { claude_code::hook_ids_here()? } else { None };
+    let (hook, thread_hook) = (hooked.is_some(), hooked.as_ref().is_some_and(claude_code::AgentIds::is_own_thread));
+    let words = command_words(&matches).0;
+    let carried = CarriedAgent::of_this_command(hooked, &words)?;
+    // A Claude Code agent's working set is read in every project, from any directory (`fwd context`).
+    // A Codex thread is its agent only in a project where a principal at work is bound to it
+    // (`codex::shell::here`), so its command first finds the project it runs in, as every other does.
     if let Command::Context { session, .. } = &cli.command {
         let agent = match (session, &carried) {
             (Some(named), _) => Some(agent_context::ContextOf::Session(SessionName::parse(named)?)),
-            (None, Some(ids)) => Some(agent_context::ContextOf::Agent(ids.clone())),
-            (None, None) => None,
+            (None, Some(CarriedAgent::ClaudeCode(ids))) => Some(agent_context::ContextOf::Agent(ids.clone())),
+            (None, Some(CarriedAgent::Codex(_)) | None) => None,
         };
         if let Some(agent) = agent {
             let typed = typed_as.as_deref();
@@ -2918,10 +2976,10 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     }
     // The session the command runs in is found in every project, so it is found before the command
     // is placed: its agent's subject where it carries one, else the session alone.
-    let (subject, session_key) = match &carried {
-        Some(ids) => {
-            let (subject, key) = subject_of(&client, ids).await?;
-            (Some(subject), Some(key))
+    let (carried, session_key) = match carried {
+        Some(agent) => {
+            let (subject, key) = agent.subject(&client).await?;
+            (Some((agent, subject)), key)
         }
         None => (None, session_here(&client).await?),
     };
@@ -2943,7 +3001,12 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
         }
         Whose::This => (resolved, client),
     };
-    let calling = Calling { subject, session_key, typed_as, thread_hook, scope_typed };
+    let project_flag_if_needed = if project_typed || matches!(placed.project, Whose::Other(_)) {
+        format!("{} ", runs_in::project_flag(&resolved.project.name))
+    } else {
+        String::new()
+    };
+    let calling = Calling { carried, session_key, typed_as, project_flag_if_needed, thread_hook, scope_typed };
     let mut app = connect(&cli, paths, resolved, client, format, calling, placed.typed).await?;
     app.moving = placed.moving.take();
     if let Whose::Other(there) = &placed.project {
@@ -2962,7 +3025,6 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
             return Ok(());
         }
     }
-    let words = command_words(&matches).0;
     let writes = joining || WRITES_TOO.contains(&words.as_str());
     let stamping = stamps(joining, &words);
     refuse_by_identity(&app, &cli.command, writes).await?;
@@ -2977,6 +3039,11 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
         // The watch ends the process itself, after its last line or an error (`watch::run`).
         match watch::run(app, who, timeout.map(Duration::from_secs), count).await {}
     }
+    let client = app.client.as_ref().expect("the CLI connected through its client");
+    let told = match &app.codex_thread {
+        Some(thread) => told::or_nothing(client.while_connected(Told::after(thread, &app, &cli)).await),
+        None => None,
+    };
     let command = cli.command;
     if app.format == Format::Pane {
         return pressed(&app, command, joining, stamping).await;
@@ -2990,9 +3057,7 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     // only brings the same notifications back at the next pop, while Claude Code drops what a
     // hook printed when the hook exits 7, and the notifications whose mark did reach the daemon
     // would reach no one.
-    // A move run again finishes what it began, so its loss says to run it again.
-    let client = app.client.as_ref().expect("the CLI connected through its client");
-    let stamped = if words == "task move" {
+    let stamped = if FINISHED_BY_A_SECOND_RUN.contains(&words.as_str()) {
         client.while_finishing(body).await
     } else if writes && words != "inbox pop" {
         client.while_writing(body).await
@@ -3003,7 +3068,13 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     // with the socket open failed after the command's work was made, and a bare error would invite
     // running the command again, which would make the work twice: the error says that the work
     // is recorded.
-    stamped.context(STAMP_FAILED)
+    stamped.context(STAMP_FAILED)?;
+    if let Some(told) = told {
+        if let Some(line) = told::or_nothing(client.while_connected(told.line(&app)).await) {
+            app.note(line);
+        }
+    }
+    Ok(())
 }
 
 /// A command an action of the session view runs ([`pane_runs`]), pressed in a pane (`--format
@@ -3070,12 +3141,19 @@ pub(crate) const STAMP_FAILED: &str = "the command's work is recorded, so do not
 
 /// Runs `command` as the principal `app` acts as, once [`refuse_by_identity`] has let it through:
 /// the part of a command the CLI and the daemon's MCP endpoint (`mcp`) share, so that a tool
-/// call refuses, writes, makes its principal belong and stamps it as the command does. A command
+/// call refuses, writes, makes its principal belong and stamps it as the command does. One that
+/// carries an agent, whether it writes, reads or is refused here, first opens the hour it runs in for
+/// the agent's session ([`active_hours::open`]), unless it names a session ([`names_a_session`]). One
 /// that writes work (`joining`, [`JOINING`]) is refused to an agent with no role, and makes the
-/// principal belong once it has run; one that `stamping` ([`stamps`]) records that it wrote just
-/// now. The outer result is the command's; the inner one the stamp's, which fails after the work
-/// was made and is told apart ([`STAMP_FAILED`]).
+/// principal belong once it has run; one that `stamping` ([`stamps`]) records that it wrote just now.
+/// The outer result is the command's; the inner one the stamp's, which fails after the work was made
+/// and is told apart ([`STAMP_FAILED`]).
 pub(crate) async fn run_as_caller(app: &App, command: Command, joining: bool, stamping: bool) -> Result<Result<()>> {
+    if let Some(subject) = app.subject.as_ref().filter(|_| !names_a_session(&command)) {
+        if let Some(not_opened) = active_hours::open(app.graph(), subject).await {
+            app.note(not_opened);
+        }
+    }
     // A file a message's text names is read in this checkout, whichever command writes the text.
     let files_in = app.checkout_root().ok().map(Path::to_path_buf);
     // An agent that holds no role reads as before, and writes nothing until it selects one.
@@ -3118,34 +3196,6 @@ fn load_identity(paths: &Paths) -> Result<Identity> {
     }
 }
 
-/// The Claude Code agent the fwd plugin stamped this command with, from FWD_CLAUDE_SESSION,
-/// FWD_CLAUDE_AGENT and FWD_CLAUDE_APP_SESSION (`claude_code::agent_ids`): none without the first
-/// two, refused with one alone.
-fn stamped_here() -> Result<Option<AgentIds>> {
-    let var = |name: &str| std::env::var(name).ok();
-    agent_ids::from_env(
-        var(agent_ids::SESSION_VAR).as_deref(),
-        var(agent_ids::AGENT_VAR).as_deref(),
-        var(agent_ids::APP_SESSION_VAR).as_deref(),
-    )
-}
-
-/// The Claude Code agent whose hook runs a command given `--format hook`, from the JSON Claude Code
-/// hands every hook on standard input and the app's id CLAUDE_CODE_HOST_SESSION_ID gives
-/// (`claude_code::hook_ids`): none where standard input carries no hook's JSON. A terminal is not
-/// read, since a person typing the command has one and a hook never does.
-fn hook_ids_here() -> Result<Option<AgentIds>> {
-    let stdin = std::io::stdin();
-    if stdin.is_terminal() {
-        return Ok(None);
-    }
-    let mut input = String::new();
-    std::io::Read::read_to_string(&mut stdin.lock(), &mut input)
-        .context("a command given --format hook reads the hook's JSON on standard input")?;
-    let app_session = std::env::var(agent_ids::CLAUDE_CODE_HOST_SESSION_VAR).ok();
-    claude_code::hook_ids(&input, app_session.as_deref()).transpose()
-}
-
 /// The key of the Claude Code session a command runs in that carries the conversation
 /// `conversation` and, in the desktop app, the app's id for the session `app_session`, as the daemon
 /// `client` joined finds it: by reads (`session_key::find`), the app's record of the session read on
@@ -3158,7 +3208,7 @@ async fn key_here(client: &Client, conversation: &str, app_session: Option<&str>
     let finding = session_key::find(&client.graph, conversation, app_session, claude_code::app_record_here);
     let found = client.while_connected(finding).await?;
     if let Some(recording) = found.recording {
-        say_left_behind(&client.while_finishing(recording.write(&client.graph, &agent_ids::ISSUER)).await?);
+        say_left_behind(&client.while_finishing(recording.write(&client.graph, &claude_code::ISSUER)).await?);
     }
     tracing::debug!("the Claude Code session is keyed by {} ({:?})", found.key.id, found.key.origin);
     Ok(found.key)
@@ -3167,7 +3217,7 @@ async fn key_here(client: &Client, conversation: &str, app_session: Option<&str>
 /// The session `key` is the key of, as the subjects of its agents name it: Claude Code's, the only
 /// one whose commands carry the ids a key is found from ([`key_here`]).
 fn session_keyed(key: &Key) -> Session {
-    agent_ids::ISSUER.session(&key.id)
+    claude_code::ISSUER.session(&key.id)
 }
 
 /// Says, on standard error, each principal a move to its session's key left behind, naming the one
@@ -3179,20 +3229,16 @@ fn say_left_behind(left: &[session_key::LeftBehind]) {
 }
 
 /// The subject of the Claude Code agent `ids` names, and its session's key ([`key_here`]).
-pub(crate) async fn subject_of(client: &Client, ids: &AgentIds) -> Result<(String, Key)> {
+pub(crate) async fn subject_of(client: &Client, ids: &claude_code::AgentIds) -> Result<(String, Key)> {
     let key = key_here(client, &ids.conversation, ids.app_session.as_deref()).await?;
-    Ok((agent_ids::ISSUER.agent(&key.id, &ids.agent)?.to_string(), key))
+    Ok((claude_code::ISSUER.agent(&key.id, &ids.agent)?.to_string(), key))
 }
 
-/// The key of the Claude Code session a command that carries no agent runs in, from
-/// CLAUDE_CODE_SESSION_ID and CLAUDE_CODE_HOST_SESSION_ID, which Claude Code sets in every command it
-/// runs, stamped or not ([`key_here`]): none outside Claude Code.
+/// The key of the Claude Code session a command that carries no agent runs in, from the ids Claude Code
+/// sets in every command it runs, stamped or not ([`key_here`]): none outside Claude Code.
 async fn session_here(client: &Client) -> Result<Option<Key>> {
-    let Some(conversation) = std::env::var(agent_ids::CLAUDE_CODE_SESSION_VAR).ok().filter(|s| !s.is_empty()) else {
-        return Ok(None);
-    };
-    let app_session = std::env::var(agent_ids::CLAUDE_CODE_HOST_SESSION_VAR).ok();
-    Ok(Some(key_here(client, &conversation, agent_ids::app_session(app_session.as_deref())).await?))
+    let Some(ids) = claude_code::agent_ids::session_ids_here() else { return Ok(None) };
+    Ok(Some(key_here(client, &ids.conversation, ids.app_session.as_deref()).await?))
 }
 
 /// The person a command acts as when nothing names another principal, outside a Claude Code session
@@ -3206,12 +3252,14 @@ async fn person(graph: &ProjectGraph, paths: &Paths) -> Result<(EntityId, String
 
 /// What a command line says of who calls it, read before the command connects.
 struct Calling {
-    /// The Claude Code agent the fwd plugin stamped the command with, or whose hook runs it.
-    subject: Option<String>,
+    /// The agent the command carries, and its subject ([`CarriedAgent::subject`]).
+    carried: Option<(CarriedAgent, String)>,
     /// The key of the Claude Code session the command runs in ([`App::session_key`]).
     session_key: Option<Key>,
     /// The `--as` typed on the command line, told apart from FWD_AS ([`App::typed_as`]).
     typed_as: Option<String>,
+    /// The flag of the project a command this one suggests runs in ([`App::project_flag_if_needed`]).
+    project_flag_if_needed: String,
     /// Whether the command is the hook of a Claude Code session's own thread.
     thread_hook: bool,
     /// Whether `--scope` was typed on the command line ([`App::scope_typed`]).
@@ -3232,9 +3280,13 @@ async fn connect(
     calling: Calling,
     typed: Vec<runs_in::Typed>,
 ) -> Result<App> {
-    let Caller { me, me_handle, acting, scope, several } =
+    let Caller { me, me_handle, acting, subject, scope, several } =
         client.while_connected(caller(cli, &paths, &client, &resolved, &calling, &typed)).await?;
-    let Calling { subject, session_key, typed_as, scope_typed, .. } = calling;
+    let Calling { carried, session_key, typed_as, project_flag_if_needed, scope_typed, .. } = calling;
+    let codex_thread = match carried {
+        Some((CarriedAgent::Codex(thread), _)) => Some(thread),
+        Some((CarriedAgent::ClaudeCode(_), _)) | None => None,
+    };
     let Resolved { project, checkout, root } = resolved;
     Ok(App {
         paths,
@@ -3250,12 +3302,14 @@ async fn connect(
         me_handle,
         acting,
         subject,
+        codex_thread,
         session_key,
         typed_as,
         scope,
         scope_typed,
         several,
         format,
+        project_flag_if_needed,
         placed_in: None,
         typed,
         moving: None,
@@ -3273,16 +3327,19 @@ struct Caller {
     me: EntityId,
     me_handle: String,
     acting: Option<EntityId>,
+    /// The subject of the agent the command carries in the project it runs in ([`App::subject`]).
+    subject: Option<String>,
     scope: Option<EntityId>,
     several: Option<(Option<String>, Vec<EntityId>)>,
 }
 
-/// Finds whom the command acts as: the principal bound to the Claude Code agent `calling` names,
-/// where the command carries one, or `--as` or FWD_AS, or without either the person, except in a
-/// Claude Code session one of whose agents is bound, where it acts as no one ([`bound_session`]).
-/// The hook of a Claude Code session's own thread falls back to `--as` or FWD_AS while no
-/// principal is bound to its agent. Then the scope it works in: `--scope`, else the one
-/// its checkout finds; a scope `typed` holds, as placing the command found it, is not read again.
+/// Finds whom the command acts as: the principal bound to the agent `calling` names, where the
+/// command carries one in the project it runs in ([`CarriedAgent::here`]), or `--as` or FWD_AS, or
+/// without either the person, except in a Claude Code session one of whose agents is bound, where it
+/// acts as no one ([`bound_session`]). The hook of a Claude Code session's own thread falls back to
+/// `--as` or FWD_AS while no principal is bound to its agent. Then the scope it works in: `--scope`,
+/// else the one its checkout finds; a scope `typed` holds, as placing the command found it, is not
+/// read again.
 async fn caller(
     cli: &Cli,
     paths: &Paths,
@@ -3291,10 +3348,14 @@ async fn caller(
     calling: &Calling,
     typed: &[runs_in::Typed],
 ) -> Result<Caller> {
-    let (subject, typed_as, thread_hook) =
-        (calling.subject.as_deref(), calling.typed_as.as_deref(), calling.thread_hook);
+    let (typed_as, thread_hook) = (calling.typed_as.as_deref(), calling.thread_hook);
     let graph = &client.graph;
-    let (me, me_handle, acting) = match subject {
+    let here = match &calling.carried {
+        Some((agent, subject)) => agent.here(client, cli, subject, &calling.project_flag_if_needed).await?,
+        None => None,
+    };
+    let subject = here.as_ref().map(|agent| agent.subject.clone());
+    let (me, me_handle, acting) = match here {
         // A command the fwd plugin stamped, and a hook's command, acts as the principal bound to its
         // Claude Code agent, and FWD_AS is not read, since a settings file's `env` block reaches every
         // agent of the session; a typed `--as` must name that principal, except for `principal bind`,
@@ -3304,18 +3365,19 @@ async fn caller(
         // tasks is refused ([`refuse_by_identity`]); a hook's command then does nothing (`run_cli`),
         // but the hook of the session's own thread acts for the principal `--as` or FWD_AS names, as
         // the hooks did before agents named themselves, so that a lead that has not bound its
-        // principal yet still has its notifications put into its context.
-        Some(subject) => {
+        // principal yet still has its notifications put into its context. A Codex thread's command
+        // comes here as the thread's alone: to act as the principal at work bound to it, or to give
+        // it one (`codex::shell::here`).
+        Some(AgentHere { subject, principal }) => {
             let binds = matches!(cli.command, Command::Principal { command: PrincipalCommand::Bind { .. } });
-            let found = bound_here(client, subject, !binds).await?;
             let bound = if binds {
-                found.map(|p| p.id())
+                principal.map(|p| p.id())
             } else if let Some(stand_in) =
-                thread_hook_stand_in(cli, graph, subject, calling.session_key.as_ref(), thread_hook).await?
+                thread_hook_stand_in(cli, graph, &subject, calling.session_key.as_ref(), thread_hook).await?
             {
                 stand_in
             } else {
-                subject::caller_bound(graph, found, subject, typed_as).await?
+                subject::caller_bound(graph, principal, &subject, typed_as).await?
             };
             match bound {
                 Some(p) => (p, ops::handle_of(graph, p).await?, Some(p)),
@@ -3368,7 +3430,7 @@ async fn caller(
             rules::ScopeHere::Several { branch, scopes } => (None, Some((branch, scopes))),
         },
     };
-    Ok(Caller { me, me_handle, acting, scope, several })
+    Ok(Caller { me, me_handle, acting, subject, scope, several })
 }
 
 /// What `fwd whoami` says of the Claude Code session a command runs in: its key; whether the key is
@@ -3467,7 +3529,13 @@ const WRITES_TOO: &[&str] = &[
     "dismiss",
     // It binds a principal to a thread, which writes the principal, but is the person's upkeep.
     "admin bind",
+    // It writes records of hours, which are the person's upkeep too.
+    "admin record-past-hours",
 ];
+
+/// The commands that write whose second run finishes what a first one began, so that one cut off from
+/// its daemon says to run it again (`Client::while_finishing`).
+const FINISHED_BY_A_SECOND_RUN: &[&str] = &["task move", "admin record-past-hours"];
 
 /// Whether a command, once it has run, records that the principal it acts as wrote just now
 /// (`dormancy::wrote`), so that the pickers never list an agent at work as dormant
@@ -3482,19 +3550,27 @@ fn stamps(joining: bool, words: &str) -> bool {
 
 /// Whether `command` reads about the principal it acts as, which a command that acts as no one is
 /// refused rather than run for the person (task JFASz_E2): `inbox` and `watch` for no one else
-/// (`--for` naming no one, or `me`), `context`, `session stop-check`, `task list --mine`, `task
-/// next`, which offers the caller's own tasks first, and `memory list` but for `--all`. `--for`
-/// naming someone says whose inbox it reads, so that read runs.
+/// (`--for` naming no one, or `me`), `context`, `session stop-check`, `session fading` that names no
+/// session, `task list --mine`, `task next`, which offers the caller's own tasks first, and `memory
+/// list` but for `--all`. `--for` naming someone says whose inbox it reads, so that read runs.
 fn reads_about_caller(command: &Command) -> bool {
     let own = |whose: &Option<String>| whose.as_deref().is_none_or(|w| w == "me");
     match command {
         Command::Inbox { for_handle, .. } | Command::Watch { for_handle, .. } => own(for_handle),
         Command::Context { .. } | Command::Session { command: SessionCommand::StopCheck } => true,
+        Command::Session { command: SessionCommand::Fading { session } } => session.is_none(),
         Command::Task { command: TaskCommand::List { mine, .. } } => *mine,
         Command::Task { command: TaskCommand::Next { .. } } => true,
         Command::Memory { command: memories::MemoryCommand::List { all, .. } } => !all,
         _ => false,
     }
+}
+
+/// Whether `command`, which is run as its caller, names the session it reads of, as `fwd session fading` with
+/// a session does and no other such command yet. It is then no command of that session's own, whoever runs
+/// it, so it opens no hour, as `fwd context --session` opens none.
+fn names_a_session(command: &Command) -> bool {
+    matches!(command, Command::Session { command: SessionCommand::Fading { session: Some(_) } })
 }
 
 /// Refuses what the command may not do as whoever it runs as (docs/design/agents-and-inbox.md, "An
@@ -3506,10 +3582,10 @@ fn reads_about_caller(command: &Command) -> bool {
 /// unless `--as` is typed on its command line, and acting as no one there, without `--as` or
 /// FWD_AS ([`caller`]), its reads of its own inbox and tasks ([`refuse_unstamped`]); a hook's
 /// command carries the subject of the agent whose hook fired, in the hook's JSON
-/// ([`hook_ids_here`]). Inside a desktop session fwd knows whose record in the app does not list
-/// the agent's conversation yet, the refusal says what `fwd context` says then, that the session's
-/// own agents wait (`session_key::Origin::awaiting_the_app`). A retired principal writes nothing
-/// but `principal add`, which, run as it, brings it back ([`refuse_retired`]), and reads as before.
+/// (`claude_code::hook_ids_here`). Inside a desktop session fwd knows whose record in the app does
+/// not list the agent's conversation yet, the refusal says what `fwd context` says then, that the
+/// session's own agents wait (`session_key::Origin::awaiting_the_app`). A retired principal writes
+/// nothing but `principal add`, which, run as it, brings it back ([`refuse_retired`]), and reads as before.
 pub(crate) async fn refuse_by_identity(app: &App, command: &Command, writes: bool) -> Result<()> {
     match &app.subject {
         Some(subject) if app.acting.is_none() => {
@@ -3536,10 +3612,22 @@ pub(crate) async fn refuse_by_identity(app: &App, command: &Command, writes: boo
         None => {}
     }
     let comes_back = matches!(command, Command::Principal { command: PrincipalCommand::Add { .. } });
-    match app.acting {
-        Some(me) if writes && !comes_back => refuse_retired(app.graph(), me, app.typed_as.is_some()).await,
-        _ => Ok(()),
+    let Some(me) = app.acting.filter(|_| writes && !comes_back) else { return Ok(()) };
+    let p: PrincipalView = app.graph().get(me).await?;
+    if p.active()? {
+        return Ok(());
     }
+    let way_back = match &app.codex_thread {
+        Some(thread) => WayBack {
+            // A name in the thread's FWD_AS would make the command that brings its principal back
+            // another's.
+            named: true,
+            project_flag: &app.project_flag_if_needed,
+            harness_adds: codex::shell::principals::held_still(app, thread, command).await?,
+        },
+        None => WayBack { named: app.typed_as.is_some(), ..WayBack::default() },
+    };
+    refuse_retired(app.graph(), &p, way_back).await
 }
 
 /// Refuses a command that carries no subject, and writes or reads the inbox or the tasks of the
@@ -3560,7 +3648,7 @@ async fn refuse_unstamped(graph: &ProjectGraph, session: Option<&Session>, typed
         return Ok(());
     }
     match bound_session(graph, session).await? {
-        Some((session, bound)) => bail!(agent_ids::unstamped(session.key(), &bound)),
+        Some((session, bound)) => bail!(claude_code::agent_ids::unstamped(session.key(), &bound)),
         None => Ok(()),
     }
 }
@@ -4044,16 +4132,27 @@ async fn refuse_without_role(graph: &ProjectGraph, principal: EntityId) -> Resul
     bail!("`@{handle}` holds no role, and an agent selects one before it writes: {}", ops::select_role_command(&handle))
 }
 
-/// Refuses a write by `principal` while it is retired (task Wbkkwpyq): a principal retires when its
+/// What the way back of a retired principal ([`refuse_retired`]) says that the principal itself does not
+/// decide: by default its command gives neither `--as` nor `--project`, and nothing follows it.
+#[derive(Default)]
+struct WayBack<'a> {
+    /// Whether the command that brings the principal back names it by `--as`.
+    named: bool,
+    /// The flag of the project that command is to run in, where it needs one
+    /// ([`App::project_flag_if_needed`]).
+    project_flag: &'a str,
+    /// What the harness of the agent that runs the refused command alone says, which ends the sentence.
+    harness_adds: String,
+}
+
+/// Refuses a write by `p` while it is retired (task Wbkkwpyq): a principal retires when its
 /// job ends (docs/DECISIONS.md, D123, "A subagent retires its own user when its job ends"), and no
 /// picker offers it from then on, while a write of its would not bring it back, so an agent resumed
 /// after it retired itself would write on as an author the pickers hide. The sentence names the way
-/// back, `fwd principal add` run as the principal, which [`refuse_by_identity`] lets through: with
-/// `--as` in it where the refused command named the principal by a typed `--as` (`typed_as`), with
-/// the role the principal holds, and for one succeeded, which holds none since its role moved, with
-/// the roles to choose from and the name of its successor, which carries on its job.
-async fn refuse_retired(graph: &ProjectGraph, principal: EntityId, typed_as: bool) -> Result<()> {
-    let p: PrincipalView = graph.get(principal).await?;
+/// back, `fwd principal add` run as the principal, which [`refuse_by_identity`] lets through, as
+/// `way_back` has it: with the role the principal holds, and for one succeeded, which holds none since
+/// its role moved, with the roles to choose from and the name of its successor, which carries on its job.
+async fn refuse_retired(graph: &ProjectGraph, p: &PrincipalView, way_back: WayBack<'_>) -> Result<()> {
     if p.active()? {
         return Ok(());
     }
@@ -4061,7 +4160,7 @@ async fn refuse_retired(graph: &ProjectGraph, principal: EntityId, typed_as: boo
     let role = match p.kind()? {
         PrincipalKind::Human => String::new(),
         PrincipalKind::Agent => {
-            format!(" --role {}", ops::role_of(&p).map_or_else(|| ops::ROLE_WORDS.to_string(), |r| r.to_string()))
+            format!(" --role {}", ops::role_of(p).map_or_else(|| ops::ROLE_WORDS.to_string(), |r| r.to_string()))
         }
     };
     let succeeded = match p.succeeded_by()?.map(|r| r.id()).transpose()? {
@@ -4070,9 +4169,10 @@ async fn refuse_retired(graph: &ProjectGraph, principal: EntityId, typed_as: boo
         }
         None => String::new(),
     };
-    let as_it = if typed_as { format!("--as {handle} ") } else { String::new() };
+    let WayBack { named, project_flag, harness_adds } = way_back;
+    let as_it = if named { format!("--as {handle} ") } else { String::new() };
     bail!(
-        "`@{handle}` is retired{succeeded}, and a retired principal writes nothing, since no picker offers it: to write again, bring it back first with `fwd {as_it}principal add {handle}{role}`, run as it"
+        "`@{handle}` is retired{succeeded}, and a retired principal writes nothing, since no picker offers it: to write again, bring it back first with `fwd {as_it}{project_flag}principal add {handle}{role}`, run as it{harness_adds}"
     )
 }
 
@@ -5476,7 +5576,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             PrincipalCommand::Bind { handle } => {
                 let Some(subject) = app.subject.as_deref() else {
                     bail!(
-                        "`fwd principal bind` ties a principal to the Claude Code agent that runs it, which the fwd plugin names in the command (FWD_CLAUDE_SESSION and FWD_CLAUDE_AGENT), and this command carries none: run it from a Claude Code session with the plugin installed (integrations/claude-code/README.md)"
+                        "`fwd principal bind` ties a principal to the agent that runs it, and this command carries none: run it from the shell of a Codex thread that was not started inside a Claude Code session, or from a Claude Code session with the fwd plugin installed, which names the agent in the command (integrations/claude-code/README.md)"
                     );
                 };
                 // The principal the typed `--as` names, which must be the one bound: it is said twice.
@@ -5510,15 +5610,27 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 None => {
                     if app.subject.is_none() {
                         if let Some((session, bound)) = bound_session(graph, app.unstamped_session().as_ref()).await? {
-                            eprintln!("fwd: {}", agent_ids::unstamped(session.key(), &bound));
+                            eprintln!("fwd: {}", claude_code::agent_ids::unstamped(session.key(), &bound));
                         }
                     }
                     Value::Null
                 }
             };
+            let codex_thread = match &app.codex_thread {
+                Some(thread) => {
+                    let said = codex::shell::thread_json(thread, graph).await;
+                    if app.format == Format::Text {
+                        json!(codex::shell::thread_line(&said))
+                    } else {
+                        said
+                    }
+                }
+                None => Value::Null,
+            };
             app.print(json!({
                 "principal": principal,
                 "subject": app.subject,
+                "codex_thread": codex_thread,
                 "session": app.session_key.as_ref().map(session_json),
                 "project": {"id": app.project.id.to_string(), "name": app.project.name},
                 "checkout": app.checkout,
@@ -5771,16 +5883,17 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     subject::words(agent)
                 );
             }
-            if !mcp::caller::ISSUER.issued(&subject) {
+            if !codex::ISSUER.issued(&subject) {
                 bail!(
                     "`{subject}` is not {}; {}",
-                    mcp::caller::A_THREADS_SUBJECT,
+                    codex::A_THREADS_SUBJECT,
                     claude_code::principals::TAKES_ONE_OVER_BY_ITSELF
                 );
             }
             let id = ops::admin_bind(graph, &handle, &subject).await?;
             print_principal(app, id).await
         }
+        Command::Admin { command: AdminCommand::RecordPastHours } => active_hours::record_past(app).await,
         Command::Link { from, kind, to, note, propose } => {
             let id = ops::link(
                 graph,
@@ -6424,6 +6537,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 }
                 Ok(())
             }
+            SessionCommand::Fading { session } => fading::print(app, session.as_deref()).await,
             SessionCommand::Stamp | SessionCommand::View { .. } => unreachable!("handled before connecting"),
         },
     }
@@ -6978,6 +7092,10 @@ mod tests {
                 "`{line}` in WRITES_TOO is no command, or one JOINING says writes work already"
             );
         }
+        for line in FINISHED_BY_A_SECOND_RUN {
+            let writes_work = JOINING.iter().any(|(joining, writes)| joining == line && *writes != Writes::No);
+            assert!(writes_work || WRITES_TOO.contains(line), "`{line}` is no command that writes");
+        }
     }
 
     /// What the rule says of the commands the design names: a command that writes work into the
@@ -7022,6 +7140,7 @@ mod tests {
             &["graph"],
             &["principal", "add", "impl-bob"],
             &["admin", "bind", "lead-ana", "--subject", "codex:s1/t1"],
+            &["admin", "record-past-hours"],
         ] {
             assert!(!joins_for(reads), "{reads:?} writes no work into the project");
         }
@@ -7060,8 +7179,8 @@ mod tests {
 
     /// A command that writes work into the project or changes a principal records that the
     /// principal it acts as wrote just now, which keeps an agent at work off the pickers' dormant
-    /// list; marking notifications, the person's bind of a lead to its thread and reading stamp no
-    /// one (docs/DECISIONS.md, D123).
+    /// list; marking notifications, the person's bind of a lead to its thread, the writing of the past
+    /// hours and reading stamp no one (docs/DECISIONS.md, D123).
     #[test]
     fn a_write_of_work_or_of_a_principal_stamps_its_principal_and_nothing_else_does() {
         let stamps_for = |argv: &[&str]| {
@@ -7091,6 +7210,7 @@ mod tests {
             &["read", "N1"],
             &["dismiss", "N1"],
             &["admin", "bind", "lead-ana", "--subject", "codex:s1/t1"],
+            &["admin", "record-past-hours"],
             &["principal", "list"],
             &["task", "list"],
             &["task", "next"],

@@ -145,7 +145,7 @@ pub async fn caller_bound(
 /// How an agent that has not named itself does, for the sentences that refuse it.
 fn how_to_name_itself() -> String {
     format!(
-        "name yourself and select your role, `fwd principal add <name> --role {}`, with a name no other principal of this project has (`fwd principal list --all`); or take over, once, a principal from before the fwd plugin that no agent is bound to: `fwd --as <its name> principal bind <its name>`",
+        "name yourself and select your role, `fwd principal add <name> --role {}`, with a name no other principal of this project has (`fwd principal list --all`); or take over, once, a principal of your own that no agent is bound to: `fwd --as <its name> principal bind <its name>`",
         ops::ROLE_WORDS
     )
 }

@@ -247,6 +247,9 @@ pub struct Record {
     /// its assignment is a change of the task; for a question, the last edit of its text, none for
     /// one that stands as it was asked. None for any other record.
     pub changed: Option<i64>,
+    /// Who made the last edit of a question's text, where the edit names them, as one made before
+    /// 2026-09-30 does not (`messages::LastEdit`); none for any other record.
+    pub edited_by: Option<EntityId>,
     /// The task it is about, for a question asked about one; none for any other record.
     pub about: Option<EntityId>,
     /// How soon a question wants its answer; none for any other record.
@@ -554,7 +557,8 @@ impl Read<'_> {
             };
             let title = reason::first_words(&facts.content, reason::NAME_WORDS);
             let written = Written {
-                changed: facts.edited,
+                changed: facts.edited.map(|(at, _)| at),
+                edited_by: facts.edited.and_then(|(_, by)| by),
                 about: facts.about,
                 priority: Some(facts.priority),
                 ..Written::at(&title, Some(facts.content), facts.created)
@@ -677,6 +681,7 @@ impl Read<'_> {
                 text: None,
                 created: n.created().ok(),
                 changed: None,
+                edited_by: None,
                 about: None,
                 priority: None,
             };
@@ -717,6 +722,7 @@ impl Read<'_> {
                         text: ops::text(what.description()).ok(),
                         created: t.created().ok(),
                         changed: None,
+                        edited_by: None,
                         about: None,
                         priority: None,
                     },
@@ -745,9 +751,9 @@ impl Read<'_> {
             .find(|p| p.record == project)
             .ok_or_else(|| anyhow!("{} is a record of a project the node holds no record of", id.to_base64()))?
             .clone();
-        let Written { title, text, created, changed, about, priority } = written;
+        let Written { title, text, created, changed, edited_by, about, priority } = written;
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-        Ok(Record { id, kind, title, text, created, changed, about, priority, project, route })
+        Ok(Record { id, kind, title, text, created, changed, edited_by, about, priority, project, route })
     }
 
     /// The handle of `principal` as a reader in `graph`'s project is shown it (`ops::handle_of`),
@@ -780,8 +786,8 @@ struct QuestionFacts {
     to: Option<String>,
     priority: MessagePriority,
     created: i64,
-    /// When its text was last edited, for one edited since it was asked.
-    edited: Option<i64>,
+    /// The last edit of its text, for one edited since it was asked.
+    edited: Option<messages::LastEdit>,
     content: String,
     /// The task it was asked about.
     about: Option<EntityId>,
@@ -796,7 +802,7 @@ fn question_facts(question: &(PlacementView, MessageParts), edited: Option<&Edit
         to: context.to,
         priority: routing.priority()?,
         created: messages::written_at(written)?,
-        edited: edited.map(messages::last_edit).transpose()?.map(|(at, _)| at),
+        edited: edited.map(messages::last_edit).transpose()?,
         content: ops::text(message.content())?,
         about: context.task_id,
     })
@@ -837,6 +843,7 @@ struct Written<'a> {
     text: Option<String>,
     created: Option<i64>,
     changed: Option<i64>,
+    edited_by: Option<EntityId>,
     about: Option<EntityId>,
     priority: Option<MessagePriority>,
 }
@@ -845,7 +852,7 @@ impl<'a> Written<'a> {
     /// What a record made at `created` says of itself, with no change read, about no task and of no
     /// priority.
     fn at(title: &'a str, text: Option<String>, created: i64) -> Written<'a> {
-        Written { title, text, created: Some(created), changed: None, about: None, priority: None }
+        Written { title, text, created: Some(created), changed: None, edited_by: None, about: None, priority: None }
     }
 }
 

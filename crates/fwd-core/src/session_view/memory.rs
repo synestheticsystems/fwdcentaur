@@ -170,6 +170,7 @@ impl Held {
             agent: self.subagents_attached_to(memory),
             hold_reason: None,
             tags: Tag::of_project(&memory.project, home).into_iter().chain(memory.touched.map(Tag::touched)).collect(),
+            age: self.age(memory.touched),
             lines: [&memory.description, &why].into_iter().filter_map(block).collect(),
             attribution: Some(Byline { by: plain(&self.name(memory.writer), TITLE_LIMIT), at: date(memory.written) }),
             holders: None,

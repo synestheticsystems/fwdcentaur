@@ -3,6 +3,8 @@
 //! its command. Each test runs the CLI against a scratch daemon of its own, which hosts two
 //! projects, alpha and beta, that the person `tester` made.
 
+#[path = "../common/environment.rs"]
+mod environment;
 mod own_thread;
 
 use ankurah::property::{Json, Ref};
@@ -61,19 +63,7 @@ impl Scratch {
             .env("FWD_DATA_DIR", self.dir.path().join("data"))
             .env("FWD_DEV_RUNNER_DIR", self.dir.path().join("dev-runner"))
             .env("NO_COLOR", "1");
-        for name in [
-            "FWD_PROJECT",
-            "FWD_AS",
-            "FWD_SCOPE",
-            "FWD_DAEMON_BIN",
-            "FWD_HANDLE",
-            "FWD_CLAUDE_SESSION",
-            "FWD_CLAUDE_AGENT",
-            "FWD_CLAUDE_APP_SESSION",
-            "CLAUDE_CODE_SESSION_ID",
-            "CLAUDE_CODE_HOST_SESSION_ID",
-            "RUST_LOG",
-        ] {
+        for name in environment::OF_THE_CALLER.iter().chain(&["RUST_LOG"]) {
             command.env_remove(name);
         }
         if let Some(agent) = agent {
@@ -677,16 +667,7 @@ fn with_a_deadline_nothing_outlasts_it_and_a_reader_gone_costs_no_failure() -> R
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .args(args);
-        for name in [
-            "FWD_PROJECT",
-            "FWD_AS",
-            "FWD_SCOPE",
-            "FWD_DAEMON_BIN",
-            "FWD_CLAUDE_SESSION",
-            "FWD_CLAUDE_AGENT",
-            "FWD_CLAUDE_APP_SESSION",
-            "CLAUDE_CODE_HOST_SESSION_ID",
-        ] {
+        for name in environment::OF_THE_CALLER {
             command.env_remove(name);
         }
         command

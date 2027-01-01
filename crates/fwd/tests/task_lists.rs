@@ -4,6 +4,8 @@
 //! others fails.
 
 mod common;
+#[path = "common/environment.rs"]
+mod environment;
 
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::property::Json;
@@ -37,15 +39,17 @@ mod in_words {
 /// The ids of the tasks in what `fwd <args>`, run in the checkout of `simulator`, prints for `ines`, in
 /// the order it prints them: those of the list itself, or of `tasks` where it prints more than tasks.
 fn listed(simulator: &Simulator, args: &[&str]) -> Result<Vec<EntityId>> {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_fwd"))
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_fwd"));
+    command
         .args(["--project", "simulator", "--as", "ines", "--format", "json"])
         .args(args)
         .current_dir(&simulator.checkout)
         .env("FWD_RUNTIME_DIR", &simulator.paths.runtime_dir)
-        .env("FWD_DATA_DIR", &simulator.paths.data_dir)
-        .env_remove("FWD_SCOPE")
-        .env_remove("FWD_DAEMON_BIN")
-        .output()?;
+        .env("FWD_DATA_DIR", &simulator.paths.data_dir);
+    for name in environment::OF_THE_CALLER {
+        command.env_remove(name);
+    }
+    let out = command.output()?;
     if !out.status.success() {
         return Err(anyhow!("fwd {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr)));
     }

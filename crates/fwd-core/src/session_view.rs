@@ -38,13 +38,15 @@ mod text;
 pub use action::{Act, Action, Input};
 pub use freshness::Freshness;
 pub use held_records::HeldRecords;
+pub(crate) use intention::held_by_own_thread;
 pub use person::{Person, Reader};
 pub use sections::{
-    status_words, About, AgentWork, Byline, List, ListKind, Prominence, Row, RowAgent, RowKind, Tag, Tone, Waiting,
-    TOUCHED, WAITING_THRESHOLD,
+    status_words, About, AgentWork, Byline, List, ListKind, Prominence, Row, RowAge, RowAgent, RowKind, Tag, Tone,
+    Waiting, TOUCHED, WAITING_THRESHOLD,
 };
 pub use text::one_line;
 
+use crate::active_hours;
 use crate::live_read::LiveRead;
 use crate::project_graph::{ProjectGraph, ProjectGraphError, ProjectRecord};
 use crate::route::Route;
@@ -54,6 +56,7 @@ use crate::working_set::{Holding, Known};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
 use anyhow::Result;
+use intention::IntentionRow;
 use memory::AttachedMemory;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
@@ -88,18 +91,16 @@ fn never_bound() -> String {
 /// nothing tells it how one names itself.
 const ALL_RETIRED: &str = "Every fwd principal bound to this session has retired.";
 
-/// What the view says of a key alone, `name`, that is the key of each of `sessions`: their full ids,
-/// each of which has a view of its own.
-fn several_have(name: &SessionName, sessions: &[Session]) -> String {
+/// What is said of a key alone, `name`, that is the key of each of `sessions`: their full ids. It is said here
+/// to the person, and by `fwd session fading` to whoever names a session so, in the same words.
+pub fn several_have(name: &SessionName, sessions: &[Session]) -> String {
     let each: Vec<String> = sessions.iter().map(Session::to_string).collect();
-    format!(
-        "Several sessions have the key {name}: {}. This view shows none of them; each has its own under its full id.",
-        each.join(", ")
-    )
+    format!("Several sessions have the key {name}: {}.", each.join(", "))
 }
 
-/// The view of one session at one moment. It holds no clock reading and no counter, so that two
-/// documents are equal when nothing they show changed; an age is a tag's `at`.
+/// The view of one session at one moment. It holds no reading of the present and no count of the times it
+/// was made, so that two documents are equal when nothing they show changed; an age by the clock is a tag's
+/// `at`, and one in the session's active hours grows only as the session opens an hour ([`Row::age`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Document {
     pub title: String,
@@ -143,7 +144,7 @@ pub struct Held {
     cited: Cited,
     /// The session's active intentions as rows, made as they are read, since no address enters
     /// them; then how many assigned intentions could not be read.
-    intentions: Vec<Row>,
+    intentions: Vec<IntentionRow>,
     unreadable_intentions: usize,
     /// The intentions assigned to the principals of the session's own thread, read or not, whose
     /// changes the view listens to, each by the id of its record (`HeldIntention::record`).
@@ -155,6 +156,11 @@ pub struct Held {
     /// how many could not be read.
     memories: Vec<AttachedMemory>,
     unreadable_memories: usize,
+    /// The session's active hours from that of the oldest last use of anything the view shows on, by which
+    /// each row is aged, and what the view listens to for the next; none, and nothing read, where it shows
+    /// nothing whose last use is known.
+    hours: BTreeSet<i64>,
+    hours_followed: Option<LiveRead>,
 }
 
 /// Reads what the view of the session `named` names is drawn from, for the person `reader` names,
@@ -204,7 +210,7 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
             None => unreadable_intentions += 1,
         }
     }
-    Ok(Held {
+    let mut held = Held {
         conversation_records,
         session,
         records,
@@ -217,7 +223,14 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
         quoted,
         memories,
         unreadable_memories,
-    })
+        hours: BTreeSet::new(),
+        hours_followed: None,
+    };
+    if let (Some(session), Some(oldest)) = (held.session.found.one(), held.oldest_last_use()) {
+        let (hours, followed) = active_hours::of_session_followed(graph, session, oldest).await?;
+        (held.hours, held.hours_followed) = (hours, Some(followed));
+    }
+    Ok(held)
 }
 
 /// How many questions of the session `named` names wait on the person `reader` names, and how many
@@ -251,6 +264,15 @@ fn joined_project<'a>(graph: &ProjectGraph, known: &'a Known) -> Result<&'a Proj
 }
 
 impl Held {
+    /// When the session last used what it has not used for the longest of all the view shows, in milliseconds
+    /// since the epoch: the hours are read from that one on, since from a later one on an hour that ages a
+    /// row may be missing (`fading::age`).
+    fn oldest_last_use(&self) -> Option<i64> {
+        let of_intentions = self.intentions.iter().filter_map(|i| i.touched);
+        let of_memories = self.memories.iter().filter_map(|m| m.touched);
+        self.records.last_uses().into_iter().chain(of_intentions).chain(of_memories).min()
+    }
+
     /// The live queries whose changes can change the view: the projects, the records of the
     /// conversation the view was asked for by, where it was asked for by one, which say the session
     /// it belongs to ([`Held::conversation_records`]), each project's principals bound to the
@@ -258,9 +280,10 @@ impl Held {
     /// working set, with the comments on its tasks on hold, the tasks of the session's retired
     /// principals, read at once, with the comments on those they left on hold, the memories
     /// attached to any of the session's principals, active or retired, read at once, the threads of
-    /// the questions asked of the person, the task each question is about, the intentions assigned
-    /// to the principals of the session's own thread, each of those intentions with the relations
-    /// that join its quotations to it, and each record they join.
+    /// the questions its agents asked or are asked, read at once, the session's active hours, where a
+    /// row is aged by them, the task each question is about, the intentions assigned to the principals
+    /// of the session's own thread, each of those intentions with the relations that join its
+    /// quotations to it, and each record they join.
     pub fn live_reads(&self) -> BTreeSet<LiveRead> {
         let mut reads = BTreeSet::from([LiveRead::Projects]);
         reads.extend(self.conversation_records.clone());
@@ -273,21 +296,22 @@ impl Held {
         }
         for h in &self.records.holdings {
             reads.extend(h.live_reads());
-            reads.extend(
-                h.asked_by().filter(|(r, to)| self.records.person.asked(r, to)).map(|(r, _)| LiveRead::AnswersTo(r.id)),
-            );
             if h.is_own_thread() {
                 reads.insert(LiveRead::IntentionsAssignedTo(h.principal));
             }
             let about = h.sections.iter().flat_map(|s| &s.records).filter_map(|r| r.about);
             reads.extend(about.filter_map(|task| self.cited.about_record(task)).map(LiveRead::AboutTask));
         }
+        let questions = self.records.questions();
+        if !questions.is_empty() {
+            reads.insert(LiveRead::AnswersToAny(questions));
+        }
         // Those with no task on hold too: a hold put on a task of one of them brings it into view.
         if !self.records.retired.is_empty() {
             reads.insert(LiveRead::TasksAssignedToAny(self.records.retired.clone()));
         }
-        let principals: BTreeSet<EntityId> =
-            self.records.holdings.iter().map(|h| h.principal).chain(self.records.retired.iter().copied()).collect();
+        reads.extend(self.hours_followed.clone());
+        let principals = self.records.principals();
         if !principals.is_empty() {
             reads.insert(LiveRead::MemoriesAttachedToAny(principals));
         }
@@ -316,7 +340,10 @@ impl Held {
     pub fn document(&self, page: &str) -> Document {
         let mut lines = self.records.person.lines();
         let which = match &self.session.found {
-            SessionFound::Several(sessions) => Some(several_have(&self.session.name, sessions)),
+            SessionFound::Several(sessions) => Some(format!(
+                "{} This view shows none of them; each has its own under its full id.",
+                several_have(&self.session.name, sessions)
+            )),
             _ if self.has_active_principal() => None,
             _ if self.records.retired.is_empty() => Some(never_bound()),
             _ => Some(ALL_RETIRED.into()),
@@ -345,7 +372,8 @@ impl Held {
                 LINE_LIMIT,
             ));
         }
-        ListKind::ActiveIntentions.list(lines, self.intentions.clone())
+        let aged = |i: &IntentionRow| Row { age: self.age(i.touched), ..i.row.clone() };
+        ListKind::ActiveIntentions.list(lines, self.intentions.iter().map(aged).collect())
     }
 }
 

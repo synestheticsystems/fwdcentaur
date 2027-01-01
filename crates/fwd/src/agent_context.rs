@@ -16,11 +16,11 @@ mod own_thread;
 #[cfg(test)]
 mod store_too_large;
 
-use crate::claude_code::agent_ids::AgentIds;
+use crate::claude_code;
 use crate::nudges::Nudge;
 use crate::{
-    autostart, bound_here, daemon_page, format_of, lead_guidance, project_here, runs_in, scope_for_checkout,
-    subject_of, thread_hook_stand_in, unbound_notice, App, Cli, Command, Format, Output,
+    active_hours, autostart, bound_here, daemon_page, format_of, lead_guidance, project_here, runs_in,
+    scope_for_checkout, subject_of, thread_hook_stand_in, unbound_notice, App, Cli, Command, Format, Output,
 };
 use ankurah::EntityId;
 use ankurah_commons::records::{ClosedView, TitleView};
@@ -67,11 +67,11 @@ const SUCCEED: &str = "fwd principal add <name> --succeeds <old name>";
 const COMES_BACK: &str =
     "Its agent comes back with `fwd principal add <its own name>`, run in the project it retired in.";
 
-/// Whose working set `fwd context` reads where no principal is named: an agent's, by the ids its
-/// command carries, the stamp's or the hook's; or the own thread's of the session `--session` names,
-/// found as the person's view of the session finds it (`subject::SessionName::find`).
+/// Whose working set `fwd context` reads where no principal is named: a Claude Code agent's, by the
+/// ids its command carries, the stamp's or the hook's; or the own thread's of the session `--session`
+/// names, found as the person's view of the session finds it (`subject::SessionName::find`).
 pub(crate) enum ContextOf {
-    Agent(AgentIds),
+    Agent(claude_code::AgentIds),
     Session(SessionName),
 }
 
@@ -173,6 +173,13 @@ pub(crate) async fn for_agent(
     };
     let read = async {
         let graph = &client.graph;
+        // An agent at work opens the hour for its session, in the project this joined the daemon through
+        // where it runs in none; a command that names a session is none of that session's.
+        if let ReadFor::Itself { subject, .. } = &read_for {
+            if let Some(not_opened) = active_hours::open(graph, subject).await {
+                say(&not_opened);
+            }
+        }
         let here = resolved.as_ref().map(|_| graph.record());
         let mut held = match &agent {
             Some(agent) => Held::read(graph, Holder::Agent(agent), include, here).await?,
@@ -225,8 +232,8 @@ pub(crate) async fn for_agent(
 }
 
 /// `fwd context` run as the principal `app` acts as: the person, the principal `--as` names, or the
-/// thread an MCP call comes from, which is an agent and is read as one. For a caller that acts as no
-/// one ([`App::about`]) it says that nothing is held, and where the page is.
+/// Codex thread an MCP call comes from or a command carries, which is an agent and is read as one. For
+/// a caller that acts as no one ([`App::about`]) it says that nothing is held, and where the page is.
 pub(crate) async fn for_app(app: &App, max_chars: Option<usize>, include: &[Section]) -> Result<()> {
     let Some(caller) = app.about(None).await? else {
         return app.print(json!({"state": "empty", "page": app.page}));
@@ -1129,6 +1136,7 @@ mod tests {
                         text: None,
                         created: None,
                         changed: None,
+                        edited_by: None,
                         about: None,
                         priority: matches!(kind, AskedOfYou | YouAsked).then_some(MessagePriority::Next),
                         project: project(project_n),

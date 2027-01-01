@@ -9,6 +9,8 @@
 //! reported as such. The daemons a test ends are its own children, which nobody else reaps.
 
 mod common;
+#[path = "common/environment.rs"]
+mod environment;
 
 use anyhow::{anyhow, Result};
 use common::Scratch;
@@ -24,21 +26,14 @@ use std::time::Duration;
 /// `fwd <args>` against the daemon of `paths`, in the checkout `repo`, with its output piped.
 fn fwd(repo: &Path, paths: &Paths, args: &[&str]) -> tokio::process::Command {
     let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_fwd"));
+    for name in environment::OF_THE_CALLER {
+        command.env_remove(name);
+    }
     command
         .args(args)
         .current_dir(repo)
         .env("FWD_RUNTIME_DIR", &paths.runtime_dir)
         .env("FWD_DATA_DIR", &paths.data_dir)
-        .env_remove("FWD_HANDLE")
-        .env_remove("FWD_PROJECT")
-        .env_remove("FWD_AS")
-        .env_remove("FWD_SCOPE")
-        .env_remove("FWD_DAEMON_BIN")
-        .env_remove("FWD_CLAUDE_SESSION")
-        .env_remove("FWD_CLAUDE_AGENT")
-        .env_remove("FWD_CLAUDE_APP_SESSION")
-        .env_remove("CLAUDE_CODE_SESSION_ID")
-        .env_remove("CLAUDE_CODE_HOST_SESSION_ID")
         .env_remove("RUST_LOG")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -4,6 +4,7 @@
 //! its memories fails, it is given all the rest.
 
 use super::{Answer, Contents, Format, Held, Notices};
+use crate::common;
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::property::{Json, Ref};
 use ankurah::EntityId;
@@ -19,9 +20,6 @@ use fwd_core::working_set::Holder;
 use fwd_core::{durable, intentions};
 use serde_json::{json, Value};
 use uuid::Uuid;
-
-#[path = "../../../fwd-core/tests/common/mod.rs"]
-mod common;
 
 const LEAD: &str = "claude-code:s1/main";
 const SAM: &str = "claude-code:s1/a1";

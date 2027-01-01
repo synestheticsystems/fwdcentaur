@@ -5,14 +5,13 @@
 
 use super::person::{Person, Reader};
 use crate::former_ids::FormerIds;
-use crate::messages::MessageParts;
-use crate::model::PlacementView;
+use crate::messages::{self, Reply};
 use crate::project_graph::ProjectGraph;
 use crate::subject::Session;
-use crate::working_set::{self, Extent, Holding, Known, SectionKind, SessionHoldings};
+use crate::working_set::{self, Extent, Holding, Known, Record, RecordKind, SectionKind, SessionHoldings};
 use ankurah::EntityId;
 use anyhow::Result;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 /// What the principals bound to a session hold, and the person it is read for.
 #[derive(Debug, Clone)]
@@ -27,7 +26,11 @@ pub struct HeldRecords {
     /// their tasks and to what is attached to them, and a session that has one has had agents,
     /// whatever it has now.
     pub(super) retired: BTreeSet<EntityId>,
-    /// The person, with which of the questions that ask them they have answered.
+    /// When an agent of the session, active or retired, last replied in the thread of each question that its
+    /// agents asked or are asked, in milliseconds since the epoch; no entry for one none replied in.
+    pub(super) last_replies: HashMap<EntityId, i64>,
+    /// The person, with which of the questions that the session's agents asked or are asked they have answered,
+    /// whoever each asks.
     pub person: Person,
 }
 
@@ -46,9 +49,9 @@ fn extent() -> Extent {
 
 impl HeldRecords {
     /// Reads what the principals bound to the session `session` hold in the projects `known` holds,
-    /// for the person `reader` names, and which of the questions that ask that person they have
-    /// answered. With no session the records are none, and the person is read all the same, since
-    /// what keeps them from answering is said of any view.
+    /// for the person `reader` names, which of the questions that person has answered, and when an
+    /// agent of the session last replied to each. With no session the records are none, and the person
+    /// is read all the same, since what keeps them from answering is said of any view.
     pub(super) async fn read(
         graph: &ProjectGraph,
         known: &Known,
@@ -60,27 +63,49 @@ impl HeldRecords {
             Some(start) => FormerIds::from_views(&graph.former_ids_starting(start).await?),
             None => FormerIds::default(),
         };
-        let mut person = Person::resolve(known, reader, &former);
+        let person = Person::resolve(known, reader, &former);
         let SessionHoldings { active: holdings, left_on_hold, retired } = match session {
             Some(session) => working_set::read_session(graph, known, session, &extent()).await?,
             None => SessionHoldings::default(),
         };
-        let asked: Vec<EntityId> = holdings
-            .iter()
-            .flat_map(Holding::asked_by)
-            .filter(|(r, to)| person.asked(r, to))
-            .map(|(r, _)| r.id)
-            .collect();
-        for question in asked {
-            let answers = graph.answers_to(question).await?;
-            // An answer whose author cannot be read is not known to be the person's.
-            let by_the_person = |(_, (_, written, _)): &(PlacementView, MessageParts)| {
-                written.by().ok().and_then(|r| r.id().ok()).is_some_and(|author| person.is(author))
-            };
-            if answers.iter().any(by_the_person) {
-                person.answered.insert(question);
+        let mut held = HeldRecords { holdings, left_on_hold, retired, last_replies: HashMap::new(), person };
+        let (questions, agents) = (held.questions(), held.principals());
+        for Reply { to, by, at, of_a_migration } in messages::replies_to_any(graph, &questions).await? {
+            // An answer whose author cannot be read is not known to be the person's or an agent's.
+            let Some(author) = by else { continue };
+            if held.person.is(author) {
+                held.person.answered.extend(to);
+            } else if agents.contains(&author) {
+                // One that a migration made names a writer it guessed, and so is nobody's reply; nor does
+                // one whose time cannot be read say when the agent replied.
+                let Some(at) = at.filter(|_| !of_a_migration) else { continue };
+                for question in to {
+                    let last = held.last_replies.entry(question).or_insert(at);
+                    *last = at.max(*last);
+                }
             }
         }
-        Ok(HeldRecords { holdings, left_on_hold, retired, person })
+        Ok(held)
+    }
+
+    /// The questions the session's agents asked or are asked, answered or not.
+    pub(super) fn questions(&self) -> BTreeSet<EntityId> {
+        let asked_by = self.holdings.iter().flat_map(Holding::asked_by).map(|(r, _)| r.id);
+        asked_by.chain(self.holdings.iter().flat_map(Holding::asked_of).map(|(r, _)| r.id)).collect()
+    }
+
+    /// Every principal of the session, active or retired.
+    pub(super) fn principals(&self) -> BTreeSet<EntityId> {
+        self.holdings.iter().map(|h| h.principal).chain(self.retired.iter().copied()).collect()
+    }
+
+    /// When the session last used `r`, one of these records, in milliseconds since the epoch: a question when
+    /// it was asked, when its text was last edited or when an agent of the session last replied to it,
+    /// whichever is latest; a task when it last changed. None where no such time could be read.
+    pub(super) fn last_use(&self, r: &Record) -> Option<i64> {
+        match r.kind {
+            RecordKind::Ask(_) => r.created.max(r.changed).max(self.last_replies.get(&r.id).copied()),
+            _ => r.changed,
+        }
     }
 }

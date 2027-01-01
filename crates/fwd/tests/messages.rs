@@ -12,6 +12,8 @@ mod highlight;
 mod message;
 
 mod common;
+#[path = "common/environment.rs"]
+mod environment;
 
 use ankurah::error::RetrievalError;
 use ankurah::property::{Json, Ref};
@@ -55,15 +57,17 @@ impl Simulator {
 
     /// What `fwd --format <format> <args>`, run in the project's checkout, prints for Ines.
     fn printed(&self, format: &str, args: &[&str]) -> Result<String> {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_fwd"))
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_fwd"));
+        command
             .args(["--project", "simulator", "--as", "ines", "--format", format])
             .args(args)
             .current_dir(&self.checkout)
             .env("FWD_RUNTIME_DIR", &self.paths.runtime_dir)
-            .env("FWD_DATA_DIR", &self.paths.data_dir)
-            .env_remove("FWD_SCOPE")
-            .env_remove("FWD_DAEMON_BIN")
-            .output()?;
+            .env("FWD_DATA_DIR", &self.paths.data_dir);
+        for name in environment::OF_THE_CALLER {
+            command.env_remove(name);
+        }
+        let out = command.output()?;
         if !out.status.success() {
             return Err(anyhow!("fwd {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr)));
         }
