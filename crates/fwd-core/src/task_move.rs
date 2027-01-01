@@ -46,7 +46,7 @@ use crate::model::*;
 use crate::ops::{self, MoveReason};
 use crate::project::Paths;
 use crate::project_graph::{Followed, InProjectView, ProjectGraph, ProjectRecord, Whose};
-use ankurah::property::{Json, Ref};
+use ankurah::property::Ref;
 use ankurah::{EntityId, View};
 use ankurah_commons::messaging::MessageView;
 use ankurah_commons::records::TitleView;
@@ -482,7 +482,7 @@ async fn bring(
             status: RelationStatus::Accepted,
             created_by: Ref::new(by),
             created: t,
-            via: Json::new(json!({"actor_id": by.to_base64()})),
+            via: stored_json(json!({"actor_id": by.to_base64()})),
             note: None,
             position: None,
             closed_by: None,
