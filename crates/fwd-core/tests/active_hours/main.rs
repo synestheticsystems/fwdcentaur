@@ -1,7 +1,10 @@
 //! The active hours of a session (`active_hours`): the first command of an hour records it, once for each
-//! project, session and hour (`opening`), on a store too large to read whole as well (`store_too_large`).
+//! project, session and hour (`opening`), and a session's are read together, each once, whichever project
+//! and whichever id of the session they were recorded under (`reading`), both on a store too large to read
+//! whole as well (`store_too_large`).
 
 mod opening;
+mod reading;
 mod store_too_large;
 
 // What this suite shares with others of the crate lies beside this folder, not in it.
@@ -14,9 +17,11 @@ use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::active_hours;
 use fwd_core::durable;
-use fwd_core::model::{ActiveHour, ActiveHourView};
+use fwd_core::model::{ActiveHour, ActiveHourView, AgentRole};
+use fwd_core::ops;
 use fwd_core::project_graph::{ProjectGraph, ProjectGraphError};
-use fwd_core::subject::Issuer;
+use fwd_core::session_key::{self, AppRecord};
+use fwd_core::subject::{Issuer, Session};
 use uuid::Uuid;
 
 /// The issuers of the tests' sessions, words no source holds, so that what is asserted here is so of
@@ -45,4 +50,13 @@ async fn recorded(graph: &ProjectGraph) -> Result<Vec<(String, i64)>> {
     }
     hours.sort();
     Ok(hours)
+}
+
+/// Records `conversation` for `session`, a session of [`ISSUER`]'s, as the first command that carries the two
+/// together does.
+async fn record_conversation(graph: &ProjectGraph, conversation: &str, session: &Session) -> Result<()> {
+    let listed = |_: &str| AppRecord::Lists(vec![conversation.into()]);
+    let found = session_key::find(graph, conversation, Some(session.key()), listed).await?;
+    found.recording.expect("the conversation is recorded for no session").write(graph, &ISSUER).await?;
+    Ok(())
 }

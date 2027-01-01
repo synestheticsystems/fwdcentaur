@@ -517,7 +517,9 @@ pub struct ActiveHour {
 }
 ```
 
-The first such command of an hour in a project makes the record, and nothing changes it afterwards (`crates/fwd-core/src/active_hours.rs`). Two first commands at once may each make one, and a session whose agents act in several projects has one in each, so whoever counts a session's hours counts the distinct ones. An hour in which a session's agents worked and ran no fwd command is not recorded, since fwd knows of none. While the node holds no such record, the read that looks for one reads nothing, as with a conversation's (`crates/fwd-core/src/project_graph/active_hours.rs`).
+The first such command of an hour in a project makes the record, and nothing changes it afterwards (`crates/fwd-core/src/active_hours.rs`). Two first commands at once may each make one, and a session whose agents act in several projects has one in each, so whoever counts a session's hours counts the distinct ones. An hour in which a session's agents worked and ran no fwd command is not recorded, since fwd knows of none.
+
+A session's active hours are read in one place, `active_hours::of_session`: in every project, each hour once, and from an hour on, that of the oldest moment the reader measures from, so that a session of many months is not read whole. They are the hours recorded under the session's id and those recorded under the id of each conversation recorded for it (SessionConversation, above), with the same issuer: until a conversation is recorded, its commands open their hours under the conversation's own id, and no record of an hour is changed when the session's principals move to its key. While the node holds no record of an hour, both the read that looks for one and the read of a session's read nothing, as with a conversation's (`crates/fwd-core/src/project_graph/active_hours.rs`).
 
 ## Rules (implemented once, in fwd-core)
 

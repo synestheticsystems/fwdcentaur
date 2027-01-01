@@ -17,13 +17,23 @@ pub(super) fn equals(field: &str, value: Value) -> Predicate<Parsed> {
 /// `<field> IN (<ids>)`, each id a typed literal, as [`comparing`] gives one; no id is among none,
 /// since `IN ()` is no predicate the query language reads.
 pub(super) fn among(field: &str, ids: &BTreeSet<EntityId>) -> Predicate<Parsed> {
-    if ids.is_empty() {
+    any_of(field, ids.iter().map(|id| Value::Ref(*id)))
+}
+
+/// `<field> IN (<texts>)`, as [`among`] gives it of ids.
+pub(super) fn among_texts(field: &str, texts: impl IntoIterator<Item = String>) -> Predicate<Parsed> {
+    any_of(field, texts.into_iter().map(Value::String))
+}
+
+fn any_of(field: &str, values: impl Iterator<Item = Value>) -> Predicate<Parsed> {
+    let values: Vec<_> = values.map(Expr::Literal).collect();
+    if values.is_empty() {
         return Predicate::False;
     }
     Predicate::Comparison {
         left: Box::new(Expr::Path(PathExpr::simple(field))),
         operator: ComparisonOperator::In,
-        right: Box::new(Expr::ExprList(ids.iter().map(|id| Expr::Literal(Value::Ref(*id))).collect())),
+        right: Box::new(Expr::ExprList(values)),
     }
 }
 

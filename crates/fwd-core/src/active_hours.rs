@@ -7,6 +7,7 @@ use crate::calendar::hour_of;
 use crate::model::ActiveHour;
 use crate::project_graph::{ProjectGraph, ProjectGraphError};
 use crate::subject::Session;
+use std::collections::BTreeSet;
 
 /// Records the hour that `at`, in milliseconds since the epoch, falls in as an active one of `session`,
 /// where the project has no record of it yet: what a command of an agent of `session` that runs at `at`
@@ -21,4 +22,25 @@ pub async fn open(graph: &ProjectGraph, session: &Session, at: i64) -> Result<()
     let trx = graph.begin();
     trx.create(&ActiveHour { project: graph.project(), session: session.to_string(), hour }).await?;
     trx.commit().await
+}
+
+/// The active hours of `session`, in whatever project its agents ran their commands, from the hour that
+/// `since`, in milliseconds since the epoch, falls in: each once, by its first millisecond, however many
+/// records it has. A reader gives the oldest moment it measures from, so that it reads no hour before.
+///
+/// `session` is named by its key as it is now (`crate::session_key`). Its hours are those recorded under it
+/// and those recorded under the id of each conversation recorded for it: a command that ran before its
+/// conversation was recorded for the session opened its hour under the conversation's id, and an hour is
+/// never moved.
+pub async fn of_session(
+    graph: &ProjectGraph,
+    session: &Session,
+    since: i64,
+) -> Result<BTreeSet<i64>, ProjectGraphError> {
+    let mut recorded_under = BTreeSet::from([session.clone()]);
+    for recorded in graph.conversations_of_session(session.key()).await? {
+        recorded_under.insert(session.issuer().session(&recorded.conversation()?));
+    }
+    let records = graph.active_hours_of_any(&recorded_under, hour_of(since)).await?;
+    records.iter().map(|record| Ok(record.hour()?)).collect()
 }

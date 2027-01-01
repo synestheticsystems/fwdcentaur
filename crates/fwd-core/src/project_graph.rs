@@ -47,7 +47,8 @@
 //!   session (`memories`). No read takes a caller's selection across projects.
 //! - Which principal session a Claude Code conversation belongs to is read wherever it was recorded
 //!   ([`ProjectGraph::sessions_of_conversation`], `conversations`), since a session's agents act in
-//!   several projects and the record names only the one its command ran in.
+//!   several projects and the record names only the one its command ran in. So are the hours in which
+//!   the session was at work (`active_hours`).
 //!
 //! - A page shows one project's lists from live queries that carry the project, and names what
 //!   their records hold the ids of through live reads that carry none ([`ProjectGraph::follow_live`],
@@ -362,8 +363,7 @@ pub struct ProjectGraph {
     conversations_held: held::KnownHeld,
     /// Whether it is known that the node keeps a former id ([`ProjectGraph::holds_former_ids`]).
     former_ids_held: held::KnownHeld,
-    /// Whether it is known that the node holds an active hour of a session
-    /// ([`ProjectGraph::has_active_hour`]).
+    /// Whether it is known that the node holds an active hour of a session (`active_hours`).
     active_hours_held: held::KnownHeld,
     /// Whom the project belongs to, once it is known.
     owner: Owner,
