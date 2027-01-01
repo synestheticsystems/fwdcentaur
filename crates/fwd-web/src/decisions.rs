@@ -531,11 +531,15 @@ fn Governs(decision: EntityId) -> impl IntoView {
         let Some(me) = session::me() else { return };
         let change = reattach(governs.get_untracked(), chosen);
         spawn_local(async move {
-            let done = match change {
-                Reattach::Attach(scope) => ops::attach_decision(&graph(), me, decision, scope).await,
-                Reattach::Detach => ops::detach_decision(&graph(), me, decision).await,
-                Reattach::Keep => Ok(()),
-            };
+            // A choice that changes nothing is found so by what the page holds, so it goes through `write` too.
+            let done = session::write(async {
+                match change {
+                    Reattach::Attach(scope) => ops::attach_decision(&graph(), me, decision, scope).await,
+                    Reattach::Detach => ops::detach_decision(&graph(), me, decision).await,
+                    Reattach::Keep => Ok(()),
+                }
+            })
+            .await;
             match done {
                 Ok(()) => {
                     if !matches!(change, Reattach::Keep) {

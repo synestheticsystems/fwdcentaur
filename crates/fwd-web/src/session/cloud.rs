@@ -9,8 +9,8 @@ pub mod wallboard;
 
 use super::restarts::{booted_against, build_in};
 use super::{
-    acting, choose, graph, keep_projects, open, own_address, project_list, query_param, remembered, HostedProject,
-    Unopened, Unstarted,
+    acting, choose, graph, keep_projects, open, own_address, project_list, query_param, remembered, write,
+    HostedProject, Unopened, Unstarted,
 };
 use crate::cloud_api::{Api, ApiFailure};
 use crate::http::{self, Method};
@@ -75,11 +75,11 @@ pub async fn boot(api: Api, projects: Vec<HostedProject>) -> Result<(), BootFail
     let handle = signed_in::handle(&claims.email);
     let display_name = claims.name.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or(&handle);
     let graph = graph();
-    let me = signed_in::ensure_principal(&graph, &claims.sub, &handle, display_name)
+    let me = write(signed_in::ensure_principal(&graph, &claims.sub, &handle, display_name))
         .await
         .map_err(|e| format!("The page could not find or make your principal in this project: {e}"))?;
     // The person owns the project, so they belong to it, and its pickers offer them, from the start.
-    ops::join(&graph, me.id())
+    write(ops::join(&graph, me.id()))
         .await
         .map_err(|e| format!("The page could not record that you belong to this project: {e}"))?;
     acting().set(Some(me));
