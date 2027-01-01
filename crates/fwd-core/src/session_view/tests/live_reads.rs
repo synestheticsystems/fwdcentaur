@@ -35,7 +35,8 @@ fn the_live_reads_cover_what_the_document_is_made_from() {
         ..holding(70, "impl-done", "a2", Vec::new())
     }];
     view.records.retired = BTreeSet::from([id(70), id(71)]);
-    let session = |n| LiveRead::SessionPrincipals { project: project(n), session: "s1".into() };
+    let [subjects] = &view.session.listened[..] else { panic!("one: {:?}", view.session) };
+    let session = |n| LiveRead::SessionPrincipals { project: project(n), subjects: subjects.clone() };
     let expected = BTreeSet::from([
         LiveRead::Projects,
         LiveRead::AnySessionConversation,

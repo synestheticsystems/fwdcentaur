@@ -4,13 +4,13 @@
 //! `#/questions/<id>`, which show the acting principal's own, and with `?for=<handle>` after them
 //! another principal's, `#/tasks/<id>`, `#/decisions/<id>`, `#/graph/<id>`, `#/scopes` with its
 //! panel for a new scope, `#/scopes/new`, or for editing one, `#/scopes/<id>/edit`, a highlight's
-//! page `#/anchors/<id>`, the form for a new task, `#/tasks/new`, and a Claude Code session's
-//! companion view, `#/sessions/<session id>`; the routes of the Questions,
+//! page `#/anchors/<id>`, the form for a new task, `#/tasks/new`, and a session's companion
+//! view, `#/sessions/<key>` or `#/sessions/<issuer>:<key>`; the routes of the Questions,
 //! Tasks, Decisions and Graph pages, the form's among them, carry the header's scope choice last,
 //! `?scope=<id>`, `?scope=none` or `?scope=all`, and `&scope=` after a `?for=`). The page follows
 //! its route as it changes (crates/fwd-web/src/route.rs).
 
-use crate::subject;
+use crate::subject::SessionName;
 use ankurah::EntityId;
 use uuid::Uuid;
 
@@ -49,8 +49,9 @@ pub enum Route {
     Scopes(Option<ScopePanel>),
     /// A highlight's own page, where its lozenge and a step naming it lead in a browser.
     Anchor(EntityId),
-    /// The companion view of the Claude Code session whose id it holds: what the session holds,
-    /// beside its chat, with none of the app's navigation (crates/fwd-web/src/companion.rs).
+    /// The companion view of the session it names, by the session's key or its full id
+    /// (`subject::SessionName`): what the session holds, beside its chat, with none of the app's
+    /// navigation (crates/fwd-web/src/companion.rs).
     Session(String),
 }
 
@@ -252,10 +253,10 @@ impl Route {
             },
             // A highlight has a page; there is no list of them.
             Some("anchors") => id(parts.next()).map_or_else(Route::inbox, Route::Anchor),
-            // A session's companion view, named by an id a Claude Code session can have.
+            // A session's companion view.
             Some("sessions") => parts
                 .next()
-                .filter(|session| subject::valid_id(session))
+                .filter(|session| SessionName::parse(session).is_ok())
                 .map_or_else(Route::inbox, |session| Route::Session(session.to_string())),
             _ => Route::inbox(),
         }
@@ -330,7 +331,7 @@ mod tests {
     use super::ScopePanel;
     use ankurah::EntityId;
 
-    /// An invented Claude Code session id.
+    /// An invented session's key.
     const SESSION: &str = "0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b";
 
     #[test]
@@ -521,9 +522,12 @@ mod tests {
     }
 
     #[test]
-    fn a_session_is_named_by_an_id_a_claude_code_session_can_have_and_otherwise_the_route_names_no_page() {
+    fn a_session_is_named_by_its_key_or_its_issuer_and_key_and_otherwise_the_route_names_no_page() {
         assert_eq!(Session(SESSION.into()).hash(), format!("#/sessions/{SESSION}"));
-        for nothing in ["#/sessions", "#/sessions/", "#/sessions/one%20session", "#/sessions/a:b"] {
+        assert_eq!(Session("a:b".into()).hash(), "#/sessions/a:b");
+        assert_eq!(Route::parse("#/sessions/a:b"), Session("a:b".into()));
+        for nothing in ["", "/", "/one%20session", "/one session", "/a:b:c", "/a:", "/:b"] {
+            let nothing = &format!("#/sessions{nothing}");
             assert_eq!(Route::parse(nothing), Route::inbox(), "{nothing}");
         }
     }

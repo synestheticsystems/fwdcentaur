@@ -8,6 +8,7 @@ use crate::model::{AgentRole, MessagePriority, NotificationType, PrincipalKind};
 use crate::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
 use crate::project_graph::ProjectGraph;
 use crate::session_key::Recording;
+use crate::subject::Issuer;
 use crate::working_set::Holder;
 use ankurah::EntityId;
 use anyhow::Result;
@@ -73,6 +74,6 @@ pub(crate) async fn work_in(graph: &ProjectGraph, checkout: &Checkout) -> Result
     ops::create_anchor(graph, agent, repo, &checkout.on_file).await?;
 
     let (session, carried) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
-    Recording::Conversations { session, carried, listed: Vec::new() }.write(graph).await?;
+    Recording::Conversations { session, carried, listed: Vec::new() }.write(graph, &Issuer::new("zed9")).await?;
     Ok(task)
 }

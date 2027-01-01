@@ -5,9 +5,10 @@
 //! beside a relation's kind, which every relation has, and is limited; one that comes back full may have
 //! left some out, so its range is read again as its two halves.
 
-use super::selections::{comparing, equals};
+use super::selections::equals;
 use super::{ProjectGraph, RecordViews};
 use crate::model::{RelationKind, RelationView};
+use crate::query::comparing;
 use ankurah::ankql::ast::{ComparisonOperator, Parsed, Predicate, Selection};
 use ankurah::error::RetrievalError;
 use ankurah::{EntityId, Value};

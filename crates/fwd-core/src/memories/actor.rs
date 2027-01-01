@@ -4,7 +4,7 @@
 
 use crate::model::{PrincipalKind, PrincipalView};
 use crate::project_graph::ProjectGraph;
-use crate::subject;
+use crate::subject::{self, Agent};
 use crate::working_set::{Holder, Known};
 use ankurah::EntityId;
 use anyhow::{anyhow, bail, Result};
@@ -48,10 +48,15 @@ impl Attachees {
                 (BTreeSet::from([id]), principal.subject()?)
             }
         };
-        let session = subject.filter(|s| subject::session_of(s).is_some()).map(|agent| AttachedSession {
-            principals: among(&|p| subject::of_same_session(p, &agent)),
-            of_agent: among(&|p| subject::bound_to(p, &agent)),
-            own_thread: subject::is_main_thread(&agent),
+        let session = subject.as_deref().and_then(Agent::read).map(|agent| {
+            let is_the_agents = |p: &PrincipalView| {
+                p.subject().ok().flatten().as_deref().and_then(Agent::read).is_some_and(|its| its.is_same(&agent))
+            };
+            AttachedSession {
+                principals: among(&|p| agent.session().principals(p)),
+                of_agent: among(&|p| p.iter().filter(|p| is_the_agents(p)).collect()),
+                own_thread: agent.is_own_thread(),
+            }
         });
         Ok(Attachees { principals, session })
     }

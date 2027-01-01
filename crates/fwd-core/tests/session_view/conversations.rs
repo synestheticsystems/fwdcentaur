@@ -1,10 +1,11 @@
 //! The view asked for by a conversation's id: one no command has recorded, followed on a store too
 //! large to read whole, and a recorded one, followed through a record that gives the conversation
-//! to another session; and what the view says where a conversation's record cannot be read.
+//! to another session and, named with an issuer, as somebody is bound under each of the two sessions
+//! the name can be; and what the view says where a conversation's record cannot be read.
 
 use super::*;
 use fwd_core::session_key::{self, AppRecord, SessionsDisagree};
-use fwd_core::session_view::Held;
+use fwd_core::subject::{Issuer, SessionSubjects};
 
 /// Records the conversation `conversation` for the session the desktop app's id `app` names, as the
 /// first command that carries the two does where the app's record of the session lists the
@@ -12,7 +13,7 @@ use fwd_core::session_view::Held;
 pub(super) async fn record(graph: &ProjectGraph, conversation: &str, app: &str) -> Result<()> {
     let listed = |_: &str| AppRecord::Lists(vec![conversation.to_string()]);
     let found = session_key::find(graph, conversation, Some(app), listed).await?;
-    found.recording.expect("the conversation to record").write(graph).await?;
+    found.recording.expect("the conversation to record").write(graph, &Issuer::new("claude-code")).await?;
     Ok(())
 }
 
@@ -72,22 +73,17 @@ async fn the_view_asked_for_by_a_recorded_conversation_hears_a_record_give_it_to
     // The session a view reads, and the names of the principals it is read from.
     let shown = |held: &Held| {
         let names: Vec<String> = held.records.holdings.iter().map(|holding| holding.handle.clone()).collect();
-        (held.session.clone(), names)
+        (held.session.name.to_string(), names)
     };
     let the_session_with_its_lead = (app.to_string(), vec!["lead-kim".to_string()]);
     let records = LiveRead::session_of_conversation(&t.alpha, conversation).await?;
-    let alpha = t.alpha.projects().await?.into_iter().find(|p| p.name == "alpha").expect("alpha");
-    let principals = LiveRead::SessionPrincipals { project: alpha, session: app.into() };
 
     let held = read(conversation).await?;
     assert_eq!(shown(&held), the_session_with_its_lead);
     let reads = held.live_reads();
     assert!(reads.contains(&records), "the view does not listen to its conversation's records: {reads:?}");
-    assert!(reads.contains(&principals), "{reads:?}");
-    let mut following = Following::open(&t.alpha, reads.clone())?;
-    for read in &reads {
-        following.until(read, 1).await;
-    }
+    principals_read(&reads, "alpha");
+    let mut following = follow(&t.alpha, &held).await?;
     // Made in beta, as a command run there makes it: the view, read through alpha, hears the
     // conversation's records of every project.
     let trx = t.beta.begin();
@@ -113,6 +109,93 @@ async fn the_view_asked_for_by_a_recorded_conversation_hears_a_record_give_it_to
         |read: &LiveRead| matches!(read, LiveRead::SessionOfConversation(_) | LiveRead::AnySessionConversation);
     let reads = by_key.live_reads();
     assert!(!reads.iter().any(of_a_conversation), "asked for by its session's key, the view listens to {reads:?}");
+    Ok(())
+}
+
+/// The view asked for by the full name of a recorded conversation, `<issuer>:<conversation>`, is
+/// that of the conversation's session: it is read from the principal bound under the session's key,
+/// and not from one a move left under the conversation's id, and its address has the issuer and the
+/// key.
+#[tokio::test]
+async fn the_view_asked_for_by_a_recorded_conversations_full_name_is_its_sessions() -> Result<()> {
+    let t = two().await?;
+    let (conversation, app) = ("33333333-3333-4333-8333-333333333333", "local_x");
+    record(&t.alpha, conversation, app).await?;
+    for (handle, id) in [("lead-kim", app), ("impl-left", conversation)] {
+        let subject = format!("claude-code:{id}/main");
+        ops::add_principal(&t.alpha, handle, Some(AgentRole::Implementer), None, None, None, Some(&subject)).await?;
+    }
+    let name = format!("claude-code:{conversation}");
+    let held = session_view::read(&t.alpha, &name, Reader::Identity("tester")).await?;
+    let names: Vec<&str> = held.records.holdings.iter().map(|holding| holding.handle.as_str()).collect();
+    assert_eq!(names, ["lead-kim"]);
+    assert_eq!(held.document(PAGE).companion, Some(format!("{PAGE}#/sessions/claude-code:{app}")));
+    Ok(())
+}
+
+/// The view asked for by a full name whose id is a recorded conversation's becomes the view of
+/// whichever session somebody comes to be bound under, with no reload. While nobody is bound under
+/// the session's key or under the conversation's id, it is the session's under its key, and hears a
+/// principal bound under either. One bound under the conversation's id has the name taken as given:
+/// the view hears that session's next principal, and the first one bound under the key, which makes
+/// it the session's under its key again, heard by its own subjects alone.
+#[tokio::test]
+async fn the_view_by_a_full_name_becomes_the_session_somebody_is_bound_under_with_no_reload() -> Result<()> {
+    let t = two().await?;
+    let under = |id: &str| SessionSubjects::Of(Issuer::new("zed9").session(id));
+    let bind = async |handle: &str, id: &str, agent: &str| {
+        let subject = format!("zed9:{id}/{agent}");
+        ops::add_principal(&t.alpha, handle, Some(AgentRole::Implementer), None, None, None, Some(&subject)).await
+    };
+    let read = async |conversation: &str| {
+        session_view::read(&t.alpha, &format!("zed9:{conversation}"), Reader::Identity("tester")).await
+    };
+    // The address of a view, the names of the principals it is read from, and whose subjects it
+    // hears.
+    let shown = |held: &Held| {
+        let names: Vec<String> = held.records.holdings.iter().map(|holding| holding.handle.clone()).collect();
+        let heard = held.live_reads().into_iter().filter_map(|read| match read {
+            LiveRead::SessionPrincipals { project, subjects } if project.name == "alpha" => Some(subjects),
+            _ => None,
+        });
+        (held.document(PAGE).companion.expect("an address"), names, heard.collect::<BTreeSet<_>>())
+    };
+    let is = |key: &str, names: &[&str], heard: &[&str]| {
+        let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+        (format!("{PAGE}#/sessions/zed9:{key}"), names, heard.iter().map(|id| under(id)).collect::<BTreeSet<_>>())
+    };
+    let heard = |woke: Option<LiveRead>| match woke {
+        Some(LiveRead::SessionPrincipals { subjects, .. }) => Some(subjects),
+        _ => None,
+    };
+
+    let (first, app) = ("33333333-3333-4333-8333-333333333333", "local_x");
+    record(&t.alpha, first, app).await?;
+    let nobody = read(first).await?;
+    assert_eq!(shown(&nobody), is(app, &[], &[app, first]));
+    let mut following = follow(&t.alpha, &nobody).await?;
+    bind("lead-kim", first, "main").await?;
+    assert_eq!(heard(following.next().await), Some(under(first)));
+    let as_given = read(first).await?;
+    assert_eq!(shown(&as_given), is(first, &["lead-kim"], &[app, first]));
+    let mut following = follow(&t.alpha, &as_given).await?;
+    bind("impl-kim", first, "a1").await?;
+    assert_eq!(heard(following.next().await), Some(under(first)));
+    let with_both = read(first).await?;
+    assert_eq!(shown(&with_both), is(first, &["lead-kim", "impl-kim"], &[app, first]));
+    let mut following = follow(&t.alpha, &with_both).await?;
+    bind("lead-app", app, "main").await?;
+    assert_eq!(heard(following.next().await), Some(under(app)));
+    assert_eq!(shown(&read(first).await?), is(app, &["lead-app"], &[app]));
+
+    let (second, app) = ("44444444-4444-4444-8444-444444444444", "local_y");
+    record(&t.alpha, second, app).await?;
+    let nobody = read(second).await?;
+    assert_eq!(shown(&nobody), is(app, &[], &[app, second]));
+    let mut following = follow(&t.alpha, &nobody).await?;
+    bind("lead-other", app, "main").await?;
+    assert_eq!(heard(following.next().await), Some(under(app)));
+    assert_eq!(shown(&read(second).await?), is(app, &["lead-other"], &[app]));
     Ok(())
 }
 

@@ -1,10 +1,12 @@
-//! `fwd session view` as a pane runs it: the person's view of a Claude Code session, one JSON
-//! document on one line, the actions it names, run as the pane runs them, and with `--follow` the
-//! stream of documents. Each test runs the CLI against a scratch daemon of its own, which hosts two
+//! `fwd session view` as a pane runs it: the person's view of a session, one JSON document on one
+//! line, the actions it names, run as the pane runs them, and with `--follow` the stream of
+//! documents. Each test runs the CLI against a scratch daemon of its own, which hosts two
 //! projects, alpha and beta, that the person `tester` made.
 
+mod any_harness;
 mod follow;
 mod once;
+mod stream;
 
 use anyhow::{anyhow, Result};
 use fwd_core::anchoring::git;
@@ -12,6 +14,8 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::Duration;
+use stream::{Stream, SOON};
 
 /// The Claude Code session whose view is read; its own thread is the agent `main`.
 const SESSION: &str = "0b5e55ed-1d1e-4c0a-9d2e-5ca1ab1e0001";
@@ -113,7 +117,12 @@ impl Scratch {
 
     /// The view as [`Scratch::view`] reads it, with `global` before the command's words.
     fn view_with(&self, global: &[&str]) -> Result<Value> {
-        let out = self.command(self.dir.path(), None, &[global, &["session", "view", SESSION]].concat()).output()?;
+        self.view_of(global, SESSION)
+    }
+
+    /// The view of the session `name` names, read as [`Scratch::view_with`] reads it.
+    fn view_of(&self, global: &[&str], name: &str) -> Result<Value> {
+        let out = self.command(self.dir.path(), None, &[global, &["session", "view", name]].concat()).output()?;
         if !out.status.success() {
             return Err(anyhow!("fwd session view failed: {}", String::from_utf8_lossy(&out.stderr)));
         }

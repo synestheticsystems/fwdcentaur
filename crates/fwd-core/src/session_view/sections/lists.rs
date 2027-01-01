@@ -227,10 +227,10 @@ impl Held {
         let mut agents: Vec<AgentRecords<'_>> = Vec::new();
         let holds_one = |p: &&Holding| records.iter().any(|r| r.holder.principal == p.principal);
         for principal in self.records.holdings.iter().filter(holds_one) {
-            match agents.iter_mut().find(|agent| agent.first.subject == principal.subject) {
+            match agents.iter_mut().find(|agent| agent.first.is_same_agent(principal)) {
                 Some(agent) => agent.others.push(principal),
                 None => {
-                    let theirs = records.iter().filter(|r| r.holder.subject == principal.subject).collect();
+                    let theirs = records.iter().filter(|r| r.holder.is_same_agent(principal)).collect();
                     agents.push(AgentRecords { first: principal, others: Vec::new(), records: theirs });
                 }
             }

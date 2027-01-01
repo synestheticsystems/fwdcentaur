@@ -3,13 +3,14 @@
 //! is, is the rule of the reads that answer once ([`ProjectGraph`]).
 
 use super::selections::{
-    among, answers_to, comparing, equals, open_questions_by, open_questions_to, relations_to_any, selecting, touching,
+    among, answers_to, equals, open_questions_by, open_questions_to, relations_to_any, touching,
     unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
 };
 use super::{NodeGraph, ProjectGraph, RecordViews};
 use crate::messages::migrated::MigratedMessage;
 use crate::messages::MessageParts;
 use crate::model::*;
+use crate::query::{comparing, selecting};
 use ankurah::ankql::ast::{ComparisonOperator, Parsed, Predicate};
 use ankurah::error::RetrievalError;
 use ankurah::{EntityId, LiveQuery, MatchArgs, Value};
