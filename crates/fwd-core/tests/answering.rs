@@ -9,7 +9,8 @@ use anyhow::Result;
 use fwd_core::answering::{Answerer, AnswererNotKnown, Answering, PrincipalField};
 use fwd_core::model::{AgentRole, Principal, PrincipalKind, PrincipalView};
 use fwd_core::project_graph::ProjectGraph;
-use fwd_core::{durable, ops, subject};
+use fwd_core::subject::{self, Issuer};
+use fwd_core::{durable, ops};
 
 /// Three projects over one store, and the node's context.
 struct Projects {
@@ -89,10 +90,11 @@ fn mistype<T: Property>(property: LWWMut<T>) {
 const FIELDS: [PrincipalField; 4] =
     [PrincipalField::Active, PrincipalField::SucceededBy, PrincipalField::Subject, PrincipalField::Project];
 
-/// Makes `field` of the record of `principal`, one of `graph`'s project, one that does not read.
-async fn spoil(graph: &ProjectGraph, principal: EntityId, field: PrincipalField) -> Result<()> {
-    let trx = graph.begin();
-    let record = trx.edit(&graph.get::<PrincipalView>(principal).await?)?;
+/// Makes `field` of the record of `principal` one that does not read. It writes through the context of the
+/// node, since a project's graph writes no record that does not name its project.
+async fn spoil(node: &Context, principal: EntityId, field: PrincipalField) -> Result<()> {
+    let trx = node.begin();
+    let record = node.get::<Principal>(principal).await?.edit(&trx)?;
     match field {
         PrincipalField::Active => mistype(record.active()?),
         PrincipalField::SucceededBy => mistype(record.succeeded_by()?),
@@ -142,21 +144,29 @@ async fn the_last_of_its_successors_answers_for_an_asker_that_was_succeeded() ->
     Ok(())
 }
 
-/// The own thread of its session answers for a subagent that has finished, a Claude Code session's and
-/// a Codex one's alike, and never another session's, though its id is the same in the other harness.
+/// The own thread of its session answers for a subagent that has finished, a Claude Code session's, a
+/// Codex one's and that of an issuer no source holds alike, and never another session's, though its
+/// key is the same under another issuer.
 #[tokio::test]
 async fn the_own_thread_of_its_session_answers_for_a_finished_subagent() -> Result<()> {
     let p = projects().await?;
     let of_claude_code = agent(&p.widgets, "lead-1", Some(&claude("s1", "main")?)).await?;
     let of_codex = agent(&p.widgets, "lead-2", Some(&subject::codex("s1", "s1")?)).await?;
+    let unknown = Issuer::new("zed9").session("s1");
+    let of_an_unknown_issuer = agent(&p.widgets, "lead-4", Some(&format!("{unknown}/main"))).await?;
     agent(&p.widgets, "lead-3", Some(&claude("s2", "main")?)).await?;
     agent(&p.widgets, "impl-c", Some(&claude("s1", "a2")?)).await?;
     let of_a_claude_code_session = agent(&p.widgets, "impl-a", Some(&claude("s1", "a1")?)).await?;
     let of_a_codex_session = agent(&p.widgets, "impl-b", Some(&subject::codex("s1", "t1")?)).await?;
-    for finished in ["impl-a", "impl-b"] {
+    let of_an_unknown_issuers_session = agent(&p.widgets, "impl-d", Some(&format!("{unknown}/a1"))).await?;
+    for finished in ["impl-a", "impl-b", "impl-d"] {
         ops::retire_principal(&p.widgets, finished).await?;
     }
-    for (asker, own_thread) in [(of_a_claude_code_session, of_claude_code), (of_a_codex_session, of_codex)] {
+    for (asker, own_thread) in [
+        (of_a_claude_code_session, of_claude_code),
+        (of_a_codex_session, of_codex),
+        (of_an_unknown_issuers_session, of_an_unknown_issuer),
+    ] {
         let answerer = p.answerer(asker).await?;
         assert_eq!(answerer, Answerer::OwnThread(own_thread));
         assert_eq!(answerer.principal(), Some(own_thread));
@@ -239,7 +249,7 @@ async fn an_own_thread_at_work_elsewhere_is_not_taken_where_the_one_in_the_asker
         assert_eq!(p.answerer(asker).await?, Answerer::OwnThread(elsewhere));
 
         let principal = [own_thread, successor][whose];
-        spoil(&p.widgets, principal, field).await?;
+        spoil(&p.node, principal, field).await?;
         let principals = p.principals().await?;
         let not_read = AnswererNotKnown::FieldNotRead { principal, field };
         assert_eq!(Answering::among(&principals).answers_for(asker), Err(not_read), "{whose}: {field}");
@@ -341,7 +351,7 @@ async fn a_step_that_does_not_read_is_never_taken_for_no_one_answering() -> Resu
         }
         assert_eq!(p.answerer(chain[ASKER]).await?, Answerer::NoOne);
 
-        spoil(&p.widgets, chain[whose], field).await?;
+        spoil(&p.node, chain[whose], field).await?;
         // By id, since a principal whose project does not read is in no project's list.
         let mut principals = Vec::new();
         for id in chain {
@@ -371,7 +381,7 @@ async fn a_record_that_does_not_read_is_met_by_no_question_that_does_not_hang_on
             ops::retire_principal(&p.widgets, name).await?;
         }
         let outsider = agent(&p.widgets, "lead-2", Some(&claude("s2", "main")?)).await?;
-        spoil(&p.widgets, outsider, field).await?;
+        spoil(&p.node, outsider, field).await?;
         let mut principals = Vec::new();
         for id in [own_thread, at_work, succeeded, successor, finished, unbound, outsider] {
             principals.push(p.node.get::<Principal>(id).await?);

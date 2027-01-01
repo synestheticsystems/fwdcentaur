@@ -140,9 +140,12 @@ impl Drop for Scratch {
     }
 }
 
-/// What `fwd context` tells an agent of keeping its lists true, where its tasks and its questions
-/// are both among them.
-const UPKEEP: &str = "Keep these lists true as you work, not at the end: `fwd task hold <id> --reason <why>` when you stop working on a task, `fwd task start <id>` when you go on, `fwd task submit <id> --evidence <what shows it>` once it is merged or finished; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one; `fwd intention unassign <id>` when an intention no longer guides the work. The person reads them beside your chat as what is current.";
+/// What `fwd context` tells an agent of keeping its lists true, where its tasks, its questions and its
+/// memories are all among them.
+const UPKEEP: &str = "Keep these lists true as you work, not at the end: `fwd task hold <id> --reason <why>` when you stop working on a task, `fwd task start <id>` when you go on, `fwd task submit <id> --evidence <what shows it>` once it is merged or finished; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one; `fwd intention unassign <id>` when an intention no longer guides the work; `fwd memory create '<one sentence>' --why <why>` for what the next reader would otherwise have to learn again, `fwd memory touch --for <what it bore on> <id>` for one that shaped what you did, and only for that, `fwd memory detach --reason <why> <id>` when one no longer bears on the work. The person reads them beside your chat as what is current.";
+
+/// What [`UPKEEP`] says of the memories, which it leaves out where they are not included.
+const OF_MEMORIES: &str = "; `fwd memory create '<one sentence>' --why <why>` for what the next reader would otherwise have to learn again, `fwd memory touch --for <what it bore on> <id>` for one that shaped what you did, and only for that, `fwd memory detach --reason <why> <id>` when one no longer bears on the work";
 
 /// What alpha holds for the session's own thread, `impl-sam`, once [`one_of_each`] has run.
 struct Held {
@@ -274,7 +277,7 @@ fn a_session_named_on_the_command_reads_as_its_own_thread_whoever_runs_it_and_wr
     let line = s.text(outside, None, &["context", "--session", nobody, "--format", "text"])?;
     assert_eq!(
         line,
-        format!("fwd: nothing to show: no principal is bound to the Claude Code agent claude-code:{nobody}/main in any project; name yourself with `fwd principal add <name> --role <role>`, or `fwd principal add <name> --succeeds <old name>` when this session carries on another's work\n")
+        format!("fwd: nothing to show: no principal is bound to the agent claude-code:{nobody}/main in any project; name yourself with `fwd principal add <name> --role <role>`, or `fwd principal add <name> --succeeds <old name>` when this session carries on another's work\n")
     );
     let state = s.json(outside, None, &["context", "--session", nobody])?;
     assert_eq!(state["state"], "unbound");
@@ -316,7 +319,7 @@ fn the_old_name_prints_what_context_prints_and_says_that_the_command_is_context_
         if answers {
             assert!(printed.contains("impl-sam") && ended == Some(0), "{flags:?}: {printed}");
         } else {
-            let refused = said.iter().any(|line| line.contains("`no/such` is not a Claude Code agent id"));
+            let refused = said.iter().any(|line| line.contains("`no/such` is not an agent's id"));
             assert!(printed.is_empty() && refused && ended == Some(1), "{printed}{said:?}{ended:?}");
         }
         assert!(!said.contains(&sentence), "{flags:?}: {said:?}");
@@ -463,7 +466,8 @@ fn the_backlog_and_the_tasks_on_hold_are_counted_and_not_listed_among_the_active
         Ok((text.lines().skip(1).map(str::to_string).collect(), ids(principal, "assigned"), counts))
     };
     let told = UPKEEP
-        .replace("; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one", "");
+        .replace("; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one", "")
+        .replace(OF_MEMORIES, "");
 
     let (lines, listed, counts) = tasks()?;
     assert_eq!(lines, ["Active tasks (1):", started.as_str(), "Backlog: 1", told.as_str()]);
@@ -898,7 +902,8 @@ fn a_project_named_on_the_command_is_read_where_the_directory_finds_several() ->
 }
 
 /// The command the last line names for the active tasks a budget left out reads the same working set:
-/// it carries the `--project` and the `--as` the caller typed.
+/// it carries the `--project` and the `--as` the caller typed. So does the one that the short line on
+/// keeping the lists true names, which prints the standing directions whole.
 #[test]
 fn the_command_that_prints_the_rest_reads_the_same_working_set() -> Result<()> {
     let s = Scratch::new()?;
@@ -917,6 +922,10 @@ fn the_command_that_prints_the_rest_reads_the_same_working_set() -> Result<()> {
         last.contains(": `fwd --project 'beta' --as 'lead-b' context --format text` prints every active task"),
         "{text}"
     );
+    let short = "Keep these lists true as you work, not at the end: `fwd --project 'beta' --as 'lead-b' context --format text` says how.";
+    assert!(text.lines().any(|line| line == short), "{text}");
+    let whole = s.text(&s.alpha, None, &["--project", "beta", "--as", "lead-b", "context", "--format", "text"])?;
+    assert!(whole.lines().any(|line| line == UPKEEP), "{whole}");
     Ok(())
 }
 

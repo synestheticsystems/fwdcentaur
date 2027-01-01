@@ -9,6 +9,7 @@
 use super::lists::UnreadableRecords;
 use super::{List, ListKind};
 use crate::session_view::{Document, HeldRecords};
+use crate::subject::SessionFound;
 
 /// The most questions that wait on the person, and the most tasks nobody works on (Backlog and On
 /// Hold together), that one session should hold, the two counted apart: with one more of either it
@@ -40,6 +41,8 @@ pub struct Waiting {
     pub tasks: usize,
     /// Whether both counts are whole, nothing that may belong in either being left out as far as the
     /// view knows. They are not where the view says one of these in its lines:
+    /// - the key the session was asked for by is several sessions', so none was read, and the counts
+    ///   are of nothing;
     /// - the reader names no person, so no question is counted;
     /// - more than one person has the reader's name in a project, so what is asked of them there is
     ///   not counted;
@@ -65,9 +68,9 @@ impl Waiting {
 }
 
 impl HeldRecords {
-    /// The two counts of these records, how many the counted sections list, and whether they are
-    /// whole, by what the view's lines are made from.
-    pub(in crate::session_view) fn waiting(&self) -> Waiting {
+    /// The two counts of these records, those of the session `found`, how many the counted sections
+    /// list, and whether they are whole, by what the view's lines are made from.
+    pub(in crate::session_view) fn waiting(&self, found: &SessionFound) -> Waiting {
         let listed = self.listed();
         let count = |sections: &[ListKind]| sections.iter().filter_map(|kind| listed.get(kind)).map(Vec::len).sum();
         // Every field is named, so that a new kind of unread record is weighed here too.
@@ -77,7 +80,10 @@ impl HeldRecords {
             assigned,
             asked_of_others,
         } = self.unreadable();
-        let whole = self.person.lines().is_empty() && assigned.is_empty() && asked_of_others.is_empty();
+        // A session nobody is bound to holds nothing; of one of several, what it holds is not known.
+        let one_session_at_most = !matches!(found, SessionFound::Several(_));
+        let whole =
+            one_session_at_most && self.person.lines().is_empty() && assigned.is_empty() && asked_of_others.is_empty();
         Waiting { questions: count(QUESTIONS), tasks: count(TASKS), whole }
     }
 }

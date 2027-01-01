@@ -8,6 +8,8 @@
 
 use super::*;
 use fwd_core::session_key::SessionsDisagree;
+use fwd_core::subject::{SessionFound, SessionName};
+use fwd_core::working_set::Known;
 
 #[tokio::test]
 async fn the_key_is_the_apps_id_where_its_record_lists_the_conversation_and_says_why_not_elsewhere() -> Result<()> {
@@ -39,6 +41,36 @@ async fn an_agent_named_in_one_conversation_acts_as_itself_in_the_next() -> Resu
     assert_eq!(records(&t).await?, 2, "a conversation is recorded once");
     for named in [C1, C2, X] {
         assert_eq!(session_key::named(&t.alpha, named).await?, app_key(), "{named}");
+    }
+    Ok(())
+}
+
+/// The full id of [`ISSUER`]'s session whose key is `id`, as a person types it.
+fn full(id: &str) -> String {
+    ISSUER.session(id).to_string()
+}
+
+/// The name of a session, its key or a conversation's id, with its issuer in front or alone, finds the
+/// session under its key, among the principals of every project, though another issuer's session has
+/// the conversation's id for its key; and it still does once the session's one principal is retired.
+#[tokio::test]
+async fn a_conversations_id_with_an_issuer_or_alone_names_the_session_it_is_recorded_for() -> Result<()> {
+    let t = two().await?;
+    command(&t.alpha, C1, Some(X), lists(&[C1])).await?;
+    name(&t.beta, &under(X, MAIN), "lead-sam", AgentRole::Lead).await?;
+    of_another_issuer(&t.beta, C1).await?;
+    for at_work in [true, false] {
+        if !at_work {
+            ops::retire_principal(&t.beta, "lead-sam").await?;
+        }
+        let known = Known::read(&t.alpha).await?;
+        for id in [C1, X] {
+            for (typed, by_key) in [(id.to_string(), X.to_string()), (full(id), full(X))] {
+                let named = SessionName::parse(&typed)?.find(&t.alpha, &known).await?;
+                assert_eq!(named.found, SessionFound::One(ISSUER.session(X)), "{typed}, at work: {at_work}");
+                assert_eq!((named.key, named.name.to_string()), (app_key(), by_key), "{typed}");
+            }
+        }
     }
     Ok(())
 }

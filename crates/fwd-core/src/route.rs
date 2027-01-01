@@ -4,14 +4,14 @@
 //! `#/questions/<id>`, which show the acting principal's own, and with `?for=<handle>` after them
 //! another principal's, `#/tasks/<id>`, `#/decisions/<id>`, `#/graph/<id>`, `#/scopes` with its
 //! panel for a new scope, `#/scopes/new`, or for editing one, `#/scopes/<id>/edit`, a highlight's
-//! page `#/anchors/<id>`, the form for a new task, `#/tasks/new`, and a Claude Code session's
-//! companion view, `#/sessions/<session id>`, with what is open over it after that, oldest first,
-//! `?open=<id>,<id>` ([`SessionPage`]); the routes of the Questions, Tasks, Decisions and Graph
-//! pages, the form's among them, carry the header's scope choice last, `?scope=<id>`, `?scope=none`
-//! or `?scope=all`, and `&scope=` after a `?for=`). The page follows its route as it changes
-//! (crates/fwd-web/src/route.rs).
+//! page `#/anchors/<id>`, the form for a new task, `#/tasks/new`, and a session's companion view,
+//! `#/sessions/<key>` or `#/sessions/<issuer>:<key>`, with what is open over it after that, oldest
+//! first, `?open=<id>,<id>` ([`SessionPage`]); the routes of the Questions, Tasks, Decisions and
+//! Graph pages, the form's among them, carry the header's scope choice last, `?scope=<id>`,
+//! `?scope=none` or `?scope=all`, and `&scope=` after a `?for=`). The page follows its route as it
+//! changes (crates/fwd-web/src/route.rs).
 
-use crate::subject;
+use crate::subject::SessionName;
 use ankurah::EntityId;
 use uuid::Uuid;
 
@@ -50,7 +50,8 @@ pub enum Route {
     Scopes(Option<ScopePanel>),
     /// A highlight's own page, where its lozenge and a step naming it lead in a browser.
     Anchor(EntityId),
-    /// A session's companion view: what the session holds, beside its chat, with none of the app's
+    /// The companion view of the session it names, by the session's key or its full id
+    /// (`subject::SessionName`): what the session holds, beside its chat, with none of the app's
     /// navigation (crates/fwd-web/src/companion.rs), and what is open over it.
     Session(SessionPage),
 }
@@ -98,7 +99,7 @@ impl SessionPage {
         SessionPage { session: self.session.clone(), open: held }
     }
 
-    /// The id the page names the session by.
+    /// The name the page's address gives the session: its key, or its full id (`subject::SessionName`).
     pub fn session(&self) -> &str {
         &self.session
     }
@@ -345,14 +346,13 @@ impl Route {
             },
             // A highlight has a page; there is no list of them.
             Some("anchors") => id(parts.next()).map_or_else(Route::inbox, Route::Anchor),
-            // A session's companion view, named by an id a session can have. An id among those open
-            // that does not parse opens nothing.
+            // A session's companion view. An id among those open that does not parse opens nothing.
             Some("sessions") => {
                 let open = query.split('&').find_map(|pair| pair.strip_prefix("open=")).unwrap_or("");
                 let open = open.split(',').filter_map(|thing| id(Some(thing)));
                 parts
                     .next()
-                    .filter(|session| subject::valid_id(session))
+                    .filter(|session| SessionName::parse(session).is_ok())
                     .map_or_else(Route::inbox, |session| Route::Session(SessionPage::new(session).holding(open)))
             }
             _ => Route::inbox(),
@@ -429,7 +429,7 @@ mod tests {
     use super::SessionPage;
     use ankurah::EntityId;
 
-    /// An invented Claude Code session id.
+    /// An invented session's key.
     const SESSION: &str = "0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b";
 
     /// The page of [`SESSION`] with the things `numbers` open over it, opened in that order.
@@ -683,9 +683,12 @@ mod tests {
     }
 
     #[test]
-    fn a_session_is_named_by_an_id_a_claude_code_session_can_have_and_otherwise_the_route_names_no_page() {
+    fn a_session_is_named_by_its_key_or_its_issuer_and_key_and_otherwise_the_route_names_no_page() {
         assert_eq!(Route::session(SESSION).hash(), format!("#/sessions/{SESSION}"));
-        for nothing in ["#/sessions", "#/sessions/", "#/sessions/one%20session", "#/sessions/a:b"] {
+        assert_eq!(Route::session("a:b").hash(), "#/sessions/a:b");
+        assert_eq!(Route::parse("#/sessions/a:b"), Route::session("a:b"));
+        for nothing in ["", "/", "/one%20session", "/one session", "/a:b:c", "/a:", "/:b"] {
+            let nothing = &format!("#/sessions{nothing}");
             assert_eq!(Route::parse(nothing), Route::inbox(), "{nothing}");
         }
     }
@@ -736,6 +739,23 @@ mod tests {
             assert_eq!(open(&after), left, "{step}");
             assert_eq!(after.session(), SESSION, "{step}");
         }
+    }
+
+    /// A session of any issuer, named in full: its page keeps that name whatever is opened over it, gone
+    /// back to or closed, reads back with what is open, takes a thing's present id for a former one, and is
+    /// no thing of its own.
+    #[test]
+    fn a_session_named_in_full_keeps_its_name_whatever_is_open_over_its_page() {
+        let named = format!("zed9:{SESSION}");
+        let page = SessionPage::new(&named).opening(thing(1)).opening(thing(2));
+        for (page, left) in [(page.clone(), vec![1, 2]), (page.back(), vec![1]), (page.closed(), vec![])] {
+            assert_eq!((page.session(), open(&page)), (named.as_str(), left.clone()));
+            assert_eq!(Route::parse(&Session(page.clone()).hash()), Session(page.clone()), "{left:?}");
+            assert_eq!(Session(page).thing(), None, "{left:?}");
+        }
+        let current = |id: EntityId| if id == thing(1) { thing(3) } else { id };
+        let now = SessionPage::new(&named).opening(thing(3)).opening(thing(2));
+        assert_eq!(Session(page).with_ids(current), Session(now));
     }
 
     #[test]

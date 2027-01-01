@@ -1,4 +1,4 @@
-//! The person's view of a Claude Code session: what the session holds in fwd, as one document that
+//! The person's view of a session: what the session holds in fwd, as one document that
 //! the session's companion view draws in the page (crates/fwd-web/src/companion.rs), and a pane
 //! beside the chat as its fallback (Daniel, 2026-11-13: it "must not be a wall of text, but a
 //! really clean and readable list. I shouldn't even see any of the entity ids, but rather click
@@ -22,8 +22,9 @@
 //! Last stand the memories attached to any principal of the session, once for the whole session
 //! (`memory`). Of a retired principal the view shows two things: the tasks it left on hold, so that
 //! work an agent parked before its job ended stays in view until someone finishes it, and the
-//! memories attached to it, since what an agent learned outlives its job. No string of the document
-//! holds an id: a text's references are named (`text`), and a principal is named by its name.
+//! memories attached to it, since what an agent learned outlives its job. No visible text of the
+//! document holds a record's id: a text's references are named (`text`), and a principal is named by
+//! its name.
 
 mod action;
 mod freshness;
@@ -48,6 +49,7 @@ use crate::live_read::LiveRead;
 use crate::project_graph::{ProjectGraph, ProjectGraphError, ProjectRecord};
 use crate::route::Route;
 use crate::session_key;
+use crate::subject::{NamedSession, Session, SessionFound, SessionName, SessionSubjects};
 use crate::working_set::{Holding, Known};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
@@ -73,12 +75,22 @@ pub const OUT_OF_REACH: &str =
 /// How a principal the view cannot find is named, without its id.
 const NOT_FOUND: &str = "someone fwd cannot find";
 
-/// What the view says of a session no principal was ever bound to, with how its agent names itself.
-const NEVER_BOUND: &str = "No fwd principal is bound to this session yet. Its agent names itself with `fwd principal add <name> --role <role>`.";
+/// What the view says of a session no principal was ever bound to, with how one comes to be.
+const NEVER_BOUND: &str = "No fwd principal is bound to this session yet. Its agent names itself with `fwd principal add <name> --role <role>`, or a principal that exists already is bound to it (`fwd principal bind`).";
 
 /// What the view says of a session whose principals have all retired. It has had agents, so
 /// nothing tells it how one names itself.
 const ALL_RETIRED: &str = "Every fwd principal bound to this session has retired.";
+
+/// What the view says of a key alone, `name`, that is the key of each of `sessions`: their full ids,
+/// each of which has a view of its own.
+fn several_have(name: &SessionName, sessions: &[Session]) -> String {
+    let each: Vec<String> = sessions.iter().map(Session::to_string).collect();
+    format!(
+        "Several sessions have the key {name}: {}. This view shows none of them; each has its own under its full id.",
+        each.join(", ")
+    )
+}
 
 /// The view of one session at one moment. It holds no clock reading and no counter, so that two
 /// documents are equal when nothing they show changed; an age is a tag's `at`.
@@ -90,9 +102,9 @@ pub struct Document {
     /// The address of this session's companion view, the page's route for it after `page`; none
     /// while the daemon is out of reach.
     pub companion: Option<String>,
-    /// What is said of the whole view: that no principal is bound to the session yet, or that
-    /// those bound to it have all retired, that the daemon is out of reach or a read failed, and
-    /// what keeps the reader from answering.
+    /// What is said of the whole view: that no principal is bound to the session yet, that those
+    /// bound to it have all retired, or that the key it was asked for by is several sessions', that
+    /// the daemon is out of reach or a read failed, and what keeps the reader from answering.
     pub lines: Vec<String>,
     /// The active intentions, which stand in every document, then the other sections that have rows
     /// or lines, in [`ListKind`]'s order, each kind once.
@@ -112,8 +124,9 @@ pub struct Held {
     /// none is recorded for is taken for a conversation's id (`session_key::named`), and the view
     /// listens as it does for one.
     pub conversation_records: Option<LiveRead>,
-    /// The Claude Code session's key.
-    pub session: String,
+    /// The session the view is of, by the name it was asked for by, with what the view listens to for
+    /// the principals bound to it.
+    pub session: NamedSession,
     /// What the session's principals hold, and the person the view is for.
     pub records: HeldRecords,
     /// Every project of the node.
@@ -138,12 +151,18 @@ pub struct Held {
     unreadable_memories: usize,
 }
 
-/// Reads what the view of the Claude Code session `named` names is drawn from, for the person
-/// `reader` names, through `graph`, any project's graph of the node: `named` is the session's key or
-/// the id of any of its conversations (`session_key::named`), so that the view is the same whichever
-/// it is given. The projects and their principals are read once.
+/// Reads what the view of the session `named` names is drawn from, for the person `reader` names,
+/// through `graph`, any project's graph of the node: `named` is the session's key or the id of any
+/// of its conversations, either with the session's issuer in front or alone ([`SessionName`]). The
+/// view is the same whichever it is given, but for a name with an issuer under whose own id somebody
+/// is bound while nobody is under the key the records lead it to: that one is taken as given, as an
+/// id alone never is ([`SessionName::find`]). A key alone that is several sessions' names none
+/// of them, and the view then holds nothing of any and says each one's full id. The projects and
+/// their principals are read once.
 pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Result<Held> {
-    let key = session_key::named(graph, named).await?;
+    let named = SessionName::parse(named)?;
+    let known = Known::read(graph).await?;
+    let session = named.find(graph, &known).await?;
     // Named by a conversation, the view listens to that conversation's records, whether or not one
     // names its session yet. They are what `session_key::named` reads to say which session the
     // view shows, and a second record that gives the conversation to another session, as two
@@ -153,16 +172,14 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
     // Named by the key of a session some conversation is recorded for, the view shows the session
     // of that key, and listens to no conversation's records; a key that none is recorded for is
     // taken for a conversation's id (`session_key::named`).
-    let named_by_key = key.origin == session_key::Origin::App && key.id == named;
+    let named_by_key = session.key.origin == session_key::Origin::App && session.key.id == named.id();
     let conversation_records = match named_by_key {
         true => None,
-        false => Some(LiveRead::session_of_conversation(graph, named).await?),
+        false => Some(LiveRead::session_of_conversation(graph, named.id()).await?),
     };
-    let session = key.id;
-    let known = Known::read(graph).await?;
-    let records = HeldRecords::read(graph, &known, &session, reader).await?;
+    let records = HeldRecords::read(graph, &known, session.found.one(), reader).await?;
     let here = joined_project(graph, &known)?;
-    let (memories, unreadable_memories) = memory::attached_to_session(graph, here, &known, &session).await?;
+    let (memories, unreadable_memories) = memory::attached_to_session(graph, here, &known, session.found.one()).await?;
     let holders = || records.holdings.iter().chain(&records.left_on_hold);
     let every_record = || holders().flat_map(|h| h.sections.iter().flat_map(|s| &s.records));
     let texts = every_record().flat_map(|r| [Some(r.title.as_str()), r.text.as_deref(), r.hold_reason()]).flatten();
@@ -199,17 +216,19 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
 
 /// How many questions of the session `named` names wait on the person `reader` names, and how many
 /// of its tasks nobody works on, without the view being made: the counts its sections give, each
-/// against the threshold. It takes what [`read`] takes, and fails as it does where the session's key
-/// or what its principals hold cannot be read, or where the node holds no record of the project of
-/// `graph` ([`JoinedProjectNotHeld`]); the cited records, the memories and the intentions, which bear
-/// on neither count, are not read. Where the view says in its lines that it could not count
+/// against the threshold. It takes what [`read`] takes, finds the session as that does, so that the
+/// view and the counts are of one session, and fails as it does where the session's key or what its
+/// principals hold cannot be read, or where the node holds no record of the project of `graph`
+/// ([`JoinedProjectNotHeld`]); the cited records, the memories and the intentions, which bear on
+/// neither count, are not read. Where the view says in its lines that it could not count
 /// everything, the counts say so too ([`Waiting::whole`]).
 pub async fn waiting(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Result<Waiting> {
-    let session = session_key::named(graph, named).await?.id;
+    let named = SessionName::parse(named)?;
     let known = Known::read(graph).await?;
-    let records = HeldRecords::read(graph, &known, &session, reader).await?;
+    let session = named.find(graph, &known).await?;
+    let records = HeldRecords::read(graph, &known, session.found.one(), reader).await?;
     joined_project(graph, &known)?;
-    Ok(records.waiting())
+    Ok(records.waiting(&session.found))
 }
 
 /// The node holds no record of the project whose graph a view, or its counts, are read through. A
@@ -227,22 +246,25 @@ fn joined_project<'a>(graph: &ProjectGraph, known: &'a Known) -> Result<&'a Proj
 
 impl Held {
     /// The live queries whose changes can change the view: the projects, the records of the
-    /// conversation the view was asked for by, where it was asked for by one, which say the
-    /// session it belongs to ([`Held::conversation_records`]), each project's principals bound to the
-    /// session, each principal's working set, with the comments on its tasks on hold, the tasks of the
-    /// session's retired principals, read at once, with the comments on those they left on hold, the
-    /// memories attached to any of the session's principals, active or retired, read at once, the
-    /// threads of the questions asked of the person, the task each question is about, the intentions
-    /// assigned to the principals of the session's own thread, each of those intentions with the
-    /// relations that join its quotations to it, and each record they join.
+    /// conversation the view was asked for by, where it was asked for by one, which say the session
+    /// it belongs to ([`Held::conversation_records`]), each project's principals bound to the
+    /// session or that may change which it is ([`NamedSession::listened`]), each principal's
+    /// working set, with the comments on its tasks on hold, the tasks of the session's retired
+    /// principals, read at once, with the comments on those they left on hold, the memories
+    /// attached to any of the session's principals, active or retired, read at once, the threads of
+    /// the questions asked of the person, the task each question is about, the intentions assigned
+    /// to the principals of the session's own thread, each of those intentions with the relations
+    /// that join its quotations to it, and each record they join.
     pub fn live_reads(&self) -> BTreeSet<LiveRead> {
         let mut reads = BTreeSet::from([LiveRead::Projects]);
         reads.extend(self.conversation_records.clone());
-        let session = |project: &ProjectRecord| LiveRead::SessionPrincipals {
-            project: project.clone(),
-            session: self.session.clone(),
-        };
-        reads.extend(self.projects.iter().map(session));
+        for project in &self.projects {
+            let bound = |subjects: &SessionSubjects| LiveRead::SessionPrincipals {
+                project: project.clone(),
+                subjects: subjects.clone(),
+            };
+            reads.extend(self.session.listened.iter().map(bound));
+        }
         for h in &self.records.holdings {
             reads.extend(h.live_reads());
             reads.extend(
@@ -281,19 +303,25 @@ impl Held {
     /// intentions, then what its principals hold ([`Held::sections`]), then the memories attached
     /// to it ([`Held::attached_memories`]), all of it, however much that is; the pane's is cut to a
     /// size ([`Held::document_for_pane`]). With no active principal, its first line says which the
-    /// session is: one no principal was ever bound to, which is told how its agent names itself, or
-    /// one whose principals have all retired, which has had agents and is told nothing of naming
-    /// one.
+    /// session is: no one session, the key it was asked for by being several sessions', each of
+    /// which is named by its full id; one no principal was ever bound to, which is told how one
+    /// comes to be; or one whose principals have all retired, which has had agents and is told
+    /// nothing of naming one.
     pub fn document(&self, page: &str) -> Document {
         let mut lines = self.records.person.lines();
-        if !self.has_active_principal() {
-            let which = if self.records.retired.is_empty() { NEVER_BOUND } else { ALL_RETIRED };
-            lines.insert(0, which.into());
+        let which = match &self.session.found {
+            SessionFound::Several(sessions) => Some(several_have(&self.session.name, sessions)),
+            _ if self.has_active_principal() => None,
+            _ if self.records.retired.is_empty() => Some(NEVER_BOUND.into()),
+            _ => Some(ALL_RETIRED.into()),
+        };
+        if let Some(which) = which {
+            lines.insert(0, which);
         }
         let mut sections = vec![self.active_intentions()];
         sections.extend(self.sections(page));
         sections.extend(self.attached_memories(page));
-        let companion = Some(format!("{page}{}", Route::session(self.session.clone()).hash()));
+        let companion = Some(format!("{page}{}", Route::session(self.session.name.to_string()).hash()));
         Document { title: TITLE.into(), page: Some(page.into()), companion, lines, sections }
     }
 

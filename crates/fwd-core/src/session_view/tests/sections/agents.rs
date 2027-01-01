@@ -192,15 +192,16 @@ fn an_agents_project_is_given_only_where_the_active_tasks_are_held_in_several() 
 /// name it works by there and both projects, each of its rows naming its own; the other agent's
 /// rows, all of its one project, name none. The names, the projects and the agent's id go by the
 /// order of its principals, never by that of its rows: a question asked of the second, which stands
-/// before the tasks of both, changes none of them.
+/// before the tasks of both, changes none of them. It is one agent all the same where the subject of
+/// its second principal spells the session's own thread by the session's key.
 #[test]
 fn an_agent_with_principals_in_two_projects_is_one_agent_of_the_active_tasks() {
     let works = |n: u8, in_project| section(SectionKind::Assigned, vec![task(n, TaskStatus::InReview, "", in_project)]);
     let asked = section(SectionKind::AskedOfYou, vec![ask(16, from(1), 1)]);
-    let agents = |second: Vec<Section>| -> Vec<Value> {
+    let agents = |own_thread_in_beta: &str, second: Vec<Section>| -> Vec<Value> {
         let holdings = vec![
             holding(20, "lead-sam", "main", vec![works(17, 0)]),
-            in_beta(holding(21, "lead-ines", "main", second)),
+            in_beta(holding(21, "lead-ines", own_thread_in_beta, second)),
             holding(30, "impl-sam", "a1", vec![works(19, 0)]),
         ];
         let json = printed(&held(holdings, person(&[])).document(PAGE));
@@ -214,9 +215,14 @@ fn an_agent_with_principals_in_two_projects_is_one_agent_of_the_active_tasks() {
     let the_lead = |rows: Value| json!([id(20).to_base64(), "lead-sam and lead-ines", ["lead", "alpha", "beta"], rows]);
     let the_implementer = json!([id(30).to_base64(), "impl-sam", ["lead", "alpha"], [["in review"]]]);
     let tasks = [json!(["in review", "in alpha"]), json!(["in review", "in beta"])];
-    assert_eq!(agents(vec![works(18, 1)]), [the_lead(json!(tasks)), the_implementer.clone()]);
     let question = json!(["from tester", "in beta"]);
-    assert_eq!(agents(vec![asked, works(18, 1)]), [the_lead(json!([question, tasks[0], tasks[1]])), the_implementer]);
+    for own_thread in ["main", "s1"] {
+        assert_eq!(agents(own_thread, vec![works(18, 1)]), [the_lead(json!(tasks)), the_implementer.clone()]);
+        assert_eq!(
+            agents(own_thread, vec![asked.clone(), works(18, 1)]),
+            [the_lead(json!([question, tasks[0], tasks[1]])), the_implementer.clone()]
+        );
+    }
 }
 
 /// A record two principals of the session would list is listed once: a question one agent of the

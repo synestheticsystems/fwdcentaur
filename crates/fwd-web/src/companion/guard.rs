@@ -71,7 +71,7 @@ pub fn hold(ev: &web_sys::MouseEvent, page: &ThisPage) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::companion::this_page::tests::{id, page};
+    use crate::companion::this_page::tests::{id, page, page_of};
 
     /// What each kind of address becomes, from a link on the list and from one in the panel, where thing
     /// 1 is open. The page is session `s1`'s at `http://127.0.0.1:4242/`.
@@ -116,5 +116,24 @@ mod tests {
         for no_page in ["mailto:nora@example.com", "javascript:alert(1)", "file:///etc/hosts"] {
             same(no_page, &|| Leads::Nowhere);
         }
+    }
+
+    /// Over the page of a session named in full a link does the same: a thing of fwd's opens over that
+    /// page, and the page's own address, as a route or written out, is this page. The session of the same
+    /// key under another issuer is another session.
+    #[test]
+    fn a_link_on_the_page_of_a_session_named_in_full_opens_its_thing_over_that_page() {
+        let (page, list) = (page_of("zed9:s1"), SessionPage::new("zed9:s1"));
+        let own = "http://127.0.0.1:4242/";
+        let task = Route::task(id(2)).hash();
+        for address in [task.clone(), format!("{own}{task}")] {
+            assert_eq!(leads(&address, &page, &list), Leads::To(list.opening(id(2))), "{address}");
+        }
+        let this_page = Route::Session(list.opening(id(3))).hash();
+        assert_eq!(leads(&this_page, &page, &list), Leads::AsWritten);
+        assert_eq!(leads(&format!("{own}?p=1{this_page}"), &page, &list), Leads::To(list.opening(id(3))));
+        let another = format!("{own}#/sessions/yak3:s1");
+        let card = Leads::Card(WebAddress { address: another.clone(), opens_in_a_tab: false });
+        assert_eq!(leads(&another, &page, &list), card);
     }
 }

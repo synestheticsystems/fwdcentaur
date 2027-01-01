@@ -140,7 +140,8 @@ pub struct Principal {
     pub handle: String,
     #[active_type(LWW)]
     pub display_name: String,
-    /// "github:<numeric id>", captured at `fwd init`; a JWT subject later.
+    /// The person's account elsewhere (docs/DECISIONS.md, D59): on a server that people sign in to, the
+    /// id of their person record there (`crate::signed_in`). None on every other principal.
     #[active_type(LWW)]
     pub auth_subject: Option<String>,
     /// The role an agent selected; none for a person, and for an agent made before the roles were

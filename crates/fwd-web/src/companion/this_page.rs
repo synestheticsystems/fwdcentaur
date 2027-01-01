@@ -87,21 +87,29 @@ pub mod tests {
         EntityId::from_bytes([n; 32])
     }
 
-    /// The page of the session `s1`, as a daemon on this machine serves it.
-    pub fn page() -> ThisPage {
-        ThisPage::new("s1".into(), "http://127.0.0.1:4242/".into())
+    /// The page of the session that `session` names, as a daemon on this machine serves it.
+    pub fn page_of(session: &str) -> ThisPage {
+        ThisPage::new(session.into(), "http://127.0.0.1:4242/".into())
     }
 
-    /// "open" leads to this session's own page with its thing over it, and opens no tab.
+    /// The page of the session `s1`.
+    pub fn page() -> ThisPage {
+        page_of("s1")
+    }
+
+    /// "open" leads to this session's own page with its thing over it, by the name its address gives the
+    /// session, a key or a full id, and opens no tab.
     #[test]
     fn open_leads_to_this_page_with_its_thing_over_it() {
-        let html = Owner::new().with(|| {
-            provide_context(page());
-            view! { <OpenLink thing=id(2)/> }.to_html()
-        });
-        let to = format!("#/sessions/s1?open={}", id(2).to_base64());
-        assert!(html.contains(&format!("href=\"{to}\"")), "{html}");
-        assert!(!html.contains("target") && !html.contains('↗'), "{html}");
+        for session in ["s1", "zed9:s1"] {
+            let html = Owner::new().with(|| {
+                provide_context(page_of(session));
+                view! { <OpenLink thing=id(2)/> }.to_html()
+            });
+            let to = format!("#/sessions/{session}?open={}", id(2).to_base64());
+            assert!(html.contains(&format!("href=\"{to}\"")), "{html}");
+            assert!(!html.contains("target") && !html.contains('↗'), "{html}");
+        }
     }
 
     /// An address where the page came from is fwd's, whatever it names. One on another port of this

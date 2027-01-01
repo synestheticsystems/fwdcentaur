@@ -22,8 +22,8 @@
 //! standard output closed, or, at an empty line's tick or a wait before joining again, the process
 //! that started it gone).
 
-use super::{join, line_of, page, Viewing};
-use crate::BUILD;
+use super::{join, line_of, Viewing};
+use crate::{daemon_page, BUILD};
 use ankurah::signals::{Subscribe, SubscriptionGuard};
 use ankurah_websocket_client::ConnectionState;
 use anyhow::{anyhow, Context as _, Result};
@@ -181,7 +181,7 @@ impl Stream {
                 vacant.insert(opened);
             }
         }
-        Ok(held.document_for_pane(&page(client)))
+        Ok(held.document_for_pane(&daemon_page(client.port)))
     }
 
     /// Hears the socket to the daemon come back after it closed, to the same port, which is a

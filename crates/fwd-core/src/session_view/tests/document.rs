@@ -24,7 +24,7 @@ fn the_documents_other_states_say_what_they_are_and_keep_the_last_sections() {
     let unbound = held(Vec::new(), person(&[])).document(PAGE);
     assert_eq!(
         unbound.lines,
-        ["No fwd principal is bound to this session yet. Its agent names itself with `fwd principal add <name> --role <role>`."]
+        ["No fwd principal is bound to this session yet. Its agent names itself with `fwd principal add <name> --role <role>`, or a principal that exists already is bound to it (`fwd principal bind`)."]
     );
     assert_eq!(kinds(&printed(&unbound)), Vec::<&str>::new());
 

@@ -26,19 +26,23 @@ pub async fn store_to_cap() -> Result<(SqliteStorageEngine, Cap)> {
 }
 
 impl Cap {
-    /// Lowers the cap to [`VALUES_PER_STATEMENT`], and fails the test unless the store holds more
-    /// records than that.
+    /// Lowers the cap to [`VALUES_PER_STATEMENT`] ([`Cap::lower_to`]).
     pub async fn lower(self) -> Result<()> {
+        self.lower_to(VALUES_PER_STATEMENT).await
+    }
+
+    /// Lowers the cap to `values`, and fails the test unless the store holds more records than that.
+    pub async fn lower_to(self, values: i32) -> Result<()> {
         let held = self
             .pool
             .get()
             .await?
-            .with_connection(|c| {
-                c.set_limit(Limit::SQLITE_LIMIT_VARIABLE_NUMBER, VALUES_PER_STATEMENT);
+            .with_connection(move |c| {
+                c.set_limit(Limit::SQLITE_LIMIT_VARIABLE_NUMBER, values);
                 Ok(c.query_row(r#"SELECT count(*) FROM "_ankurah_entity""#, [], |row| row.get::<_, i32>(0))?)
             })
             .await?;
-        assert!(held > VALUES_PER_STATEMENT, "the store holds {held} records");
+        assert!(held > values, "the store holds {held} records");
         Ok(())
     }
 }

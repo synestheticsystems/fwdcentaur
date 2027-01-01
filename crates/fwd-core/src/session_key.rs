@@ -1,5 +1,5 @@
 //! The key of a principal session, which every subject of its agents holds
-//! (`subject::claude_code`), so that the session outlives its conversations (docs/DECISIONS.md,
+//! (`crate::subject`), so that the session outlives its conversations (docs/DECISIONS.md,
 //! D276: "a session is the unit of work that outlives a conversation"; D277, and D278, which amends
 //! it). A principal session is the session an agent's identity stays with across its conversations
 //! (D280): in the Claude desktop app a row in the app's sidebar, to which the app gives one id for
@@ -36,7 +36,7 @@ pub use moving::{LeftBehind, Why};
 use crate::model::{PrincipalView, SessionConversation, SessionConversationView};
 use crate::ops;
 use crate::project_graph::ProjectGraph;
-use crate::subject;
+use crate::subject::{self, Agent, Issuer};
 use anyhow::Result;
 use std::collections::BTreeSet;
 
@@ -196,6 +196,9 @@ impl From<Key> for Found {
 /// - One recorded for no session is the app's session's where the app's record lists it, to be
 ///   recorded with the other conversations that record lists; otherwise it keeps its own id, as
 ///   outside the app.
+///
+/// The ids it takes and the records it reads are bare, with no issuer in front, so the sessions of
+/// one issuer alone may have their conversations recorded, until a record carries its issuer.
 pub async fn find(
     graph: &ProjectGraph,
     conversation: &str,
@@ -250,11 +253,11 @@ pub enum Recording {
 impl Recording {
     /// Dates the records of a conversation a command carries for the first time; or records for the
     /// session the carried conversation, and each conversation the app's record lists that has no
-    /// record (one recorded for another session is left alone), and moves to the key the
-    /// principals bound under their ids, in every project, the carried conversation's
-    /// first, then the others', latest first (`moving`). The moves of every project and the
-    /// records are one transaction, made in the graph of the project `graph` is of, which
-    /// binds the principals of the other projects where they are
+    /// record (one recorded for another session is left alone), and moves to the key the principals
+    /// bound under their ids to agents of `issuer`, whose sessions the conversations are of, in
+    /// every project, the carried conversation's first, then the others', latest first (`moving`).
+    /// The moves of every project and the records are one transaction, made in the graph of the
+    /// project `graph` is of, which binds the principals of the other projects where they are
     /// (`ProjectTransaction::rebind_of_any_project`), and which the daemon's store commits whole or
     /// not at all. A command that fails before the commit is made leaves no principal moved and no
     /// conversation recorded; a command whose answer is lost once it is made reports a failure,
@@ -271,7 +274,7 @@ impl Recording {
     /// that does not carry it retires one of them: the person's, another agent's, or one of the
     /// agent's own that the plugin did not stamp, with `--as` typed (`subject::principal_of`). It
     /// gives what it left behind, for the command to say.
-    pub async fn write(self, graph: &ProjectGraph) -> Result<Vec<LeftBehind>> {
+    pub async fn write(self, graph: &ProjectGraph, issuer: &Issuer) -> Result<Vec<LeftBehind>> {
         let (session, carried, listed) = match self {
             Recording::Conversations { session, carried, listed } => (session, carried, listed),
             Recording::FirstCarried(records) => {
@@ -300,12 +303,12 @@ impl Recording {
         let projects = graph.projects().await?;
         for project in projects.iter().filter(|p| p.record != graph.record()) {
             let there = graph.graph_of_project(project);
-            let plan = moving::plan(&ops::principals(&there).await?, &sources, &session, None, &project.name)?;
+            let plan = moving::plan(issuer, &ops::principals(&there).await?, &sources, &session, None, &project.name)?;
             in_other_projects.extend(plan.moves);
             left.extend(plan.left);
         }
         let here = project_name(&projects, graph);
-        let plan = moving::plan(&ops::principals(graph).await?, &sources, &session, None, &here)?;
+        let plan = moving::plan(issuer, &ops::principals(graph).await?, &sources, &session, None, &here)?;
         let trx = graph.begin();
         for (principal, to) in &in_other_projects {
             trx.rebind_of_any_project(principal, to)?;
@@ -413,17 +416,16 @@ impl std::fmt::Display for CaughtUp {
 /// principal that is not retired is bound to another session's own thread in the project, and,
 /// while no principal is bound to its own subject, wherever a retired one is.
 pub async fn catch_up(graph: &ProjectGraph, subject: &str, principals: &[PrincipalView]) -> Result<CatchUp> {
-    let (Some(key), Some(agent)) = (subject::session_of(subject), subject::agent_of(subject)) else {
-        return Ok(CatchUp::default());
-    };
+    let Some(agent) = Agent::read(subject) else { return Ok(CatchUp::default()) };
+    let key = agent.session().key();
     let vacant = subject::bound_to(principals, subject).is_empty();
-    // The ids under which a principal that could move is bound to this agent's id, each the session
-    // part of its subject, whichever session's it is.
+    // The ids under which a principal that could move is bound to this agent's id, of its issuer,
+    // each the key in its subject, whichever session's it is.
     let mut elsewhere = BTreeSet::new();
     for p in principals {
-        let Some(bound) = p.subject().ok().flatten() else { continue };
-        if bound != subject && subject::agent_of(&bound) == Some(agent) && (vacant || p.active().unwrap_or(false)) {
-            elsewhere.extend(subject::session_of(&bound).map(str::to_string));
+        let Some(bound) = p.subject().ok().flatten().and_then(|bound| Agent::read(&bound)) else { continue };
+        if agent.has_its_id_in_another_session(&bound) && (vacant || p.active().unwrap_or(false)) {
+            elsewhere.insert(bound.session().key().to_string());
         }
     }
     if elsewhere.is_empty() {
@@ -461,15 +463,14 @@ pub async fn catch_up(graph: &ProjectGraph, subject: &str, principals: &[Princip
         return Ok(CatchUp::default());
     }
     let here = project_name(&graph.projects().await?, graph);
-    let plan = moving::plan(principals, &sources, key, Some(agent), &here)?;
+    let plan = moving::plan(agent.session().issuer(), principals, &sources, key, Some(agent.id()), &here)?;
     let mut caught_up = Vec::new();
     for (p, to) in &plan.moves {
-        let conversation = p.subject()?.as_deref().and_then(subject::session_of).map(str::to_string);
-        if let (true, Some(conversation)) = (p.active()?, conversation) {
+        if let (true, Some(was)) = (p.active()?, p.subject()?.as_deref().and_then(Agent::read)) {
             caught_up.push(CaughtUp {
                 project: here.clone(),
                 principal: p.handle()?,
-                conversation,
+                conversation: was.session().key().to_string(),
                 subject: to.clone(),
             });
         }

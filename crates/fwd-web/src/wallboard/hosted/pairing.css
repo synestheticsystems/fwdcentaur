@@ -1,0 +1,19 @@
+/* The hosted wallboard's pairing screen, read from across a room: the QR code at the left, as large
+   as the screen's height allows, and the address and the code at its right in the theme's colors. */
+.wallboard-pairing {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  gap: 6vw; padding: 5vh 5vw; color: var(--wb-ink);
+}
+/* The QR code keeps its own white ground and quiet zone whatever the theme, so that a phone reads it. */
+.wallboard-pairing-qr { flex: none; width: min(70vh, 42vw); aspect-ratio: 1; }
+.wallboard-pairing-qr svg { display: block; width: 100%; height: 100%; }
+.wallboard-pairing-text { display: flex; flex-direction: column; gap: 1.5vh; min-width: 0; }
+.wallboard-pairing-text p { margin: 0; }
+.wallboard-pairing-lead { font-size: 3vh; color: var(--wb-muted); }
+.wallboard-pairing-address { font-size: 4.5vh; overflow-wrap: anywhere; }
+.wallboard-pairing-code {
+  font: 600 12vh/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .08em;
+}
+.wallboard-pairing-countdown { font-size: 3vh; color: var(--wb-status); }
+.wallboard-pairing-trouble { font-size: 3vh; color: var(--wb-offline); }
+.wallboard-pairing-trouble:empty { display: none; }

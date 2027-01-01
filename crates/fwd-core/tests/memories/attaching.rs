@@ -16,12 +16,12 @@ async fn a_memory_attached_twice_is_attached_once_and_one_attached_again_keeps_t
     let w = world().await?;
     let sams = memory(&w.widgets, &w.sam().await?, RETRY).await?;
     let tide = w.tide().await?;
-    let first = memories::attach(&w.widgets, &tide, &sams).await?;
-    let again = memories::attach(&w.widgets, &tide, &sams).await?;
+    let first = attach(&w.widgets, &tide, &sams).await?;
+    let again = attach(&w.widgets, &tide, &sams).await?;
     assert_eq!(again.id(), first.id(), "the attachment that stands");
 
     memories::detach(&w.widgets, &tide, std::slice::from_ref(&sams), &[], "merged").await?;
-    memories::attach(&w.widgets, &tide, &sams).await?;
+    attach(&w.widgets, &tide, &sams).await?;
     let history = history(&w, &sams).await?;
     assert_eq!(history[0], (w.tide, Some("merged".into())), "the one that ended");
     // Both may have been made in one millisecond.
@@ -36,8 +36,8 @@ async fn the_sessions_own_thread_takes_a_memory_off_the_whole_session_and_a_suba
     let w = world().await?;
     let (lead, sam, tide) = (w.lead().await?, w.sam().await?, w.tide().await?);
     let shared = memory(&w.widgets, &sam, RETRY).await?;
-    memories::attach(&w.widgets, &lead, &shared).await?;
-    memories::attach(&w.widgets, &tide, &shared).await?;
+    attach(&w.widgets, &lead, &shared).await?;
+    attach(&w.widgets, &tide, &shared).await?;
     let sams = memory(&w.widgets, &sam, "The backoff has a cap").await?;
     ops::retire_principal(&w.widgets, "impl-sam").await?;
 
@@ -48,11 +48,31 @@ async fn the_sessions_own_thread_takes_a_memory_off_the_whole_session_and_a_suba
     assert_eq!(attached_to(&w, &shared).await?, [w.tide]);
 
     let of_two = memory(&w.widgets, &lead, "The cap is thirty seconds").await?;
-    memories::attach(&w.widgets, &sam, &of_two).await?;
+    attach(&w.widgets, &sam, &of_two).await?;
     memories::detach(&w.widgets, &sam, std::slice::from_ref(&of_two), &[], "not mine").await?;
     assert_eq!(attached_to(&w, &of_two).await?, [w.lead]);
     let not_sams = refusal(memories::detach(&w.widgets, &sam, &[of_two], &[], "not mine").await);
     assert!(not_sams.contains("not attached to you"), "{not_sams}");
+    Ok(())
+}
+
+/// An agent of an issuer no source holds is of a session as any other: the principals of its own
+/// thread and its subagents, and none of another issuer's session under the same key; and its own
+/// thread lets go what a finished subagent left.
+#[tokio::test]
+async fn an_agent_of_an_issuer_no_source_holds_has_its_session_and_its_own_thread_lets_go_for_it() -> Result<()> {
+    let w = world().await?;
+    let (own, sub) = ("zed9:s1/main", "zed9:s1/a1");
+    let lead = agent(&w.widgets, "lead-reef", AgentRole::Lead, own).await?;
+    let left = agent(&w.widgets, "impl-reef", AgentRole::Implementer, sub).await?;
+    let (own, sub) = (w.agent(lead, own).await?, w.agent(left, sub).await?);
+    for actor in [&own, &sub] {
+        assert_eq!(actor.session(), Some(&BTreeSet::from([lead, left])));
+    }
+    let subs = memory(&w.widgets, &sub, RETRY).await?;
+    ops::retire_principal(&w.widgets, "impl-reef").await?;
+    let off = memories::detach(&w.widgets, &own, &[subs], &[], "merged").await?;
+    assert_eq!(off[0].from, [left]);
     Ok(())
 }
 
@@ -61,8 +81,8 @@ async fn a_person_takes_a_memory_off_each_principal_from_names_and_an_agent_that
     let w = world().await?;
     let (lead, omar) = (w.lead().await?, w.omar().await?);
     let it = memory(&w.widgets, &lead, RETRY).await?;
-    memories::attach(&w.widgets, &w.sam().await?, &it).await?;
-    memories::attach(&w.widgets, &w.tide().await?, &it).await?;
+    attach(&w.widgets, &w.sam().await?, &it).await?;
+    attach(&w.widgets, &w.tide().await?, &it).await?;
     let one = std::slice::from_ref(&it);
 
     let before = w.written().await?;
@@ -126,12 +146,44 @@ async fn one_reason_detaches_several_memories_or_none() -> Result<()> {
         assert_eq!(history(&w, gone).await?.last().expect("an attachment").1, Some("merged".into()));
     }
 
-    memories::attach(&w.widgets, &lead, &here).await?;
+    attach(&w.widgets, &lead, &here).await?;
     related_at(&w.widgets, RelationKind::AttachedTo, id(&there), w.lead_in_relay, 10).await?;
     let partly = refusal(memories::detach(&w.widgets, &lead, &[here.clone(), there.clone()], &[], "merged").await);
     let (done, not) = (fwd_core::rules::short_id(&id(&here)), fwd_core::rules::short_id(&id(&there)));
     assert!(partly.starts_with(&format!("detached: {done}; not detached")) && partly.contains(&not), "{partly}");
     assert_eq!((attached_to(&w, &here).await?, attached_to(&w, &there).await?), (vec![], vec![w.lead_in_relay]));
+    Ok(())
+}
+
+/// Of a memory of relay and two of widgets, one of these attached already, each is answered with the
+/// attachment that stands, once and in the order given. With one that has ended among them, none is
+/// attached in either project.
+#[tokio::test]
+async fn several_memories_are_attached_at_once_or_none_and_each_is_answered_with_the_attachment_that_stands(
+) -> Result<()> {
+    let w = world().await?;
+    let (sam, tide) = (w.sam().await?, w.tide().await?);
+    let lead_in_relay = Actor::read(&w.relay, w.lead_in_relay, Holder::Agent(LEAD)).await?;
+    let first = memory(&w.widgets, &sam, RETRY).await?;
+    let second = memory(&w.widgets, &sam, "The backoff has a cap").await?;
+    let there = memory(&w.relay, &lead_in_relay, "The relay drops a late ack").await?;
+    let ended = memory(&w.widgets, &sam, "The cap is thirty seconds").await?;
+    end(&w.widgets, &ended, "withdrawn").await?;
+    let standing = attach(&w.widgets, &tide, &second).await?;
+
+    let before = w.written().await?;
+    let with_ended = [there.clone(), first.clone(), ended];
+    let refused = refusal(memories::attach(&w.widgets, &tide, &with_ended).await);
+    assert!(refused.contains("was withdrawn"), "{refused}");
+    assert_eq!(w.written().await?, before);
+
+    let given = [there.clone(), second.clone(), first.clone(), there.clone()];
+    let attached = memories::attach(&w.widgets, &tide, &given).await?;
+    let of = attached.iter().map(|r| Ok((r.from_id()?, r.to_id()?))).collect::<Result<Vec<_>>>()?;
+    assert_eq!(of, [(id(&there), w.tide), (id(&second), w.tide), (id(&first), w.tide)]);
+    assert_eq!(attached[1].id(), standing.id(), "the one that stood");
+    assert_eq!((attached[0].project_id()?, attached[2].project_id()?), (w.relay.record(), w.widgets.record()));
+    assert_eq!(w.written().await?.0.len(), before.0.len() + 2);
     Ok(())
 }
 
@@ -175,7 +227,7 @@ async fn an_agent_with_two_principals_lists_and_detaches_what_either_was_given()
     let lead = w.lead().await?;
     let it = memory(&w.relay, &lead_in_relay, "The relay drops a late ack").await?;
     assert_eq!(attached(&w, &lead).await?, [id(&it)]);
-    let standing = memories::attach(&w.widgets, &lead, &it).await?;
+    let standing = attach(&w.widgets, &lead, &it).await?;
     assert_eq!(standing.to_id()?, w.lead_in_relay, "attached to the agent already");
 
     related_at(&w.relay, RelationKind::AttachedTo, id(&it), w.lead, 10).await?;
@@ -191,7 +243,7 @@ async fn a_memory_that_has_ended_is_not_attached() -> Result<()> {
     let w = world().await?;
     let it = memory(&w.widgets, &w.sam().await?, RETRY).await?;
     end(&w.widgets, &it, "withdrawn").await?;
-    let refused = refusal(memories::attach(&w.widgets, &w.tide().await?, &it).await);
+    let refused = refusal(attach(&w.widgets, &w.tide().await?, &it).await);
     assert!(refused.contains("was withdrawn"), "{refused}");
     assert_eq!(attached_to(&w, &it).await?, [w.sam]);
     Ok(())

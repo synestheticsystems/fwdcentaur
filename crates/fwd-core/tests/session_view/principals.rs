@@ -5,7 +5,6 @@
 //! start of either.
 
 use super::*;
-use fwd_core::session_view::Held;
 
 /// A session whose own thread has a principal in alpha and one in beta, and whose subagent has one
 /// in alpha, each with a question to the person and a task yet to start, has one of each section,
@@ -58,7 +57,7 @@ async fn each_section_stands_once_whichever_project_the_view_is_read_through() -
 /// implementer puts its task on hold for a merge and retires, and then the session's own agent
 /// retires, in each project: the view says that every principal bound to the session has retired,
 /// nothing of how an agent names itself, and keeps the task left on hold. The view of
-/// a session no principal was ever bound to is the one that says how its agent names itself.
+/// a session no principal was ever bound to is the one that says how one comes to be bound.
 #[tokio::test]
 async fn a_session_whose_agents_have_all_retired_is_not_told_how_an_agent_names_itself() -> Result<()> {
     let t = two().await?;
@@ -75,7 +74,7 @@ async fn a_session_whose_agents_have_all_retired_is_not_told_how_an_agent_names_
     assert_eq!(left, [(&json!("Draw the panel"), &json!("impl-sam"))], "what it left on hold stays in view: {json}");
 
     let never_bound = session_view::read(&t.alpha, "s2", Reader::Identity("tester")).await?.document(PAGE);
-    let told = "Its agent names itself with `fwd principal add <name> --role <role>`.";
+    let told = "Its agent names itself with `fwd principal add <name> --role <role>`, or a principal that exists already is bound to it (`fwd principal bind`).";
     assert!(matches!(&never_bound.lines[..], [line] if line.ends_with(told)), "{:?}", never_bound.lines);
     Ok(())
 }
@@ -101,21 +100,65 @@ async fn the_view_of_a_session_whose_agents_had_all_retired_hears_one_name_itsel
     let all_retired = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?;
     let line = "Every fwd principal bound to this session has retired.".to_string();
     assert_eq!(shown(&all_retired), (vec![line], Vec::new()));
-    // The view's live reads, opened as a follower that has just read the view opens them, each
-    // past its first results: the one watcher of the test, which nothing below opens again.
-    let reads = all_retired.live_reads();
-    let alpha = t.alpha.projects().await?.into_iter().find(|p| p.name == "alpha").expect("alpha");
-    let bound_in_alpha = LiveRead::SessionPrincipals { project: alpha, session: "s1".into() };
-    assert!(reads.contains(&bound_in_alpha), "the view does not listen to the session's principals: {reads:?}");
-    let mut following = Following::open(&t.alpha, reads.clone())?;
-    for read in &reads {
-        following.until(read, 1).await;
-    }
+    let bound_in_alpha = principals_read(&all_retired.live_reads(), "alpha");
+    // The one watcher of the test, which nothing below opens again.
+    let mut following = follow(&t.alpha, &all_retired).await?;
 
     ops::add_principal(&t.alpha, "lead-sam", None, None, None, Some(t.lead), Some("claude-code:s1/main")).await?;
     assert_eq!(following.next().await, Some(bound_in_alpha), "its naming itself again reached the view that listened");
     let named_again = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?;
     assert_eq!(shown(&named_again), (Vec::new(), vec![t.lead]), "it, and nothing said of the session");
+    Ok(())
+}
+
+/// A lead that worked by `--as`, bound to no agent, has an intention, a question to the person and
+/// a task, and the view of the thread that does its work shows none of them. The person binds the
+/// lead to the thread, the root of its session tree, whose id is its session's too, as its harness
+/// gives it: the view that stands hears it, and read again, by the thread's id alone or by the
+/// session's full id, is the lead's as the session's own thread, with all it holds. Nothing is bound
+/// again: the lead keeps its id, and its subject the text the person gave, read through this graph
+/// or one opened anew over the same store.
+#[tokio::test]
+async fn a_lead_bound_to_a_root_thread_shows_on_its_sessions_view_without_rebinding() -> Result<()> {
+    const ROOT: &str = "77777777-7777-4777-8777-777777777777";
+    let subject = &format!("codex:{ROOT}/{ROOT}");
+    let folder = tempfile::tempdir()?;
+    let store = folder.path().join("store.sqlite");
+    let t = two_over(SqliteStorageEngine::open(&store).await?).await?;
+    let lead = ops::add_principal(&t.beta, "lead-streams", Some(AgentRole::Lead), None, None, None, None).await?;
+    let intention = intentions::create(&t.beta, lead, "Streams resume", String::new(), None).await?;
+    intentions::assign(&t.beta, lead, &intention, lead).await?;
+    let question =
+        ops::post_message(&t.beta, lead, "Is the resume capped?", MessagePriority::Now, asking(t.their_tester)).await?;
+    let spec = CreateTask { title: "Resume a stream".into(), ..Default::default() };
+    let task = ops::create_task(&t.beta, lead, spec).await?;
+    ops::start(&t.beta, lead, task, None).await?;
+
+    let unbound = session_view::read(&t.alpha, ROOT, Reader::Identity("tester")).await?;
+    let document = unbound.document(PAGE);
+    assert!(matches!(&document.lines[..], [line] if line.starts_with("No fwd principal is bound")), "{document:?}");
+    assert_eq!(document.sections.iter().map(|section| section.of).collect::<Vec<_>>(), [0], "{document:?}");
+    let mut following = follow(&t.alpha, &unbound).await?;
+    ops::admin_bind(&t.beta, "lead-streams", subject).await?;
+    assert_eq!(following.next().await, Some(principals_read(&unbound.live_reads(), "beta")));
+
+    let again = durable::open(SqliteStorageEngine::open(&store).await?).await?.context_async(DEFAULT_CONTEXT).await?;
+    let beta = unbound.projects.iter().find(|project| project.name == "beta").expect("beta");
+    let anew = ProjectGraph::ensure(again, beta.uuid, "beta").await?;
+    for (graph, name) in [(&t.alpha, ROOT.to_string()), (&t.alpha, format!("codex:{ROOT}")), (&anew, ROOT.to_string())]
+    {
+        let held = session_view::read(graph, &name, Reader::Identity("tester")).await?;
+        let bound: Vec<_> = held.records.holdings.iter().map(|h| (h.principal, h.is_own_thread())).collect();
+        assert_eq!(bound, [(lead, true)], "{name}");
+        let json = serde_json::to_value(held.document(PAGE))?;
+        for (kind, id) in [("active_intentions", intention.0.id()), ("waits_on_you", question), ("active_tasks", task)]
+        {
+            let ids: Vec<_> = rows(&json, kind).iter().map(|row| &row["id"]).collect();
+            assert_eq!(ids, [&json!(id.to_base64())], "{name}: {json}");
+        }
+        assert_eq!(json["lines"], json!([]), "{name}");
+    }
+    assert_eq!(anew.get::<PrincipalView>(lead).await?.subject()?.as_deref(), Some(subject.as_str()));
     Ok(())
 }
 
