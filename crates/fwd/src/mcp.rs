@@ -332,6 +332,7 @@ impl Operations {
                     Caller::Thread(thread) => Some(thread.subject.clone()),
                     Caller::Person(_) => None,
                 },
+                codex_thread: None,
                 session_key: None,
                 typed_as: None,
                 scope,

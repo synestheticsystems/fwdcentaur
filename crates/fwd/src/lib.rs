@@ -9,6 +9,7 @@ use carried_agent::{AgentHere, CarriedAgent};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
+use codex::shell::bind_hint::BindHint;
 use fwd_core::anchor_name::{self, AnchorName};
 use fwd_core::anchoring::Resolution;
 use fwd_core::backup;
@@ -27,7 +28,7 @@ use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
 use fwd_core::question_priority;
 use fwd_core::rules::{self, DecisionMove, Verb};
 use fwd_core::session_key::{self, Key, Origin};
-use fwd_core::subject::{self, Session, SessionName};
+use fwd_core::subject::{self, Agent, Session, SessionName};
 use fwd_core::task_move;
 use fwd_core::working_set::Holder;
 use serde::{Deserialize, Serialize};
@@ -1741,6 +1742,10 @@ struct App {
     /// ([`CarriedAgent::here`]), when it carries one: of the Claude Code agent the fwd plugin stamped
     /// it with, or whose hook runs it, or of a Codex thread.
     subject: Option<String>,
+    /// The Codex thread whose shell the command was typed in, whoever it acts as, so also where it runs
+    /// as one that carries no agent (`codex::shell::here`) and `subject` is none. None for a command
+    /// the daemon runs for an MCP caller.
+    codex_thread: Option<Agent>,
     /// The key of the Claude Code session the command runs in, and where it comes from: the key in
     /// `subject` for a command that carries its agent, else from the ids Claude Code sets in every
     /// command it runs ([`session_here`]), where any of the session's agents may have run it
@@ -2977,6 +2982,7 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
         // The watch ends the process itself, after its last line or an error (`watch::run`).
         match watch::run(app, who, timeout.map(Duration::from_secs), count).await {}
     }
+    let bind_hint = BindHint::after(&app, &cli, project_typed);
     let command = cli.command;
     if app.format == Format::Pane {
         return pressed(&app, command, joining, stamping).await;
@@ -3003,7 +3009,14 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     // with the socket open failed after the command's work was made, and a bare error would invite
     // running the command again, which would make the work twice: the error says that the work
     // is recorded.
-    stamped.context(STAMP_FAILED)
+    stamped.context(STAMP_FAILED)?;
+    if let Some(hint) = bind_hint {
+        // The command has done its work, which a hint that cannot be read does not fail.
+        if let Ok(Some(line)) = client.while_connected(hint.line(&app)).await {
+            app.note(line);
+        }
+    }
+    Ok(())
 }
 
 /// A command an action of the session view runs ([`pane_runs`]), pressed in a pane (`--format
@@ -3202,7 +3215,11 @@ async fn connect(
 ) -> Result<App> {
     let Caller { me, me_handle, acting, subject, scope, several } =
         client.while_connected(caller(cli, &paths, &client, &resolved, &calling, &typed)).await?;
-    let Calling { session_key, typed_as, scope_typed, .. } = calling;
+    let Calling { carried, session_key, typed_as, scope_typed, .. } = calling;
+    let codex_thread = match carried {
+        Some((CarriedAgent::Codex(thread), _)) => Some(thread),
+        Some((CarriedAgent::ClaudeCode(_), _)) | None => None,
+    };
     let Resolved { project, checkout, root } = resolved;
     Ok(App {
         paths,
@@ -3218,6 +3235,7 @@ async fn connect(
         me_handle,
         acting,
         subject,
+        codex_thread,
         session_key,
         typed_as,
         scope,
@@ -5492,9 +5510,21 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     Value::Null
                 }
             };
+            let codex_thread = match &app.codex_thread {
+                Some(thread) => {
+                    let said = codex::shell::thread_json(thread, graph).await?;
+                    if app.format == Format::Text {
+                        json!(codex::shell::thread_line(&said))
+                    } else {
+                        said
+                    }
+                }
+                None => Value::Null,
+            };
             app.print(json!({
                 "principal": principal,
                 "subject": app.subject,
+                "codex_thread": codex_thread,
                 "session": app.session_key.as_ref().map(session_json),
                 "project": {"id": app.project.id.to_string(), "name": app.project.name},
                 "checkout": app.checkout,

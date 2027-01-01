@@ -2,12 +2,13 @@
 //! command a thread runs (`crates/fwd/src/codex/shell.rs`): whom it acts as in the project it runs in,
 //! the two commands by which a thread gets a principal, and the commands that are no thread's. Where the
 //! thread changes nothing, a command is held to answer, to the byte, as the same command run from a
-//! shell without the variables. Each test runs the CLI against a scratch daemon of its own, which hosts
+//! shell without the variables, but for what the thread is told of itself (told.rs). Each test runs the CLI against a scratch daemon of its own, which hosts
 //! two projects, alpha and beta, that the person `tester` made. The same threads at the daemon's MCP
 //! endpoint are in mcp.rs.
 
-#[path = "common/environment.rs"]
+#[path = "../common/environment.rs"]
 mod environment;
+mod told;
 
 use anyhow::{anyhow, Result};
 use fwd_core::anchoring::git;
@@ -132,11 +133,16 @@ impl Scratch {
         Ok((me["principal"]["handle"].clone(), me["subject"].clone()))
     }
 
-    /// The principal of alpha whose name is `handle`, as `fwd principal list` gives it.
-    fn principal(&self, handle: &str) -> Result<Value> {
+    /// The principals of alpha whose name is `handle`, as `fwd principal list` gives them.
+    fn principals(&self, handle: &str) -> Result<Vec<Value>> {
         let all = self.json(&self.alpha, &[], &["principal", "list", "--all"])?;
-        let found = all.as_array().and_then(|all| all.iter().find(|p| p["handle"] == handle)).cloned();
-        found.ok_or_else(|| anyhow!("no principal {handle} in {all}"))
+        let all = all.as_array().cloned().ok_or_else(|| anyhow!("no list: {all}"))?;
+        Ok(all.into_iter().filter(|p| p["handle"] == handle).collect())
+    }
+
+    /// The first principal of alpha whose name is `handle`.
+    fn principal(&self, handle: &str) -> Result<Value> {
+        self.principals(handle)?.into_iter().next().ok_or_else(|| anyhow!("no principal {handle}"))
     }
 
     /// Makes the principal `name` of alpha from a shell that is no agent's, bound to nothing.
@@ -161,10 +167,22 @@ impl Scratch {
     }
 
     /// Asserts that `fwd <args>` in `dir` ends and prints the same with `env` as with `env` and the
-    /// variables of `thread`.
+    /// variables of `thread`, but for what the thread is told of itself: the thread `fwd whoami` says,
+    /// and the line on how it becomes the principal it acts as by name.
     fn same_from(&self, dir: &Path, thread: [(&str, &str); 2], env: &[(&str, &str)], args: &[&str]) -> Result<()> {
         let without = self.ended(dir, "json", env, args)?;
-        let with = self.ended(dir, "json", &[env, &thread].concat(), args)?;
+        let mut with = self.ended(dir, "json", &[env, &thread].concat(), args)?;
+        let hint = |line: &&str| line.starts_with("fwd: @") && line.contains(" is bound to no agent. ");
+        with.err = with.err.split_inclusive('\n').filter(|line| !hint(line)).collect();
+        if args.last() == Some(&"whoami") && with.status == Some(0) {
+            let untold = |out: &str| -> Result<Value> {
+                let mut me: Value = serde_json::from_str(out)?;
+                me["codex_thread"].take();
+                Ok(me)
+            };
+            assert_eq!(untold(&with.out)?, untold(&without.out)?);
+            with.out = without.out.clone();
+        }
         assert_eq!(with, without, "fwd {}", args.join(" "));
         Ok(())
     }

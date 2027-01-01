@@ -10,14 +10,17 @@
 //! A Codex thread has no session key (`fwd_core::session_key`): no conversation is recorded for it,
 //! and no principal is moved to its subject.
 
+pub(crate) mod bind_hint;
+
 use super::{bound_agent, refuse_split, ISSUER};
 use crate::carried_agent::AgentHere;
-use crate::{Command, PrincipalCommand};
+use crate::{principal_json, Command, PrincipalCommand};
 use anyhow::Result;
 use fwd_core::model::PrincipalView;
 use fwd_core::project_graph::ProjectGraph;
-use fwd_core::subject::{self, Agent};
+use fwd_core::subject::{self, Agent, SeveralNotRetired};
 use fwd_core::{naming, ops};
+use serde_json::{json, Value};
 
 /// The variable Codex sets, for every command a thread runs, to the id of the thread at the root of
 /// its session tree.
@@ -85,6 +88,30 @@ async fn adds_itself(thread: &Agent, graph: &ProjectGraph, principals: &[Princip
     }
     let named = naming::principal_named(graph, naming::bare(name), None).await?;
     Ok(named.as_ref().and_then(bound_agent).is_some_and(|bound| bound == *thread))
+}
+
+/// What `fwd whoami` says of `thread` in the project of `graph`, whoever the command acts as: its
+/// subject; its session by the name `fwd session view` takes; and the principal bound to it, or none.
+/// Where two or more at work are bound to it none of them is the thread's, and `why` says so.
+pub(crate) async fn thread_json(thread: &Agent, graph: &ProjectGraph) -> Result<Value> {
+    let subject = thread.to_string();
+    let (principal, why) = match subject::principal_of(graph, &subject).await {
+        Ok(Some(bound)) => (principal_json(graph, &bound).await?, None),
+        Ok(None) => (Value::Null, None),
+        Err(error) => (Value::Null, Some(error.downcast::<SeveralNotRetired>()?.to_string())),
+    };
+    Ok(json!({"subject": subject, "session": thread.session().to_string(), "principal": principal, "why": why}))
+}
+
+/// What [`thread_json`] gives, `thread`, as the one line `fwd whoami` prints of it for people.
+pub(crate) fn thread_line(thread: &Value) -> String {
+    let bound = match (thread["principal"]["handle"].as_str(), thread["why"].as_str()) {
+        (Some(handle), _) => format!("bound to @{handle}"),
+        (None, Some(why)) => why.to_string(),
+        (None, None) => "bound to no principal of this project".to_string(),
+    };
+    let word = |field: &str| thread[field].as_str().unwrap_or_default().to_string();
+    format!("{} of the session {}, {bound}", word("subject"), word("session"))
 }
 
 #[cfg(test)]
