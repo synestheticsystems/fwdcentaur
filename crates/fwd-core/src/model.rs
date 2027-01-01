@@ -28,8 +28,10 @@ use ankurah_commons::records::{
 };
 use serde::{Deserialize, Serialize};
 
+mod stored_json;
 mod stored_relation_kind;
 
+pub(crate) use stored_json::{stored_json, stored_json_text};
 pub use stored_relation_kind::{ChangeRefused, RelationsOfUnknownKinds, StoredRelationKind};
 
 /// Implements `ankurah::Property` for a unit enum by storing its strum `Display` string and

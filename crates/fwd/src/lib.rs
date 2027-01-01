@@ -480,8 +480,8 @@ enum Command {
         /// can be taken in: past it records are left out, ready tasks first and active tasks last,
         /// and the last line says so, and by how much it is too long when leaving out every record
         /// is not enough. Before any record goes, what the text tells the agent of keeping its lists
-        /// true becomes one short line, which may be enough. 10000 with --format hook, the most Claude
-        /// Code keeps of a SessionStart hook's output; none otherwise.
+        /// true becomes one short line, where that is shorter, which may be enough. 10000 with --format
+        /// hook, the most Claude Code keeps of a SessionStart hook's output; none otherwise.
         #[arg(long)]
         max_chars: Option<usize>,
         /// The sections to print, commas between several: `questions` (those asked of the agent and

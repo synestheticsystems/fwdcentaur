@@ -277,7 +277,7 @@ async fn a_task_followed_by_its_id_is_held_wherever_it_is_and_once_finished_too(
 async fn bound_to_session(t: &Two, name: &str) -> Result<LiveQuery<PrincipalView>> {
     let named = SessionName::parse(name)?.find(&t.alpha, &Known::read(&t.alpha).await?).await?;
     let [listened] = &named.listened[..] else { panic!("one: {named:?}") };
-    Ok(t.alpha.query::<PrincipalView>(listened.selection()?)?)
+    Ok(t.alpha.query::<PrincipalView>(listened.selection()?)?.into())
 }
 
 /// Names an implementer of alpha `name`, bound to `subject`.

@@ -49,7 +49,9 @@ use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::naming::{self, Named, Settled, Work};
 use fwd_core::ops;
-use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, ProjectRecord, RecordViews, Whose};
+use fwd_core::project_graph::{
+    Followed, InProjectView, ProjectGraph, ProjectRecord, RecordViews, SelectedQuery, Whose,
+};
 use fwd_core::rules::{self, Readiness, TaskSnapshot};
 use leptos::prelude::{untrack, ArcRwSignal, ArcTrigger, Get, Notify, Track};
 use send_wrapper::SendWrapper;
@@ -74,7 +76,7 @@ struct Records<R: RecordViews> {
 }
 
 impl<R: RecordViews> Records<R> {
-    fn open(graph: &ProjectGraph, listed: LiveQuery<R>) -> Result<Records<R>, ankurah::error::RetrievalError> {
+    fn open(graph: &ProjectGraph, listed: SelectedQuery<R>) -> Result<Records<R>, ankurah::error::RetrievalError> {
         Ok(Records { listed: StandingQuery::new(listed), named: Following::new(graph.follow_live(&BTreeSet::new())?) })
     }
 }
@@ -211,7 +213,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
     // Each collection's records of the project, and the reads of those of that kind the page names.
     fn records<R: RecordViews>(
         graph: &ProjectGraph,
-        listed: Result<LiveQuery<R>, ankurah::error::RetrievalError>,
+        listed: Result<SelectedQuery<R>, ankurah::error::RetrievalError>,
     ) -> Result<Records<R>, ankurah::error::RetrievalError> {
         Records::open(graph, listed?)
     }

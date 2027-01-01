@@ -11,13 +11,13 @@ use super::{refuse_ended, relation_to_maker, Actor, PlacedMemory, RelationNotRea
 use crate::calendar::hour_of;
 use crate::file_mention;
 use crate::messages::{self, MessageParts};
-use crate::model::{PlacementView, RelationKind, RelationView};
+use crate::model::{stored_json, PlacementView, RelationKind, RelationView};
 use crate::ops::{self, Kind, MessageContext, NamesNothing, WRITTEN_IN_KEY};
 use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction};
 use crate::references::{self, Found, Named, Written};
 use crate::rules::short_id;
 use ankurah::component::Mutable;
-use ankurah::property::{Json, PropertyAccessError, PropertyError};
+use ankurah::property::{PropertyAccessError, PropertyError};
 use ankurah::EntityId;
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
@@ -141,7 +141,7 @@ impl Act for Touching<'_> {
         if !self.work.is_empty() {
             via[BEARS_ON_KEY] = json!(self.work.iter().map(EntityId::to_base64).collect::<Vec<_>>());
         }
-        touched.via = Json::new(via);
+        touched.via = stored_json(via);
         // Read through the transaction, the view follows the relation once it is committed.
         let written: RelationView = trx.create(&touched).await?.read()?;
         messages::write_mentions_of_new(trx, self.by, written.id(), self.work, at).await?;

@@ -136,7 +136,7 @@ async fn a_live_query_open_while_another_person_writes_hears_nothing_of_it() -> 
 
     for (me, other) in [(&ada, &ines), (&ines, &ada)] {
         let mut all = Listening::to(NodeGraph::new(me.ctx.clone()).query_all()?).await?;
-        let mut in_their_project = Listening::to(me.reaching_into(other).query_all()?).await?;
+        let mut in_their_project = Listening::to(me.reaching_into(other).query_all()?.into()).await?;
         let mut by_id = Listening::to(me.graph.query_followed(other.task)?).await?;
         let mut others_all = Listening::to(NodeGraph::new(other.ctx.clone()).query_all()?).await?;
         let mut others_by_id = Listening::to(other.graph.query_followed(other.task)?).await?;

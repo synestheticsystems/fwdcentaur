@@ -3180,6 +3180,25 @@ async fn a_change_of_assignee_is_not_set_over_an_assignee_its_maker_did_not_know
     Ok(())
 }
 
+/// An assignment adds who made it to the context that the task has in the store already, beside the
+/// parent the task was made under, and the context is stored with its keys sorted again. Without
+/// `serde_json/preserve_order` a map is sorted by itself, so only a run with that feature on can see the
+/// sorting missing.
+#[tokio::test]
+async fn what_an_assignment_adds_to_a_tasks_context_is_stored_in_its_sorted_place() -> Result<()> {
+    let graph = project().await?;
+    let c = cast(&graph).await?;
+    let parent = ops::create_task(&graph, c.triage, task("A")).await?;
+    let nested = ops::create_task(&graph, c.triage, CreateTask { under: Some(parent), ..task("B") }).await?;
+    ops::assign(&graph, c.triage, nested, Some(c.implementer)).await?;
+    let context = graph.get::<TaskView>(nested).await?.context()?;
+    assert_eq!(
+        String::from_utf8(serde_json::to_vec(&*context)?)?,
+        format!(r#"{{"assigned_by":"{}","parent_id":"{}"}}"#, c.triage.to_base64(), parent.to_base64())
+    );
+    Ok(())
+}
+
 /// Assignment is a field on the task (Daniel, 2026-09-28): set and cleared by `assign`, set by
 /// starting; a task assigned to someone is started by them alone; a person with no scope starts a
 /// task all the same; each scope a task is worked in is one `worked_in` relation, and a task may be

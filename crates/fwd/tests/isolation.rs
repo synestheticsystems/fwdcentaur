@@ -256,7 +256,7 @@ impl Inbox {
                 let _ = tx.send(n);
             }
         });
-        Ok(Inbox { arrived, _query: query, _guard })
+        Ok(Inbox { arrived, _query: query.into(), _guard })
     }
 
     /// Returns, once it has arrived, the notification of the message `message`, which routing
