@@ -1,12 +1,18 @@
 use super::*;
+use ankurah::property::Ref;
 use ankurah::EntityId;
+use ankurah_commons::property::Timestamp;
+use ankurah_commons::records::Created;
+use ankurah_commons::text::Quotation;
 use fwd_core::daemon::Client;
-use fwd_core::model::{AgentRole, MessagePriority, MigratedView, SessionConversation};
+use fwd_core::model::{AgentRole, MessagePriority, MigratedView, Placement, SessionConversation};
 use fwd_core::ops::{self, MessageContext};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
 const RECORD: [&str; 2] = ["admin", "record-past-hours"];
+
+const HOUR: i64 = 3_600_000;
 
 /// An agent bound to the agent `agent` of the session `session`, which wrote a comment in this hour through no
 /// command, as it would have before a command opened an hour.
@@ -18,9 +24,19 @@ async fn wrote(client: &Client, name: &str, session: &str, agent: &str) -> Resul
     Ok(by)
 }
 
-/// The command writes each session's hour of the past, marked as what a migration made, says for each session
+/// A quotation that `by` made `hours` hours before this one, through no command either.
+async fn wrote_before(client: &Client, by: EntityId, hours: i64) -> Result<()> {
+    let created = Created { created: Timestamp::from_unix_millis(fwd_core::now_ms() - hours * HOUR), by: Ref::new(by) };
+    let quoted = Quotation { text: "No lost writes".into(), said: None, source: None };
+    let trx = client.graph.begin();
+    trx.create(&(Placement { project: client.graph.project() }, quoted, created)).await?;
+    Ok(trx.commit().await?)
+}
+
+/// The command writes each session's hours of the past, marked as what a migration made, says for each session
 /// how many it wrote and how many the project holds, and how many principals it left out with how many hours;
-/// run again it writes nothing. It opens no hour for the person who runs it.
+/// run again it writes what the records show since, and then nothing. It opens no hour for the person who runs
+/// it.
 #[tokio::test]
 async fn the_command_writes_the_past_once_and_says_what_the_store_holds_of_each_session() -> Result<()> {
     early_in_an_hour();
@@ -33,9 +49,10 @@ async fn the_command_writes_the_past_once_and_says_what_the_store_holds_of_each_
         "Past hours written now: 0. Past hours the project holds: 0, by session: none."
     );
 
-    wrote(&client, "impl-sam", "s1", "main").await?;
+    let sam = wrote(&client, "impl-sam", "s1", "main").await?;
     wrote(&client, "impl-wren", "s1", "a1").await?;
-    wrote(&client, "impl-tide", "s2", "main").await?;
+    let tide = wrote(&client, "impl-tide", "s2", "main").await?;
+    wrote_before(&client, tide, 1).await?;
     wrote(&client, "impl-ines", "c1", "main").await?;
     let trx = client.graph.begin();
     for session in ["app-1", "app-2"] {
@@ -45,25 +62,33 @@ async fn the_command_writes_the_past_once_and_says_what_the_store_holds_of_each_
     }
     trx.commit().await?;
 
-    let said = |written: usize| -> Value {
-        let of = |session: &str| json!({"session": session, "written": written, "held": 1});
-        let sessions = [of("claude-code:s1"), of("claude-code:s2")];
-        json!({"written": 2 * written, "sessions": sessions, "left_out": {"principals": 1, "hours": 1}})
+    let said = |written: usize, sessions: [(&str, usize, usize); 2]| -> Value {
+        let of = |(session, written, held)| json!({"session": session, "written": written, "held": held});
+        json!({"written": written, "sessions": sessions.map(of), "left_out": {"principals": 1, "hours": 1}})
     };
-    assert_eq!(project.json(&RECORD)?, said(1));
-    assert_eq!(project.json(&RECORD)?, said(0));
+    assert_eq!(project.json(&RECORD)?, said(3, [("claude-code:s1", 1, 1), ("claude-code:s2", 2, 2)]));
+    for hours in [1, 2] {
+        wrote_before(&client, sam, hours).await?;
+    }
     assert_eq!(
         project.text(&RECORD)?.trim_end(),
-        "Past hours written now: 0. Past hours the project holds: 2, by session:
-  claude-code:s1: 0 now, 1 held
-  claude-code:s2: 0 now, 1 held
+        "Past hours written now: 2. Past hours the project holds: 5, by session:
+  claude-code:s1: 2 now, 3 held
+  claude-code:s2: 0 now, 2 held
 Left out, since their conversation is recorded for more than one session and fwd does not guess which it belongs to: principals 1, hours 1."
     );
-    assert_eq!(sessions_at_work(&project).await?, ["claude-code:s1", "claude-code:s2"]);
+    assert_eq!(project.json(&RECORD)?, said(0, [("claude-code:s1", 0, 3), ("claude-code:s2", 0, 2)]));
+
+    let this_hour = fwd_core::now_ms().div_euclid(HOUR) * HOUR;
+    let mut recorded = Vec::new();
     for hour in client.graph.all::<ActiveHourView>().await? {
         let mark = client.graph.component_of::<MigratedView>(&hour).await?.expect("is marked");
         assert_eq!(mark.migration()?, "past-hours");
+        recorded.push((hour.session()?, (this_hour - hour.hour()?) / HOUR));
     }
+    recorded.sort();
+    let (s1, s2) = ("claude-code:s1", "claude-code:s2");
+    assert_eq!(recorded, [(s1, 0), (s1, 1), (s1, 2), (s2, 0), (s2, 1)].map(|(id, hours)| (id.to_string(), hours)));
     Ok(())
 }
 
@@ -134,7 +159,10 @@ async fn in_a_session_whose_agents_are_bound_the_past_is_written_with_a_typed_na
         command.env("CLAUDE_CODE_SESSION_ID", "s1");
         command
     };
-    assert!(succeeded(in_the_session(&RECORD)).is_err());
+    let refused = in_the_session(&RECORD).stdin(Stdio::null()).output()?;
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success() && said.contains("it carries no agent's stamp"), "{said}");
+    assert!(said.contains("type `--as <name>` on the command"), "{said}");
     assert_eq!(sessions_at_work(&project).await?, [""; 0]);
     succeeded(in_the_session(&["--as", "tester", "admin", "record-past-hours"]))?;
     assert_eq!(sessions_at_work(&project).await?, ["claude-code:s1"]);

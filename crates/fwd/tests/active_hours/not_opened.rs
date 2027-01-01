@@ -4,8 +4,9 @@ use fwd_core::ops::{self, MessageContext};
 use rusqlite::Connection;
 
 /// What no agent of a session runs as its own command opens no hour: a person's command, one of an agent
-/// that no session is known of, one that Claude Code's session runs with no agent's stamp, and a reading
-/// that follows a session or names it. Nor does an agent's watch, which waits, nor a press in a pane,
+/// that no session is known of, one that carries no agent's stamp, whether or not it runs in a session of
+/// Claude Code and also where `--as` names an agent of a session, and a reading that follows a session or
+/// names it. Nor does an agent's watch, which waits, nor a press in a pane,
 /// which is the person's whatever its shell carries.
 #[tokio::test]
 async fn a_person_and_an_agent_of_no_session_open_no_hour() -> Result<()> {
@@ -21,9 +22,13 @@ async fn a_person_and_an_agent_of_no_session_open_no_hour() -> Result<()> {
 
     succeeded(project.command("json", &["task", "create", "Retry on disconnect"]))?;
     succeeded(project.command("json", &["--as", "impl-tide", "task", "list", "--mine"]))?;
-    let mut unstamped = project.command("json", &["--as", "impl-sam", "context"]);
-    unstamped.env("CLAUDE_CODE_SESSION_ID", "s1");
-    succeeded(unstamped)?;
+    for args in [&["context"][..], &["task", "list", "--mine"], &["task", "create", "Retry twice"]] {
+        let as_sam = [&["--as", "impl-sam"][..], args].concat();
+        succeeded(project.command("json", &as_sam))?;
+        let mut in_the_session = project.command("json", &as_sam);
+        in_the_session.env("CLAUDE_CODE_SESSION_ID", "s1");
+        succeeded(in_the_session)?;
+    }
     succeeded(project.command("json", &["session", "view", "s1", "--as", "tester"]))?;
     for args in [&["context", "--session", "s1"][..], &["context", "--session", "s2"], &["watch", "--timeout", "1"]] {
         succeeded(stamped(project.command("json", args), "s1", "main"))?;
