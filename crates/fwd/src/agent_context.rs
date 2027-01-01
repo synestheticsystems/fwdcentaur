@@ -402,10 +402,9 @@ impl Contents {
 
     /// What to print, fitted to `max_chars`, or with `--format hook` to [`Budget::Start`]; a hook's
     /// text ends with `notices` before its last lines, as other commands say them beside their
-    /// answer. Which intentions keep their words is chosen first ([`Contents::fit_words`]), since the
-    /// standing directions are shortened and every record is left out before any intention's words; the
-    /// records then fill what room those words leave. Where leaving out every record still leaves
-    /// it longer than the budget, its last line says so, with both numbers.
+    /// answer. Which intentions keep their words and which records are given is chosen together
+    /// ([`Contents::fit_with_words`]). Where leaving out every record and all words still leaves it
+    /// longer than the budget, its last line says so, with both numbers.
     fn answer(&self, max_chars: Option<usize>, notices: &[String]) -> Answer {
         let budget = max_chars.map(Budget::MaxChars).or((self.format == Format::Hook).then_some(Budget::Start));
         let room = budget.map(Budget::room);
@@ -416,8 +415,8 @@ impl Contents {
             Format::Json => {
                 // The JSON holds the words of an intention since ended too.
                 let most = self.intentions.len();
-                let words = self.fit_words(room, most, |shown, words| size(&pretty(&self.json(shown, words))));
-                let shown = self.fit(room, |shown| size(&pretty(&self.json(shown, words))));
+                let (shown, words) =
+                    self.fit_with_words(room, most, |shown, words| size(&pretty(&self.json(shown, words))));
                 let json = self.json(&shown, words);
                 let length = size(&pretty(&json));
                 let too_long = room.filter(|room| length > *room).map(|_| length);
@@ -427,8 +426,7 @@ impl Contents {
                 let notices = if self.format == Format::Hook { notices } else { &[] };
                 let most = self.active();
                 let text = |shown: &Shown, words, too_long| self.text(shown, words, notices, budget, too_long);
-                let words = self.fit_words(room, most, |shown, words| size(&text(shown, words, None)));
-                let shown = self.fit(room, |shown| size(&text(shown, words, None)));
+                let (shown, words) = self.fit_with_words(room, most, |shown, words| size(&text(shown, words, None)));
                 let mut fitted = text(&shown, words, None);
                 if room.is_some_and(|room| size(&fitted) > room) {
                     // The line states the length of the text that holds it, so its count is found
@@ -533,7 +531,7 @@ impl Contents {
             None => {}
         }
         lines.extend(self.nudges().map(|nudge| nudge.says));
-        let whole = self.gives_directions_whole(shown, words);
+        let whole = self.gives_directions_whole(shown, words, budget);
         lines.push(if whole { self.upkeep() } else { self.short_directions() });
         lines.extend(notices.iter().cloned());
         lines.extend(self.next().filter(|_| whole));
