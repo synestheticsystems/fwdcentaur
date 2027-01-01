@@ -82,8 +82,10 @@ async fn the_context_is_read_on_a_store_too_large_to_read_whole_that_holds_no_me
     let stands =
         |line: &str| headings.contains(&line) || line.starts_with("Memories") || line.starts_with("Attached to");
     assert_eq!(text.lines().filter(|line| stands(line)).collect::<Vec<_>>(), headings, "{text}");
-    let json = start(&widgets, Format::Json).await?;
-    assert!(json.contains(r#""of":0,"of_subagents":0,"#), "{json}");
+    let json: serde_json::Value = serde_json::from_str(&start(&widgets, Format::Json).await?)?;
+    let memories = json["sections"].as_array().into_iter().flatten().find(|s| s["section"] == "memories");
+    let counts = memories.map(|section| (&section["of"], &section["of_subagents"]));
+    assert_eq!(counts, Some((&json!(0), &json!(0))), "{json}");
 
     for (me, subject, title) in [(lead, LEAD, "Reads alone are retried"), (sam, SAM, "The cap is two seconds")] {
         let actor = Actor::read(&widgets, me, Holder::Agent(subject)).await?;
