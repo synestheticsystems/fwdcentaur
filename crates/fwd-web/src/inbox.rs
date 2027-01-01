@@ -734,10 +734,8 @@ fn FoldItem(id: EntityId, page: Page) -> impl IntoView {
     // The thread a message opens, or is in, mounted only once asked for.
     let thread = move || {
         let message = message.get().filter(|_| shown.get())?;
-        let first = store::message(message)
-            .and_then(|(_, (said, ..))| said.thread().ok().flatten())
-            .and_then(|r| r.id().ok())
-            .unwrap_or(message);
+        let first =
+            store::message(message).and_then(|(_, (said, ..))| message_row::thread_root(&said)).unwrap_or(message);
         Some(thread::card_row(page.thread, id, first, Models::one(Model::Message), Hooks::default()))
     };
     view! {

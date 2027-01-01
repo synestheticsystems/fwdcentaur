@@ -31,16 +31,28 @@ pub struct Kind {
     pub lozenge: fn(EntityId) -> AnyView,
     /// Its one line in a list.
     pub list_item: fn(EntityId) -> AnyView,
+    /// The parts of that line; none while the page does not hold the entity. Read inside a closure.
+    pub line_parts: fn(EntityId) -> Option<LineParts>,
     /// Its row in a thread, the conversation about it beneath (`thread::frame`).
     pub embedded: fn(ThreadState, RowAt) -> AnyView,
     /// Everything its own page or panel shows.
     pub full: fn(EntityId) -> AnyView,
 }
 
+/// The parts of an entity's one line in a list, for a line that sets them apart, as a task's step does
+/// (`steps.rs`).
+pub struct LineParts {
+    /// What names the entity, without its id.
+    pub name: AnyView,
+    /// The entity's own state; none for a kind that has none.
+    pub state: Option<AnyView>,
+}
+
 static TASK: Kind = Kind {
     name: "task",
     lozenge: task_row::lozenge,
     list_item: task_row::list_item,
+    line_parts: task_row::line_parts,
     embedded: task_row::embedded,
     full: tasks::full,
 };
@@ -49,6 +61,7 @@ static DECISION: Kind = Kind {
     name: "decision",
     lozenge: decision_row::lozenge,
     list_item: decision_row::list_item,
+    line_parts: decision_row::line_parts,
     embedded: decision_row::embedded,
     full: decisions::full,
 };
@@ -57,6 +70,7 @@ static MESSAGE: Kind = Kind {
     name: "message",
     lozenge: message_row::lozenge,
     list_item: message_row::list_item,
+    line_parts: message_row::line_parts,
     embedded: message_row::embedded,
     full: message_row::full,
 };
@@ -65,6 +79,7 @@ static SCOPE: Kind = Kind {
     name: "scope",
     lozenge: scope_row::lozenge,
     list_item: scope_row::list_item,
+    line_parts: scope_row::line_parts,
     embedded: scope_row::embedded,
     full: crate::scope_panel::full,
 };
@@ -73,6 +88,7 @@ static HIGHLIGHT: Kind = Kind {
     name: "highlight",
     lozenge: anchor_row::lozenge,
     list_item: anchor_row::list_item,
+    line_parts: |id| Some(LineParts { name: anchor_row::list_item(id), state: None }),
     embedded: anchor_row::embedded,
     full: anchors::full,
 };
@@ -81,6 +97,7 @@ static PERSON: Kind = Kind {
     name: "person",
     lozenge: person::lozenge,
     list_item: person::list_item,
+    line_parts: |id| Some(LineParts { name: person::list_item(id), state: None }),
     embedded: person::embedded,
     full: person::full,
 };
@@ -148,6 +165,16 @@ pub fn draw_beneath(
         }
         Mode::Full => (kind.full)(id),
     }
+}
+
+/// The parts of the one line of `id`, carrying `models` ([`LineParts`]); of an entity the page does not hold,
+/// or whose models it does not know, what the page can say of it in place of a name. Read inside a closure,
+/// which then runs again when the entity changes.
+pub fn line_parts(id: EntityId, models: &Models<Model>) -> LineParts {
+    kind(models).and_then(|kind| (kind.line_parts)(id)).unwrap_or_else(|| {
+        let absent = format!("{}: {}", fmt::short(id), empty::absent(id, models.iter().next()));
+        LineParts { name: view! { <span class="muted">{absent}</span> }.into_any(), state: None }
+    })
 }
 
 /// Draws `id` in full, as its own page or panel does.

@@ -44,7 +44,7 @@ pub fn App() -> impl IntoView {
     let session = Memo::new({
         let route = route.clone();
         move |_| match route.get() {
-            Route::Session(session) => Some(session),
+            Route::Session(page) => Some(page.session().to_string()),
             _ => None,
         }
     });
@@ -199,20 +199,39 @@ pub fn reload_bar(
 ) -> impl IntoView {
     move || {
         let asked = asks_to_reload(unsaved.get(), given_up.get(), newer.get(), session::locked());
-        asked.map(|ReloadAsked { says, button, builds }| {
+        asked.map(|ReloadAsked { says, builds }| {
             view! {
                 <div class="reload-bar" role="status" title=builds>
                     <span class="reload-bar-text">{says}</span>
-                    <button
-                        class="btn primary tiny"
-                        title="Anything typed and not sent yet is lost"
-                        on:click=move |_| session::reload()
-                    >
-                        {button}
-                    </button>
+                    <ReloadPage/>
                 </div>
             }
         })
+    }
+}
+
+/// The button that loads the page again, or in the VS Code webview, whose page comes with the extension,
+/// the window (`session::reload`).
+#[component]
+pub fn ReloadPage() -> impl IntoView {
+    view! {
+        <button
+            class="btn primary tiny"
+            title="Anything typed and not sent yet is lost"
+            on:click=move |_| session::reload()
+        >
+            {reload_label(session::locked())}
+        </button>
+    }
+}
+
+/// What the button that loads the page again says, the page being `locked` to its project in the VS Code
+/// webview or not.
+fn reload_label(locked: bool) -> &'static str {
+    if locked {
+        "Reload window"
+    } else {
+        "Reload page"
     }
 }
 
@@ -220,7 +239,6 @@ pub fn reload_bar(
 #[derive(Debug, PartialEq, Eq)]
 struct ReloadAsked {
     says: &'static str,
-    button: &'static str,
     /// The bar's tooltip, which names the page's build and the daemon's, where they differ.
     builds: Option<String>,
 }
@@ -229,7 +247,7 @@ struct ReloadAsked {
 /// does not have, `unsaved` (`session::may_hold_unsaved`): the page then saves nothing more, and a
 /// newer build, which the same reload loads, can go unsaid. Else, that a live query `given_up`
 /// has failed again (`kept_query.rs`), at the server or on the page: what it shows may be untrue now,
-/// where a page of an older build is only older. Else, that the daemon came back on a build other than
+/// where a page of an older build is only older. Else, that the daemon runs a build other than
 /// the one the page booted against, `newer` (`session::follow_restarts`), so that a page
 /// left open across the restart does not go on showing the old build's page unnoticed. In the VS Code
 /// webview, whose page is `locked` to its project, the page comes with the extension, so the bar
@@ -239,7 +257,6 @@ fn asks_to_reload(unsaved: bool, given_up: GivenUp, newer: Option<String>, locke
         return Some(ReloadAsked {
             says: "The connection was lost while a change was being saved, so this page may show a change that was \
                    not saved. It saves nothing more until you reload it. Then look whether your last change is there.",
-            button: "Reload page",
             builds: None,
         });
     }
@@ -247,22 +264,18 @@ fn asks_to_reload(unsaved: bool, given_up: GivenUp, newer: Option<String>, locke
         return Some(ReloadAsked {
             says: "This page may be out of date: some of it could not be loaded. It keeps trying. If this message \
                    stays, reload the page.",
-            button: "Reload page",
             builds: None,
         });
     }
     let build = newer?;
-    let (says, button) = if locked {
-        (
-            "The daemon restarted on a newer build of fwd since this view opened. This view's page comes \
-             with the extension: reload the window to load the extension's newer page.",
-            "Reload window",
-        )
+    let says = if locked {
+        "The daemon restarted on a newer build of fwd since this view opened. This view's page comes \
+         with the extension: reload the window to load the extension's newer page."
     } else {
-        ("The daemon restarted on a newer build of fwd since this page loaded, and serves a newer page.", "Reload page")
+        "The daemon restarted on a newer build of fwd since this page loaded, and serves a newer page."
     };
     let builds = Some(format!("This page came from {}; the daemon now runs {build}.", session::booted_on()));
-    Some(ReloadAsked { says, button, builds })
+    Some(ReloadAsked { says, builds })
 }
 
 /// A link in the nav to the page `to` leads to, naming no task and no one else's page: with the
@@ -484,7 +497,7 @@ mod tests {
         for (locked, button) in [(false, "Reload page"), (true, "Reload window")] {
             let asked = asks_to_reload(false, GivenUp::default(), newer(), locked).expect("the newer build is offered");
             assert!(asked.says.starts_with("The daemon restarted on a newer build of fwd"), "{asked:?}");
-            assert_eq!(asked.button, button);
+            assert_eq!(reload_label(locked), button);
             assert!(asked.builds.is_some_and(|builds| builds.ends_with("the daemon now runs 0.0.1-12.g2222222.")));
         }
         let fine = GivenUp::default();
@@ -501,7 +514,7 @@ mod tests {
         assert_eq!(asks_to_reload(false, once, None, false), None);
         let asked = asks_to_reload(false, again, newer(), false).expect("the page says so");
         assert!(asked.says.starts_with("This page may be out of date: some of it could not be loaded."), "{asked:?}");
-        assert_eq!((asked.button, asked.builds), ("Reload page", None));
+        assert_eq!(asked.builds, None);
         let unsaved = asks_to_reload(true, GivenUp::default(), None, false);
         assert_eq!(asks_to_reload(true, again, newer(), false), unsaved);
     }

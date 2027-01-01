@@ -21,7 +21,6 @@ use crate::{session, store};
 use ankurah::EntityId;
 use fwd_core::model::{ScopeStatus, TaskStatus};
 use fwd_core::ops;
-use fwd_core::project_graph::{RecordViews, Whose};
 use leptos::prelude::*;
 use std::sync::OnceLock;
 
@@ -371,18 +370,13 @@ fn start_on(
 fn scope_of(named: RouteRecord) -> Option<ScopeChoice> {
     match named {
         RouteRecord::Task(task) => store::task(task)
-            .filter(is_this_projects)
+            .filter(store::is_this_projects)
             .map(|_| store::scopes_of_task(task).first().copied().map_or(ScopeChoice::NoScope, ScopeChoice::Scope)),
         RouteRecord::Decision(decision) => store::decision(decision)
-            .filter(is_this_projects)
+            .filter(store::is_this_projects)
             .and_then(|(d, _)| ops::governs(&d).ok().flatten())
             .map(ScopeChoice::Scope),
     }
-}
-
-/// Whether `record` is one of the project the page shows.
-fn is_this_projects<R: RecordViews>(record: &R) -> bool {
-    store::whose(record.own()) == Some(Whose::This)
 }
 
 /// The choice a page opens on when neither its route nor what the route names says:

@@ -13,7 +13,7 @@ use fwd_core::ops::Amend;
 use fwd_core::project::Paths;
 use fwd_core::project_graph::ProjectRecord;
 use fwd_core::question_priority;
-use fwd_core::session_view::Freshness;
+use fwd_core::session_view::{Freshness, ListKind};
 use fwd_core::task_move::{self, Destination, MoveLock};
 use fwd_core::working_set::Holder;
 
@@ -163,7 +163,8 @@ async fn a_question_edited_since_it_was_asked_is_dated_by_the_edit_and_is_fresh_
 }
 
 /// A question asked about a task carries that task for its lozenge: its title and its page, and
-/// that it has ended once it is finished. A question about no task carries none.
+/// that it has ended once it is finished; and its id, which the page opens it by and nothing prints. A
+/// question about no task carries none.
 #[tokio::test]
 async fn a_question_about_a_task_carries_the_task_it_is_about() -> Result<()> {
     let t = two().await?;
@@ -179,6 +180,9 @@ async fn a_question_about_a_task_carries_the_task_it_is_about() -> Result<()> {
     let alpha = t.alpha.projects().await?.into_iter().find(|p| p.name == "alpha").expect("alpha").uuid;
     let path = format!("?p={alpha}#/tasks/{}", task.to_base64());
     assert_eq!(abouts().await?, [json!({"title": "Retry on disconnect", "tone": null, "path": path}), Value::Null]);
+    let document = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?.document(PAGE);
+    let asked = document.section(ListKind::WaitsOnYou).expect("two questions wait");
+    assert_eq!(asked.rows().map(|row| row.about.as_ref()?.id).collect::<Vec<_>>(), [Some(task), None]);
     ops::transition(&t.alpha, t.tester, task, Verb::Done, None).await?;
     assert_eq!(abouts().await?[0], json!({"title": "Retry on disconnect", "tone": "ended", "path": path}));
     Ok(())

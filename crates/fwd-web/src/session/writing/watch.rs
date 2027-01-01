@@ -11,9 +11,10 @@ use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-/// Why a write the page made is not reported as made ([`watched`]).
+/// Why a write the page made is not reported as made ([`watched`]). It is in the error's chain, where
+/// `left_unconfirmed` finds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Lost {
+pub(super) enum Lost {
     /// The connection to the daemon was down when the write was to begin, so it began nothing.
     BeforeWriting,
     /// The connection dropped at some moment while the write ran: a commit made while it was down

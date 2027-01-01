@@ -23,9 +23,9 @@ use crate::cards::{id_at, Item, Page};
 use crate::lozenges::{self, Target};
 use crate::referents::{Mode, Models};
 use crate::thread::{self, Model};
-use crate::{fmt, modes, references, store, task_row, whose};
+use crate::{fmt, message_row, modes, references, store, task_row, whose};
 use ankurah::EntityId;
-use fwd_core::model::{NotificationStatus, NotificationType, NotificationView};
+use fwd_core::model::{MessagePriority, NotificationStatus, NotificationType, NotificationView};
 use fwd_core::ops;
 use fwd_core::reason::{self, BatchEntry, DecisionFacts, Held, MessageFacts, Named, Names, Part, RelationFacts};
 use fwd_core::routing::Batch;
@@ -85,11 +85,8 @@ fn about(n: &NotificationView) -> Option<(EntityId, Model)> {
 pub fn place(n: &NotificationView) -> Place {
     match about(n) {
         Some((message, Model::Message)) => {
-            let first = store::message(message)
-                .and_then(|(_, (said, ..))| {
-                    said.thread().ok().flatten().or(said.reply_to().ok().flatten()).and_then(|r| r.id().ok())
-                })
-                .unwrap_or(message);
+            let first =
+                store::message(message).and_then(|(_, (said, ..))| message_row::thread_root(&said)).unwrap_or(message);
             Place { key: first, root: Some((first, Model::Message)) }
         }
         Some((id, model)) => Place { key: id, root: Some((id, model)) },
@@ -315,6 +312,46 @@ fn batch_view(batch: Batch) -> AnyView {
     view! { <li class="why-batch"><ul class="batch-items">{drawn}</ul></li> }.into_any()
 }
 
+/// Whether a notification is about a question, or about a reply in the thread of one, which decides whether
+/// its line says a priority, and in which words.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Concerns {
+    /// A message that asks someone.
+    Question,
+    /// Another message of a thread whose first message asks someone.
+    ReplyToQuestion,
+    /// A message of any other thread, or no message.
+    Other,
+}
+
+impl Concerns {
+    /// What a notification concerns: `message` is the message it is about, if it is about one, and `first`
+    /// the first message of that one's thread, none where it is the first itself. `asks` says of a message
+    /// whether it asks someone.
+    fn of(message: Option<EntityId>, first: Option<EntityId>, asks: impl Fn(EntityId) -> bool) -> Concerns {
+        if message.is_some_and(&asks) {
+            Concerns::Question
+        } else if first.is_some_and(asks) {
+            Concerns::ReplyToQuestion
+        } else {
+            Concerns::Other
+        }
+    }
+}
+
+/// When a notification of `priority` was made, `ago`, and how urgent it is. One about a question holds a copy
+/// of the question's own priority (`fwd_core::routing::bring_priority_to_notifications`), so its line says it
+/// in the word that the question's row says it in, beneath it on the card. One about a reply holds a number
+/// that nothing keeps equal to the question's, so its line leaves the priority to the question's row.
+fn when_and_how_urgent(ago: &str, priority: Option<MessagePriority>, concerns: Concerns) -> String {
+    let urgency = priority.and_then(|priority| match concerns {
+        Concerns::Question => Some(fmt::question_priority_label(priority).to_string()),
+        Concerns::ReplyToQuestion => None,
+        Concerns::Other => Some(priority.to_string()),
+    });
+    urgency.map_or_else(|| ago.to_string(), |urgency| format!("{ago} · {urgency}"))
+}
+
 /// One notification's line at the head of its card: why it is in `me`'s inbox, and for a message
 /// that its recipient answers inside the message's thread how to answer it there, `fwd reply` and
 /// the notification's id (`reason::sentence`), when `reader`, the principal the page acts as, is
@@ -324,11 +361,13 @@ fn reason_line(me: EntityId, reader: EntityId, n: &NotificationView) -> AnyView 
     let reply = n.recipient().ok().and_then(|recipient| reason::reply_id(n.id(), recipient.id().ok()?, Some(reader)));
     let facts = NotificationFacts::of(n);
     let unread = n.status().ok() == Some(NotificationStatus::Unread);
-    let meta = format!(
-        "{} · {}",
-        fmt::ago(ops::notification_time(n)),
-        n.priority().map(|p| p.to_string()).unwrap_or_default()
-    );
+    let (ago, priority) = (fmt::ago(ops::notification_time(n)), n.priority().ok());
+    let message = about(n).filter(|(_, model)| *model == Model::Message).map(|(id, _)| id);
+    let concerns = Memo::new(move |_| {
+        let first = message.and_then(store::message).and_then(|(_, (said, ..))| message_row::thread_root(&said));
+        Concerns::of(message, first, message_row::is_question)
+    });
+    let meta = move || when_and_how_urgent(&ago, priority, concerns.get());
     let kind = facts.as_ref().map(|f| f.notification_type.to_string().replace('_', " ")).unwrap_or_default();
     // Worked out again as what it names arrives or changes, and drawn again only when its words do.
     let parts = Memo::new(move |_| facts.as_ref().map(|facts| facts.sentence(&NAMES, me, reply)));
@@ -432,6 +471,25 @@ mod tests {
     fn cards_made_at_the_same_time_list_alike_everywhere() {
         let cards = group(&[e(21, 5, 7), e(20, 4, 7), e(22, 4, 7)]);
         assert_eq!(cards, vec![(4, vec![20, 22]), (5, vec![21])]);
+    }
+
+    /// Message 1 asks someone, message 3 answers it, and message 9 is message 3 forwarded in the same thread
+    /// to someone who is to answer it. Message 5 answers message 4, a comment on a task. Each is told of at
+    /// the priority a Blocker has.
+    #[test]
+    fn a_line_about_a_question_says_its_word_one_about_a_reply_to_it_none_and_any_other_its_own() {
+        let asks = |message| [id(1), id(9)].contains(&message);
+        for (what, message, first, says) in [
+            ("the question", Some(1), None, "1h ago · Blocker"),
+            ("a question asked in its thread", Some(9), Some(1), "1h ago · Blocker"),
+            ("a reply to it", Some(3), Some(1), "1h ago"),
+            ("a reply to a comment", Some(5), Some(4), "1h ago · now"),
+            ("a comment", Some(4), None, "1h ago · now"),
+            ("a task", None, None, "1h ago · now"),
+        ] {
+            let concerns = Concerns::of(message.map(id), first.map(id), asks);
+            assert_eq!(when_and_how_urgent("1h ago", Some(MessagePriority::Now), concerns), says, "{what}");
+        }
     }
 
     fn id(n: u8) -> EntityId {

@@ -53,7 +53,7 @@ use fwd_core::project_graph::{
     Followed, InProjectView, ProjectGraph, ProjectRecord, RecordViews, SelectedQuery, Whose,
 };
 use fwd_core::rules::{self, Readiness, TaskSnapshot};
-use leptos::prelude::{untrack, ArcRwSignal, ArcTrigger, Get, Notify, Track};
+use leptos::prelude::{untrack, use_context, ArcRwSignal, ArcTrigger, Get, Notify, Track};
 use send_wrapper::SendWrapper;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -382,6 +382,11 @@ pub fn scopes_answer() -> Answer {
 /// What the page can say of a principal that [`principals`] does not hold, as [`messages_answer`] says it.
 fn principals_answer() -> Answer {
     principal_records(store()).listed.answer()
+}
+
+/// What the page can say of a highlight that the project's do not hold, as [`messages_answer`] says it.
+fn anchors_answer() -> Answer {
+    anchor_records(store()).listed.answer()
 }
 
 /// What the page can say of a decision that [`decisions`] does not hold, as [`messages_answer`] says it.
@@ -824,17 +829,59 @@ pub fn answer(id: EntityId, model: Option<Model>) -> Answer {
     }
 }
 
-/// Whose record `view` is: the project's, or another project's, which the page names beside it;
-/// none while the page has not read that project yet. Read inside a closure, which then runs again
-/// when it has.
-pub fn whose<V: InProjectView>(view: &V) -> Option<Whose> {
-    let store = store();
-    let named = |project| member(&store.projects, project).and_then(|p| ProjectRecord::of(&p).ok());
-    project_whose(view.project_id().ok()?, store.here, named)
+/// Why the page could not read `id`, a record of the kind `model` names that it does not hold; none for
+/// one it holds, one on its way and one there is none of. Read inside a closure, which then runs again
+/// when that changes.
+pub fn read_failure(id: EntityId, model: Model) -> Option<String> {
+    if held(model, id) {
+        return None;
+    }
+    failure(answer(id, Some(model)))
 }
 
-/// Whose record one naming `project` is, on a page showing the project whose record is `here`: the
-/// page's, or the project `named` gives, none while it gives none.
+/// Why one of the standing queries did not load, so that what the page draws from it is not all there
+/// is. On the daemon's page a query that failed is not made again while the page lives; on a server's it
+/// is asked for again (`kept_query.rs`), and says nothing of a failure from then until it fails again.
+pub fn standing_failure() -> Option<String> {
+    let answers: [fn() -> Answer; 8] = [
+        tasks_answer,
+        relations_answer,
+        scopes_answer,
+        principals_answer,
+        messages_answer,
+        decisions_answer,
+        anchors_answer,
+        migrated_answer,
+    ];
+    answers.into_iter().find_map(|answer| failure(answer()))
+}
+
+fn failure(answer: Answer) -> Option<String> {
+    match answer {
+        Answer::Failed(why) => Some(why),
+        Answer::Waiting | Answer::NotHeld => None,
+    }
+}
+
+/// The project that a note above a record has named, provided as a context to the views beneath that
+/// note: [`named`] leaves it unsaid there, and says every other, the page's own among them. It decides
+/// what is said alone. What may be changed from the page is asked of [`is_this_projects`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProjectSaidAbove(pub EntityId);
+
+/// Whose record `view` is: the project's, or another project's; none while the page has not read that
+/// project yet. Read inside a closure, which then runs again when it has.
+pub fn whose<V: InProjectView>(view: &V) -> Option<Whose> {
+    project_whose(view.project_id().ok()?, store().here, project_record)
+}
+
+/// The record of `project`, one of the node's, once the page has read it.
+fn project_record(project: EntityId) -> Option<ProjectRecord> {
+    member(&store().projects, project).and_then(|p| ProjectRecord::of(&p).ok())
+}
+
+/// Whose record one naming `project` is, to a reader of the project whose record is `here`: that
+/// project's, or the project `named` gives, none while it gives none.
 fn project_whose(
     project: EntityId,
     here: EntityId,
@@ -845,6 +892,12 @@ fn project_whose(
     } else {
         named(project).map(Whose::Other)
     }
+}
+
+/// Whether `record` is one of the project the page shows. The page can always tell of its own records; a
+/// record of another project is never one, whether or not the page has read that project yet.
+pub fn is_this_projects<R: RecordViews>(record: &R) -> bool {
+    whose(record.own()) == Some(Whose::This)
 }
 
 /// The project `view`'s record is in, when that is another than the page's: where a link to it
@@ -858,18 +911,24 @@ pub fn elsewhere<V: InProjectView>(view: &V) -> Option<ProjectRecord> {
 
 /// `name`, which names `view`'s record, as the page shows it: with its project's name after it when
 /// it is another project's (`fwd_core::ops::in_project`: "Ship the connector in beta"), since a
-/// title, a handle or a number names something else there.
+/// title, a handle or a number names something else there. Another than the page's, or, beneath a note
+/// that names a project, than that one ([`ProjectSaidAbove`]). Read inside a closure of a view.
 pub fn named<V: InProjectView>(name: String, view: &V) -> String {
-    let here = view.project_id().is_ok_and(|project| project == store().here);
-    in_project(name, here, whose(view))
+    let unsaid = use_context::<ProjectSaidAbove>().map_or(store().here, |said| said.0);
+    in_project(name, view.project_id().ok(), unsaid, project_record)
 }
 
-/// `name` as [`named`] shows it: the project's name after it for a record of another project, and
-/// while that project has not been read, that it is another's.
-fn in_project(name: String, here: bool, whose: Option<Whose>) -> String {
-    match whose {
+/// `name`, of a record of `project`, as [`named`] shows it where `unsaid` is the project that is not
+/// named: `read` gives the record of any other, and while it gives none, the name says that it is
+/// another project's.
+fn in_project(
+    name: String,
+    project: Option<EntityId>,
+    unsaid: EntityId,
+    read: impl FnOnce(EntityId) -> Option<ProjectRecord>,
+) -> String {
+    match project.and_then(|project| project_whose(project, unsaid, read)) {
         Some(whose) => ops::in_project(name, &whose),
-        None if here => name,
         None => format!("{name} in another project"),
     }
 }
@@ -1354,13 +1413,30 @@ mod tests {
         assert_eq!(project_whose(there, here, |_| None), None, "not yet: the project has not been read");
     }
 
+    /// On a page of alpha, beside beta and gamma: with no note above, a thing of alpha says its name alone
+    /// and every other its project. Beneath a note that names beta, a thing of beta says its name alone,
+    /// and alpha's say theirs as gamma's do.
     #[test]
-    fn a_record_of_another_project_is_named_with_that_projects_name() {
-        let title = || "Ship the connector".to_string();
-        assert_eq!(in_project(title(), true, Some(Whose::This)), "Ship the connector");
-        assert_eq!(in_project(title(), false, Some(Whose::Other(beta()))), "Ship the connector in beta");
-        assert_eq!(in_project(title(), false, None), "Ship the connector in another project", "never as its own");
-        assert_eq!(in_project(title(), true, None), "Ship the connector");
+    fn a_name_says_every_project_but_the_pages_or_the_one_a_note_above_has_named() {
+        let (alpha, beta, gamma) = (id(10), id(20), id(30));
+        let read = |project| {
+            let name =
+                [(alpha, "alpha"), (beta, "beta"), (gamma, "gamma")].into_iter().find(|(id, _)| *id == project)?;
+            Some(ProjectRecord { record: project, uuid: uuid::Uuid::nil(), name: name.1.into() })
+        };
+        let says = |project, unsaid| in_project("Ship the connector".into(), Some(project), unsaid, read);
+        let names = [alpha, beta, gamma].map(|project| says(project, alpha));
+        assert_eq!(names, ["Ship the connector", "Ship the connector in beta", "Ship the connector in gamma"]);
+        let names = [alpha, beta, gamma].map(|project| says(project, beta));
+        assert_eq!(names, ["Ship the connector in alpha", "Ship the connector", "Ship the connector in gamma"]);
+    }
+
+    #[test]
+    fn a_name_is_another_projects_while_the_page_cannot_tell_which() {
+        let says = |project| in_project("Ship the connector".into(), project, id(10), |_| None);
+        assert_eq!(says(Some(id(20))), "Ship the connector in another project", "never as its own");
+        assert_eq!(says(None), "Ship the connector in another project", "a record whose project cannot be read");
+        assert_eq!(says(Some(id(10))), "Ship the connector", "the project not named is not looked up");
     }
 
     #[test]

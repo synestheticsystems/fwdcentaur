@@ -13,6 +13,12 @@
 //! that click may be on another task, which removes the panel before the daemon has answered. The
 //! move is made all the same, and a refusal that has no box left to show it is logged.
 //!
+//! The box closes as the move begins, so a name whose move then fails has no box to stay in. It shows
+//! apart, after the control, with why, to be read and sent again, until the person dismisses it
+//! (`thread/unsent.rs`): it is never put in a box opened since, which is for another name. A move that
+//! failed may have been made all the same, where the connection to the daemon dropped while it was
+//! written; why it failed then says so.
+//!
 //! The person may be back on the task before the answer is, with a new panel and a new box there. Where
 //! a move takes the place of the one before, as an assignment does, the boxes of one task share a count
 //! of the task's changes across its panels ([`TaskChanges`]), so that a name taken in the new box, an
@@ -25,6 +31,7 @@
 //! The pickers of the new-task form go by another rule (`new_task.rs`): an answer there is for the
 //! name the box holds, whoever typed it when, since it writes nothing and only fills in the form.
 
+use crate::thread::unsent::Apart;
 use ankurah::EntityId;
 use leptos::prelude::*;
 use std::collections::BTreeMap;
@@ -41,9 +48,11 @@ pub struct NameBox {
     /// Why the name last taken was refused, until the box is typed in or closed. The box holds that name
     /// to be mended, unless a move of the control's own closed it before the refusal came.
     refused_name: RwSignal<Option<String>>,
-    /// Why the control's last move was refused, which may be one the box had no part in, such as
-    /// taking the task out of a scope: how it ended says nothing of the name in the box.
-    refused_move: RwSignal<Option<String>>,
+    /// Why the control's last move failed, where it was one the box had no part in, such as taking the
+    /// task out of a scope: how it ended says nothing of the name in the box.
+    failed_move: RwSignal<Option<String>>,
+    /// The names taken from the box whose move failed, each with why.
+    unsent: Apart,
     /// By these an answer knows whether it still stands. A taking shares them, which the control's
     /// panel would otherwise take with it when it is left.
     changes: StoredValue<Changes>,
@@ -114,12 +123,13 @@ impl Taken {
     }
 }
 
-/// The move a taking of the box comes to: principal `by` moves the task to `record`, the one the
-/// name in the box names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The move a taking of the box comes to: principal `by` moves the task to `record`, the one `name`,
+/// as it was typed in the box, names.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedMove {
     pub by: EntityId,
     pub record: EntityId,
+    pub name: String,
 }
 
 impl NameBox {
@@ -140,7 +150,8 @@ impl NameBox {
             open: RwSignal::new(false),
             typed: RwSignal::new(String::new()),
             refused_name: RwSignal::new(None),
-            refused_move: RwSignal::new(None),
+            failed_move: RwSignal::new(None),
+            unsent: Apart::new(),
             changes: StoredValue::new(Changes { of_task, ..Changes::default() }),
         }
     }
@@ -160,10 +171,16 @@ impl NameBox {
         self.typed.with_untracked(|typed| typed.trim().is_empty())
     }
 
-    /// Why the name last taken was refused, then why the control's last move was, of which the
-    /// control says each after itself; the closure asking runs again when either changes.
-    pub fn refusals(self) -> Vec<String> {
-        [self.refused_name.get(), self.refused_move.get()].into_iter().flatten().collect()
+    /// Why the name last taken was refused, then why the control's last move failed where no name was
+    /// taken for it, of which the control says each after itself; the closure asking runs again when
+    /// either changes.
+    pub fn failures(self) -> Vec<String> {
+        [self.refused_name.get(), self.failed_move.get()].into_iter().flatten().collect()
+    }
+
+    /// The names whose move failed, each with why and a button that dismisses it, for after the control.
+    pub fn unsent_names(self) -> impl IntoView {
+        self.unsent.view()
     }
 
     pub fn open(self) {
@@ -175,12 +192,12 @@ impl NameBox {
         self.typed.set(text);
         self.box_changed();
         self.refused_name.set(None);
-        self.refused_move.set(None);
+        self.failed_move.set(None);
     }
 
     /// Closes the box, empty, for a change of the task that no name taken before, in this box or in
     /// another of the task's, is to be set over, such as a new assignee or an unassignment. Why
-    /// the box's name was refused goes with the name, and why the last move was refused stays.
+    /// the box's name was refused goes with the name, and why the last move failed stays.
     pub fn close(self) {
         self.task_changed();
         self.empty();
@@ -193,11 +210,12 @@ impl NameBox {
         self.clear();
     }
 
-    /// Closes the box, empty, and says no more of any refusal: the person is done with it all. A name
-    /// taken in another of the task's boxes still stands.
+    /// Closes the box, empty, and says no more of any failure: the person is done with it all, but for a
+    /// name whose move failed, which is dismissed by itself. A name taken in another of the task's boxes
+    /// still stands.
     pub fn dismiss(self) {
         self.empty();
-        self.refused_move.set(None);
+        self.failed_move.set(None);
     }
 
     /// Closes the box, empty, which is no change of a box that is closed already: one that closed for a
@@ -242,7 +260,7 @@ impl NameBox {
                 if !self.changes.is_disposed() {
                     self.dismiss();
                 }
-                Some(NamedMove { by: taken.by, record: named? })
+                Some(NamedMove { by: taken.by, record: named?, name: taken.text })
             }
             Err(why) => {
                 say_or_log(self.refused_name, Some(why));
@@ -251,10 +269,16 @@ impl NameBox {
         }
     }
 
-    /// A move of the control's ended: why it was refused, or nothing more of the last move's
-    /// refusal. Why a name still in the box was refused stands.
-    pub fn moved(self, moved: Result<(), String>) {
-        say_or_log(self.refused_move, moved.err());
+    /// A move of the control's ended: the one that `name`, taken from the box, came to, or for none one
+    /// the box had no part in. Where it failed, why stands with the name, or is said by itself for none;
+    /// nothing more is said of the last such move. Why a name still in the box was refused stands.
+    pub fn moved(self, name: Option<String>, moved: Result<(), String>) {
+        let failed = match (name, moved.err()) {
+            (Some(name), Some(why)) if self.changes.is_disposed() => Some(format!("`{name}`: {why}")),
+            (Some(name), Some(why)) => self.unsent.put_back(None, name, why),
+            (_, why) => why,
+        };
+        say_or_log(self.failed_move, failed);
     }
 
     fn box_changed(self) {
@@ -266,11 +290,11 @@ impl NameBox {
     }
 }
 
-/// Has the control say `why` it refused, in `refused`, or nothing more there; logs the refusal where
-/// the control is gone from the page.
-fn say_or_log(refused: RwSignal<Option<String>>, why: Option<String>) {
-    if let Some(unsaid) = refused.try_set(why).flatten() {
-        tracing::warn!("a name or a move was refused once its control was gone from the page: {unsaid}");
+/// Has the control say in `failure` why a name was refused or a move failed, or nothing more there; logs
+/// it where the control is gone from the page.
+fn say_or_log(failure: RwSignal<Option<String>>, why: Option<String>) {
+    if let Some(unsaid) = failure.try_set(why).flatten() {
+        tracing::warn!("a name was refused or a move failed once its control was gone from the page: {unsaid}");
     }
 }
 
@@ -286,6 +310,11 @@ mod tests {
     const ME: u8 = 1;
     const NAMED: u8 = 9;
 
+    /// The move that `docs`, taken from a box by principal `by`, comes to.
+    fn docs_moved_by(by: u8) -> Option<NamedMove> {
+        Some(NamedMove { by: id(by), record: id(NAMED), name: "docs".into() })
+    }
+
     /// An open box that holds `docs`, taken by [`ME`].
     fn taken() -> (NameBox, Taken) {
         taken_in(NameBox::new())
@@ -299,10 +328,15 @@ mod tests {
         (name_box, taken)
     }
 
-    /// What the box shows: whether it is open, what it holds, and why its name or the last move was
-    /// refused.
+    /// What the box shows: whether it is open, what it holds, and why its name was refused or the last
+    /// move failed.
     fn shown(name_box: NameBox) -> (bool, String, Vec<String>) {
-        (name_box.is_open(), name_box.typed(), name_box.refusals())
+        (name_box.is_open(), name_box.typed(), name_box.failures())
+    }
+
+    /// What the control shows of the names whose move failed.
+    fn unsent_names(name_box: NameBox) -> String {
+        view! { <div>{name_box.unsent_names()}</div> }.to_html()
     }
 
     #[test]
@@ -310,13 +344,47 @@ mod tests {
         let owner = Owner::new();
         owner.set();
         let (name_box, taken) = taken();
-        assert_eq!(name_box.answered(taken, Ok(Some(id(NAMED)))), Some(NamedMove { by: id(ME), record: id(NAMED) }));
+        assert_eq!(name_box.answered(taken, Ok(Some(id(NAMED)))), docs_moved_by(ME));
         assert_eq!(shown(name_box), (false, String::new(), vec![]), "and closes the box");
-        // The write that makes the move may be refused itself, and a later one is not.
-        name_box.moved(Err("the daemon is away".into()));
+    }
+
+    /// The buttons beside the lozenges, which unassign the task and take a scope off, move it with no
+    /// name typed: the control says why such a move failed until a later one is made.
+    #[test]
+    fn why_a_move_by_the_button_beside_a_lozenge_failed_is_said_until_a_later_move_is_made() {
+        let owner = Owner::new();
+        owner.set();
+        let name_box = NameBox::new();
+        let none = unsent_names(name_box);
+        name_box.moved(None, Err("the daemon is away".into()));
         assert_eq!(shown(name_box), (false, String::new(), vec!["the daemon is away".into()]));
-        name_box.moved(Ok(()));
-        assert!(name_box.refusals().is_empty());
+        assert_eq!(unsent_names(name_box), none, "no name was typed for it");
+        name_box.moved(None, Ok(()));
+        assert!(name_box.failures().is_empty());
+    }
+
+    /// The box closes as a move begins, whose write then fails. The name stands apart with why, whatever
+    /// becomes of the box and of other moves, and a second one that fails stands beside it.
+    #[test]
+    fn a_name_whose_move_failed_stands_apart_with_why_and_is_neither_dropped_nor_put_in_the_box() {
+        let owner = Owner::new();
+        owner.set();
+        let (name_box, taken) = taken();
+        let named_move = name_box.answered(taken, Ok(Some(id(NAMED)))).expect("the move");
+        name_box.open();
+        name_box.moved(Some(named_move.name), Err("the daemon is away".into()));
+        assert_eq!(shown(name_box), (true, String::new(), vec![]), "the box opened since is for another name");
+        let docs = unsent_names(name_box);
+        assert!(docs.contains(">docs<") && docs.contains(">the daemon is away<"), "{docs}");
+        name_box.type_in("web".into());
+        name_box.dismiss();
+        name_box.close();
+        name_box.moved(None, Ok(()));
+        name_box.moved(Some("api".into()), Ok(()));
+        assert_eq!(unsent_names(name_box), docs);
+        name_box.moved(Some("web".into()), Err("the daemon is away".into()));
+        let both = unsent_names(name_box);
+        assert!(both.contains(">docs<") && both.contains(">web<"), "{both}");
     }
 
     #[test]
@@ -345,12 +413,12 @@ mod tests {
         let (name_box, refused) = taken();
         let why = || "no scope has that name".to_string();
         assert_eq!(name_box.answered(refused, Err(why())), None);
-        name_box.moved(Ok(()));
+        name_box.moved(None, Ok(()));
         assert_eq!(shown(name_box), (true, "docs".into(), vec![why()]), "the task taken out of a scope");
-        name_box.moved(Err("the daemon is away".into()));
+        name_box.moved(None, Err("the daemon is away".into()));
         assert_eq!(shown(name_box), (true, "docs".into(), vec![why(), "the daemon is away".into()]));
         // A new assignee closes the box: why its name was refused goes with the name, and why the
-        // last move was refused stays. Closed by the person, it says neither.
+        // last move failed stays. Closed by the person, it says neither.
         name_box.close();
         assert_eq!(shown(name_box), (false, String::new(), vec!["the daemon is away".into()]));
         name_box.dismiss();
@@ -395,7 +463,7 @@ mod tests {
     fn a_box_taken_twice_is_moved_once_by_whoever_took_it_last() {
         let owner = Owner::new();
         owner.set();
-        let by_the_second = Some(NamedMove { by: id(2), record: id(NAMED) });
+        let by_the_second = docs_moved_by(2);
         for first_arrives_first in [true, false] {
             let (name_box, first) = taken();
             let second = name_box.take(id(2));
@@ -419,11 +487,8 @@ mod tests {
         owner.set();
         let (name_box, taken) = taken();
         owner.cleanup();
-        assert_eq!(
-            name_box.answered(taken, Ok(Some(id(NAMED)))),
-            Some(NamedMove { by: id(ME), record: id(NAMED) }),
-            "the panel was left with its box as it was taken"
-        );
+        let answered = name_box.answered(taken, Ok(Some(id(NAMED))));
+        assert_eq!(answered, docs_moved_by(ME), "the panel was left with its box as it was taken");
     }
 
     /// The control's earlier move shows while the daemon is asked about a later name, and the box, which
@@ -433,7 +498,7 @@ mod tests {
     fn a_name_is_answered_as_ever_though_the_controls_own_earlier_move_closed_its_box() {
         let owner = Owner::new();
         owner.set();
-        let named_move = Some(NamedMove { by: id(ME), record: id(NAMED) });
+        let named_move = docs_moved_by(ME);
         let why = || "no principal has that name".to_string();
         for (answer, moves, says) in [(Ok(Some(id(NAMED))), named_move, vec![]), (Err(why()), None, vec![why()])] {
             let (name_box, taken) = taken();
@@ -461,7 +526,7 @@ mod tests {
         owner.cleanup();
         assert_eq!(name_box.answered(closed, named()), None, "closed by the person");
         assert_eq!(twice.answered(first, named()), None, "taken again since");
-        assert_eq!(twice.answered(second, named()), Some(NamedMove { by: id(2), record: id(NAMED) }));
+        assert_eq!(twice.answered(second, named()), docs_moved_by(2));
     }
 
     /// A person types the start of an id, leaves the task's panel before the daemon has answered, comes
@@ -481,7 +546,7 @@ mod tests {
             let (again, _) = back.with(|| taken_in(NameBox::of_task(id(5), &changes)));
             let second = again.take(id(2));
             back.cleanup();
-            let by_the_second = Some(NamedMove { by: id(2), record: id(NAMED) });
+            let by_the_second = docs_moved_by(2);
             if first_arrives_first {
                 assert_eq!(left.answered(first, named()), None, "an earlier name over a later one");
                 assert_eq!(again.answered(second, named()), by_the_second);
@@ -506,7 +571,7 @@ mod tests {
         let back = Owner::new();
         let again = back.with(|| NameBox::of_task(id(5), &changes));
         again.open();
-        assert_eq!(left.answered(taken, Ok(Some(id(NAMED)))), Some(NamedMove { by: id(ME), record: id(NAMED) }));
+        assert_eq!(left.answered(taken, Ok(Some(id(NAMED)))), docs_moved_by(ME));
         assert_eq!(shown(again), (true, String::new(), vec![]), "the box there is as the person left it");
     }
 
@@ -536,8 +601,7 @@ mod tests {
             let again = back.with(|| NameBox::of_task(id(5), &changes));
             again.open();
             does(again);
-            let named_move = Some(NamedMove { by: id(ME), record: id(NAMED) });
-            assert_eq!(left.answered(taken, Ok(Some(id(NAMED)))), named_move, "the person {what}");
+            assert_eq!(left.answered(taken, Ok(Some(id(NAMED)))), docs_moved_by(ME), "the person {what}");
         }
     }
 
@@ -555,16 +619,25 @@ mod tests {
         assert_eq!(left.answered(taken, Ok(Some(id(NAMED)))), None);
     }
 
-    /// Counts the warnings logged on the thread it is the subscriber of.
+    /// Keeps the messages of the warnings logged on the thread it is the subscriber of.
     #[derive(Clone, Default)]
-    struct Warnings(Arc<AtomicU64>);
+    struct Warnings(Arc<Mutex<Vec<String>>>);
 
     impl Warnings {
-        /// How many warnings `does` logs.
-        fn of(does: impl FnOnce()) -> u64 {
+        /// The messages of the warnings that `does` logs.
+        fn of(does: impl FnOnce()) -> Vec<String> {
             let warnings = Warnings::default();
             tracing::subscriber::with_default(warnings.clone(), does);
-            warnings.0.load(Ordering::Relaxed)
+            let logged = warnings.0.lock().unwrap();
+            logged.clone()
+        }
+    }
+
+    impl tracing::field::Visit for Warnings {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "message" {
+                self.0.lock().unwrap().push(format!("{value:?}"));
+            }
         }
     }
 
@@ -572,8 +645,8 @@ mod tests {
         fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
             *metadata.level() == tracing::Level::WARN
         }
-        fn event(&self, _: &tracing::Event<'_>) {
-            self.0.fetch_add(1, Ordering::Relaxed);
+        fn event(&self, event: &tracing::Event<'_>) {
+            event.record(&mut self.clone());
         }
         fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
             tracing::span::Id::from_u64(1)
@@ -584,11 +657,11 @@ mod tests {
         fn exit(&self, _: &tracing::span::Id) {}
     }
 
-    /// Once the panel is gone nothing on the page says why the name or the move was refused, so each
-    /// refusal is logged, once. A name taken back or a move that was made leaves nothing to log, and
-    /// neither does a refusal that the box says.
+    /// Once the panel is gone nothing on the page says why a name was refused or a move failed, so each
+    /// is logged, once, with the name whose move failed, which stands nowhere else by then. A name taken
+    /// back or a move that was made leaves nothing to log, and neither does what the control says.
     #[test]
-    fn a_refusal_is_logged_only_once_the_panel_that_would_say_it_is_gone() {
+    fn a_failure_is_logged_only_once_the_panel_that_would_say_it_is_gone() {
         let no_scope = || Err("no scope has that name".to_string());
         let away = || Err("the daemon is away".to_string());
         let owner = Owner::new();
@@ -596,21 +669,27 @@ mod tests {
         let (name_box, refused) = taken();
         let said = Warnings::of(|| {
             assert_eq!(name_box.answered(refused, no_scope()), None);
-            name_box.moved(away());
+            name_box.moved(Some("docs".into()), away());
+            name_box.moved(None, away());
         });
-        assert_eq!(said, 0, "the box says both");
-        assert_eq!(name_box.refusals(), ["no scope has that name", "the daemon is away"]);
+        assert_eq!(said, [""; 0], "the control says each");
+        assert_eq!(name_box.failures(), ["no scope has that name", "the daemon is away"]);
 
         let ((_, refused), (_, named), (dismissed, taken_back)) = (taken(), taken(), taken());
         dismissed.dismiss();
         owner.cleanup();
-        assert_eq!(Warnings::of(|| assert_eq!(name_box.answered(refused, no_scope()), None)), 1, "a name refused");
-        assert_eq!(Warnings::of(|| name_box.moved(away())), 1, "a move refused");
+        let logged =
+            |why: &str| [format!("a name was refused or a move failed once its control was gone from the page: {why}")];
+        let refused = Warnings::of(|| assert_eq!(name_box.answered(refused, no_scope()), None));
+        assert_eq!(refused, logged("no scope has that name"));
+        assert_eq!(Warnings::of(|| name_box.moved(None, away())), logged("the daemon is away"));
+        let lost = Warnings::of(|| name_box.moved(Some("docs".into()), away()));
+        assert_eq!(lost, logged("`docs`: the daemon is away"), "a name whose move failed");
         let unrefused = Warnings::of(|| {
             assert!(name_box.answered(named, Ok(Some(id(NAMED)))).is_some());
-            name_box.moved(Ok(()));
+            name_box.moved(Some("docs".into()), Ok(()));
             assert_eq!(dismissed.answered(taken_back, no_scope()), None);
         });
-        assert_eq!(unrefused, 0, "a move made, and a name taken back");
+        assert_eq!(unrefused, [""; 0], "a move made, and a name taken back");
     }
 }

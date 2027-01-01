@@ -1,5 +1,6 @@
 //! The one way the page writes: every operation of `fwd_core` that may write runs through [`write`],
-//! the companion view's through [`while_writing`], which goes the same way.
+//! those of the companion view, and of the app's views that its panel draws, through [`while_writing`],
+//! which goes the same way.
 //!
 //! On a server's page a commit can succeed in the page's memory alone, when the connection is lost
 //! just as it is sent. The page then shows a change the server never had, and only loading it again
@@ -13,8 +14,10 @@
 mod watch;
 
 use super::graph;
+use fwd_core::project_graph::ProjectGraphError;
 use leptos::prelude::*;
 use std::future::Future;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 static MAY_HOLD_UNSAVED: OnceLock<ArcRwSignal<bool>> = OnceLock::new();
@@ -38,7 +41,41 @@ pub async fn while_writing<T>(operation: impl Future<Output = anyhow::Result<T>>
     let written = write(operation);
     #[cfg(not(feature = "cloud"))]
     let written = watch::watched(written);
-    written.await
+    counted(&UNDER_WAY, written).await
+}
+
+/// Whether `why`, the error a write of the page's ended with, leaves it unconfirmed: the connection was
+/// lost while it was sent, so that the host may have what it wrote or not. Any other error says that
+/// nothing was written: the operation was refused, the connection was lost before it began, or the page's
+/// writes have stopped.
+pub fn left_unconfirmed(why: &anyhow::Error) -> bool {
+    #[cfg(not(feature = "cloud"))]
+    if why.downcast_ref() == Some(&watch::Lost::Unconfirmed) {
+        return true;
+    }
+    matches!(why.downcast_ref(), Some(ProjectGraphError::MayNotHaveReached(_)))
+}
+
+/// How many writes are under way that were made through [`while_writing`].
+static UNDER_WAY: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether a write made through [`while_writing`] is under way, wherever on the page it was made: what it
+/// was made from must stay, to take back a text whose write fails.
+pub fn write_under_way() -> bool {
+    UNDER_WAY.load(Ordering::Relaxed) > 0
+}
+
+/// Runs `work` counted in `under_way`, until it ends or is dropped.
+async fn counted<T>(under_way: &AtomicUsize, work: impl Future<Output = T>) -> T {
+    struct Counted<'a>(&'a AtomicUsize);
+    impl Drop for Counted<'_> {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+    under_way.fetch_add(1, Ordering::Relaxed);
+    let _counted = Counted(under_way);
+    work.await
 }
 
 #[cfg(test)]
@@ -55,13 +92,67 @@ mod tests {
         ankurah_storage_sqlite::SqliteStorageEngine,
         fwd_core::model::{PrincipalKind, RelationView},
         fwd_core::ops,
-        fwd_core::project_graph::{ProjectGraph, ProjectGraphError},
+        fwd_core::project_graph::ProjectGraph,
         leptos::prelude::*,
         std::sync::Arc,
     };
 
+    use super::{counted, left_unconfirmed};
+    use ankurah::error::MutationError;
+    use anyhow::anyhow;
+    use futures::channel::oneshot;
+    use futures::executor::block_on;
+    use futures::FutureExt;
+    use fwd_core::project_graph::ProjectGraphError;
     use std::ops::Range;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Two writes under way, one of which is dropped before it ends, as one is with the page it was made
+    /// on: each is counted from its start until it is over, either way.
+    #[test]
+    fn a_write_is_under_way_from_its_start_until_it_ends_or_is_dropped() {
+        let under_way = AtomicUsize::new(0);
+        let count = || under_way.load(Ordering::Relaxed);
+        let (release, released) = oneshot::channel::<()>();
+        let mut ends = Box::pin(counted(&under_way, released));
+        let mut dropped = Box::pin(counted(&under_way, std::future::pending::<()>()));
+        assert_eq!(count(), 0, "neither has begun");
+        assert!(ends.as_mut().now_or_never().is_none() && dropped.as_mut().now_or_never().is_none());
+        assert_eq!(count(), 2);
+        drop(dropped);
+        assert_eq!(count(), 1);
+        release.send(()).unwrap();
+        block_on(ends).unwrap();
+        assert_eq!(count(), 0);
+    }
+
+    /// Every way a write ends without being made, whichever host the page has: one that the connection's
+    /// loss left unconfirmed is told by what ended it, whatever is said around it, from one that wrote
+    /// nothing, also where the words of both are the same.
+    #[test]
+    fn a_write_is_left_unconfirmed_only_by_a_connection_lost_while_it_was_sent() {
+        let refused = || anyhow!("the intention is withdrawn already");
+        let of_the_graph = |why: ProjectGraphError| anyhow::Error::from(why).context("the comment");
+        let unanswered = MutationError::General("the answer was lost".into());
+        let mut ends = vec![
+            (of_the_graph(ProjectGraphError::MayNotHaveReached(None)), true),
+            (of_the_graph(ProjectGraphError::MayNotHaveReached(Some(Box::new(unanswered)))), true),
+            (of_the_graph(ProjectGraphError::NotConnected), false),
+            (of_the_graph(ProjectGraphError::WritesStopped), false),
+            (anyhow!(ProjectGraphError::MayNotHaveReached(None).to_string()), false),
+            (refused(), false),
+        ];
+        #[cfg(not(feature = "cloud"))]
+        ends.extend([
+            (super::watch::Lost::Unconfirmed.into(), true),
+            (refused().context(super::watch::Lost::Unconfirmed), true),
+            (super::watch::Lost::BeforeWriting.into(), false),
+        ]);
+        for (why, unconfirmed) in ends {
+            assert_eq!(left_unconfirmed(&why), unconfirmed, "{why:#}");
+        }
+    }
 
     /// The modules of `fwd_core` whose operations the page writes by: an operation takes the graph
     /// first, and what else the page calls of these modules takes none.

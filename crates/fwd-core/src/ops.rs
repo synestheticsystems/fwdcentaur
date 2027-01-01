@@ -4205,7 +4205,7 @@ fn move_note(mv: DecisionMove, comment: &str) -> &str {
     after_opening.and_then(|rest| rest.strip_prefix(": ")).unwrap_or(comment).trim()
 }
 
-/// A comment on a decision as [`closing_note`] reads it, which each reader builds from what it
+/// A comment on a decision as [`closing_comment`] reads it, which each reader builds from what it
 /// holds: the page from its standing query of messages, the exported log from the decision's
 /// comments.
 #[derive(Debug, Clone, PartialEq)]
@@ -4221,7 +4221,7 @@ pub struct DecisionComment {
 }
 
 impl DecisionComment {
-    /// The message `m`, a comment on a decision, as [`closing_note`] reads it.
+    /// The message `m`, a comment on a decision, as [`closing_comment`] reads it.
     pub fn of((placement, (message, written, routing)): &(PlacementView, MessageParts)) -> Result<Self> {
         Ok(Self {
             id: placement.id(),
@@ -4236,21 +4236,28 @@ impl DecisionComment {
 /// on the page and printed by name in the exported log, where `closed_reason` keeps the note as it
 /// was typed (task b6bAAF57, "Show a decision's closing note as its comment, with names drawn, not
 /// the raw text"): the note the move that closed a decision in `status` gave in the comment it
-/// wrote ([`DecisionMove::closing`]: rejecting, superseding or repealing it), found among
-/// `comments`, the decision's comments, by the move its `context.move` names ([`MOVE_KEY`]). The
-/// comment keeps each reference as the move resolved it, `[[<full id>]]`, and the note is its text
-/// after the words the move opened it with ([`move_note`]). When two moves of the decision raced,
-/// both comments stand (docs/design/data-model.md, Decision), and the later one's note is given, by
-/// when each was written and then by its id. None for a decision still open, and for one closed
-/// before its moves wrote comments, whose note is its `closed_reason` alone.
+/// wrote ([`closing_comment`]). The comment keeps each reference as the move resolved it,
+/// `[[<full id>]]`, and the note is its text after the words the move opened it with ([`move_note`]).
+/// None for a decision still open, and for one closed before its moves wrote comments, whose note is
+/// its `closed_reason` alone.
 pub fn closing_note(status: DecisionStatus, comments: &[DecisionComment]) -> Option<&str> {
+    let (mv, comment) = closing_comment(status, comments)?;
+    Some(move_note(mv, &comment.text))
+}
+
+/// The move that closed a decision in `status` ([`DecisionMove::closing`]: rejecting, superseding or
+/// repealing it) and the comment it wrote, found among `comments`, the decision's comments, by the move
+/// its `context.move` names ([`MOVE_KEY`]). When two moves of the decision raced, both comments stand
+/// (docs/design/data-model.md, Decision), and the later one is given, by when each was written and then
+/// by its id. None for a decision still open, and for one closed before its moves wrote comments.
+pub fn closing_comment(
+    status: DecisionStatus,
+    comments: &[DecisionComment],
+) -> Option<(DecisionMove, &DecisionComment)> {
     let mv = DecisionMove::closing(status)?;
     let named = mv.participle();
-    comments
-        .iter()
-        .filter(|c| c.context.get(MOVE_KEY).and_then(Value::as_str) == Some(named.as_str()))
-        .max_by_key(|c| (c.created, c.id))
-        .map(|c| move_note(mv, &c.text))
+    let of_the_move = |c: &&DecisionComment| c.context.get(MOVE_KEY).and_then(Value::as_str) == Some(named.as_str());
+    comments.iter().filter(of_the_move).max_by_key(|c| (c.created, c.id)).map(|comment| (mv, comment))
 }
 
 /// Accepts, rejects or repeals a decision, in one transaction with the comment that records why,

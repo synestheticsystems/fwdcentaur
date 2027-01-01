@@ -3,8 +3,10 @@
 //! person, how soon it wants its answer (D331, "Every priority of a question has an icon on the
 //! Current Session page, not the blocker alone"). Under Waiting On You every row is a question, so
 //! a question mark there would say no more than the heading does. The stylesheet draws each mark by
-//! its class. What a priority is called and which mark it has are said here alone.
+//! its class. Which mark a priority has and what the mark is called are said here alone; the word for a
+//! priority is the app's (`fmt::question_priority_label`).
 
+use crate::fmt;
 use fwd_core::model::MessagePriority;
 use fwd_core::session_view::RowKind;
 use leptos::prelude::*;
@@ -35,20 +37,12 @@ impl Mark {
 
     fn of_priority(priority: MessagePriority) -> Mark {
         match priority {
-            MessagePriority::Now => Mark { class: "priority-mark blocker", name: "Blocker" },
+            MessagePriority::Now => {
+                Mark { class: "priority-mark blocker", name: fmt::question_priority_label(priority) }
+            }
             MessagePriority::Next => Mark { class: "priority-mark soon", name: "Wanted soon" },
             MessagePriority::Later => Mark { class: "priority-mark someday", name: "Fine to answer someday" },
         }
-    }
-}
-
-/// The word for `priority` among the tags of an opened row, where who reads the page by touch, with
-/// nothing to hover, learns what its mark means.
-pub(super) fn priority_said(priority: MessagePriority) -> &'static str {
-    match priority {
-        MessagePriority::Now => "Blocker",
-        MessagePriority::Next => "Soon",
-        MessagePriority::Later => "Someday",
     }
 }
 
@@ -61,24 +55,29 @@ pub(super) fn row_mark(kind: RowKind, priority: Option<MessagePriority>) -> impl
 /// A blocker's mark before words that say what it is, as the count of blockers beside a heading
 /// does: decoration to a screen reader.
 pub(super) fn decorative_blocker_mark() -> impl IntoView {
-    view! { <span class=Mark::of_priority(MessagePriority::Now).class aria-hidden="true"></span> }
+    decorative_mark(MessagePriority::Now)
+}
+
+/// The mark of `priority` before the word for it, as a question's row in a thread has it: decoration to
+/// a screen reader.
+pub fn decorative_mark(priority: MessagePriority) -> impl IntoView {
+    view! { <span class=Mark::of_priority(priority).class aria-hidden="true"></span> }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Each priority has a mark of its own, a name that says what the mark means, and one word.
+    /// Each priority has a mark of its own and a name that says what the mark means.
     #[test]
-    fn each_priority_has_its_own_mark_its_name_and_its_word() {
-        let told = [MessagePriority::Now, MessagePriority::Next, MessagePriority::Later]
-            .map(|priority| (Mark::of_priority(priority), priority_said(priority)));
+    fn each_priority_has_its_own_mark_and_its_name() {
+        let told = [MessagePriority::Now, MessagePriority::Next, MessagePriority::Later].map(Mark::of_priority);
         let expected = [
-            ("priority-mark blocker", "Blocker", "Blocker"),
-            ("priority-mark soon", "Wanted soon", "Soon"),
-            ("priority-mark someday", "Fine to answer someday", "Someday"),
+            ("priority-mark blocker", "Blocker"),
+            ("priority-mark soon", "Wanted soon"),
+            ("priority-mark someday", "Fine to answer someday"),
         ];
-        assert_eq!(told, expected.map(|(class, name, word)| (Mark { class, name }, word)));
+        assert_eq!(told, expected.map(|(class, name)| Mark { class, name }));
     }
 
     /// A question that waits on the person has its priority's mark in the place of the question

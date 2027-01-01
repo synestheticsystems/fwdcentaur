@@ -11,11 +11,12 @@
 //! scope's, and neither list is too long to read (docs/DECISIONS.md, D93, "A decision may be
 //! attached to the scope it governs; one attached to none governs the whole project, and its area
 //! is its type", 2026-09-28). On the right, for the decision a line or the route
-//! (`#/decisions/<id>`, where a lozenge naming a ruling leads) opens, its panel: the full record,
-//! the scope it governs with a picker that attaches it to another or to none (`Governs`), its
-//! references as lozenges (`lozenges.rs`: what cites it, what it cites and where it was decided,
-//! what supersedes it or it supersedes), then the decision's own row (`decision_row.rs`), which
-//! brings its moves and hangs its comments beneath it, and a box for commenting on it. The panel
+//! (`#/decisions/<id>`, where a lozenge naming a ruling leads) opens, its panel
+//! (`decisions/detail.rs`): the full record,
+//! the scope it governs, with the way to attach it to another or to none (`Governs`), the moves it
+//! takes (`decision_row/moves.rs`), its references as lozenges (`lozenges.rs`: what cites it, what it
+//! cites and where it was decided, what supersedes it or it supersedes), then what came after it, its
+//! moves and its comments, and a box for commenting on it. The panel
 //! shows the routed decision even while the filters hide its line; the list then highlights none.
 //! It has the Tasks page's edge and Full screen button (`panel.rs`; task CyqBDRUz, "Give the Graph
 //! page's task panel and the decision panel the same Full screen control"): at every width the
@@ -26,24 +27,25 @@
 //! page (`back.rs`); a Back from another page to this one brings the list back with the status and
 //! area it was left with (`page_state.rs`).
 
-use crate::comment_box::{CommentBox, Subject};
+mod detail;
+
 use crate::empty::{Empty, Nothing};
 use crate::fmt::CopyId;
+use crate::lozenges::Target;
 use crate::panel::{FullScreenToggle, PanelEdge, PanelSize};
-use crate::referents::{Mode, Models};
+use crate::referents::Models;
 use crate::route::{self, Route};
-use crate::scope_filter::{self, PageScope, ScopeChoice};
-use crate::session::graph;
-use crate::thread::{self, Hooks, Model, OpenQueries, ThreadState};
-use crate::{back, decision_row, fmt, keys, lozenges, modes, page_state, session, store};
+use crate::scope_filter::{PageScope, ScopeChoice};
+use crate::thread::{Model, OpenQueries};
+use crate::{back, keys, lozenges, page_state, session, store};
 use ankurah::EntityId;
 use ankurah_commons::records::TitleView;
+use detail::DecisionDetail;
 use fwd_core::decision_log;
 use fwd_core::model::{DecisionStatus, DecisionView};
 use fwd_core::{ops, rules};
 use leptos::prelude::*;
 use std::collections::HashMap;
-use wasm_bindgen_futures::spawn_local;
 
 /// The localStorage key under which this browser remembers how wide the decision panel was
 /// dragged, apart from the task panel's.
@@ -155,6 +157,7 @@ pub fn DecisionsPage(selected: Memo<Option<EntityId>>, scope: PageScope) -> impl
     // "Carry the Graph's scope filter and a page's state through Back in the webview"); one opened
     // from another page fills it too, with Back to that page (task lccNMCh_).
     let back = session::locked().then(|| back::follow_decisions(size, selected, scope));
+    lozenges::open_in_its_project(selected, Target::Decision);
     let with_back = Memo::new(move |_| back.is_some_and(back::Back::on_trail));
     let open = move || selected.with(Option::is_some);
     // With no decision open the list comes back, so the next decision opened opens beside it.
@@ -173,7 +176,7 @@ pub fn DecisionsPage(selected: Memo<Option<EntityId>>, scope: PageScope) -> impl
                 selected.get().map(|id| {
                     view! {
                         <PanelEdge size=size/>
-                        <aside class="detail-pane decision-detail">
+                        <aside class="detail-pane">
                             // With Back, Back at the start of the panel's first line and the toggle
                             // at its end, as on a task's panel.
                             {move || match back.filter(|_| with_back.get()) {
@@ -417,189 +420,6 @@ pub fn full(id: EntityId) -> AnyView {
     view! { <DecisionDetail id=id/> }.into_any()
 }
 
-/// A decision's panel: its number and title, its short id, status and area, who ruled, the scope
-/// it governs with the picker that changes it, the full record, its references as lozenges (among
-/// them the messages that mention it), then its own row with its moves and its comments beneath
-/// it, and a box for commenting.
-#[component]
-fn DecisionDetail(id: EntityId) -> impl IntoView {
-    Effect::new(move |_| lozenges::open_in_its_project(lozenges::Target::Decision(id)));
-    // The head and the record, each redrawn whenever the decision changes.
-    let head = move || {
-        let Some((d, title)) = store::decision(id) else {
-            return view! { <Empty nothing=Nothing::Decision(id)/> }.into_any();
-        };
-        view! {
-            <header class="detail-head">
-                <h3>{format!("D{} {}", d.number().unwrap_or(0), title.title().unwrap_or_default())}</h3>
-                <div class="pills">
-                    <CopyId id=id/>
-                    {d.status().ok().map(|s| view! { <span class=format!("pill decision-{s}")>{s.to_string()}</span> })}
-                    {d.area().ok().flatten().map(|a| view! { <span class="pill area">{a}</span> })}
-                </div>
-                <div class="muted">{ruled(&d)}</div>
-            </header>
-        }
-        .into_any()
-    };
-    let record = move || {
-        let (d, _) = store::decision(id)?;
-        let prose = |label: &'static str, text: String| {
-            (!text.trim().is_empty()).then(|| view! { <section class="prose"><h4>{label}</h4><p>{text}</p></section> })
-        };
-        Some(view! {
-            {prose("Context", ops::text(d.context()).unwrap_or_default())}
-            {prose("Ruling", ops::text(d.decision()).unwrap_or_default())}
-            {prose("Consequences", ops::text(d.consequences()).unwrap_or_default())}
-        })
-    };
-    view! {
-        <div class="detail">
-            {head}
-            // Outside the closures that redraw with every change to the decision, so the picker
-            // keeps its state and a group opened here stays open.
-            <Governs decision=id/>
-            {record}
-            // Why it closed, from the comment its closing move wrote, with names drawn: it redraws
-            // with that note, not with the rest of the record.
-            {decision_row::closing_section(id)}
-            {lozenges::section(id, "References", &[])}
-            <section class="prose">
-                <h4>"Moves and comments"</h4>
-                // A fresh thread per acting principal: moves and comments are theirs.
-                {move || session::acting().get().map(|p| view! { <DecisionThread id=id me=p.id()/> })}
-                <CommentBox about=Subject::Decision(id)/>
-            </section>
-        </div>
-    }
-}
-
-/// One choice of the panel's picker of the scope a decision governs.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Reach {
-    /// The scope; none for the whole project, which detaches the decision from any scope.
-    pub scope: Option<EntityId>,
-    pub label: String,
-}
-
-/// The choices the panel's picker offers, in order: the whole project first, then each scope as
-/// `ordered` lists them (`scope_filter::ordered_scopes`: its name, active scopes first, then by
-/// name). A scope the decision governs that the page does not hold (yet) is
-/// offered last, by the start of its id, so the picker never shows another scope than the one the
-/// decision governs.
-pub fn reaches(governs: Option<EntityId>, ordered: &[(EntityId, String)]) -> Vec<Reach> {
-    let whole = Reach { scope: None, label: "no scope: the whole project".into() };
-    let unknown = governs.filter(|g| !ordered.iter().any(|(id, _)| id == g)).map(|g| (g, fmt::short(g)));
-    let scopes = ordered.iter().cloned().chain(unknown).map(|(id, label)| Reach { scope: Some(id), label });
-    std::iter::once(whole).chain(scopes).collect()
-}
-
-/// What choosing in the panel's picker does to a decision.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reattach {
-    /// Attach it to this scope, in place of any other (`ops::attach_decision`).
-    Attach(EntityId),
-    /// Detach it from its scope, so that it governs the whole project (`ops::detach_decision`).
-    Detach,
-    /// Nothing: it governs what was chosen already.
-    Keep,
-}
-
-/// What choosing `chosen` (a scope, or none for the whole project) does to a decision that
-/// governs `governs`.
-pub fn reattach(governs: Option<EntityId>, chosen: Option<EntityId>) -> Reattach {
-    if governs == chosen {
-        return Reattach::Keep;
-    }
-    chosen.map_or(Reattach::Detach, Reattach::Attach)
-}
-
-/// The scope a decision governs, as its lozenge or "the whole project", and a picker that
-/// attaches the decision to a scope or to none, as `fwd decision attach` and `detach` do: whoever
-/// the page acts as may change it, as anyone who may comment on the decision may, and nobody is
-/// told (docs/DECISIONS.md, D93). The picker lists the whole project first, then every scope,
-/// active ones first ([`reaches`]); an operation's refusal shows beside it.
-#[component]
-fn Governs(decision: EntityId) -> impl IntoView {
-    let error = RwSignal::new(None::<String>);
-    // Nothing to say about a decision that has not arrived yet.
-    let loaded = Memo::new(move |_| store::decision(decision).is_some());
-    let governs = Memo::new(move |_| store::decision(decision).and_then(|(d, _)| ops::governs(&d).ok().flatten()));
-    let offered = Memo::new(move |_| reaches(governs.get(), &scope_filter::ordered_scopes()));
-    let choose = move |ev: leptos::ev::Event| {
-        let chosen = event_target_value(&ev).parse::<EntityId>().ok();
-        let Some(me) = session::me() else { return };
-        let change = reattach(governs.get_untracked(), chosen);
-        spawn_local(async move {
-            // A choice that changes nothing is found so by what the page holds, so it goes through `write` too.
-            let done = session::write(async {
-                match change {
-                    Reattach::Attach(scope) => ops::attach_decision(&graph(), me, decision, scope).await,
-                    Reattach::Detach => ops::detach_decision(&graph(), me, decision).await,
-                    Reattach::Keep => Ok(()),
-                }
-            })
-            .await;
-            match done {
-                Ok(()) => {
-                    if !matches!(change, Reattach::Keep) {
-                        session::wrote(me);
-                    }
-                    error.try_set(None)
-                }
-                Err(e) => error.try_set(Some(e.to_string())),
-            };
-        });
-    };
-    // The picker shows the scope the decision governs, whatever was chosen in it before: set once
-    // its options are drawn, since an option's `selected` attribute stops moving a select once a
-    // person has chosen in it, and the scope also changes from the command line.
-    let select = NodeRef::<leptos::html::Select>::new();
-    Effect::new(move |_| {
-        let value = governs.get().map(|s| s.to_base64()).unwrap_or_default();
-        offered.track();
-        if let Some(select) = select.get() {
-            select.set_value(&value);
-        }
-    });
-    let options = move || {
-        let current = governs.get();
-        offered
-            .get()
-            .into_iter()
-            .map(|r| {
-                let value = r.scope.map(|s| s.to_base64()).unwrap_or_default();
-                view! { <option value=value selected=r.scope == current>{r.label}</option> }
-            })
-            .collect::<Vec<_>>()
-    };
-    view! {
-        <div class="assignment governs" hidden=move || !loaded.get()>
-            <span class="field-label">"governs"</span>
-            {move || match governs.get() {
-                Some(scope) => modes::draw(Mode::Full, Mode::Lozenge, scope, &Models::one(Model::Scope)),
-                None => view! { <span class="muted">"the whole project"</span> }.into_any(),
-            }}
-            <label class="field"
-                title="attach the ruling to the scope whose work it governs, or to none, so that it governs the whole project">
-                "attach to "
-                <select node_ref=select on:change=choose>{options}</select>
-            </label>
-            {move || error.get().map(|e| view! { <span class="error">{e}</span> })}
-        </div>
-    }
-}
-
-/// The decision's own row and every row beneath it, as a card shows a decision: its moves (each
-/// asking its reason, a supersession its successor) and its comments, worked from the keyboard as
-/// every thread is. Its references show as lozenges under "References" above, so its own row
-/// leaves them out.
-#[component]
-fn DecisionThread(id: EntityId, me: EntityId) -> impl IntoView {
-    let hooks = Hooks { strip_above: true, ..Hooks::default() };
-    thread::card_row(ThreadState::new(me), id, id, Models::one(Model::Decision), hooks)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -661,27 +481,5 @@ mod tests {
         // The scope filter narrows what the status and area filters keep, and they it.
         let in_force = Filter { status: Some(Accepted), scope: ScopeChoice::Scope(scope(1)), area: None };
         assert_eq!(listed(&all, &in_force), ids(&[1, 2, 5]));
-    }
-
-    #[test]
-    fn the_panel_offers_the_whole_project_first_then_every_scope_and_says_what_a_choice_does() {
-        let ordered = vec![(scope(1), "Cloud Hosting".to_string()), (scope(2), "Open Core".into())];
-        let offered = |governs| reaches(governs, &ordered).into_iter().map(|r| (r.scope, r.label)).collect::<Vec<_>>();
-        let whole = (None, "no scope: the whole project".to_string());
-        assert_eq!(
-            offered(None),
-            vec![whole.clone(), (Some(scope(1)), "Cloud Hosting".into()), (Some(scope(2)), "Open Core".into())]
-        );
-        // A scope the page does not hold (yet) is still offered, last, by the start of its id.
-        let far = scope(9);
-        assert_eq!(offered(Some(far)).last(), Some(&(Some(far), fmt::short(far))));
-        assert_eq!(offered(Some(scope(1))).len(), 3, "a scope the page holds is offered once");
-        // Choosing another scope attaches the decision there; the whole project detaches it; what
-        // it governs already changes nothing.
-        assert_eq!(reattach(None, Some(scope(1))), Reattach::Attach(scope(1)));
-        assert_eq!(reattach(Some(scope(1)), Some(scope(2))), Reattach::Attach(scope(2)));
-        assert_eq!(reattach(Some(scope(1)), None), Reattach::Detach);
-        assert_eq!(reattach(Some(scope(1)), Some(scope(1))), Reattach::Keep);
-        assert_eq!(reattach(None, None), Reattach::Keep);
     }
 }

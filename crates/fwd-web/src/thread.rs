@@ -15,12 +15,13 @@
 //!
 //! Which links each model follows is declared by the row modules (`FOLLOWS`) and gathered into
 //! [`RULES`]; the order, the states and the cycle checks come from `referents.rs`; where the keys
-//! take the focus comes from `navigation.rs`; the live queries are shared and counted by
-//! `query_cache.rs`. Rows are keyed by their appearance with a keyed `<For>` and read what can
-//! change about their entity inside closures, so a row keeps its focus, its reply box and its
-//! queries while rows around it arrive, move and leave. What must outlive a row (the focus, which
-//! rows are open, drafts, errors, the row to focus once it arrives) lives in [`ThreadState`],
-//! keyed by appearance, so a live update never resets it.
+//! take the focus comes from `navigation.rs`; how a card opens at one message of its thread comes
+//! from `thread/opens_at.rs`; the live queries are shared and counted by `query_cache.rs`. Rows
+//! are keyed by their appearance with a keyed `<For>` and read what can change about their entity
+//! inside closures, so a row keeps its focus, its reply box and its queries while rows around it
+//! arrive, move and leave. What must outlive a row (the focus, which rows are open, drafts,
+//! errors, the texts whose write failed (`thread/unsent.rs`), the row to focus once it arrives)
+//! lives in [`ThreadState`], keyed by appearance, so a live update never resets it.
 
 use crate::empty::LOADING;
 use crate::kept_query::KeptQuery;
@@ -44,6 +45,14 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::OnceLock;
 use wasm_bindgen::JsCast;
+
+pub mod opens_at;
+pub mod retold;
+mod shown_beneath;
+pub mod unsent;
+use opens_at::OpensAt;
+use retold::Retold;
+use unsent::{put_back, Unsent};
 
 /// How many children a row shows before "N more", and how many more each click shows.
 const PAGE: usize = 50;
@@ -278,9 +287,14 @@ pub struct Hooks {
     /// row is a task: what a reviewer or an approver needs without opening the task.
     pub task_fields: Option<Signal<Vec<task_row::Field>>>,
     /// Whether the page draws the lozenges of the card's own entity itself, above the card's own
-    /// row (a decision's panel, under its own heading), so the row leaves them out rather than
-    /// showing them twice.
+    /// row (a highlight's page, under its own heading), so the row leaves them out rather than
+    /// showing them twice. On a page that shows a message in full, the entity is that message, and the
+    /// row its own, wherever in the thread it is ([`Hooks::opens_at`]).
     pub strip_above: bool,
+    /// The message the card opens its thread at, on a page that shows the message in full.
+    pub opens_at: Option<OpensAt>,
+    /// The one row, if any, whose text the page says elsewhere on it, and what the row says in place of it.
+    pub retold: Option<Memo<Option<Retold>>>,
     /// The entity the page shows the card's own row beneath, as a step opened in place shows
     /// beneath its task: the row leaves that entity's lozenge out, as a row does the entity of
     /// the row it hangs under.
@@ -342,10 +356,11 @@ impl RowAt {
     }
 
     /// Whether the page draws what the row's entity is joined to above the row, under a heading of
-    /// its own (a card's own row in a decision's or a highlight's panel), so the row leaves it out
-    /// rather than showing it twice.
+    /// its own (a card's own row on a highlight's page, the row of a message shown in full), so the
+    /// row leaves it out rather than showing it twice.
     pub fn joined_drawn_above(&self) -> bool {
-        self.is_card_row() && self.tree.hooks.strip_above
+        let Hooks { strip_above, opens_at, .. } = self.tree.hooks;
+        strip_above && opens_at.map_or(self.is_card_row(), |at| at.message == self.id)
     }
 
     /// The row's lozenges, for its line: every entity joined to the row's by a relation, less the
@@ -362,6 +377,13 @@ impl RowAt {
     /// The task prose the card asks its own row to show; none for any other row.
     pub fn card_task_fields(&self) -> Option<Signal<Vec<task_row::Field>>> {
         self.tree.hooks.task_fields.filter(|_| self.is_card_row())
+    }
+
+    /// What the row says in place of its entity's text, where the page says that text elsewhere
+    /// ([`Hooks::retold`]). The answer is read inside a closure, which then runs again when that changes.
+    pub fn in_place_of_its_text(&self) -> impl Fn() -> Option<String> + Copy + Send + Sync + 'static {
+        let (retold, id) = (self.tree.hooks.retold, self.id);
+        move || retold?.with(|retold| retold.as_ref()?.in_row(id))
     }
 
     /// What tells the card that its row dealt with what the card is about (a move made on its
@@ -403,6 +425,8 @@ pub struct ThreadState {
     /// The rows whose own text is being edited in place, with what their edit box holds.
     edits: RwSignal<HashMap<Appearance, String>>,
     errors: RwSignal<HashMap<Appearance, String>>,
+    /// The texts sent from a row's boxes whose write failed and which their box could not take back.
+    unsent: RwSignal<HashMap<Appearance, Vec<Unsent>>>,
     pending: StoredValue<Option<PendingFocus<EntityId>>>,
     mounted: StoredValue<Mounted<EntityId>>,
     /// Changes whenever rows arrive on the page or leave it, for the notes on repeated rows.
@@ -456,6 +480,7 @@ impl ThreadState {
             drafts: RwSignal::new(HashMap::new()),
             edits: RwSignal::new(HashMap::new()),
             errors: RwSignal::new(HashMap::new()),
+            unsent: RwSignal::new(HashMap::new()),
             pending: StoredValue::new(None),
             mounted: StoredValue::new(Mounted::default()),
             arrivals: RwSignal::new(0),
@@ -510,7 +535,8 @@ impl ThreadState {
     /// Saves what the row's edit box holds as the row's own text, through `editor`, as the acting
     /// principal. Once the write succeeds the box closes (unless something new was written in it
     /// meanwhile) and the row, showing the new text, takes the focus when the box had it; a refusal
-    /// shows under the row, and the box stays open with the text as written, to correct.
+    /// shows under the row, and the box stays open with the text as written, to correct, or where
+    /// the box closed or was written in meanwhile, the text shows under the row too.
     fn save_edit(self, row: Appearance, editor: Editor) {
         let Some(text) = self.edits.with_untracked(|edits| edits.get(&row).cloned()) else { return };
         let (me, id) = (self.me, self.entity(row));
@@ -530,12 +556,22 @@ impl ThreadState {
                     }
                 }
                 Err(reason) => {
-                    self.errors.try_update(|errors| {
-                        errors.insert(row, reason);
-                    });
+                    self.edits.try_update(|edits| self.put_back(row, edits.get_mut(&row), text, reason));
                 }
             }
         });
+    }
+
+    /// Puts back `text`, sent from a box of `row` holding `held` now, whose write failed for
+    /// `reason` ([`put_back`]), and shows the reason under the row.
+    fn put_back(self, row: Appearance, held: Option<&mut String>, text: String, reason: String) {
+        let reason =
+            self.unsent.try_update(|unsent| put_back(held, unsent.entry(row).or_default(), text, reason)).flatten();
+        if let Some(reason) = reason {
+            self.errors.try_update(|errors| {
+                errors.insert(row, reason);
+            });
+        }
     }
 
     /// Once a box inside the row has gone, gives the row the focus if the box took it along.
@@ -672,15 +708,26 @@ impl ThreadState {
         row == tree.root && tree.hooks.reply_box.is_some()
     }
 
-    /// Escape in a reply box: the caret leaves it for its row. A box with nothing written in it
-    /// closes; one with a draft stays open, so the draft stays in sight, and the card's own box
-    /// stays while the card is selected.
-    fn leave_editor(self, tree: Tree, row: Appearance) {
-        let empty = self.drafts.with_untracked(|drafts| drafts.get(&row).is_none_or(|text| text.trim().is_empty()));
-        if empty && !Self::is_card_box(tree, row) {
+    /// Whether `row`'s reply box stands open whatever is done in it: the card's own, while the card is
+    /// selected, and that of the message the card opens its thread at.
+    fn box_stands(self, tree: Tree, row: Appearance) -> bool {
+        Self::is_card_box(tree, row) || tree.hooks.opens_at.is_some_and(|at| at.message == self.entity(row))
+    }
+
+    /// Closes `row`'s reply box, unless it stands open.
+    fn close_box(self, tree: Tree, row: Appearance) {
+        if !self.box_stands(tree, row) {
             self.editors.update(|editors| {
                 editors.remove(&row);
             });
+        }
+    }
+
+    /// Escape in a reply box: the caret leaves it for its row. A box with nothing written in it
+    /// closes ([`close_box`](Self::close_box)); one with a draft stays open, so the draft stays in sight.
+    fn leave_editor(self, tree: Tree, row: Appearance) {
+        if self.drafts.with_untracked(|drafts| drafts.get(&row).is_none_or(|text| text.trim().is_empty())) {
+            self.close_box(tree, row);
         }
         self.focus(row, true);
     }
@@ -699,27 +746,32 @@ impl ThreadState {
         self.focus(row, true);
     }
 
-    /// Sends what is written in `row`'s reply box. The card's own box stays open with the caret in
-    /// it, ready for the next reply; any other box closes, its row opens so the reply shows
-    /// beneath it, and the reply's row takes the focus when it arrives. A failed send puts the
-    /// text back (unless something new was written meanwhile) with the reason under the row.
-    fn send(self, tree: Tree, row: Appearance) {
-        let text =
-            self.drafts.with_untracked(|drafts| drafts.get(&row).map(|t| t.trim().to_string()).unwrap_or_default());
-        let editor = self.facts.with_value(|facts| facts.get(&row).and_then(|f| f.editor));
-        let Some(editor) = editor.filter(|_| !text.is_empty()) else { return };
-        let card_box = Self::is_card_box(tree, row);
-        let under = self.entity(row);
+    /// Takes what is written in `row`'s reply box out of it, to be sent, and closes the box
+    /// ([`close_box`](Self::close_box)); none, and the box left as it is, where nothing is written.
+    fn take_written(self, tree: Tree, row: Appearance) -> Option<String> {
+        let written = self.drafts.with_untracked(|drafts| drafts.get(&row).map(|text| text.trim().to_string()));
+        let text = written.filter(|text| !text.is_empty())?;
         self.drafts.update(|drafts| {
             drafts.remove(&row);
         });
         self.errors.update(|errors| {
             errors.remove(&row);
         });
-        if !card_box {
-            self.editors.update(|editors| {
-                editors.remove(&row);
-            });
+        self.close_box(tree, row);
+        Some(text)
+    }
+
+    /// Sends what is written in `row`'s reply box. A box that stands open keeps the caret in
+    /// it, ready for the next reply; any other box closes, its row opens so the reply shows
+    /// beneath it, and the reply's row takes the focus when it arrives. A failed send puts the
+    /// text back with the reason under the row, where the text shows too when something new was
+    /// written in the box meanwhile.
+    fn send(self, tree: Tree, row: Appearance) {
+        let Some(editor) = self.facts.with_value(|facts| facts.get(&row).and_then(|f| f.editor)) else { return };
+        let Some(text) = self.take_written(tree, row) else { return };
+        let stands = self.box_stands(tree, row);
+        let under = self.entity(row);
+        if !stands {
             self.focus(row, true);
         }
         self.set_open(row, true, true);
@@ -728,7 +780,7 @@ impl ThreadState {
             match (editor.send)(me, under, text.clone()).await {
                 Ok(reply) => {
                     session::wrote(me);
-                    if !card_box {
+                    if !stands {
                         self.expect(row, reply);
                     }
                     if let Some(sent) = sent {
@@ -736,13 +788,10 @@ impl ThreadState {
                     }
                 }
                 Err(reason) => {
-                    self.errors.try_update(|errors| {
-                        errors.insert(row, reason);
-                    });
                     self.drafts.try_update(|drafts| {
-                        drafts.entry(row).or_insert(text);
+                        self.put_back(row, Some(drafts.entry(row).or_default()), text, reason);
                     });
-                    if !card_box {
+                    if !stands {
                         self.editors.try_update(|editors| {
                             editors.insert(row);
                         });
@@ -1134,27 +1183,16 @@ pub fn frame(state: ThreadState, at: RowAt, line: AnyView, actions: Actions) -> 
     state.arrive(row, id);
     let level = state.follow(row, id, &models);
     let starts_open = left_out || navigation::starts_open(levels_left, state.open_elsewhere(id, row));
+    let arrives = state.open.with_untracked(|open| !open.contains_key(&row));
     state.open.update_untracked(|open| {
         open.entry(row).or_insert(starts_open);
     });
+    if let Some(opens_at) = tree.hooks.opens_at {
+        state.open_at(opens_at, row, id, level, arrives);
+    }
     let open = Memo::new(move |_| state.open.with(|open| open.get(&row).copied().unwrap_or(false)));
     let openable = Memo::new(move |_| level.with(Level::may_have_children));
-    // An open row shows its children; a closed one only those with a box open beneath them: a
-    // reply box, or the box that edits a row's own text.
-    let shown = Memo::new(move |_| {
-        let is_open = open.get();
-        level.with(|level| {
-            if is_open {
-                return level.rows.clone();
-            }
-            let boxes: HashSet<Appearance> = state
-                .editors
-                .with(|editors| state.edits.with(|edits| editors.iter().chain(edits.keys()).copied().collect()));
-            state.appearances.with_value(|ap| {
-                level.rows.iter().filter(|r| navigation::pinned(r.appearance, &boxes, ap)).cloned().collect()
-            })
-        })
-    });
+    let shown = Memo::new(move |_| level.with(|level| state.shown_beneath(open.get(), level)));
     let card_box = tree.hooks.reply_box.filter(|_| listed_in.is_none());
     let editing = Memo::new(move |_| {
         state.editors.with(|editors| editors.contains(&row)) || card_box.is_some_and(|shown| shown.get())
@@ -1218,6 +1256,16 @@ pub fn frame(state: ThreadState, at: RowAt, line: AnyView, actions: Actions) -> 
     };
     let error =
         move || state.errors.with(|errors| errors.get(&row).cloned()).map(|e| view! { <p class="error">{e}</p> });
+    let unsent = unsent::shown(
+        Memo::new(move |_| state.unsent.with(|unsent| unsent.get(&row).cloned().unwrap_or_default())).into(),
+        move |at| {
+            state.unsent.update(|unsent| {
+                unsent.entry(row).and_modify(|texts| {
+                    texts.remove(at);
+                });
+            })
+        },
+    );
     let child = move |listed: Row<EntityId, Model, Link>| {
         let opened_by_hand = state.by_hand.with_value(|rows| rows.contains(&row));
         let at = RowAt {
@@ -1288,6 +1336,7 @@ pub fn frame(state: ThreadState, at: RowAt, line: AnyView, actions: Actions) -> 
             tabindex=move || if tree.tabbable.get() == row { "0" } else { "-1" }>
             <div class="row-line">{caret}{label}{line}{also}</div>
             {error}
+            {unsent}
             <ul role="group" class="thread-rows" aria-busy=move || level.with(|level| level.state() == State::Loading).to_string()>
                 <For each=move || shown.get() key=|listed| listed.appearance children=child/>
                 {more}
@@ -1352,7 +1401,8 @@ pub fn edit_box(state: ThreadState, row: Appearance, editor: Editor) -> AnyView 
 }
 
 /// A row's reply box. The card's own box (`card_box`) is the one the page gives the focus to
-/// when the card is selected; its keys move between cards rather than rows.
+/// when the card is selected; its keys move between cards rather than rows. A box that stands open has
+/// no Cancel.
 fn reply_box(state: ThreadState, tree: Tree, row: Appearance, editor: Editor, card_box: bool) -> AnyView {
     let draft = Memo::new(move |_| state.drafts.with(|drafts| drafts.get(&row).cloned().unwrap_or_default()));
     let write = move |text: String| {
@@ -1390,7 +1440,7 @@ fn reply_box(state: ThreadState, tree: Tree, row: Appearance, editor: Editor, ca
             <MentionList mentions=mentions text=draft.into() write=Callback::new(write)/>
             <div class="actions">
                 <button class="btn primary" on:click=move |_| state.send(tree, row)>"Send"</button>
-                {(!card_box).then(|| view! { <button class="btn subtle" on:click=move |_| state.cancel(row)>"Cancel"</button> })}
+                {(!state.box_stands(tree, row)).then(|| view! { <button class="btn subtle" on:click=move |_| state.cancel(row)>"Cancel"</button> })}
                 <span class="keys">{hint}</span>
             </div>
         </div>

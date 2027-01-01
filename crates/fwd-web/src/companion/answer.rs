@@ -11,14 +11,15 @@
 //! moment it is sent (`replies.rs`), so that one the daemon has not confirmed outlives the
 //! question's row.
 
-use super::record::PageLink;
 use super::replies::{Replies, Reply};
+use super::this_page::OpenLink;
 use super::Connected;
 use crate::fmt::CopyId;
 use crate::keys;
+use crate::message_row::reply_priority;
 use crate::session::{self, graph};
 use ankurah::EntityId;
-use anyhow::{bail, Context as _};
+use anyhow::Context as _;
 use fwd_core::model::{MessageRoutingView, PlacementView};
 use fwd_core::ops::{self, MessageContext};
 use fwd_core::project_graph::Followed;
@@ -29,16 +30,9 @@ use wasm_bindgen_futures::spawn_local;
 
 /// The box that answers the question `question`, titled `title`, with the document's action, its
 /// `label` and what it asks for, `input`, open from the start when `writing`, with the question's
-/// short id and the link to its page, `link`, at the right of its button's line.
+/// short id and its "open" at the right of its button's line.
 #[component]
-pub fn Answer(
-    question: EntityId,
-    title: Signal<String>,
-    label: String,
-    input: Input,
-    writing: bool,
-    link: Signal<Option<String>>,
-) -> impl IntoView {
+pub fn Answer(question: EntityId, title: Signal<String>, label: String, input: Input, writing: bool) -> impl IntoView {
     let replies = expect_context::<RwSignal<Replies>>();
     // A reply sent from the question's row as drawn before keeps its words in the box drawn now.
     let sent = replies.with_untracked(|r| r.get(question).map(|reply| reply.words.clone()));
@@ -54,7 +48,7 @@ pub fn Answer(
         if text.is_empty() || !connected.get_untracked() {
             return;
         }
-        send(replies, question, title.get_untracked(), link.get_untracked(), text.clone(), move || {
+        send(replies, question, title.get_untracked(), text.clone(), move || {
             // Unless something new was written meanwhile.
             words.try_update(|written| {
                 if written.trim() == text {
@@ -85,7 +79,7 @@ pub fn Answer(
                         <div class="record-footer">
                             <button type="button" class="btn" on:click=start.clone()>{label.clone()}</button>
                             <CopyId id=question/>
-                            <PageLink link=link/>
+                            <OpenLink thing=question/>
                         </div>
                     }
                     .into_any();
@@ -117,7 +111,7 @@ pub fn Answer(
                                 {label.clone()}
                             </button>
                             <CopyId id=question/>
-                            <PageLink link=link/>
+                            <OpenLink thing=question/>
                         </div>
                         {move || why.get().map(|why| view! { <p class="error" role="status">{why}</p> })}
                     </form>
@@ -128,20 +122,18 @@ pub fn Answer(
     }
 }
 
-/// Sends `words` as the person's reply to the question `question`, titled `title`, whose page is at
-/// `link`, which `replies` keeps until the daemon confirms it or the person dismisses it, and runs
-/// `made` once the daemon has it. Nothing is sent while a reply to the question is being sent, or
-/// from a page that acts as no one.
+/// Sends `words` as the person's reply to the question `question`, titled `title`, which `replies` keeps
+/// until the daemon confirms it or the person dismisses it, and runs `made` once the daemon has it.
+/// Nothing is sent while a reply to the question is being sent, or from a page that acts as no one.
 pub(super) fn send(
     replies: RwSignal<Replies>,
     question: EntityId,
     title: String,
-    link: Option<String>,
     words: String,
     made: impl FnOnce() + 'static,
 ) {
     let Some(me) = session::me() else { return };
-    if !replies.try_update(|r| r.start(question, title, link, words.clone())).unwrap_or(false) {
+    if !replies.try_update(|r| r.start(question, title, words.clone())).unwrap_or(false) {
         return;
     }
     spawn_local(async move {
@@ -156,14 +148,16 @@ pub(super) fn send(
 }
 
 /// Posts `text` as `me`'s reply in the thread of `question`, at the priority of what it answers,
-/// as the Inbox's reply box posts one, and succeeds only once the daemon has it. A question the
-/// page cannot read, or whose priority it cannot, is refused before anything is sent, since a reply
-/// at a priority made up for it would misstate it.
+/// as the Inbox's reply box posts one ([`reply_priority`], which refuses a question whose priority
+/// cannot be read), and succeeds only once the daemon has it.
 async fn reply(me: EntityId, question: EntityId, text: &str) -> anyhow::Result<()> {
-    const UNREAD: &str = "the question this answers could not be read, so nothing was sent";
-    let priority = match graph().follow::<(PlacementView, MessageRoutingView)>(question).await.context(UNREAD)? {
-        Followed::Held { found: (_, routing), .. } => routing.priority().context(UNREAD)?,
-        Followed::NotHeld => bail!("this page finds no such question, so nothing was sent"),
+    let followed = graph()
+        .follow::<(PlacementView, MessageRoutingView)>(question)
+        .await
+        .context("the question this answers could not be read, so nothing was sent")?;
+    let priority = match followed {
+        Followed::Held { found: (_, routing), .. } => reply_priority(Some(routing.priority()))?,
+        Followed::NotHeld => reply_priority(None)?,
     };
     let mc = MessageContext { reply_to: Some(question), ..Default::default() };
     session::while_writing(ops::post_message(&graph(), me, text, priority, mc)).await?;

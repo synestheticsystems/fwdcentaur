@@ -218,7 +218,7 @@ fn AnchorRow(state: ThreadState, at: RowAt) -> impl IntoView {
     let strip = at.strip();
     let line = view! {
         <div class="anchor-row">
-            <a class="mono anchor-caption" href=crate::route::Route::Anchor(id).hash()
+            <a class="mono anchor-caption" href=move || lozenges::destination(Target::Anchor(id)).map(|to| to.hash())
                 on:click=move |ev| {
                     // In the VS Code webview the editor shows the lines instead.
                     if session::reveal(id, None) {
@@ -251,10 +251,11 @@ fn AnchorRow(state: ThreadState, at: RowAt) -> impl IntoView {
 /// author on one task reaches a person as one notification").
 const COMMENT: Editor = Editor { placeholder: "comment on this highlight", send: send_comment };
 
+/// Posts `text` as `me`'s comment on `anchor`, once the daemon has it.
 fn send_comment(me: EntityId, anchor: EntityId, text: String) -> Sending {
     Box::pin(async move {
         let mc = MessageContext { anchor_id: Some(anchor), ..Default::default() };
-        session::write(ops::post_message(&graph(), me, &text, MessagePriority::Next, mc))
+        session::while_writing(ops::post_message(&graph(), me, &text, MessagePriority::Next, mc))
             .await
             .map_err(|e| e.to_string())
     })
