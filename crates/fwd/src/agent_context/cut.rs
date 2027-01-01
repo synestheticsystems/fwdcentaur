@@ -246,13 +246,13 @@ impl Contents {
         format!("Keep these lists true as you work, not at the end: `{}` says how.", self.whole_command)
     }
 
-    /// The last line, `shown` and `words` being what the answer gives. Where `budget` left out records
-    /// or words, it says so, and that the session holds more than fits where any of them is what the
-    /// session holds, and names the command that prints each list the answer does not give whole
+    /// The last line, `shown` and `words` being what the answer gives. Where `budget` left out records or
+    /// an active intention's words, it says so, and that the session holds more than fits where any of them
+    /// is what the session holds, and names the command that prints each list the answer does not give whole
     /// ([`left_out_line`]). Where the answer lacks only what is past the fixed number of ready tasks or
     /// notifications it lists, it says how many it shows of how many ([`limits_line`]). And given
-    /// `too_long`, the length of an answer longer than its budget although every record that can be left
-    /// out is, it says that. None when none is so.
+    /// `too_long`, the length of an answer longer than its budget with everything left out that can be, it
+    /// says that. None when none is so.
     pub(super) fn last_line(
         &self,
         shown: &Shown,
@@ -307,7 +307,7 @@ impl Contents {
         };
         let too_long = budget.zip(too_long).map(|(budget, length)| {
             let budget = budget.room();
-            format!("at {length} characters this is longer than the budget of {budget}, which leaves out records alone")
+            format!("at {length} characters this is longer than the budget of {budget}")
         });
         match (cut, too_long) {
             (Some(cut), Some(too_long)) => Some(format!("{cut}; {too_long}")),
@@ -837,12 +837,7 @@ mod tests {
         let Answer::Text(text) = p.answer(None, &[]) else { panic!("text") };
         let length = units(&text) + 1;
         let last = text.lines().last().unwrap_or_default();
-        assert!(
-            last.ends_with(&format!(
-                "; at {length} characters this is longer than the budget of 10000, which leaves out records alone"
-            )),
-            "{last}"
-        );
+        assert!(last.ends_with(&format!("; at {length} characters this is longer than the budget of 10000")), "{last}");
     }
 
     /// A start's text fits in its budget, its last line saying that some of it was left out; where
@@ -865,9 +860,9 @@ mod tests {
         let Answer::Text(text) = p.answer(Some(30), &[]) else { panic!("text") };
         let length = text.chars().count() + 1;
         assert!(
-            text.lines().last().is_some_and(|line| line.ends_with(&format!(
-                "; at {length} characters this is longer than the budget of 30, which leaves out records alone"
-            ))),
+            text.lines().last().is_some_and(
+                |line| line.ends_with(&format!("; at {length} characters this is longer than the budget of 30"))
+            ),
             "{text}"
         );
 
@@ -879,12 +874,7 @@ mod tests {
         assert!(text.starts_with("fwd: nothing to show: no principal is bound to"), "{text}");
         assert_eq!(
             text.lines().last(),
-            Some(
-                format!(
-                    "fwd: at {length} characters this is longer than the budget of 30, which leaves out records alone"
-                )
-                .as_str()
-            )
+            Some(format!("fwd: at {length} characters this is longer than the budget of 30").as_str())
         );
     }
 
