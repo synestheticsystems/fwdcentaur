@@ -1,5 +1,5 @@
-//! One thing open in the panel over a companion view: its read, what is said where that failed, and its
-//! drawing.
+//! One thing open in the panel over a companion view: its read, what is said where that failed or where
+//! the page's own copy may be all it gives, and its drawing.
 
 use super::failed_read::FailedRead;
 use super::levels::PanelLevel;
@@ -11,6 +11,7 @@ use crate::followed::Answer;
 use crate::thread::unsent::UNSENT;
 use crate::thread::ReplyEnded;
 use crate::{empty, keys, message_row, session, store};
+use ankurah::EntityId;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
@@ -96,8 +97,29 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
         <div class="overlay-level" id=level.element_id() class:shown=move || shows.get()>
             {note}
             {unread}
+            <UnconfirmedReply thing=level.thing/>
             {content}
         </div>
+    }
+}
+
+/// What stands over the thread of `thing` while the page keeps a reply of the person's in it that the
+/// daemon has not confirmed: the thread is read through this page's own store, which may hold the reply
+/// though the daemon never had it. Reloading is offered once the daemon can answer.
+#[component]
+fn UnconfirmedReply(thing: EntityId) -> impl IntoView {
+    let replies = expect_context::<RwSignal<Replies>>();
+    let connected = expect_context::<Connected>().0;
+    let stands = Memo::new(move |_| replies.with(|r| r.unconfirmed_in(thing)));
+    move || {
+        stands.get().then(|| {
+            view! {
+                <p class="reading-note" role="status">
+                    "A reply you sent from here was not confirmed, so what stands below may be this page's own copy."
+                    {move || connected.get().then(|| view! { " Reload the page to see what fwd holds. " <ReloadPage/> })}
+                </p>
+            }
+        })
     }
 }
 
@@ -124,4 +146,52 @@ pub fn holds_words(level: PanelLevel) -> bool {
         };
         !written.trim().is_empty()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::companion::replies::SentReply;
+    use crate::companion::this_page::tests::id;
+    use anyhow::anyhow;
+    use fwd_core::project_graph::ProjectGraphError;
+
+    /// The note over the thread of the question `thing` on a page that keeps `replies` and is `connected`.
+    fn note(replies: Replies, connected: bool, thing: EntityId) -> String {
+        Owner::new().with(|| {
+            provide_context(RwSignal::new(replies));
+            provide_context(Connected(Signal::stored(connected)));
+            view! { <UnconfirmedReply thing=thing/> }.to_html()
+        })
+    }
+
+    /// An answer sent from the row of question 1 may not have reached the daemon: its thread has the note,
+    /// with what reloads the page once the connection is back. The thread of question 2 has none, and neither
+    /// has that of a question whose reply is being sent or was refused.
+    #[test]
+    fn a_question_has_the_note_over_its_thread_while_a_reply_to_it_is_unconfirmed() {
+        let answered = |ended: Option<anyhow::Error>| {
+            let mut replies = Replies::default();
+            let reply = SentReply::from_row(id(1));
+            replies.start(reply, "Which shelf takes the atlas?".into(), "The top one.".into());
+            if let Some(why) = ended {
+                replies.end(reply, Err(why));
+            }
+            replies
+        };
+        let unconfirmed = || answered(Some(ProjectGraphError::MayNotHaveReached(None).into()));
+        let says = "was not confirmed, so what stands below may be this page's own copy.";
+        let back = note(unconfirmed(), true, id(1));
+        assert!(back.contains(says) && back.contains("Reload page</button>"), "{back}");
+        let lost = note(unconfirmed(), false, id(1));
+        assert!(lost.contains(says) && !lost.contains("Reload"), "{lost}");
+        for (what, replies, thing) in [
+            ("another question", unconfirmed(), id(2)),
+            ("being sent", answered(None), id(1)),
+            ("refused", answered(Some(anyhow!("this page finds no such message to answer"))), id(1)),
+        ] {
+            let none = note(replies, true, thing);
+            assert!(!none.contains("reading-note"), "{what}: {none}");
+        }
+    }
 }

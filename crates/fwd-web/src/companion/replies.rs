@@ -153,6 +153,15 @@ impl Replies {
         self.sent.get(&reply)
     }
 
+    /// Whether a reply to `thing`, or to a message in its thread in the panel, ended unconfirmed, so that the
+    /// thread may hold this page's own copy of it, which the daemon never had.
+    pub fn unconfirmed_in(&self, thing: EntityId) -> bool {
+        self.sent.iter().any(|(reply, kept)| {
+            (reply.question == thing || reply.opened() == thing)
+                && kept.ended.as_ref().is_some_and(session::left_unconfirmed)
+        })
+    }
+
     /// What is kept here whose box the page does not have: that of a question whose Answer `document` does
     /// not draw, and that of a thing in the panel which is not among `open`, the things open there.
     pub fn apart(&self, document: Option<&Document>, open: &[EntityId]) -> Vec<KeptApart> {
@@ -348,6 +357,7 @@ mod tests {
             let kept = replies.get(reply).unwrap();
             assert_eq!((kept.title.as_str(), kept.words.as_str()), (QUESTION, "The bottom one."));
             assert_eq!(replies.in_answer(id(1)), "", "the row's box has the panel's words");
+            assert!(replies.unconfirmed_in(id(1)) && !replies.unconfirmed_in(id(2)));
             match done_with {
                 "dismissed" => replies.dismiss(KeptApart::Sent(reply)),
                 _ => replies.ended_in_panel(id(1), QUESTION.into(), ended(None)),
