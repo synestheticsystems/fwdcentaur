@@ -35,8 +35,8 @@ pub fn RepliesApart(doc: Signal<Option<Document>>) -> impl IntoView {
 }
 
 /// The reply `reply`, apart from its box: that it is being sent or why the daemon has not confirmed it, and
-/// the person's two choices, to send it again, once they have looked at the question's thread, or to
-/// dismiss it.
+/// the person's three choices: to send it again, once they have looked at the question's thread; to copy
+/// it, as before a reload of the page, which drops it; or to dismiss it.
 #[component]
 fn ReplyApart(reply: SentReply) -> impl IntoView {
     let replies = expect_context::<RwSignal<Replies>>();
@@ -64,6 +64,7 @@ fn ReplyApart(reply: SentReply) -> impl IntoView {
                 <button type="button" class="btn primary" disabled=move || sending || !connected.get() on:click=again>
                     "Send again"
                 </button>
+                <CopyWords words=words.clone()/>
                 <button type="button" class="btn subtle" disabled=sending
                     on:click=move |_| replies.update(|r| r.dismiss(KeptApart::Sent(reply)))>
                     "Dismiss"
@@ -85,10 +86,9 @@ fn TypedApart(question: EntityId) -> impl IntoView {
     });
     move || {
         shown.get().map(|(title, words)| {
-            let (copy, outcome) = fmt::copying(words.clone());
             let became = view! { <p class="muted">"You typed this and did not send it."</p> };
             let choices = view! {
-                <button type="button" class="btn" on:click=copy>"Copy" {outcome}</button>
+                <CopyWords words=words.clone()/>
                 <button type="button" class="btn subtle"
                     on:click=move |_| replies.update(|r| r.dismiss(KeptApart::Typed(question)))>
                     "Dismiss"
@@ -97,6 +97,13 @@ fn TypedApart(question: EntityId) -> impl IntoView {
             apart_article(title, became.into_any(), words, choices.into_any(), question)
         })
     }
+}
+
+/// The button that copies `words`, which stand apart.
+#[component]
+fn CopyWords(words: String) -> impl IntoView {
+    let (copy, outcome) = fmt::copying(words);
+    view! { <button type="button" class="btn" on:click=copy>"Copy" {outcome}</button> }
 }
 
 /// Something that stands apart: the title of the question it answers, what became of it, its words, the
@@ -119,6 +126,7 @@ fn apart_article(title: String, became: AnyView, words: String, choices: AnyView
 mod tests {
     use super::*;
     use crate::companion::this_page::tests::{id, page};
+    use anyhow::anyhow;
 
     /// What stands apart as typed says so, with its question, its words, the ways to copy and to dismiss
     /// them, and "open"; it cannot be sent from there.
@@ -142,5 +150,23 @@ mod tests {
             assert!(html.contains(said), "no `{said}`: {html}");
         }
         assert!(!html.contains("Send"), "{html}");
+    }
+
+    /// A reply that the daemon has not confirmed offers, in this order, to send it again, to copy it and to
+    /// dismiss it, and then "open".
+    #[test]
+    fn a_reply_set_apart_offers_to_send_it_again_to_copy_it_and_to_dismiss_it() {
+        let html = Owner::new().with(|| {
+            let (mut replies, reply) = (Replies::default(), SentReply::from_row(id(1)));
+            replies.start(reply, "Which shelf takes the atlas?".into(), "The bottom one.".into());
+            replies.end(reply, Err(anyhow!("it may or may not have reached the daemon")));
+            provide_context(RwSignal::new(replies));
+            provide_context(Connected(Signal::stored(true)));
+            provide_context(page());
+            view! { <ReplyApart reply=reply/> }.to_html()
+        });
+        let at = |said: &str| html.find(said).unwrap_or_else(|| panic!("no `{said}`: {html}"));
+        let order = ["The bottom one.", ">Send again", ">Copy", ">Dismiss", ">open<"].map(at);
+        assert!(order.is_sorted(), "{html}");
     }
 }

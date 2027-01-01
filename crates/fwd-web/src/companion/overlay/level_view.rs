@@ -105,7 +105,8 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
 
 /// What stands over the thread of `thing` while the page keeps a reply of the person's in it that the
 /// daemon has not confirmed: the thread is read through this page's own store, which may hold the reply
-/// though the daemon never had it. Reloading is offered once the daemon can answer.
+/// though the daemon never had it. Reloading is offered once the daemon can answer, with what it costs:
+/// the page's copy of the reply may be the only one.
 #[component]
 fn UnconfirmedReply(thing: EntityId) -> impl IntoView {
     let replies = expect_context::<RwSignal<Replies>>();
@@ -116,7 +117,10 @@ fn UnconfirmedReply(thing: EntityId) -> impl IntoView {
             view! {
                 <p class="reading-note" role="status">
                     "A reply you sent from here was not confirmed, so what stands below may be this page's own copy."
-                    {move || connected.get().then(|| view! { " Reload the page to see what fwd holds. " <ReloadPage/> })}
+                    {move || connected.get().then(|| view! {
+                        " A reload shows what fwd holds and drops what this page keeps: copy your reply first. "
+                        <ReloadPage/>
+                    })}
                 </p>
             }
         })
@@ -182,9 +186,10 @@ mod tests {
         let unconfirmed = || answered(Some(ProjectGraphError::MayNotHaveReached(None).into()));
         let says = "was not confirmed, so what stands below may be this page's own copy.";
         let back = note(unconfirmed(), true, id(1));
-        assert!(back.contains(says) && back.contains("Reload page</button>"), "{back}");
+        let costs = "A reload shows what fwd holds and drops what this page keeps: copy your reply first.";
+        assert!(back.contains(says) && back.contains(costs) && back.contains("Reload page</button>"), "{back}");
         let lost = note(unconfirmed(), false, id(1));
-        assert!(lost.contains(says) && !lost.contains("Reload"), "{lost}");
+        assert!(lost.contains(says) && !lost.to_lowercase().contains("reload"), "{lost}");
         for (what, replies, thing) in [
             ("another question", unconfirmed(), id(2)),
             ("being sent", answered(None), id(1)),
