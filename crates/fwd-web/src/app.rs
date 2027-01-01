@@ -227,8 +227,8 @@ struct ReloadAsked {
 
 /// Why the page should be loaded again, if it should. First, that it may show a change the server
 /// does not have, `unsaved` (`session::may_hold_unsaved`): the page then saves nothing more, and a
-/// newer build, which the same reload loads, can go unsaid. Else, that the server refuses to go on
-/// telling it of changes, by what was `given_up` (`kept_query.rs`): what it shows may be untrue now,
+/// newer build, which the same reload loads, can go unsaid. Else, that a live query `given_up`
+/// has failed again (`kept_query.rs`), at the server or on the page: what it shows may be untrue now,
 /// where a page of an older build is only older. Else, that the daemon came back on a build other than
 /// the one the page booted against, `newer` (`session::follow_restarts`), so that a page
 /// left open across the restart does not go on showing the old build's page unnoticed. In the VS Code
@@ -243,10 +243,10 @@ fn asks_to_reload(unsaved: bool, given_up: GivenUp, newer: Option<String>, locke
             builds: None,
         });
     }
-    if given_up.any_refused_again() {
+    if given_up.any_failed_again() {
         return Some(ReloadAsked {
-            says: "This page may be out of date: the server refuses to tell it of some changes. It keeps asking. If \
-                   this message stays, reload the page.",
+            says: "This page may be out of date: some of it could not be loaded. It keeps trying. If this message \
+                   stays, reload the page.",
             button: "Reload page",
             builds: None,
         });
@@ -486,16 +486,16 @@ mod tests {
         assert_eq!(asks_to_reload(true, fine, newer(), false), asks_to_reload(true, fine, None, false));
     }
 
-    /// A page that the server refuses to tell of changes says so before it offers a newer build, and after
+    /// A page of which some could not be loaded again says so before it offers a newer build, and after
     /// it has said that it may hold an unsaved change. One whose lists are being asked for again for the
     /// first time does not ask for a reload, which it will most likely not need.
     #[test]
-    fn the_bar_says_that_the_page_may_be_out_of_date_once_the_server_has_refused_it_again() {
+    fn the_bar_says_that_the_page_may_be_out_of_date_once_a_list_has_failed_again() {
         let newer = || Some("0.0.1-12.g2222222".to_string());
         let (once, again) = (GivenUp::of(1, 0), GivenUp::of(2, 1));
         assert_eq!(asks_to_reload(false, once, None, false), None);
         let asked = asks_to_reload(false, again, newer(), false).expect("the page says so");
-        assert!(asked.says.starts_with("This page may be out of date"), "{asked:?}");
+        assert!(asked.says.starts_with("This page may be out of date: some of it could not be loaded."), "{asked:?}");
         assert_eq!((asked.button, asked.builds), ("Reload page", None));
         let unsaved = asks_to_reload(true, GivenUp::default(), None, false);
         assert_eq!(asks_to_reload(true, again, newer(), false), unsaved);

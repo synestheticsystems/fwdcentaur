@@ -273,7 +273,7 @@ async fn a_list_the_server_goes_on_refusing_raises_the_bar_until_it_answers() ->
     });
     assert!(scopes.is_behind());
     assert_eq!(shown_connection("Connected".into(), given_up().get_untracked()), "Connecting");
-    for said in ["This page may be out of date", "reload the page", "Reload page</button>"] {
+    for said in ["some of it could not be loaded", "It keeps trying", "reload the page", "Reload page</button>"] {
         assert!(bar().contains(said), "no `{said}`: {}", bar());
     }
 
