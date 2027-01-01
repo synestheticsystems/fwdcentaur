@@ -951,7 +951,8 @@ pub struct Memory {}
 /// intention once held itself or a comment of the reason a task once held for its hold, states what it
 /// read there, and the mark tells it from a record someone made: a comment that carries it is shown as
 /// carried over beside its author (`crate::messages::migrated`). A migration is no record of its own,
-/// so it is named by text. No command of fwd makes a record that carries one.
+/// so it is named by text. One command of fwd makes records that carry one: `fwd admin record-past-hours`,
+/// which writes the active hours of the past from what the records show (`crate::active_hours::past`).
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 #[component(no_ffi)]
 pub struct Migrated {
@@ -1015,4 +1016,31 @@ pub struct SessionConversation {
     /// recorded because the app's record of the session listed it, until a command carries it.
     #[active_type(LWW)]
     pub first_carried: Option<i64>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// ActiveHour
+
+/// That a session was at work in an hour of the clock: an agent of it, its own thread or a subagent, ran
+/// an fwd command in that hour, a read among them (`crate::active_hours`). How fresh a thing is to a
+/// session is measured in the session's active hours (docs/DECISIONS.md, D288, "A row on the Current
+/// Session page shows how fresh it is, by a small age and a subtle colour, measured in the session's
+/// active hours"). The first such command of an hour in a project makes it, for the session by the key
+/// that command finds, and nothing changes it afterwards. Two first commands at once may each make one,
+/// so may one after the session's key has changed, and a session whose agents act in several projects has
+/// one in each, so whoever counts a session's hours counts the distinct ones. An hour that no command
+/// recorded, as none was before fwd kept any, is made from what the agents wrote in it, and carries
+/// [`Migrated`] (`crate::active_hours::past`); one that has a record of each kind is an hour that a command opened.
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
+#[component(no_ffi)]
+pub struct ActiveHour {
+    /// The project the command ran in, or the one it joined the daemon through where it ran in none,
+    /// which groups the record and decides nothing.
+    pub project: Ref<Project>,
+    /// The session's full id, its issuer and its key, as `crate::subject::Session` writes it: two issuers
+    /// may have a session of the same key. An id, which is written once and whole, and no text to edit.
+    #[active_type(LWW)]
+    pub session: String,
+    /// The hour, by its first millisecond since the epoch, in UTC.
+    pub hour: i64,
 }

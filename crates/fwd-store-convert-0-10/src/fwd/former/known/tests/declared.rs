@@ -12,9 +12,11 @@ use fwd_core::project_graph::components_in_project;
 use super::*;
 use crate::fwd::commons::NAMESPACE;
 
-/// fwd holds memories only since the format changed, so no store of the former one has their component.
+/// fwd holds memories and the active hours of a session only since the format changed, so no store of the
+/// former one has their components.
 #[test]
-fn every_component_of_fwds_own_but_a_memorys_is_known_and_beyond_them_only_those_of_the_builds_before_the_commons() {
+fn every_component_of_fwds_own_but_a_memorys_and_an_active_hours_is_known_and_beyond_them_only_those_of_the_builds_before_the_commons(
+) {
     let mut declared: BTreeSet<&str> = components_in_project().iter().map(|component| component.label).collect();
     let [project, mark, message, memory] =
         [Project::descriptor(), Migrated::descriptor(), MessageRouting::descriptor(), Memory::descriptor()]
@@ -24,13 +26,14 @@ fn every_component_of_fwds_own_but_a_memorys_is_known_and_beyond_them_only_those
     for label in [project, mark, message, memory] {
         assert!(declared.insert(label), "{label} names its project");
     }
+    let active_hour = ActiveHour::descriptor().label;
     let known = known(&Minted::of_the_table().unwrap()).components;
     let node_made = known.iter().filter_map(|component| match component {
         ComponentName::NodeMade(label) => Some(label.as_str()),
         _ => None,
     });
     let node_made: BTreeSet<&str> = node_made.collect();
-    assert_eq!(declared.difference(&node_made).copied().collect::<Vec<_>>(), [memory]);
+    assert_eq!(declared.difference(&node_made).copied().collect::<Vec<_>>(), [active_hour, memory]);
     let former = [
         "intention-graph.intention",
         "records.attribution",

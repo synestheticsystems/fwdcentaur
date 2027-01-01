@@ -3,7 +3,7 @@
 //! is, is the rule of the reads that answer once ([`ProjectGraph`]).
 
 use super::selections::{
-    among, answers_to, equals, open_questions_by, open_questions_to, relations_to_any, touching,
+    among, answers_to_any, equals, open_questions_by, open_questions_to, relations_at_any, touching,
     unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
 };
 use super::{ProjectGraph, RecordViews};
@@ -51,7 +51,7 @@ impl ProjectGraph {
         principals: &BTreeSet<EntityId>,
         kind: RelationKind,
     ) -> Result<LiveQuery<RelationView>, RetrievalError> {
-        self.ctx.query::<Relation>(relations_to_any(principals, kind))
+        self.ctx.query::<Relation>(relations_at_any("to_id", principals, kind))
     }
 }
 
@@ -115,7 +115,7 @@ impl ProjectGraph {
 }
 
 /// The live forms of the reads of what an agent holds, each given one principal's id, several
-/// principals' or one message's, and building its own selection, as the reads do, and of the
+/// principals' or several messages', and building its own selection, as the reads do, and of the
 /// following of an id one of its records holds: what a view that follows a working set listens to,
 /// to read it again when one of them changes (`live_read`). Those of questions and of answers read no
 /// more of a message than they select it by, since a change to any component of a record is told all
@@ -150,9 +150,12 @@ impl ProjectGraph {
         Ok(self.ctx.query::<(Placement, MessageRouting)>(open_questions_to(principal)?)?)
     }
 
-    /// A live query on what [`ProjectGraph::answers_to`] reads.
-    pub fn query_answers_to(&self, message: EntityId) -> anyhow::Result<LiveQuery<(PlacementView, MessageView)>> {
-        Ok(self.ctx.query::<(Placement, Message)>(answers_to(message)?)?)
+    /// A live query on what [`ProjectGraph::answers_to_any`] reads, all of it at once.
+    pub fn query_answers_to_any(
+        &self,
+        messages: &BTreeSet<EntityId>,
+    ) -> anyhow::Result<SelectedQuery<(PlacementView, MessageView)>> {
+        Ok(SelectedQuery::open::<(Placement, Message)>(&self.ctx, answers_to_any(messages)?)?)
     }
 
     /// A live query on the record `id` read as `R`, wherever it is: the live form of following
@@ -175,7 +178,7 @@ pub struct SelectedQuery<R: Views> {
 
 impl<R: Views> SelectedQuery<R> {
     /// Opens the query on what `args` selects of `P`, whose views are `R`.
-    fn open<P: Projection<Views = R>>(
+    pub(super) fn open<P: Projection<Views = R>>(
         ctx: &Context,
         args: impl Into<MatchArgs<Parsed>>,
     ) -> Result<Self, RetrievalError> {

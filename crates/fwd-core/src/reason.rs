@@ -160,7 +160,12 @@ pub trait Names {
 /// How long ago the time `ms` (milliseconds since the epoch) was: "just now", "5m ago", "3h ago",
 /// "2d ago".
 pub fn ago(ms: i64) -> String {
-    let s = (crate::now_ms() - ms).max(0) / 1000;
+    ago_at(crate::now_ms(), ms)
+}
+
+/// [`ago`] at the moment `now`, for an answer that says it of several times and reads the clock once for all.
+pub fn ago_at(now: i64, ms: i64) -> String {
+    let s = now.saturating_sub(ms).max(0) / 1000;
     match s {
         0..=59 => "just now".into(),
         60..=3599 => format!("{}m ago", s / 60),

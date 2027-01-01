@@ -8,6 +8,7 @@
 use super::attachments::attachments;
 use super::several::{each_once, in_each_project, Act};
 use super::{refuse_ended, relation_to_maker, Actor, PlacedMemory, RelationNotRead};
+use crate::calendar::hour_of;
 use crate::file_mention;
 use crate::messages::{self, MessageParts};
 use crate::model::{stored_json, PlacementView, RelationKind, RelationView};
@@ -27,14 +28,11 @@ use std::collections::BTreeSet;
 /// name, whole, each once and in the order named.
 pub const BEARS_ON_KEY: &str = "bears_on";
 
-/// An hour in milliseconds.
-const HOUR: i64 = 3_600_000;
-
 /// Whether a touch made at `touched` covers one at `now`, both in milliseconds since the epoch:
 /// in the same hour of the clock, in UTC. By an hour counted from the touch, a memory used just
 /// before an hour's end and again after it would show no use in the second hour.
 fn covers(touched: i64, now: i64) -> bool {
-    touched.div_euclid(HOUR) == now.div_euclid(HOUR)
+    hour_of(touched) == hour_of(now)
 }
 
 /// What a memory is touched for.

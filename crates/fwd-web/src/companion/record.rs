@@ -398,6 +398,7 @@ mod tests {
             agent: None,
             hold_reason: None,
             tags,
+            age: None,
             lines: Vec::new(),
             attribution: None,
             holders: None,

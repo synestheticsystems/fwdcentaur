@@ -233,6 +233,7 @@ async fn every_record_made_in_an_owned_project_carries_its_owner_and_none_made_e
         owners.extend(owners_among::<ScopeView>(graph).await?);
         owners.extend(owners_among::<DecisionView>(graph).await?);
         owners.extend(owners_among::<SessionConversationView>(graph).await?);
+        owners.extend(owners_among::<ActiveHourView>(graph).await?);
         owners.extend(owners_among::<PlacementView>(graph).await?);
         assert_eq!(owners, BTreeSet::from([owner]), "{which}");
     }
