@@ -31,18 +31,21 @@ fn is_in_thread(
     // message would ask the daemon for it. A record of another project is asked for by its id, as wherever the
     // page names one.
     let message = |id| (kind_of(id) == Some(Model::Message)).then(|| look_up(id)).flatten();
-    let is_task = kind_of(thing) == Some(Model::Task);
-    let about_it: Vec<_> = match is_task.then(|| beneath_task(thing, Link::Concerns)) {
-        Some(Listing::Ready(about)) => about.into_iter().map(|about| about.id).collect(),
-        Some(Listing::Loading | Listing::Failed { .. }) | None => Vec::new(),
-    };
     let first_of = |id| message(id).map(|(_, (said, ..))| thread_root(&said).unwrap_or(id));
     let Some(first) = first_of(id) else { return false };
     let is_comment_on_it = || {
         let Some((_, (_, _, routing))) = message(first) else { return false };
         commented_on(&routing).contains(&Some(thing))
     };
+    // Asked last: a task's list is made of every relation that joins something to it.
     let is_beneath_one_about_it = || {
+        if kind_of(thing) != Some(Model::Task) {
+            return false;
+        }
+        let about_it: Vec<_> = match beneath_task(thing, Link::Concerns) {
+            Listing::Ready(about) => about.into_iter().map(|about| about.id).collect(),
+            Listing::Loading | Listing::Failed { .. } => return false,
+        };
         let answered = |id| message(id)?.1 .0.reply_to().ok().flatten()?.id().ok();
         about_it.contains(&id) || navigation::way_up(id, first, answered).iter().any(|up| about_it.contains(up))
     };
@@ -69,6 +72,7 @@ mod tests {
     use fwd_core::model::{MessagePriority, PrincipalKind};
     use fwd_core::ops::{self, MessageContext};
     use fwd_core::project_graph::ProjectGraph;
+    use std::cell::Cell;
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -81,6 +85,8 @@ mod tests {
         person: EntityId,
         messages: HashMap<EntityId, (PlacementView, MessageParts)>,
         tasks: Vec<EntityId>,
+        /// How often a task was asked for what it lists beneath it.
+        lists_made: Cell<usize>,
     }
 
     impl Talk {
@@ -91,7 +97,7 @@ mod tests {
             let context = node.context_async(DEFAULT_CONTEXT).await?;
             let graph = ProjectGraph::ensure(context, uuid::Uuid::new_v4(), "alpha").await?;
             let person = ops::ensure_principal(&graph, "person", "Person", PrincipalKind::Human, None).await?;
-            Ok(Talk { graph, person, messages: HashMap::new(), tasks: vec![] })
+            Ok(Talk { graph, person, messages: HashMap::new(), tasks: vec![], lists_made: Cell::new(0) })
         }
 
         /// Writes a message that `mc` says what it answers or is on.
@@ -121,6 +127,7 @@ mod tests {
             let message = |id| Some(self.messages.get(&id).expect("it is looked up as a message").clone());
             let beneath_task = |task, link| {
                 assert!(self.tasks.contains(&task), "{task} is no task");
+                self.lists_made.set(self.lists_made.get() + 1);
                 match link {
                     Link::Concerns => concerning.clone(),
                     other => Listing::refused(format!("{other:?} was asked for")),
@@ -205,6 +212,27 @@ mod tests {
             assert_eq!(talk.is_in_thread(id, door, &related), is_in, "message {id}");
             assert!(!talk.is_in_thread(id, door, &Listing::Loading), "message {id}, not read yet");
             assert!(!talk.is_in_thread(id, door, &unread), "message {id}, not to be read");
+        }
+        Ok(())
+    }
+
+    /// The shelves have a comment, and the door has none: whether the comment is in the thread of the shelves, or in
+    /// that of a question, is told without the list of what is about a task, and so is that a task is in no thread. Only
+    /// whether it is in the door's asks the door for that, once.
+    #[tokio::test]
+    async fn what_is_about_a_task_is_listed_only_where_nothing_else_tells() -> anyhow::Result<()> {
+        let mut talk = Talk::new().await?;
+        let (shelves, door) = (talk.task("Put up the shelves").await?, talk.task("Paint the door").await?);
+        let comment = talk.say(comment_box::comment_on_task(shelves)).await?;
+        let question = talk.say(MessageContext::default()).await?;
+        for (id, thing, is_in, lists_made) in [
+            (comment, shelves, true, 0),
+            (comment, question, false, 0),
+            (shelves, door, false, 0),
+            (comment, door, false, 1),
+        ] {
+            assert_eq!(talk.is_in_thread(id, thing, &Listing::Ready(vec![])), is_in, "{id} and {thing}");
+            assert_eq!(talk.lists_made.replace(0), lists_made, "{id} and {thing}");
         }
         Ok(())
     }

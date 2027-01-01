@@ -2,6 +2,7 @@ use super::*;
 use anyhow::anyhow;
 use fwd_core::project_graph::ProjectGraphError;
 use fwd_core::session_view::{Action, Input, ListKind, Prominence, Row, RowKind, TITLE, WAITING_THRESHOLD};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -250,7 +251,7 @@ fn the_box_of_a_reply_from_the_panel_is_emptied_once_the_page_is_done_with_the_r
             let emptied = emptied.clone();
             move || emptied.store(true, Ordering::Relaxed)
         };
-        replies.ended_in_panel(id(1), question(), ended(Some(unconfirmed()), Arc::new(empty)));
+        replies.ended_in_panel(id(1), question, ended(Some(unconfirmed()), Arc::new(empty)));
         let [KeptApart::Sent(reply)] = apart(&replies, &[])[..] else { panic!("it does not stand apart") };
         (replies, reply, move || emptied.load(Ordering::Relaxed))
     };
@@ -268,7 +269,7 @@ fn the_box_of_a_reply_from_the_panel_is_emptied_once_the_page_is_done_with_the_r
     assert!(emptied() && apart(&replies, &[]).is_empty(), "sent again and confirmed");
 
     let (mut replies, _, emptied) = kept();
-    replies.ended_in_panel(id(1), question(), ended(None, Arc::new(|| ())));
+    replies.ended_in_panel(id(1), question, ended(None, Arc::new(|| ())));
     assert!(emptied() && apart(&replies, &[]).is_empty(), "the box sent it, and it was confirmed");
 }
 
@@ -283,7 +284,7 @@ fn a_box_is_emptied_of_the_reply_that_the_page_is_done_with_and_not_of_another_f
             let empty = Arc::new(move || emptied_of.lock().unwrap().push(words));
             let why = ProjectGraphError::MayNotHaveReached(None).into();
             let reply = ReplyEnded { words: words.into(), ..ended(Some(why), empty) };
-            replies.ended_in_panel(id(1), question(), reply);
+            replies.ended_in_panel(id(1), question, reply);
         }
         let [first, second] = replies.kept_from_panel()[..] else { panic!("both are kept") };
         if first_is == "dismissed" {
@@ -307,13 +308,13 @@ fn a_reply_from_the_panel_is_ended_only_by_one_of_the_same_words() {
     for (other, from_its_box) in [(None, true), (Some(unconfirmed()), true), (None, false)] {
         let other_is_kept = other.is_some();
         let mut replies = Replies::default();
-        replies.ended_in_panel(id(1), question(), ended(Some(unconfirmed()), nothing.clone()));
+        replies.ended_in_panel(id(1), question, ended(Some(unconfirmed()), nothing.clone()));
         let [KeptApart::Sent(first)] = apart(&replies, &[])[..] else { panic!("it does not stand apart") };
         let top = ReplyEnded { words: "The top one.".into(), ..ended(other, nothing.clone()) };
-        replies.ended_in_panel(id(1), question(), top);
+        replies.ended_in_panel(id(1), question, top);
         assert!(replies.get(first).is_some() && replies.unconfirmed_in(|at| at == id(1)));
         if from_its_box {
-            replies.ended_in_panel(id(1), question(), ended(None, nothing.clone()));
+            replies.ended_in_panel(id(1), question, ended(None, nothing.clone()));
         } else {
             assert!(replies.start_again(first));
             replies.end(first, Ok(()));
@@ -340,7 +341,7 @@ fn the_same_words_under_the_same_thing_are_one_reply_whichever_box_sends_them() 
             let emptied = emptied.clone();
             move || emptied.store(true, Ordering::Relaxed)
         };
-        replies.ended_in_panel(id(1), question(), ended(Some(unconfirmed()), Arc::new(empty)));
+        replies.ended_in_panel(id(1), question, ended(Some(unconfirmed()), Arc::new(empty)));
         let other = answer(&mut replies, 2, "The bottom one.");
         replies.end(other, Err(unconfirmed()));
         let from_panel = replies.kept_from_panel()[0];
@@ -355,7 +356,7 @@ fn the_same_words_under_the_same_thing_are_one_reply_whichever_box_sends_them() 
                 assert!(replies.start_again(from_panel));
                 let held = |words| replies.is_answer_held(id(1), words);
                 assert!(held("The bottom one.") && !held("The top one."));
-                replies.ended_in_panel(id(1), question(), ended(None, Arc::new(|| ())));
+                replies.ended_in_panel(id(1), question, ended(None, Arc::new(|| ())));
             }
         }
         assert_eq!(apart(&replies, &[]), [KeptApart::Sent(other)], "{confirmed_from}");
@@ -378,7 +379,7 @@ fn a_reply_that_a_box_in_the_panel_is_sending_is_sent_from_no_other_box_until_it
         assert!(!replies.is_sending(id(1), "The top one.") && !replies.is_sending(id(2), "The bottom one."));
         assert!(apart(&replies, &[]).is_empty() && !replies.unconfirmed_in(|_| true));
 
-        replies.ended_in_panel(id(1), question(), ended(Some(why.into()), Arc::new(|| ())));
+        replies.ended_in_panel(id(1), question, ended(Some(why.into()), Arc::new(|| ())));
         assert!(!replies.is_sending(id(1), "The bottom one."));
         assert!(replies.start(id(1), QUESTION.into(), "The bottom one.".into()).is_some());
     }
@@ -390,13 +391,34 @@ fn a_reply_that_a_box_in_the_panel_is_sending_is_sent_from_no_other_box_until_it
 fn a_reply_left_unconfirmed_in_the_panel_is_kept_with_the_later_reason_once_it_is_refused() {
     let mut replies = Replies::default();
     let nothing: Empty = Arc::new(|| ());
-    assert!(!replies.ended_in_panel(id(1), question(), ended(Some(anyhow!("refused")), nothing.clone())));
+    assert!(!replies.ended_in_panel(id(1), question, ended(Some(anyhow!("refused")), nothing.clone())));
     let unconfirmed = ProjectGraphError::MayNotHaveReached(None).into();
-    assert!(replies.ended_in_panel(id(1), question(), ended(Some(unconfirmed), nothing.clone())));
-    assert!(replies.ended_in_panel(id(1), question(), ended(Some(anyhow!("refused")), nothing)));
+    assert!(replies.ended_in_panel(id(1), question, ended(Some(unconfirmed), nothing.clone())));
+    assert!(replies.ended_in_panel(id(1), question, ended(Some(anyhow!("refused")), nothing)));
     let [reply] = replies.kept_from_panel()[..] else { panic!("it is kept once") };
     assert_eq!(replies.get(reply).and_then(Reply::why_unconfirmed).as_deref(), Some("refused"));
     assert!(replies.unconfirmed_in(|at| at == id(1)));
+}
+
+/// A reply from the panel is confirmed, another is refused, and a third is left unconfirmed, sent once more and refused:
+/// what it is named by is worked out as the third is kept, and at no other end.
+#[test]
+fn the_name_of_a_reply_from_the_panel_is_worked_out_only_once_it_is_kept() {
+    let mut replies = Replies::default();
+    let worked_out = Cell::new(0);
+    let refused = || Some(anyhow!("refused"));
+    for (why, in_all) in
+        [(None, 0), (refused(), 0), (Some(ProjectGraphError::MayNotHaveReached(None).into()), 1), (refused(), 1)]
+    {
+        let named = || {
+            worked_out.set(worked_out.get() + 1);
+            question()
+        };
+        replies.ended_in_panel(id(1), named, ended(why, Arc::new(|| ())));
+        assert_eq!(worked_out.get(), in_all);
+    }
+    let [reply] = replies.kept_from_panel()[..] else { panic!("it is kept once") };
+    assert_eq!(replies.get(reply).map(|reply| &reply.named), Some(&question()));
 }
 
 /// "The bottom one." was left unconfirmed in a box in the panel that is empty now, and is out of it until the box
@@ -413,11 +435,11 @@ fn a_reply_is_not_out_of_its_box_while_that_sends_it_again() {
     let out_of_its_box = |replies: &Replies, opened| -> Vec<String> {
         replies.out_of_their_boxes(id(opened), |_| true).filter_map(|(_, sent_from)| sent_from.cloned()).collect()
     };
-    assert!(replies.ended_in_panel(id(1), question(), unconfirmed()), "it is kept");
+    assert!(replies.ended_in_panel(id(1), question, unconfirmed()), "it is kept");
     assert_eq!((out_of_its_box(&replies, 1), out_of_its_box(&replies, 2)), (vec!["box".to_string()], vec![]));
     replies.start_in_panel(id(1), "The bottom one.".into());
     assert!(out_of_its_box(&replies, 1).is_empty(), "it is on its way");
-    assert!(replies.ended_in_panel(id(1), question(), unconfirmed()));
+    assert!(replies.ended_in_panel(id(1), question, unconfirmed()));
     assert_eq!(out_of_its_box(&replies, 1), ["box"]);
 }
 
@@ -436,7 +458,7 @@ fn a_reply_being_sent_again_is_not_sent_from_its_box_nor_ended_by_another_from_t
             let emptied = emptied.clone();
             move || emptied.store(true, Ordering::Relaxed)
         };
-        replies.ended_in_panel(id(1), question(), ended(Some(unconfirmed()), Arc::new(empty)));
+        replies.ended_in_panel(id(1), question, ended(Some(unconfirmed()), Arc::new(empty)));
         let [KeptApart::Sent(first)] = apart(&replies, &[])[..] else { panic!("it does not stand apart") };
         let is_held = |replies: &Replies, to, words| replies.is_sending(id(to), words);
         assert!(!is_held(&replies, 1, "The bottom one."), "held before it is sent again");
@@ -445,7 +467,7 @@ fn a_reply_being_sent_again_is_not_sent_from_its_box_nor_ended_by_another_from_t
         assert!(!is_held(&replies, 1, "The top one.") && !is_held(&replies, 2, "The bottom one."));
 
         let top = ReplyEnded { words: "The top one.".into(), ..ended(other, Arc::new(|| ())) };
-        replies.ended_in_panel(id(1), question(), top);
+        replies.ended_in_panel(id(1), question, top);
         assert!(replies.get(first).is_some_and(Reply::sending), "the other's end is taken for its own");
         replies.end(first, Ok(()));
         assert!(emptied.load(Ordering::Relaxed), "it stays at its box as not sent");
@@ -463,11 +485,11 @@ fn a_reply_left_unconfirmed_in_the_panel_stands_apart_once_the_panel_has_closed(
     let ended = |why: Option<anyhow::Error>| ended(why, Arc::new(|| ()));
     let unconfirmed = || ended(Some(ProjectGraphError::MayNotHaveReached(None).into()));
     let mut replies = Replies::default();
-    replies.ended_in_panel(id(1), question(), ended(Some(ProjectGraphError::NotConnected.into())));
+    replies.ended_in_panel(id(1), question, ended(Some(ProjectGraphError::NotConnected.into())));
     assert_eq!(apart(&replies, &[]), [], "it was refused");
 
     for done_with in ["dismissed", "confirmed"] {
-        replies.ended_in_panel(id(1), question(), unconfirmed());
+        replies.ended_in_panel(id(1), question, unconfirmed());
         assert_eq!(replies.apart(Some(&waiting_on(&[])), &[id(1)]), [], "shown apart while its box is");
         let [KeptApart::Sent(reply)] = apart(&replies, &[1])[..] else { panic!("gone with the panel") };
         assert_eq!(apart(&replies, &[]), [KeptApart::Sent(reply)]);
@@ -477,7 +499,7 @@ fn a_reply_left_unconfirmed_in_the_panel_stands_apart_once_the_panel_has_closed(
         assert!(replies.unconfirmed_in(|at| at == id(1)) && !replies.unconfirmed_in(|at| at == id(2)));
         match done_with {
             "dismissed" => replies.dismiss(KeptApart::Sent(reply)),
-            _ => assert!(!replies.ended_in_panel(id(1), question(), ended(None))),
+            _ => assert!(!replies.ended_in_panel(id(1), question, ended(None))),
         }
         assert_eq!(apart(&replies, &[]), [], "{done_with}");
     }
@@ -492,11 +514,11 @@ fn a_reply_left_unconfirmed_beneath_a_task_stands_apart_once_the_panel_has_close
     let task = || NamedBy::Opened("“Ship it”".into());
     let ended = |to, why: ProjectGraphError| ReplyEnded { to: id(to), ..ended(Some(why.into()), Arc::new(|| ())) };
     let mut replies = Replies::default();
-    replies.ended_in_panel(id(7), task(), ended(7, ProjectGraphError::NotConnected));
+    replies.ended_in_panel(id(7), task, ended(7, ProjectGraphError::NotConnected));
     assert!(apart(&replies, &[]).is_empty() && !replies.unconfirmed_in(|at| at == id(7)), "it was refused");
 
     for to in [1, 7] {
-        replies.ended_in_panel(id(7), task(), ended(to, ProjectGraphError::MayNotHaveReached(None)));
+        replies.ended_in_panel(id(7), task, ended(to, ProjectGraphError::MayNotHaveReached(None)));
     }
     assert_eq!(replies.apart(Some(&waiting_on(&[1])), &[id(7)]), [], "shown apart while their boxes are");
     let kept = apart(&replies, &[1]);

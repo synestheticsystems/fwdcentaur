@@ -234,7 +234,7 @@ mod tests {
         let sent_from = ReplyBox { id: "box".into(), holds: Arc::new(|| true), empty: Arc::new(|| ()) };
         let outcome = Err(ProjectGraphError::MayNotHaveReached(None).into());
         let ended = ReplyEnded { to: id(2), words: "The bottom one.".into(), outcome, send, sent_from };
-        assert!(replies.ended_in_panel(id(1), NamedBy::Answered("The top one?".into()), ended), "it is kept");
+        assert!(replies.ended_in_panel(id(1), || NamedBy::Answered("The top one?".into()), ended), "it is kept");
         let [reply] = replies.kept_from_panel()[..] else { panic!("it is kept once") };
         assert!(replies.start_again(reply));
         post(RwSignal::new(replies), id(5), reply);

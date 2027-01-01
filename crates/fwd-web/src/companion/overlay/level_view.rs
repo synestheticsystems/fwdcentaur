@@ -36,10 +36,13 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
     // The page keeps a reply that the connection left unconfirmed, for when its box holds other words or is gone,
     // and for when the panel is closed over it.
     let ended = move |ended: ReplyEnded| {
-        let opened = things.try_with_untracked(|things| things.get(&level)?.clone().ok()).flatten();
-        let (answers_a_message, title) =
-            untrack(|| (store::kind_of(ended.to) == Some(Model::Message), message_row::title(ended.to)));
-        let named = named_by(opened, answers_a_message, title);
+        let to = ended.to;
+        let named = || {
+            let opened = things.try_with_untracked(|things| things.get(&level)?.clone().ok()).flatten();
+            let (answers_a_message, title) =
+                untrack(|| (store::kind_of(to) == Some(Model::Message), message_row::title(to)));
+            named_by(opened, answers_a_message, title)
+        };
         replies.try_update(|r| r.ended_in_panel(level.thing, named, ended)) == Some(true)
     };
     let started = move |to, words| {

@@ -127,7 +127,7 @@ mod tests {
                 send: message_row::send_followed_reply,
                 sent_from: ReplyBox { id: sent_from.into(), holds, empty: Arc::new(|| ()) },
             };
-            let named = NamedBy::Answered("Which shelf takes the atlas?".into());
+            let named = || NamedBy::Answered("Which shelf takes the atlas?".into());
             self.replies.update(|r| assert!(r.ended_in_panel(id(1), named, ended), "it is not kept"));
         }
 

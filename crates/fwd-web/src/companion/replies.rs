@@ -256,12 +256,12 @@ impl Replies {
         self.sent_in_panel.push((to, words));
     }
 
-    /// A reply named by `named` ended, sent from a box in the panel while `opened` was open there. One left
-    /// unconfirmed is kept, which this answers; one that was refused wrote nothing, and is its box's alone, unless
-    /// an earlier send of it from there was left unconfirmed: that is kept yet, with the later reason and the box
-    /// that sent it now, which may be another than the first was. Once one is confirmed, what is kept of the same
-    /// reply is done with ([`Self::confirmed`]).
-    pub fn ended_in_panel(&mut self, opened: EntityId, named: NamedBy, ended: ReplyEnded) -> bool {
+    /// A reply ended, sent from a box in the panel while `opened` was open there. One left unconfirmed is kept,
+    /// which this answers, and only then is it asked what it is `named` by; one that was refused wrote nothing, and
+    /// is its box's alone, unless an earlier send of it from there was left unconfirmed: that is kept yet, with the
+    /// later reason and the box that sent it now, which may be another than the first was. Once one is confirmed,
+    /// what is kept of the same reply is done with ([`Self::confirmed`]).
+    pub fn ended_in_panel(&mut self, opened: EntityId, named: impl FnOnce() -> NamedBy, ended: ReplyEnded) -> bool {
         let (to, from) = (ended.to, SentFrom::Panel { opened });
         self.sent_in_panel.retain(|(at, words)| (*at, words) != (to, &ended.words));
         match ended.outcome {
@@ -270,7 +270,7 @@ impl Replies {
                 log_cause(&why);
                 let ReplyEnded { words, send, sent_from, .. } = ended;
                 let kept = Reply {
-                    named,
+                    named: named(),
                     words,
                     send,
                     ended: Some(why),
