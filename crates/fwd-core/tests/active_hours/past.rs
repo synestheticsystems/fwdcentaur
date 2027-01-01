@@ -5,6 +5,7 @@ use ankurah_commons::text::Quotation;
 use fwd_core::active_hours::past::{self, Counts, LeftOut, NotAllRecorded, Recorded, HOURS_PER_TRANSACTION};
 use fwd_core::model::*;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 async fn person(graph: &ProjectGraph) -> Result<EntityId> {
     ops::ensure_principal(graph, "ada", "Ada", PrincipalKind::Human, None).await
@@ -43,7 +44,7 @@ fn recorded_of(sessions: &[(&Session, usize, usize)], left_out: LeftOut) -> Reco
 }
 
 /// One hour for each thing an agent does that leaves who and when, which that alone shows: a person made what
-/// the agent only edited or ended. What shows no hour is beside them: what a migration made under the agent's
+/// the agent only edited or ended, and no other time that a record holds is in an hour of these. What shows no hour is beside them: what a migration made under the agent's
 /// name, an edit that names no editor, a resolving taken back, a ruling that names the agent as its decider,
 /// what a person and an agent of no session wrote, and what the agent of another project did there. A second
 /// run writes nothing.
@@ -80,7 +81,7 @@ async fn the_hours_of_the_past_are_written_once_from_who_wrote_what_and_when() -
     let (said, routing) = comment();
     make(&alpha, (placed(), said, created(sam, 20), routing, mark())).await?;
     make(&alpha, (task(&alpha, sam, 21), mark())).await?;
-    commented(&alpha, sam, 0, Some(edited(None, 22)), None).await?;
+    commented(&alpha, sam, 17, Some(edited(None, 22)), None).await?;
     let open_again = commented(&alpha, ada, 50, None, Some(closed(sam, 23))).await?;
     ops::unresolve_message(&alpha, ada, open_again).await?;
     make(&alpha, decision(&alpha, ada, 50, Some((sam, 24)), None)).await?;
@@ -89,21 +90,21 @@ async fn the_hours_of_the_past_are_written_once_from_who_wrote_what_and_when() -
     commented(&beta, theirs, 26, None, None).await?;
 
     let first = past::record(&alpha).await?;
-    assert_eq!(marked(&alpha).await?, of_the_past("kite7:s1", 0..=16));
-    assert_eq!(first, recorded_of(&[(&session, 17, 17)], LeftOut::default()));
+    assert_eq!(marked(&alpha).await?, of_the_past("kite7:s1", 0..=17));
+    assert_eq!(first, recorded_of(&[(&session, 18, 18)], LeftOut::default()));
     assert!(beta.all::<ActiveHourView>().await?.is_empty(), "another project's are written there, by a run there");
 
     let again = past::record(&alpha).await?;
-    assert_eq!(marked(&alpha).await?, of_the_past("kite7:s1", 0..=16));
-    assert_eq!(again, recorded_of(&[(&session, 0, 17)], LeftOut::default()));
-    assert_eq!(active_hours::of_session(&beta, &session, TEN).await?.len(), 17, "a reader finds them");
+    assert_eq!(marked(&alpha).await?, of_the_past("kite7:s1", 0..=17));
+    assert_eq!(again, recorded_of(&[(&session, 0, 18)], LeftOut::default()));
+    assert_eq!(active_hours::of_session(&beta, &session, TEN).await?.len(), 18, "a reader finds them");
     Ok(())
 }
 
 /// An hour is written for the session by the key it has when the past is, whichever of its agents worked in it
 /// and under whichever id of the session its principal is bound: that of a conversation recorded for the
 /// session since. One that a command opened is written again under none of them, and counts as no hour of the
-/// past.
+/// past, whichever of them it and a record of the past stand under.
 #[tokio::test]
 async fn an_hour_of_the_past_is_its_sessions_by_the_key_it_has_now() -> Result<()> {
     let [alpha, beta] = two_over(SqliteStorageEngine::open_in_memory().await?).await?;
@@ -129,10 +130,24 @@ async fn an_hour_of_the_past_is_its_sessions_by_the_key_it_has_now() -> Result<(
     all.sort();
     assert_eq!(marked(&alpha).await?, all);
 
-    // Two commands at once may both record an hour: one of each kind is an hour that a command opened.
-    make(&alpha, ActiveHour { project: alpha.project(), session: session.to_string(), hour: TEN + HOUR }).await?;
+    // A command that ran beside a run may have opened an hour that the run wrote, under either id: a record of
+    // each kind is an hour that a command opened.
+    let hour_of = |named: &Session, hour: i64| ActiveHour {
+        project: alpha.project(),
+        session: named.to_string(),
+        hour: TEN + hour * HOUR,
+    };
+    let mark = Migrated { migration: "past-hours".into() };
+    make(&alpha, (hour_of(&conversation, 6), mark)).await?;
+    all.extend(of_the_past("kite7:c1", [6]));
+    for (named, hour) in [(&session, 1), (&conversation, 2), (&session, 6)] {
+        make(&alpha, hour_of(named, hour)).await?;
+        all.push((named.to_string(), hour, None));
+    }
+    all.sort();
     let again = past::record(&alpha).await?;
-    assert_eq!(again, recorded_of(&[(&session, 0, 2), (&other, 0, 3)], LeftOut::default()));
+    assert_eq!(again, recorded_of(&[(&session, 0, 1), (&other, 0, 3)], LeftOut::default()));
+    assert_eq!(marked(&alpha).await?, all, "a run writes no hour again");
     Ok(())
 }
 
@@ -172,23 +187,25 @@ async fn a_run_says_what_the_project_holds_of_a_session_whose_acts_were_taken_ba
 }
 
 /// A principal bound under a conversation that is recorded for two sessions has its hours written for neither,
-/// and is counted with them; every other principal's are written.
+/// and is counted with them, each principal and each of its hours for itself where two are so bound and worked in
+/// one hour; every other principal's are written.
 #[tokio::test]
 async fn the_hours_of_a_principal_whose_conversation_is_two_sessions_are_left_out_and_counted() -> Result<()> {
     let (alpha, sam) = with_an_agent().await?;
     let disputed = agent(&alpha, "impl-tide", &ISSUER.session("c1"), "main").await?;
-    agent(&alpha, "impl-wren", &ISSUER.session("c1"), "a1").await?;
+    let disputed_too = agent(&alpha, "impl-wren", &ISSUER.session("c1"), "a1").await?;
+    agent(&alpha, "impl-reed", &ISSUER.session("c1"), "a2").await?;
     for session in ["app-1", "app-2"] {
         let (project, conversation) = (alpha.project(), "c1".to_string());
         let record = SessionConversation { project, conversation, session: session.into(), first_carried: None };
         make(&alpha, record).await?;
     }
-    for (by, hour) in [(disputed, 0), (disputed, 1), (sam, 1), (sam, 2)] {
+    for (by, hour) in [(disputed, 0), (disputed, 1), (disputed_too, 1), (sam, 1), (sam, 2)] {
         make(&alpha, task(&alpha, by, hour)).await?;
     }
 
     let recorded = past::record(&alpha).await?;
-    let left_out = LeftOut { principals: 1, hours: 2 };
+    let left_out = LeftOut { principals: 2, hours: 3 };
     assert_eq!(recorded, recorded_of(&[(&ISSUER.session("s1"), 2, 2)], left_out));
     assert_eq!(marked(&alpha).await?, of_the_past("kite7:s1", [1, 2]));
     Ok(())
@@ -235,16 +252,40 @@ async fn a_run_that_ended_half_way_is_completed_by_the_next() -> Result<()> {
 }
 
 /// A transaction that the store kept and whose commit was answered with an error is no failure: what is said
-/// of it is read from the store.
+/// of it is read from the store, and the run goes on to the next. That one is refused here, since the graph
+/// writes nothing after such an answer, and the run ends with its error and not with the first one's.
 #[tokio::test]
 async fn hours_the_store_kept_are_written_whatever_their_commit_answered() -> Result<()> {
     let (alpha, sam) = with_an_agent().await?;
+    let session = ISSUER.session("s1");
     make(&alpha, task(&alpha, sam, 0)).await?;
-    // Another connection is up each time the gate asks, so that the commit ends with an error and is kept.
-    let connections = AtomicU64::new(0);
-    let gated = alpha.clone().with_write_gate(move || Some(connections.fetch_add(1, Ordering::Relaxed)), || {});
-    let recorded = past::record(&gated).await?;
-    assert_eq!(recorded, recorded_of(&[(&ISSUER.session("s1"), 1, 1)], LeftOut::default()));
+    let answers = Arc::new(AtomicU64::new(0));
+    let recorded = past::record(&answering_with_an_error(&alpha, &answers)).await?;
+    assert_eq!(answers.load(Ordering::Relaxed), 1, "the commit was answered with an error");
+    assert_eq!(recorded, recorded_of(&[(&session, 1, 1)], LeftOut::default()));
     assert_eq!(marked(&alpha).await?, of_the_past("kite7:s1", [0]));
+
+    let in_one = HOURS_PER_TRANSACTION as i64;
+    let trx = alpha.begin();
+    for hour in 1..=in_one + 50 {
+        trx.create(&relation(&alpha, RelationKind::RelatesTo, sam, hour, None)).await?;
+    }
+    trx.commit().await?;
+    let refused = past::record(&answering_with_an_error(&alpha, &answers)).await.expect_err("the second is refused");
+    assert_eq!(answers.load(Ordering::Relaxed), 2, "the first was answered with an error");
+    let NotAllRecorded { missing, refused, .. } = refused.downcast_ref().expect("says what is missing");
+    assert_eq!(*missing, 50);
+    assert!(matches!(refused, Some(ProjectGraphError::WritesStopped)), "{refused:?}");
+    assert_eq!(marked(&alpha).await?, of_the_past("kite7:s1", 0..=in_one));
     Ok(())
+}
+
+/// `graph`, whose next commit that the store keeps is answered with an error, which `answers` counts: another
+/// connection is up each time its gate asks. It writes nothing after that.
+fn answering_with_an_error(graph: &ProjectGraph, answers: &Arc<AtomicU64>) -> ProjectGraph {
+    let (connections, answers) = (AtomicU64::new(0), answers.clone());
+    let another = move || Some(connections.fetch_add(1, Ordering::Relaxed));
+    graph.clone().with_write_gate(another, move || {
+        answers.fetch_add(1, Ordering::Relaxed);
+    })
 }

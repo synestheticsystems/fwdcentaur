@@ -88,6 +88,8 @@ pub(crate) fn principal(graph: &ProjectGraph, agent: &Agent) -> Principal {
     }
 }
 
+/// A task that `by` made in the hour `hour`. Its last change and its end name no one, and each is in an hour
+/// of its own.
 pub(crate) fn task(graph: &ProjectGraph, by: EntityId, hour: i64) -> Task {
     Task {
         project: graph.project(),
@@ -98,20 +100,22 @@ pub(crate) fn task(graph: &ProjectGraph, by: EntityId, hour: i64) -> Task {
         context: Json::new(serde_json::json!({})),
         created_by: Ref::new(by),
         created: at(hour),
-        updated: at(hour),
-        closed: Some(at(hour)),
+        updated: at(hour + 100),
+        closed: Some(at(hour + 200)),
         closed_reason: None,
     }
 }
 
+/// A scope that `by` made in the hour `hour`. Its start and its end name no one, and each is in an hour of its
+/// own.
 pub(crate) fn scope(graph: &ProjectGraph, by: EntityId, hour: i64) -> Scope {
     Scope {
         project: graph.project(),
         status: ScopeStatus::Active,
         intention: "Retries are seen by no one.".into(),
         context: Json::new(serde_json::json!({})),
-        started: None,
-        ended: None,
+        started: Some(at(hour + 100)),
+        ended: Some(at(hour + 200)),
         created_by: Ref::new(by),
         created: at(hour),
     }
