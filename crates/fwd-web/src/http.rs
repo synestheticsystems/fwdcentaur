@@ -104,11 +104,25 @@ async fn answer_to(window: &Window, request: &Request) -> Result<Answer, Unreach
         .map_err(described)?
         .dyn_into()
         .map_err(|_| Unreachable::Failed("the browser's fetch gave something other than a response".to_owned()))?;
+    answered(response.status(), text_of(&response).await)
+}
+
+/// The whole body of `response`.
+async fn text_of(response: &Response) -> Result<String, Unreachable> {
     let text = JsFuture::from(response.text().map_err(described)?).await.map_err(described)?;
-    let body = text.as_string().ok_or_else(|| {
+    text.as_string().ok_or_else(|| {
         Unreachable::Failed("the browser read the answer's body as something other than text".to_owned())
-    })?;
-    Ok(Answer { status: response.status(), body })
+    })
+}
+
+/// The answer of `status` whose body read as `body`. What a success gives is its body, so one whose
+/// body broke off is no answer. Any other status says by itself that the request was refused or
+/// failed, and stands, with an empty body, when the account that came with it broke off.
+fn answered(status: u16, body: Result<String, Unreachable>) -> Result<Answer, Unreachable> {
+    match body {
+        Err(why) if (200..300).contains(&status) => Err(why),
+        body => Ok(Answer { status, body: body.unwrap_or_default() }),
+    }
 }
 
 /// The browser's account of a failure, which is a JavaScript error or a string.
@@ -140,5 +154,13 @@ mod tests {
         assert_eq!(block_on(unless_late(ready(Ok(answer.clone())), pending())), Ok(answer));
         let failed = Unreachable::Failed("Failed to fetch".to_owned());
         assert_eq!(block_on(unless_late(ready(Err(failed.clone())), pending())), Err(failed));
+    }
+
+    #[test]
+    fn a_refusal_whose_body_broke_off_keeps_its_status_and_a_success_without_its_body_is_no_answer() {
+        let broke_off = Unreachable::Failed("Failed to fetch".to_owned());
+        assert_eq!(answered(401, Err(broke_off.clone())), Ok(Answer { status: 401, body: String::new() }));
+        assert_eq!(answered(200, Err(broke_off.clone())), Err(broke_off));
+        assert_eq!(answered(200, Ok("{}".to_owned())), Ok(Answer { status: 200, body: "{}".to_owned() }));
     }
 }

@@ -41,10 +41,12 @@ pub enum ApiFailure {
 }
 
 impl ApiFailure {
-    /// Whether the server refused the session token the request carried, or found none: then every
-    /// request of the person's would fail, and they must sign in again.
+    /// Whether the server refused the token the request carried, or found none: then every request
+    /// with that token would fail, so a person must sign in again, and a wallboard be paired again.
+    /// The status alone says so, since what stands in front of the server can answer for it with a
+    /// body of its own, or with none.
     pub fn refuses_credential(&self) -> bool {
-        matches!(self, ApiFailure::Refused { status: 401, .. })
+        matches!(self, ApiFailure::Refused { status: 401, .. } | ApiFailure::Unreadable { status: 401, .. })
     }
 
     /// Whether the server may have done what was asked all the same: anything but its own refusal
@@ -96,6 +98,13 @@ pub struct SocketTicket {
     pub ticket: String,
 }
 
+impl SocketTicket {
+    /// The ticket in the server's answer to a request for one.
+    pub fn read(answer: http::Answer) -> Result<SocketTicket, ApiFailure> {
+        read_answer(answer)
+    }
+}
+
 /// The server's API as one person, or one paired wallboard: every request carries their token.
 #[derive(Clone)]
 pub struct Api {
@@ -125,7 +134,7 @@ impl Api {
 
     /// The ticket that opens the server's socket to a node presenting this API's token.
     pub async fn socket_ticket(&self) -> Result<SocketTicket, ApiFailure> {
-        read_answer(self.send(Method::Post, SOCKET_TICKET_PATH, None).await?)
+        SocketTicket::read(self.send(Method::Post, SOCKET_TICKET_PATH, None).await?)
     }
 
     /// The person's projects.
@@ -232,6 +241,11 @@ mod tests {
         let refused =
             read_done(answer(401, r#"{"code":"credential_refused","message":"Sign in again."}"#)).unwrap_err();
         assert!(refused.refuses_credential());
+        for body in ["", "<html>401 Unauthorized</html>", r#"{"error":"unauthorized"}"#] {
+            assert!(read_done(answer(401, body)).unwrap_err().refuses_credential(), "a 401 with the body {body:?}");
+        }
+        assert!(!read_done(answer(502, "<html>")).unwrap_err().refuses_credential());
+        assert!(!ApiFailure::from(http::Unreachable::Late).refuses_credential());
         assert!(!read_done(answer(404, r#"{"code":"not_found","message":"No such code."}"#))
             .unwrap_err()
             .refuses_credential());

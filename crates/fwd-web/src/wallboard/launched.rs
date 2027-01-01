@@ -23,6 +23,16 @@ pub fn start(opening: Opening) -> (impl IntoView, impl Fn() -> bool + Copy + Sen
     ((), || false)
 }
 
+/// What the corner says of the connection.
+pub fn connection_words(open: bool, connected: bool, _offline_since: Option<i64>) -> String {
+    let words = match (connected, open) {
+        (true, _) => "Live",
+        (false, true) => "Offline · retrying",
+        (false, false) => "Connecting…",
+    };
+    words.into()
+}
+
 /// Loads the project's id and the settings that the wallboard's own server generates from its
 /// wallboard.json. Loading them never reaches the daemon, so a cold start gets this far while no
 /// daemon answers.

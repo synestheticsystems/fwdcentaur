@@ -18,7 +18,7 @@ mod restarts;
 mod writing;
 
 #[cfg(all(feature = "cloud", feature = "wallboard"))]
-pub use cloud::wallboard::{wallboard_node_cloud, WallboardNodeError};
+pub use cloud::wallboard::wallboard_node_cloud;
 #[cfg(feature = "cloud")]
 pub use cloud::{boot, page_address, refresh_projects, BootFailure};
 #[cfg(all(not(feature = "cloud"), feature = "wallboard"))]
@@ -309,8 +309,8 @@ async fn start_wallboard(
     keep(node, client, HostedProject { id: project_id.into(), name: String::new(), error: None })
 }
 
-/// Waits, with no deadline, for the wallboard's node to join its host, then opens the project's
-/// graph with what the node presents. A host that answers later admits this same node and
+/// Waits, with no deadline of its own, for the wallboard's node to join its host, then opens the
+/// project's graph with what the node presents. A host that answers later admits this same node and
 /// connector, and once they are set up an ordinary disconnect replaces neither.
 #[cfg(feature = "wallboard")]
 pub async fn wallboard_graph() -> Result<(), String> {
