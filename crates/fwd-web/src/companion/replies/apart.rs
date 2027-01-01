@@ -1,11 +1,11 @@
 //! What the person wrote from this page that is out of sight and not with the daemon, under the page's
 //! title: what the page keeps of their answers whose box it does not have ([`Replies::apart`]), and a line
 //! for each thing closed over words that were typed in the panel and not sent, which stay in the panel
-//! ([`Panel::closed_over_words`]). And what stands beside the Answer of a question that holds other words
+//! ([`Panel::closed_over_words`]). And what stands beside the Answer of a question
 //! ([`Replies::beside_answer`]), with the same choices.
 
 use super::{KeptApart, NamedBy, Replies, SentReply};
-use crate::companion::answer::send_again;
+use crate::companion::answer::{send_again, StillSending};
 use crate::companion::overlay::{ClosedOverWords, Panel};
 use crate::companion::this_page::OpenLink;
 use crate::companion::Connected;
@@ -61,9 +61,6 @@ fn is_writing() -> Signal<bool> {
     Signal::derive(|| session::writes_under_way().get() > 0)
 }
 
-/// What "Send again" says while it is held for another write.
-const WHILE_WRITING: &str = "This page is still sending something. You can send this again once that is done.";
-
 /// The reply `reply`, apart from its box ([`kept_reply`]).
 #[component]
 fn ReplyApart(reply: SentReply, writing: Signal<bool>) -> impl IntoView {
@@ -93,9 +90,8 @@ fn ReplyBeside(reply: SentReply, writing: Signal<bool>) -> impl IntoView {
 /// What `draw` makes of the reply `reply`, which is kept: of what it is named by, that it is being sent or why
 /// the daemon has not confirmed it, its words, and the person's three choices: to send it again, once they have
 /// looked at the thread it was sent to; to copy it, as before a reload of the page, which drops it; or to
-/// dismiss it. It is not sent again while a write of the page is under way, which `writing` says: that may be
-/// the same reply, sent from the box that still has its words, and the page hears that it arrived only as the
-/// write ends.
+/// dismiss it. It is not sent again while a write of the page is under way, which `writing` says
+/// ([`StillSending`]).
 fn kept_reply(
     reply: SentReply,
     writing: Signal<bool>,
@@ -107,10 +103,15 @@ fn kept_reply(
     let shown = Memo::new(move |_| {
         replies.with(|r| {
             let reply = r.get(reply)?;
-            let why = reply.ended.as_ref().map(|why| format!("{why:#}"));
-            Some((reply.named.clone(), reply.words.clone(), why))
+            Some((reply.named.clone(), reply.words.clone(), reply.why_unconfirmed()))
         })
     });
+    // The button is held, and says why, for as long as `send_again` would refuse.
+    let send_it_again = move |_| {
+        if let Err(why) = send_again(replies, reply) {
+            tracing::warn!("a reply was not sent again: {why}");
+        }
+    };
     move || {
         shown.get().map(|(named, words, why)| {
             let sending = why.is_none();
@@ -121,8 +122,8 @@ fn kept_reply(
             let choices = view! {
                 <button type="button" class="btn primary"
                     disabled=move || sending || writing.get() || !connected.get()
-                    title=move || writing.get().then_some(WHILE_WRITING)
-                    on:click=move |_| send_again(replies, reply)>
+                    title=move || writing.get().then(|| StillSending.to_string())
+                    on:click=send_it_again>
                     "Send again"
                 </button>
                 <CopyWords words=words.clone()/>
@@ -209,6 +210,7 @@ fn apart_article(named: NamedBy, became: AnyView, words: String, choices: AnyVie
 mod tests {
     use super::*;
     use crate::companion::this_page::tests::{id, page};
+    use crate::session::PageWrites;
     use anyhow::anyhow;
 
     /// What stands apart as typed says so, with its question, its words, the ways to copy and to dismiss
@@ -273,7 +275,8 @@ mod tests {
         Owner::new().with(|| {
             let mut replies = Replies::default();
             let reply = replies.start(id(1), "Which shelf takes the atlas?".into(), "The bottom one.".into()).unwrap();
-            replies.end(reply, Err(anyhow!("it may or may not have reached the daemon")));
+            let of_the_library = anyhow!("retrieval error: Request error: Internal channel closed");
+            replies.end(reply, Err(of_the_library.context("it may or may not have reached the daemon")));
             provide_context(RwSignal::new(replies));
             provide_context(Connected(Signal::stored(true)));
             provide_context(page());
@@ -281,13 +284,14 @@ mod tests {
         })
     }
 
-    /// A reply that the daemon has not confirmed offers, in this order, to send it again, to copy it and to
-    /// dismiss it, and then "open".
+    /// A reply that the daemon has not confirmed says why, in the page's sentence without the library's words
+    /// beneath it, and offers, in this order, to send it again, to copy it and to dismiss it, and then "open".
     #[test]
-    fn a_reply_set_apart_offers_to_send_it_again_to_copy_it_and_to_dismiss_it() {
+    fn a_reply_set_apart_says_why_and_offers_to_send_it_again_to_copy_it_and_to_dismiss_it() {
         let html = unconfirmed(false);
         let at = |said: &str| html.find(said).unwrap_or_else(|| panic!("no `{said}`: {html}"));
-        let order = ["The bottom one.", ">Send again", ">Copy", ">Dismiss", ">open<"].map(at);
+        let why = ">it may or may not have reached the daemon<";
+        let order = [why, "The bottom one.", ">Send again", ">Copy", ">Dismiss", ">open<"].map(at);
         assert!(order.is_sorted(), "{html}");
     }
 
@@ -310,6 +314,16 @@ mod tests {
         assert!(!html.contains("The top one.") && !html.contains("atlas") && !html.contains(">open<"), "{html}");
     }
 
+    /// What stands apart asks the page's count of its writes, whichever view made one.
+    #[test]
+    fn a_write_of_the_page_is_under_way_until_it_has_ended() {
+        let writes = PageWrites::hold();
+        Owner::new().with(|| {
+            let writing = is_writing();
+            assert!(writes.during_one(|| writing.get()) && !writing.get());
+        });
+    }
+
     /// The person sends a reply from the box that has its words back, and closes the panel at once: where the
     /// reply stands apart, "Send again" is held until that write is over, and says why. It is free then, where
     /// the reply stands apart yet.
@@ -319,7 +333,7 @@ mod tests {
             let html = unconfirmed(writing);
             let button = html.split("<button").find(|button| button.contains("Send again")).expect("the button");
             assert_eq!(button.contains(" disabled"), writing, "{button}");
-            assert_eq!(button.contains(WHILE_WRITING), writing, "{button}");
+            assert_eq!(button.contains(&StillSending.to_string()), writing, "{button}");
         }
     }
 }

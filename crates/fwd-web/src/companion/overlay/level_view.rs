@@ -8,6 +8,7 @@ use crate::app::ReloadPage;
 use crate::companion::replies::{NamedBy, Replies};
 use crate::companion::Connected;
 use crate::followed::Answer;
+use crate::thread::opened_in_place::OpenedInPlace;
 use crate::thread::unsent::UNSENT;
 use crate::thread::{ReplyEnded, ReplyKeeper};
 use crate::{empty, keys, message_row, session, store};
@@ -40,8 +41,8 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
         };
         replies.try_update(|r| r.ended_in_panel(level.thing, named, ended));
     };
-    let sends_again = move |to, words: &str| replies.with(|r| r.sends_again_from_panel(level.thing, to, words));
-    provide_context(ReplyKeeper::new(ended, sends_again));
+    provide_context(ReplyKeeper::new(ended, move |to, words| replies.with(|r| r.is_sending(to, words))));
+    let opened_in_place = OpenedInPlace::provide();
     let thing = Memo::new(move |_| things.with(|things| things.get(&level).cloned()));
     let shows = Memo::new(move |_| panel.shown.get() == Some(level.thing));
     let drawn = Memo::new(move |was: Option<&bool>| was == Some(&true) || shows.get());
@@ -100,7 +101,10 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
         })
     };
     // The app's store says which thread a message is in, and is open once something is drawn from it.
-    let in_thread = move |id| id == level.thing || (is_store_open() && message_row::is_in_thread_of(id, level.thing));
+    let in_thread = move |id| {
+        let in_that_of = |thing| id == thing || (is_store_open() && message_row::is_in_thread_of(id, thing));
+        in_that_of(level.thing) || opened_in_place.any(in_that_of)
+    };
     view! {
         <div class="overlay-level" id=level.element_id() class:shown=move || shows.get()>
             <UnconfirmedReply in_thread=in_thread/>
@@ -169,10 +173,11 @@ fn within(element: &Element, selector: &str) -> Vec<Element> {
 }
 
 /// Whether the person typed what a text box holds, `written`: it holds words, and others than it was opened
-/// with, as the box that edits a message is with the message's own text.
+/// with, as the box that edits a message is with the message's own text. A box gives each end of a line back as
+/// `\n`, which the text it was opened with may have as `\r\n`.
 fn was_typed(written: &str, opened_with: &str) -> bool {
     let written = written.trim();
-    !written.is_empty() && written != opened_with.trim()
+    !written.is_empty() && written != opened_with.replace("\r\n", "\n").trim()
 }
 
 /// What a level that holds the texts `typed` holds.
@@ -196,7 +201,8 @@ mod tests {
     use fwd_core::project_graph::ProjectGraphError;
 
     /// A box holds words of the person's where it holds others than it was opened with: an edit box does not
-    /// while it is as it was opened, whatever blanks stand around the text, and no box does that is empty.
+    /// while it is as it was opened, whatever blanks stand around the text and however the lines of it end, and no
+    /// box does that is empty.
     #[test]
     fn a_box_holds_words_only_where_they_are_not_what_it_was_opened_with() {
         for (written, opened_with, typed) in [
@@ -205,6 +211,8 @@ mod tests {
             (" \n", "", false),
             ("Which shelf?", "Which shelf?", false),
             ("Which shelf?\n", "Which shelf?", false),
+            ("Which shelf?\n\nThe top one?", "Which shelf?\r\n\r\nThe top one?\r\n", false),
+            ("Which shelf?\nThe top one?", "Which shelf?\r\n\r\nThe top one?", true),
             ("Which shelf, then?", "Which shelf?", true),
             ("", "Which shelf?", false),
         ] {
@@ -278,8 +286,8 @@ mod tests {
     }
 
     /// The answer whose first send was left unconfirmed is sent again, and is refused: the page's own copy of the
-    /// first stands in the thread as before, so the note does, also where the same box sends other words in its
-    /// place. It goes once the reply is confirmed, or dismissed.
+    /// first stands in the thread as before, so the note does, also where the same box sends other words then. It
+    /// goes once the reply is confirmed, or dismissed.
     #[test]
     fn the_note_stands_while_an_unconfirmed_reply_is_sent_again_and_once_that_is_refused() {
         let refused = || ProjectGraphError::NotConnected.into();
@@ -288,7 +296,7 @@ mod tests {
         assert!(has_note(answered(vec![unconfirmed(), refused()], false).0), "refused");
         let (mut replies, _) = answered(vec![unconfirmed()], false);
         replies.start(id(1), ATLAS.into(), "The bottom one.".into()).expect("nothing else is being sent");
-        assert!(has_note(replies), "other words in its place");
+        assert!(has_note(replies), "other words from its box");
 
         let (mut replies, reply) = answered(vec![unconfirmed()], true);
         replies.end(reply, Ok(()));

@@ -1065,7 +1065,7 @@ summary.record-head[hidden] { display: none; }
    why, and what the person can do; and a line for a thing closed over words typed there and not sent. */
 .replies-apart { padding: 10px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
 .reply-apart + .reply-apart { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
-/* One beside an Answer that holds other words by then. */
+/* One beside the Answer it was sent from. */
 .reply-beside { margin-top: 14px; }
 .reply-apart p { margin: 0; }
 .reply-apart .error, .reply-apart .muted { margin-top: 4px; font-size: calc(12rem / 14); }
@@ -1097,8 +1097,10 @@ summary.record-head[hidden] { display: none; }
 .overlay-level { position: absolute; inset: 0; display: flex; flex-direction: column; visibility: hidden; }
 .overlay-level-content { flex: 1; position: relative; min-height: 0; padding: 16px 16px 24px; overflow: auto; overscroll-behavior: contain; }
 .overlay-level-content > .reading-note { margin-top: 0; }
-/* The note over a thread that may hold a reply of this page's own alone: a band above what scrolls. */
-.overlay-level > .reading-note { flex: none; margin: 0; padding: 8px 16px 8px 13px; border-bottom: 1px solid var(--line); background: var(--bg); }
+/* The note over a thread that may hold a reply of this page's own alone: a band above what scrolls. In a window
+   so low that it would take more than two fifths of the level it scrolls by itself, its button with it, and the
+   thread keeps the rest. */
+.overlay-level > .reading-note { flex: none; max-height: 40%; overflow: auto; overscroll-behavior: contain; margin: 0; padding: 8px 16px 8px 13px; border-bottom: 1px solid var(--line); background: var(--bg); }
 @container companion (min-width: 600px) {
   .overlay > .panel-bar, .overlay-level-content { padding-inline: 20px; }
   .overlay-level > .reading-note { padding-inline: 17px 20px; }

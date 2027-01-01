@@ -364,9 +364,9 @@ fn send_reply(me: EntityId, parent: EntityId, text: String) -> Sending {
 }
 
 /// Posts `text` as `me`'s reply to `parent` as [`send_reply`] does, for a page that may not hold `parent`
-/// in its store: the daemon is asked for it.
+/// in its store: the daemon is asked for it, and the reply counts as a write under way meanwhile.
 pub fn send_followed_reply(me: EntityId, parent: EntityId, text: String) -> Sending {
-    Box::pin(async move {
+    Box::pin(session::counted_as_writing(async move {
         let followed = graph()
             .follow::<(PlacementView, MessageRoutingView)>(parent)
             .await
@@ -376,7 +376,7 @@ pub fn send_followed_reply(me: EntityId, parent: EntityId, text: String) -> Send
             Followed::NotHeld => None,
         };
         post_reply(me, parent, &text, answered).await
-    })
+    }))
 }
 
 /// Posts `text` as `me`'s reply to `parent`, whose priority was read as `answered` ([`reply_priority`]), and
