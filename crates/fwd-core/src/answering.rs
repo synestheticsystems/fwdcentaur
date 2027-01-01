@@ -8,7 +8,7 @@
 use crate::model::PrincipalView;
 use crate::routing::Successors;
 use crate::rules::short_id;
-use crate::subject;
+use crate::subject::{Agent, Session};
 use ankurah::EntityId;
 use std::collections::HashMap;
 
@@ -103,7 +103,8 @@ struct Among {
     at_work: Result<bool, AnswererNotKnown>,
     /// Whether it says who succeeded it, or that no one did: a successor is read from `successors`.
     succession: Result<(), AnswererNotKnown>,
-    subject: Result<Option<String>, AnswererNotKnown>,
+    /// The agent its subject names; none where it has no subject, or one that names no agent.
+    agent: Result<Option<Agent>, AnswererNotKnown>,
     project: Result<EntityId, AnswererNotKnown>,
 }
 
@@ -118,7 +119,10 @@ impl Among {
         Among {
             at_work: view.active().map_err(|_| not_read(PrincipalField::Active)),
             succession: succession.then_some(()).ok_or(not_read(PrincipalField::SucceededBy)),
-            subject: view.subject().map_err(|_| not_read(PrincipalField::Subject)),
+            agent: view
+                .subject()
+                .map(|subject| subject.as_deref().and_then(Agent::read))
+                .map_err(|_| not_read(PrincipalField::Subject)),
             project: view.project().ok().and_then(|project| project.id().ok()).ok_or(not_read(PrincipalField::Project)),
         }
     }
@@ -135,11 +139,11 @@ impl Answering {
         let principals: HashMap<EntityId, Among> = views.into_iter().map(|p| (p.id(), Among::of(p))).collect();
         let mut own_threads: Vec<EntityId> = principals
             .iter()
-            .filter(|(_, p)| matches!(&p.subject, Ok(Some(subject)) if subject::is_main_thread(subject)))
+            .filter(|(_, p)| matches!(&p.agent, Ok(Some(agent)) if agent.is_own_thread()))
             .map(|(id, _)| *id)
             .collect();
         own_threads.sort_by_key(|id| (principals[id].project.ok(), *id));
-        let subject_not_read = principals.iter().filter(|(_, p)| p.subject.is_err()).map(|(id, _)| *id).min();
+        let subject_not_read = principals.iter().filter(|(_, p)| p.agent.is_err()).map(|(id, _)| *id).min();
         Answering { principals, successors, own_threads, subject_not_read }
     }
 
@@ -154,13 +158,10 @@ impl Answering {
         if let Some(successor) = self.last_successor_at_work(asker, asked_by)? {
             return Ok(Answerer::Successor(successor));
         }
-        let Some(subject) = asked_by.subject.as_ref().map_err(|not_read| *not_read)? else {
+        let Some(agent) = asked_by.agent.as_ref().map_err(|not_read| *not_read)? else {
             return Ok(Answerer::NoOne);
         };
-        if subject::session_of(subject).is_none() {
-            return Ok(Answerer::NoOne);
-        }
-        for (id, own_thread) in self.own_threads_of_its_session(asked_by, subject)? {
+        for (id, own_thread) in self.own_threads_of_its_session(asked_by, agent.session())? {
             if own_thread.at_work? {
                 return Ok(Answerer::OwnThread(id));
             }
@@ -190,18 +191,18 @@ impl Answering {
         Ok(last.at_work?.then_some(successor))
     }
 
-    /// The principals of the own thread of the session `asked_by`, bound to `subject`, worked in, in
-    /// the order they are taken in.
+    /// The principals of the own thread of `session`, the one `asked_by` worked in, in the order they
+    /// are taken in.
     fn own_threads_of_its_session(
         &self,
         asked_by: &Among,
-        subject: &str,
+        session: &Session,
     ) -> Result<Vec<(EntityId, &Among)>, AnswererNotKnown> {
         let of_its_session = self
             .own_threads
             .iter()
             .map(|id| (*id, &self.principals[id]))
-            .filter(|(_, p)| matches!(&p.subject, Ok(Some(own)) if subject::same_session(own, subject)));
+            .filter(|(_, p)| matches!(&p.agent, Ok(Some(own)) if own.session() == session));
         let (mut here, mut elsewhere) = (Vec::new(), Vec::new());
         for (id, own_thread) in of_its_session {
             let there = if own_thread.project? == asked_by.project? { &mut here } else { &mut elsewhere };

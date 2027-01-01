@@ -277,7 +277,7 @@ fn a_session_named_on_the_command_reads_as_its_own_thread_whoever_runs_it_and_wr
     let line = s.text(outside, None, &["context", "--session", nobody, "--format", "text"])?;
     assert_eq!(
         line,
-        format!("fwd: nothing to show: no principal is bound to the Claude Code agent claude-code:{nobody}/main in any project; name yourself with `fwd principal add <name> --role <role>`, or `fwd principal add <name> --succeeds <old name>` when this session carries on another's work\n")
+        format!("fwd: nothing to show: no principal is bound to the agent claude-code:{nobody}/main in any project; name yourself with `fwd principal add <name> --role <role>`, or `fwd principal add <name> --succeeds <old name>` when this session carries on another's work\n")
     );
     let state = s.json(outside, None, &["context", "--session", nobody])?;
     assert_eq!(state["state"], "unbound");
@@ -319,7 +319,7 @@ fn the_old_name_prints_what_context_prints_and_says_that_the_command_is_context_
         if answers {
             assert!(printed.contains("impl-sam") && ended == Some(0), "{flags:?}: {printed}");
         } else {
-            let refused = said.iter().any(|line| line.contains("`no/such` is not a Claude Code agent id"));
+            let refused = said.iter().any(|line| line.contains("`no/such` is not an agent's id"));
             assert!(printed.is_empty() && refused && ended == Some(1), "{printed}{said:?}{ended:?}");
         }
         assert!(!said.contains(&sentence), "{flags:?}: {said:?}");
@@ -902,7 +902,8 @@ fn a_project_named_on_the_command_is_read_where_the_directory_finds_several() ->
 }
 
 /// The command the last line names for the active tasks a budget left out reads the same working set:
-/// it carries the `--project` and the `--as` the caller typed.
+/// it carries the `--project` and the `--as` the caller typed. So does the one that the short line on
+/// keeping the lists true names, which prints the standing directions whole.
 #[test]
 fn the_command_that_prints_the_rest_reads_the_same_working_set() -> Result<()> {
     let s = Scratch::new()?;
@@ -921,6 +922,10 @@ fn the_command_that_prints_the_rest_reads_the_same_working_set() -> Result<()> {
         last.contains(": `fwd --project 'beta' --as 'lead-b' context --format text` prints every active task"),
         "{text}"
     );
+    let short = "Keep these lists true as you work, not at the end: `fwd --project 'beta' --as 'lead-b' context --format text` says how.";
+    assert!(text.lines().any(|line| line == short), "{text}");
+    let whole = s.text(&s.alpha, None, &["--project", "beta", "--as", "lead-b", "context", "--format", "text"])?;
+    assert!(whole.lines().any(|line| line == UPKEEP), "{whole}");
     Ok(())
 }
 

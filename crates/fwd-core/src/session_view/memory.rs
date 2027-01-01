@@ -14,7 +14,7 @@ use crate::decision_log::date;
 use crate::memories::{self, Attached};
 use crate::ops::{and_list, text};
 use crate::project_graph::{ProjectGraph, ProjectRecord, Whose};
-use crate::subject;
+use crate::subject::{self, Agent, Session};
 use crate::working_set::Known;
 use ankurah::property::{PropertyAccessError, PropertyError};
 use ankurah::EntityId;
@@ -56,13 +56,15 @@ pub(super) struct SessionPrincipal {
 }
 
 /// The memories attached to the principals of `known` that are bound to an agent of the session
-/// `session`, read through the graph of the project `here`, and how many could not be read.
+/// `session`, read through the graph of the project `here`, and how many could not be read; none,
+/// and nothing read, with no session.
 pub(super) async fn attached_to_session(
     graph: &ProjectGraph,
     here: &ProjectRecord,
     known: &Known,
-    session: &str,
+    session: Option<&Session>,
 ) -> Result<(Vec<AttachedMemory>, usize)> {
+    let Some(session) = session else { return Ok((Vec::new(), 0)) };
     let principals = principals_of(known, session);
     let read = memories::attached_to_any(graph, &principals.iter().map(|p| p.id).collect()).await?;
     let (mut attached, mut unreadable) = (Vec::with_capacity(read.listed.len()), read.unreadable.len());
@@ -78,14 +80,14 @@ pub(super) async fn attached_to_session(
 
 /// The principals of the session `session`, active and retired, by project, then as
 /// `subject::by_name` orders them, as `working_set::read_session` gives those of one thread.
-fn principals_of(known: &Known, session: &str) -> Vec<SessionPrincipal> {
+fn principals_of(known: &Known, session: &Session) -> Vec<SessionPrincipal> {
     let mut of_session = Vec::new();
     for (project, principals) in &known.projects {
-        let bound = subject::by_name(subject::of_session(principals, session));
+        let bound = subject::by_name(session.principals(principals));
         of_session.extend(bound.into_iter().map(|p| SessionPrincipal {
             id: p.id(),
             project: project.clone(),
-            own_thread: p.subject().ok().flatten().is_some_and(|s| subject::is_main_thread(&s)),
+            own_thread: p.subject().ok().flatten().as_deref().and_then(Agent::read).is_some_and(|a| a.is_own_thread()),
         }));
     }
     of_session

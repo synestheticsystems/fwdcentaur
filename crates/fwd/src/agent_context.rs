@@ -51,11 +51,6 @@ const LISTED_READY: usize = 10;
 /// How many unread notifications `fwd context` lists, for the same reason.
 const LISTED_UNREAD: usize = 20;
 
-/// The budget of `--format hook` when `--max-chars` gives none: Claude Code keeps the first 10,000
-/// characters of a SessionStart hook's output, and a longer one would lose its end, where the line
-/// saying what was left out stands.
-const HOOK_CHARS: usize = 10_000;
-
 /// The two ways an agent no principal is bound to comes to hold something, the second told only to
 /// an agent whose session fwd may not know ([`WayIn`]).
 const NAME_YOURSELF: &str = "fwd principal add <name> --role <role>";
@@ -403,38 +398,37 @@ impl Contents {
         })
     }
 
-    /// What to print, fitted to `max_chars`, or with `--format hook` to [`HOOK_CHARS`]; a hook's
+    /// What to print, fitted to `max_chars`, or with `--format hook` to [`Budget::Start`]; a hook's
     /// text ends with `notices` before its last lines, as other commands say them beside their
-    /// answer. Which intentions keep their words is chosen first, against the budget with every
-    /// other record left out, since every record is left out before any intention's words; the
+    /// answer. Which intentions keep their words is chosen first ([`Contents::fit_words`]), since the
+    /// standing directions are shortened and every record is left out before any intention's words; the
     /// records then fill what room those words leave. Where leaving out every record still leaves
     /// it longer than the budget, its last line says so, with both numbers.
     fn answer(&self, max_chars: Option<usize>, notices: &[String]) -> Answer {
         let budget = max_chars.map(Budget::MaxChars).or((self.format == Format::Hook).then_some(Budget::Start));
-        let chars = budget.map(Budget::chars);
-        // Counted as printed, its last newline with it.
-        let size = |out: &str| out.chars().count() + 1;
-        let none = Shown { sections: self.holdings.iter().map(|h| vec![0; h.sections.len()]).collect(), memories: 0 };
+        let room = budget.map(Budget::room);
+        // Compared with `room` alone, so nothing where there is no budget.
+        let size = |out: &str| budget.map_or(0, |budget| budget.size(out));
         match self.format {
             Format::Pane => unreachable!("run_cli refuses --format pane for every command but reply"),
             Format::Json => {
                 // The JSON holds the words of an intention since ended too.
                 let most = self.intentions.len();
-                let words = self.fit_words(chars, most, |words| size(&pretty(&self.json(&none, words))));
-                let shown = self.fit(chars, |shown| size(&pretty(&self.json(shown, words))));
+                let words = self.fit_words(room, most, |shown, words| size(&pretty(&self.json(shown, words))));
+                let shown = self.fit(room, |shown| size(&pretty(&self.json(shown, words))));
                 let json = self.json(&shown, words);
                 let length = size(&pretty(&json));
-                let too_long = chars.filter(|chars| length > *chars).map(|_| length);
+                let too_long = room.filter(|room| length > *room).map(|_| length);
                 Answer::Json(json, self.last_line(&shown, words, budget, too_long))
             }
             Format::Text | Format::Hook => {
                 let notices = if self.format == Format::Hook { notices } else { &[] };
                 let most = self.active();
                 let text = |shown: &Shown, words, too_long| self.text(shown, words, notices, budget, too_long);
-                let words = self.fit_words(chars, most, |words| size(&text(&none, words, None)));
-                let shown = self.fit(chars, |shown| size(&text(shown, words, None)));
+                let words = self.fit_words(room, most, |shown, words| size(&text(shown, words, None)));
+                let shown = self.fit(room, |shown| size(&text(shown, words, None)));
                 let mut fitted = text(&shown, words, None);
-                if chars.is_some_and(|chars| size(&fitted) > chars) {
+                if room.is_some_and(|room| size(&fitted) > room) {
                     // The line states the length of the text that holds it, so its count is found
                     // by writing it until it states its own length.
                     let mut stated = 0;
@@ -479,7 +473,8 @@ impl Contents {
     /// hold, when it has any, and what of each section could not be read; then the agent's memories
     /// ([`Memories::lines`]); then what asks it to go through what its session holds, where that is many
     /// ([`Contents::nudges`]), which no budget leaves out; then what it is told of keeping these lists true
-    /// ([`Contents::upkeep`]), `notices`, how to go on, and the last line ([`Contents::last_line`]):
+    /// ([`Contents::upkeep`]), `notices`, how to go on, the two in one line where a budget shortened them
+    /// ([`Contents::short_directions`]), and the last line ([`Contents::last_line`]):
     /// that `budget` left something out, or that a list was held to its limit, and, given `too_long`
     /// (the text's length), that it is longer than the budget.
     fn text(
@@ -531,9 +526,10 @@ impl Contents {
         }
         lines.extend(self.memories.iter().flat_map(|m| m.lines(shown.memories)));
         lines.extend(self.nudges().map(|nudge| nudge.says));
-        lines.push(self.upkeep());
+        let whole = self.gives_directions_whole(shown, words);
+        lines.push(if whole { self.upkeep() } else { self.short_directions() });
         lines.extend(notices.iter().cloned());
-        lines.extend(self.next());
+        lines.extend(self.next().filter(|_| whole));
         lines.extend(self.last_line(shown, words, budget, too_long));
         lines.join("\n")
     }
@@ -1107,9 +1103,10 @@ mod tests {
         }
     }
 
-    /// The first of each section's records, as many as `sections` gives for each holding, and no memory.
+    /// The first of each section's records, as many as `sections` gives for each holding, no memory, and
+    /// the standing directions whole.
     pub(super) fn of_sections<const HOLDINGS: usize>(sections: [Vec<usize>; HOLDINGS]) -> Shown {
-        Shown { sections: sections.into(), memories: 0 }
+        Shown { sections: sections.into(), memories: 0, directions_whole: true }
     }
 
     use SectionKind::*;
@@ -1135,7 +1132,7 @@ mod tests {
             Answer::Text(_) => panic!("JSON"),
         };
         let unbound_to = |key: &str| {
-            format!("fwd: nothing to show: no principal is bound to the Claude Code agent claude-code:{key}/main in any project")
+            format!("fwd: nothing to show: no principal is bound to the agent claude-code:{key}/main in any project")
         };
         let name_or_succeed = "name yourself with `fwd principal add <name> --role <role>`, or `fwd principal add <name> --succeeds <old name>` when this session carries on another's work";
         let in_a_terminal = || unbound("claude-code:c1/main", Origin::Conversation, Format::Text);

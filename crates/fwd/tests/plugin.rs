@@ -500,6 +500,78 @@ fn an_unstamped_command_in_a_session_whose_agents_are_bound_acts_as_no_one() -> 
     Ok(())
 }
 
+/// Makes a lead by `--as`, bound to no agent, and binds it, as the person does in a terminal, to the
+/// own thread of a Codex session whose id is [`SESSION`]: the same key as the Claude Code session's,
+/// under another issuer.
+fn bind_a_lead_of_another_issuer_under_the_sessions_key(scratch: &Scratch) -> Result<()> {
+    let subject = format!("codex:{SESSION}/{SESSION}");
+    for args in [
+        &["--as", "lead-codex", "principal", "add", "lead-codex", "--role", "lead"][..],
+        &["admin", "bind", "lead-codex", "--subject", &subject],
+    ] {
+        let out = scratch.program("fwd").args(args).output()?;
+        assert!(out.status.success(), "fwd {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    Ok(())
+}
+
+/// The guard asks for the session's agents by the issuer with the key: with a principal of another
+/// issuer's session under the same key bound, and none of the session's own, an unstamped command
+/// is the person's, as in any session none of whose agents is bound.
+#[test]
+fn a_principal_of_another_issuer_under_the_same_key_does_not_refuse_an_unstamped_command() -> Result<()> {
+    let scratch = Scratch::new()?;
+    bind_a_lead_of_another_issuer_under_the_sessions_key(&scratch)?;
+    let (whoami, said) = scratch.shell_saying("fwd whoami", &[])?;
+    assert_eq!((&whoami["principal"]["handle"], said.as_str()), (&json!("tester"), ""), "{whoami}");
+    let made = scratch.shell("fwd task create 'From the person'", &[]).map_err(|e| anyhow!(e))?;
+    assert_eq!(made["record"]["created_by"], whoami["principal"]["id"]);
+    scratch.shell("fwd inbox", &[]).map_err(|e| anyhow!(e))?;
+    Ok(())
+}
+
+/// Nor does such a principal let a command through: with an agent of the session bound, an
+/// unstamped write, read of the inbox and `fwd whoami` answer the same, word for word, once a
+/// principal of another issuer's session under the same key is bound beside it.
+#[test]
+fn an_unstamped_command_is_refused_though_another_issuer_holds_the_same_key() -> Result<()> {
+    let scratch = Scratch::new()?;
+    scratch.shell(&stamped("fwd principal add impl-a1 --role implementer", Some("a1")), &[]).map_err(|e| anyhow!(e))?;
+    let answers = || -> Result<(String, String, Value, String)> {
+        let write = scratch.shell("fwd task create 'Unstamped'", &[]).expect_err("the write is refused");
+        let read = scratch.shell("fwd inbox", &[]).expect_err("the read is refused");
+        let (whoami, said) = scratch.shell_saying("fwd whoami", &[])?;
+        Ok((write, read, whoami, said))
+    };
+    let alone = answers()?;
+    for refused in [&alone.0, &alone.1, &alone.3] {
+        assert!(refused.contains("@impl-a1 is bound to one of them), but it carries no agent's stamp"), "{refused}");
+    }
+    assert_eq!(alone.2["principal"], Value::Null);
+    bind_a_lead_of_another_issuer_under_the_sessions_key(&scratch)?;
+    assert_eq!(answers()?, alone);
+    Ok(())
+}
+
+/// `fwd ui` opens a page that writes as whom FWD_AS names, so in a session one of whose agents is
+/// bound it is refused as any unstamped write is, since every agent of the session inherits FWD_AS;
+/// before one is bound it runs.
+#[test]
+fn a_page_opened_unstamped_by_fwd_as_is_refused_in_a_session_whose_agents_are_bound() -> Result<()> {
+    let scratch = Scratch::new()?;
+    let opened = || {
+        let mut command = scratch.program("fwd");
+        command.args(["ui", "--no-open"]).env("CLAUDE_CODE_SESSION_ID", SESSION).env("FWD_AS", "tester").output()
+    };
+    let before = opened()?;
+    assert!(before.status.success(), "{}", String::from_utf8_lossy(&before.stderr));
+    scratch.shell(&stamped("fwd principal add impl-a1 --role implementer", Some("a1")), &[]).map_err(|e| anyhow!(e))?;
+    let refused = opened()?;
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success() && said.contains("but it carries no agent's stamp"), "{said}");
+    Ok(())
+}
+
 /// The inbox hooks act for the agent whose hook fired, which the hook's JSON on standard input
 /// names, and not for FWD_AS, which a settings file's `env` block gives every agent of the session
 /// alike (task GPL5NABZ): a subagent's hook pops the subagent's own notifications and none of its
