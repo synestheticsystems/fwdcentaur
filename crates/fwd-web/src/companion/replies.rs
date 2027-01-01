@@ -10,13 +10,15 @@
 //!   alone, and Ankurah's fetch returns what that store matches as well as what the daemon holds, so the
 //!   page's next read takes the reply for the person's answer and drops the question's row.
 //!
-//! Each shows in its own box while the page has that. Without it, it stands under the page's title, with
-//! its words, what became of it, and "open", which opens what it was written in over the page, until the
-//! person is done with it (`replies/apart.rs`).
+//! Each shows in its own box while the page has that. A reply from a question's row whose write failed while
+//! its Answer held other words stands beside that, as a text does beside any box of the page
+//! (`thread/unsent.rs`). Without its box, each stands under the page's title, with its words, what became
+//! of it, and "open", which opens what it was written in over the page, until the person is done with it
+//! (`replies/apart.rs`).
 
 mod apart;
 
-pub use apart::RepliesApart;
+pub use apart::{BesideAnswer, RepliesApart};
 
 use super::record::answer_of;
 use crate::thread::{EmptyBox, ReplyEnded, Sender, Sending};
@@ -32,6 +34,8 @@ pub struct Replies {
     /// What is typed in the Answer of each question's row, by the question.
     typed: BTreeMap<EntityId, Typed>,
     sent: BTreeMap<SentReply, Reply>,
+    /// How many sent ones have been kept, which numbers the next.
+    count: usize,
 }
 
 /// What is typed in a question's Answer.
@@ -42,13 +46,15 @@ struct Typed {
     words: String,
 }
 
-/// A reply sent from this page, by what it answers and the box it was sent from, which has one at most.
+/// A reply sent from this page, by what it answers, the box it was sent from, and which one from there it is,
+/// since another may be sent from the box while one is being sent again.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct SentReply {
     /// What it was written under: a question or another message, or the task, ruling or highlight open in the
     /// panel.
     pub to: EntityId,
     from: SentFrom,
+    number: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -77,6 +83,12 @@ pub struct Reply {
     /// None while it is being sent; then the error it ended with, which says why the daemon has not
     /// confirmed it.
     pub ended: Option<anyhow::Error>,
+    /// Whether a send of it ended unconfirmed, or one of the reply from the same box whose place it took, so
+    /// that the page's own store may hold that one, whatever became of the sends after it.
+    left_unconfirmed: bool,
+    /// Whether it stands beside the Answer it was sent from, which held other words as its write failed: what is
+    /// sent from there next leaves it as it is.
+    beside: bool,
     /// For one sent from the panel, what empties its box there, which holds the words by itself; the box of a
     /// question's row shows what is kept here.
     empty_box: Option<EmptyBox>,
@@ -99,19 +111,63 @@ impl Replies {
     /// What the Answer of `question` holds: what is typed in it, or else the words of the reply sent from it.
     pub fn in_answer(&self, question: EntityId) -> &str {
         let typed = self.typed.get(&question).map(|typed| &typed.words);
-        typed.or_else(|| Some(&self.get(SentReply::from_row(question))?.words)).map_or("", String::as_str)
+        typed.or_else(|| Some(&self.reply_in_answer(question)?.words)).map_or("", String::as_str)
     }
 
-    /// `words` are sent as the reply `reply`, whose question is titled `title`: whether they are, which
-    /// they are unless a reply from the same box is being sent already. They take the place of one from it
-    /// that ended unconfirmed.
-    pub fn start(&mut self, reply: SentReply, title: String, words: String) -> bool {
-        if self.get(reply).is_some_and(Reply::sending) {
-            return false;
+    fn row_replies(&self, question: EntityId) -> impl Iterator<Item = (SentReply, &Reply)> {
+        self.sent
+            .iter()
+            .map(|(reply, kept)| (*reply, kept))
+            .filter(move |(reply, _)| reply.is_from(question, SentFrom::Row))
+    }
+
+    /// What is kept of the reply sent from the Answer of `question` which that shows itself, while anything is.
+    pub fn reply_in_answer(&self, question: EntityId) -> Option<&Reply> {
+        self.row_replies(question).map(|(_, kept)| kept).find(|kept| !kept.beside)
+    }
+
+    /// The replies that stand beside the Answer of `question`.
+    pub fn beside_answer(&self, question: EntityId) -> Vec<SentReply> {
+        self.row_replies(question).filter(|(_, kept)| kept.beside).map(|(reply, _)| reply).collect()
+    }
+
+    /// Whether `words` are not sent from the Answer of `question` now: the last ones from it are being sent, or
+    /// they are those of a reply beside it that is being sent again.
+    pub fn is_answer_held(&self, question: EntityId, words: &str) -> bool {
+        self.row_replies(question).any(|(_, kept)| kept.sending() && (!kept.beside || kept.is_written_in(words)))
+    }
+
+    /// `words` are sent from the Answer of `question`, titled `title`: as which reply, or as none where they are
+    /// held ([`Self::is_answer_held`]). They take the place of the reply the Answer shows, which has ended, and
+    /// of one beside it that has the same words.
+    pub fn start(&mut self, question: EntityId, title: String, words: String) -> Option<SentReply> {
+        if self.is_answer_held(question, &words) {
+            return None;
         }
+        let left_unconfirmed = self.give_place(question, SentFrom::Row, &words);
         let (named, send) = (NamedBy::Answered(title), message_row::send_followed_reply);
-        self.sent.insert(reply, Reply { named, words, send, ended: None, empty_box: None });
-        true
+        let reply = Reply { named, words, send, ended: None, left_unconfirmed, beside: false, empty_box: None };
+        Some(self.keep(question, SentFrom::Row, reply))
+    }
+
+    fn keep(&mut self, to: EntityId, from: SentFrom, kept: Reply) -> SentReply {
+        self.count += 1;
+        let reply = SentReply { to, from, number: self.count };
+        self.sent.insert(reply, kept);
+        reply
+    }
+
+    /// Forgets the reply to `to` from the box `from` that ended, as one with `words` from there takes its place,
+    /// and answers whether a send of it was left unconfirmed. One that is being sent again has yet to end, and is
+    /// left as it is, and so is one beside the box that has other words.
+    fn give_place(&mut self, to: EntityId, from: SentFrom, words: &str) -> bool {
+        let mut left_unconfirmed = false;
+        self.sent.retain(|reply, kept| {
+            let goes = reply.is_from(to, from) && !kept.sending() && (!kept.beside || kept.is_written_in(words));
+            left_unconfirmed |= goes && kept.left_unconfirmed;
+            !goes
+        });
+        left_unconfirmed
     }
 
     /// The reply `reply`, which ended unconfirmed, is sent again: whether it is, which it is unless it is being
@@ -121,13 +177,24 @@ impl Replies {
     }
 
     /// The reply `reply` ended with `outcome`: one the daemon confirmed is done with, and any other is
-    /// kept, with why, until the person dismisses it.
+    /// kept, with why, until the person dismisses it. As with any text whose write failed (`thread/unsent.rs`),
+    /// the Answer of a question's row shows one sent from there again where nothing is typed in it, and where
+    /// other words are, they stay and the reply stands beside them.
     pub fn end(&mut self, reply: SentReply, outcome: anyhow::Result<()>) {
         match outcome {
             Ok(()) => self.let_go(reply),
             Err(why) => {
-                if let Some(reply) = self.sent.get_mut(&reply) {
-                    reply.ended = Some(why);
+                let Some(kept) = self.sent.get_mut(&reply) else { return };
+                kept.left_unconfirmed |= session::left_unconfirmed(&why);
+                kept.ended = Some(why);
+                if reply.from != SentFrom::Row || kept.beside {
+                    return;
+                }
+                let Some(typed) = self.typed.get(&reply.to) else { return };
+                if typed.words.trim().is_empty() {
+                    self.typed.remove(&reply.to);
+                } else {
+                    kept.beside = !kept.is_written_in(&typed.words);
                 }
             }
         }
@@ -135,27 +202,41 @@ impl Replies {
 
     /// A reply named by `named` ended, sent from a box in the panel while `opened` was open there. One left
     /// unconfirmed is kept; one that was refused wrote nothing, and is its box's alone. One that was confirmed
-    /// ends what was kept of an earlier one from the same box, whose words, where they are there yet, stay.
+    /// ends what was kept of an earlier one from the same box, whose words, where they are there yet, stay. One
+    /// from that box which is being sent again is neither: what becomes of it is told when it ends ([`Self::end`]).
     pub fn ended_in_panel(&mut self, opened: EntityId, named: NamedBy, ended: ReplyEnded) {
-        let reply = SentReply { to: ended.to, from: SentFrom::Panel { opened } };
+        let (to, from) = (ended.to, SentFrom::Panel { opened });
         match ended.outcome {
             Ok(()) => {
-                self.sent.remove(&reply);
+                self.give_place(to, from, &ended.words);
             }
             Err(why) if session::left_unconfirmed(&why) => {
                 let ReplyEnded { words, send, empty_box, .. } = ended;
-                let kept = Reply { named, words, send, ended: Some(why), empty_box: Some(empty_box) };
-                self.sent.insert(reply, kept);
+                let kept = Reply {
+                    named,
+                    words,
+                    send,
+                    ended: Some(why),
+                    left_unconfirmed: true,
+                    beside: false,
+                    empty_box: Some(empty_box),
+                };
+                self.give_place(to, from, &kept.words);
+                self.keep(to, from, kept);
             }
             Err(_) => {}
         }
     }
 
-    /// The person is done with `apart`.
+    /// The person is done with `apart`. A reply beside an Answer goes alone: what that holds was typed there since,
+    /// also where it is the same words.
     pub fn dismiss(&mut self, apart: KeptApart) {
         match apart {
             KeptApart::Typed(question) => {
                 self.typed.remove(&question);
+            }
+            KeptApart::Sent(reply) if self.get(reply).is_some_and(|kept| kept.beside) => {
+                self.sent.remove(&reply);
             }
             KeptApart::Sent(reply) => self.let_go(reply),
         }
@@ -164,18 +245,15 @@ impl Replies {
     /// Forgets `reply`, and its words in the box it was sent from, which would else send them twice, unless
     /// something new was typed there since.
     fn let_go(&mut self, reply: SentReply) {
-        if self.is_typed_still(reply) {
+        let Some(kept) = self.sent.remove(&reply) else { return };
+        if reply.from == SentFrom::Row
+            && self.typed.get(&reply.to).is_some_and(|typed| kept.is_written_in(&typed.words))
+        {
             self.typed.remove(&reply.to);
         }
-        if let Some(empty_box) = self.sent.remove(&reply).and_then(|reply| reply.empty_box) {
+        if let Some(empty_box) = kept.empty_box {
             empty_box();
         }
-    }
-
-    /// Whether what is typed in the Answer that `reply` was sent from is that reply.
-    fn is_typed_still(&self, reply: SentReply) -> bool {
-        let typed = self.typed.get(&reply.to).filter(|_| reply.from == SentFrom::Row);
-        typed.is_some_and(|typed| self.get(reply).is_some_and(|reply| reply.words == typed.words.trim()))
     }
 
     /// What is kept of `reply`, while anything is.
@@ -183,17 +261,25 @@ impl Replies {
         self.sent.get(&reply)
     }
 
-    /// Whether a reply to `thing`, or to a message in its thread in the panel, ended unconfirmed, so that the
-    /// thread may hold this page's own copy of it, which the daemon never had.
-    pub fn unconfirmed_in(&self, thing: EntityId) -> bool {
-        self.sent.iter().any(|(reply, kept)| {
-            (reply.to == thing || reply.opened() == thing) && kept.ended.as_ref().is_some_and(session::left_unconfirmed)
-        })
+    /// Whether a thread may hold this page's own copy of a reply kept here, which the daemon never had: a send
+    /// of it was left unconfirmed, and what it was written under, or what was open then, is in the thread, which
+    /// `in_thread` says of either.
+    pub fn unconfirmed_in(&self, in_thread: impl Fn(EntityId) -> bool) -> bool {
+        self.sent
+            .iter()
+            .any(|(reply, kept)| kept.left_unconfirmed && (in_thread(reply.to) || in_thread(reply.opened())))
     }
 
     /// The replies kept here that were sent from the panel.
     pub fn kept_from_panel(&self) -> Vec<SentReply> {
         self.sent.keys().copied().filter(|reply| matches!(reply.from, SentFrom::Panel { .. })).collect()
+    }
+
+    /// Whether `words`, written under `to` in the thread of `opened` in the panel, are a reply that is being
+    /// sent again.
+    pub fn sends_again_from_panel(&self, opened: EntityId, to: EntityId, words: &str) -> bool {
+        let from = SentFrom::Panel { opened };
+        self.sent.iter().any(|(reply, kept)| reply.is_from(to, from) && kept.sending() && kept.words == words)
     }
 
     /// Whether `words` are those of a reply kept here that was sent from the thread of `opened` in the panel.
@@ -216,7 +302,8 @@ impl Replies {
         };
         let typed = self.typed.iter().filter(|(question, typed)| {
             let is_blank = typed.words.trim().is_empty();
-            !is_blank && !has_answer(**question) && !self.is_typed_still(SentReply::from_row(**question))
+            let is_sent = self.row_replies(**question).any(|(_, kept)| kept.is_written_in(&typed.words));
+            !is_blank && !has_answer(**question) && !is_sent
         });
         let sent = self.sent.keys().filter(|reply| !has_box(reply));
         sent.map(|reply| KeptApart::Sent(*reply))
@@ -226,9 +313,8 @@ impl Replies {
 }
 
 impl SentReply {
-    /// The reply sent from the row of `question`.
-    pub fn from_row(question: EntityId) -> SentReply {
-        SentReply { to: question, from: SentFrom::Row }
+    fn is_from(self, to: EntityId, from: SentFrom) -> bool {
+        self.to == to && self.from == from
     }
 
     /// What to open to see the thread it was sent to.
@@ -246,8 +332,13 @@ impl Reply {
         (self.send)(me, to, self.words.clone())
     }
 
+    /// Whether a box that holds `written` holds it.
+    fn is_written_in(&self, written: &str) -> bool {
+        self.words == written.trim()
+    }
+
     /// Whether it is being sent.
-    pub fn sending(&self) -> bool {
+    fn sending(&self) -> bool {
         self.ended.is_none()
     }
 }
@@ -309,8 +400,9 @@ mod tests {
 
     const QUESTION: &str = "Which shelf takes the atlas?";
 
-    fn row(question: u8) -> SentReply {
-        SentReply::from_row(id(question))
+    /// `words` are sent from the Answer of `question`.
+    fn answer(replies: &mut Replies, question: u8, words: &str) -> SentReply {
+        replies.start(id(question), QUESTION.into(), words.into()).expect("nothing else is being sent from it")
     }
 
     /// The page with the questions `asking` in its rows and nothing in the panel.
@@ -326,23 +418,23 @@ mod tests {
     #[test]
     fn a_reply_the_daemon_has_not_confirmed_outlives_its_questions_row_until_the_person_dismisses_it() {
         let mut replies = Replies::default();
-        assert!(replies.start(row(1), QUESTION.into(), "The bottom one.".into()));
-        assert!(!replies.start(row(1), QUESTION.into(), "The bottom one.".into()), "sent twice");
+        let sent = answer(&mut replies, 1, "The bottom one.");
+        assert_eq!(replies.start(id(1), QUESTION.into(), "The bottom one.".into()), None, "sent twice");
         assert_eq!(apart(&replies, &[1, 2]), [], "shown apart while its row is drawn");
-        replies.end(row(1), Err(anyhow!("it may or may not have reached the daemon")));
-        assert_eq!(apart(&replies, &[2]), [KeptApart::Sent(row(1))], "gone with its question's row");
-        let kept = replies.get(row(1)).expect("the reply is kept");
+        replies.end(sent, Err(anyhow!("it may or may not have reached the daemon")));
+        assert_eq!(apart(&replies, &[2]), [KeptApart::Sent(sent)], "gone with its question's row");
+        let kept = replies.get(sent).expect("the reply is kept");
         assert_eq!(kept.words, "The bottom one.");
         assert_eq!(
             kept.ended.as_ref().map(ToString::to_string).as_deref(),
             Some("it may or may not have reached the daemon")
         );
-        replies.dismiss(KeptApart::Sent(row(1)));
-        assert!(replies.get(row(1)).is_none() && apart(&replies, &[2]).is_empty(), "kept once dismissed");
+        replies.dismiss(KeptApart::Sent(sent));
+        assert!(replies.get(sent).is_none() && apart(&replies, &[2]).is_empty(), "kept once dismissed");
 
-        assert!(replies.start(row(2), QUESTION.into(), "Yes.".into()));
-        replies.end(row(2), Ok(()));
-        assert!(replies.get(row(2)).is_none(), "a reply the daemon confirmed is kept");
+        let sent = answer(&mut replies, 2, "Yes.");
+        replies.end(sent, Ok(()));
+        assert!(replies.get(sent).is_none(), "a reply the daemon confirmed is kept");
     }
 
     /// The person types in the Answer of question 1 and then answers it over the page, so that its row goes
@@ -369,15 +461,77 @@ mod tests {
         for (typed_since, typed_apart) in [("Yes.", false), (" Yes.\n", false), ("Yes. And the globe?", true)] {
             let mut replies = Replies::default();
             replies.type_answer(id(1), QUESTION.into(), "Yes.".into());
-            replies.start(row(1), QUESTION.into(), "Yes.".into());
+            let sent = answer(&mut replies, 1, "Yes.");
             replies.type_answer(id(1), QUESTION.into(), typed_since.into());
             let typed = typed_apart.then_some(KeptApart::Typed(id(1)));
-            let both: Vec<_> = [KeptApart::Sent(row(1))].into_iter().chain(typed).collect();
+            let both: Vec<_> = [KeptApart::Sent(sent)].into_iter().chain(typed).collect();
             assert_eq!(apart(&replies, &[]), both, "{typed_since:?}");
-            replies.end(row(1), Ok(()));
+            replies.end(sent, Ok(()));
             assert_eq!(apart(&replies, &[]), Vec::from_iter(typed), "{typed_since:?}, confirmed");
             assert_eq!(replies.in_answer(id(1)), if typed_apart { typed_since } else { "" });
         }
+    }
+
+    /// "The top one." is sent from the Answer of question 1, whose row stays, and "The bottom one." is typed there
+    /// before the first is refused: the first stands beside the Answer, which keeps what was typed, and stays
+    /// there as that is sent and confirmed. It goes once it is confirmed itself, sent again from beside the Answer
+    /// or from it, or dismissed, which leaves its words in the Answer where they were typed there again. Without
+    /// the row, each stands apart.
+    #[test]
+    fn a_reply_that_failed_stands_beside_an_answer_that_holds_other_words() {
+        let refused = || anyhow!("the connection to the daemon is lost, so nothing was sent");
+        for done_with in ["sent again", "typed and sent", "typed and dismissed", "dismissed"] {
+            let mut replies = Replies::default();
+            replies.type_answer(id(1), QUESTION.into(), "The top one.".into());
+            let top = answer(&mut replies, 1, "The top one.");
+            replies.type_answer(id(1), QUESTION.into(), "The bottom one.".into());
+            assert_eq!(replies.beside_answer(id(1)), [], "it is being sent yet");
+            replies.end(top, Err(refused()));
+            assert_eq!((replies.beside_answer(id(1)), replies.in_answer(id(1))), (vec![top], "The bottom one."));
+            assert!(replies.reply_in_answer(id(1)).is_none(), "its reason stands at the other's words");
+            assert_eq!(apart(&replies, &[1]), [], "shown apart while its row is drawn");
+            assert_eq!(apart(&replies, &[]), [KeptApart::Sent(top), KeptApart::Typed(id(1))]);
+
+            let bottom = answer(&mut replies, 1, "The bottom one.");
+            replies.end(bottom, Ok(()));
+            assert_eq!((replies.beside_answer(id(1)), replies.in_answer(id(1))), (vec![top], ""));
+            let kept = replies.get(top).expect("it is kept");
+            assert_eq!((kept.words.as_str(), kept.ended.is_some()), ("The top one.", true));
+
+            match done_with {
+                "sent again" => {
+                    assert!(replies.start_again(top));
+                    let held = |words| replies.is_answer_held(id(1), words);
+                    assert!(held("The top one.") && !held("Neither."), "the Answer sends it as well");
+                    replies.end(top, Ok(()));
+                }
+                "typed and sent" => {
+                    let again = answer(&mut replies, 1, "The top one.");
+                    assert_eq!(replies.beside_answer(id(1)), [], "it stands twice");
+                    replies.end(again, Ok(()));
+                }
+                "typed and dismissed" => {
+                    replies.type_answer(id(1), QUESTION.into(), "The top one.".into());
+                    replies.dismiss(KeptApart::Sent(top));
+                    assert_eq!(replies.in_answer(id(1)), "The top one.", "the Answer is emptied with it");
+                    replies.type_answer(id(1), QUESTION.into(), String::new());
+                }
+                _ => replies.dismiss(KeptApart::Sent(top)),
+            }
+            assert_eq!((replies.beside_answer(id(1)), apart(&replies, &[])), (vec![], vec![]), "{done_with}");
+        }
+    }
+
+    /// A reply is sent from the Answer of question 1 and taken out of it meanwhile. Refused, it is in the Answer
+    /// again, with why, and nothing stands beside that.
+    #[test]
+    fn a_reply_that_failed_is_back_in_an_answer_that_was_emptied() {
+        let mut replies = Replies::default();
+        let sent = answer(&mut replies, 1, "The top one.");
+        replies.type_answer(id(1), QUESTION.into(), " ".into());
+        replies.end(sent, Err(anyhow!("refused")));
+        assert_eq!((replies.in_answer(id(1)), replies.beside_answer(id(1))), ("The top one.", vec![]));
+        assert!(replies.reply_in_answer(id(1)).is_some_and(|reply| reply.ended.is_some()));
     }
 
     /// A reply of "The bottom one." to question 1, sent from its thread in the panel, that ended for the reason
@@ -426,6 +580,39 @@ mod tests {
         assert!(!emptied() && apart(&replies, &[]).is_empty(), "the box sent one that was confirmed");
     }
 
+    /// "The bottom one." is being sent again from where it stands apart, and the person opens its thread: its box
+    /// there, which has the words back, does not send them meanwhile, and takes others, as the box beneath
+    /// another message takes the same. "The top one." is sent from the box and ends first, confirmed or not: the
+    /// first is left as it is, and once it is confirmed it goes from its box, while the other, where that was not
+    /// confirmed, is kept beside it.
+    #[test]
+    fn a_reply_being_sent_again_is_not_sent_from_its_box_nor_ended_by_another_from_there() {
+        let unconfirmed = || ProjectGraphError::MayNotHaveReached(None).into();
+        for other in [None, Some(unconfirmed())] {
+            let other_is_kept = other.is_some();
+            let (mut replies, emptied) = (Replies::default(), Arc::new(AtomicBool::new(false)));
+            let empty_box = {
+                let emptied = emptied.clone();
+                move || emptied.store(true, Ordering::Relaxed)
+            };
+            replies.ended_in_panel(id(1), question(), ended(Some(unconfirmed()), Arc::new(empty_box)));
+            let [KeptApart::Sent(first)] = apart(&replies, &[])[..] else { panic!("it does not stand apart") };
+            let is_held = |replies: &Replies, to, words| replies.sends_again_from_panel(id(1), id(to), words);
+            assert!(!is_held(&replies, 1, "The bottom one."), "held before it is sent again");
+            assert!(replies.start_again(first));
+            assert!(is_held(&replies, 1, "The bottom one."));
+            assert!(!is_held(&replies, 1, "The top one.") && !is_held(&replies, 2, "The bottom one."));
+
+            let top = ReplyEnded { words: "The top one.".into(), ..ended(other, Arc::new(|| ())) };
+            replies.ended_in_panel(id(1), question(), top);
+            assert!(replies.get(first).is_some_and(Reply::sending), "the other's end is taken for its own");
+            replies.end(first, Ok(()));
+            assert!(emptied.load(Ordering::Relaxed), "it stays at its box as not sent");
+            let kept: Vec<_> = replies.sent.values().map(|kept| kept.words.as_str()).collect();
+            assert_eq!(kept, if other_is_kept { vec!["The top one."] } else { vec![] });
+        }
+    }
+
     /// A reply is sent from the panel, in the thread of question 1, and the connection drops: its box there
     /// has it while the question is open, and it stands apart once the panel has closed, whether or not the
     /// question's row is drawn, until it is dismissed or the same box sends one that the daemon confirms. One
@@ -446,7 +633,7 @@ mod tests {
             let kept = replies.get(reply).unwrap();
             assert_eq!((&kept.named, kept.words.as_str()), (&question(), "The bottom one."));
             assert_eq!(replies.in_answer(id(1)), "", "the row's box has the panel's words");
-            assert!(replies.unconfirmed_in(id(1)) && !replies.unconfirmed_in(id(2)));
+            assert!(replies.unconfirmed_in(|at| at == id(1)) && !replies.unconfirmed_in(|at| at == id(2)));
             match done_with {
                 "dismissed" => replies.dismiss(KeptApart::Sent(reply)),
                 _ => replies.ended_in_panel(id(1), question(), ended(None)),
@@ -465,7 +652,7 @@ mod tests {
         let ended = |to, why: ProjectGraphError| ReplyEnded { to: id(to), ..ended(Some(why.into()), Arc::new(|| ())) };
         let mut replies = Replies::default();
         replies.ended_in_panel(id(7), task(), ended(7, ProjectGraphError::NotConnected));
-        assert!(apart(&replies, &[]).is_empty() && !replies.unconfirmed_in(id(7)), "it was refused");
+        assert!(apart(&replies, &[]).is_empty() && !replies.unconfirmed_in(|at| at == id(7)), "it was refused");
 
         for to in [1, 7] {
             replies.ended_in_panel(id(7), task(), ended(to, ProjectGraphError::MayNotHaveReached(None)));
@@ -473,14 +660,14 @@ mod tests {
         assert_eq!(replies.apart(Some(&waiting_on(&[1])), &[id(7)]), [], "shown apart while their boxes are");
         let kept = apart(&replies, &[1]);
         assert_eq!(kept.len(), 2, "{kept:?}");
-        assert!(!replies.unconfirmed_in(id(2)));
+        assert!(!replies.unconfirmed_in(|at| at == id(2)));
         for (kept, to) in kept.into_iter().zip([1, 7]).rev() {
             let KeptApart::Sent(reply) = kept else { panic!("{kept:?} was sent") };
             assert_eq!((reply.to, reply.opened()), (id(to), id(7)));
             assert_eq!(replies.get(reply).map(|reply| &reply.named), Some(&task()));
-            assert!(replies.unconfirmed_in(id(7)));
+            assert!(replies.unconfirmed_in(|at| at == id(7)));
             replies.dismiss(kept);
         }
-        assert!(apart(&replies, &[1]).is_empty() && !replies.unconfirmed_in(id(7)), "kept once dismissed");
+        assert!(apart(&replies, &[1]).is_empty() && !replies.unconfirmed_in(|at| at == id(7)), "kept once dismissed");
     }
 }

@@ -438,7 +438,7 @@ impl Page {
             reply: offered.reply_box.then(|| Callback::new(move |()| self.select(item))),
             step: Some(Callback::new(move |delta| self.step_from(Some(item), delta))),
             sent,
-            reply_ended: None,
+            reply_keeper: None,
             task_fields: None,
             strip_above: false,
             opens_at: None,

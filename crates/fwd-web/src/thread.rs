@@ -47,10 +47,12 @@ use std::sync::{Arc, OnceLock};
 use wasm_bindgen::JsCast;
 
 pub mod opens_at;
+mod reply_keeper;
 pub mod retold;
 mod shown_beneath;
 pub mod unsent;
 use opens_at::OpensAt;
+pub use reply_keeper::{EmptyBox, ReplyEnded, ReplyKeeper, BEING_SENT_AGAIN};
 use retold::Retold;
 use unsent::{put_back, take_out, Unsent};
 
@@ -285,8 +287,8 @@ pub struct Hooks {
     /// A reply was sent from one of the card's reply boxes, or a move was made from its own row
     /// (a proposal accepted): the card's notifications are dealt with.
     pub sent: Option<Callback<()>>,
-    /// A reply sent from one of the card's reply boxes ended, whichever way.
-    pub reply_ended: Option<OnReplyEnded>,
+    /// The page that keeps the replies sent from the card's reply boxes, where it does.
+    pub reply_keeper: Option<ReplyKeeper>,
     /// The task's prose the card's own row shows beneath its line, labelled, when the card's own
     /// row is a task: what a reviewer or an approver needs without opening the task.
     pub task_fields: Option<Signal<Vec<task_row::Field>>>,
@@ -311,45 +313,6 @@ pub type Sending = Pin<Box<dyn Future<Output = anyhow::Result<EntityId>>>>;
 /// Sends a text written under an entity, as the acting principal (first); answers the id of the entity the
 /// text became.
 pub type Sender = fn(EntityId, EntityId, String) -> Sending;
-
-/// How a reply ended: one sent from a thread's reply box, or from the box beneath a thread that comments on
-/// what the page shows (`comment_box.rs`).
-pub struct ReplyEnded {
-    /// What it was written under.
-    pub to: EntityId,
-    pub words: String,
-    pub outcome: anyhow::Result<()>,
-    /// For a page that keeps the reply, to send it again as its box did.
-    pub send: Sender,
-    /// For such a page as well, once it is done with the reply.
-    pub empty_box: EmptyBox,
-}
-
-/// What a page gives the views it draws, as context, to be told how each reply sent from them ended: it
-/// outlives them, and keeps one whose end left it unconfirmed. A view that draws a thread passes it on
-/// ([`Hooks::reply_ended`]).
-#[derive(Clone, Copy)]
-pub struct OnReplyEnded(Callback<ReplyEnded>);
-
-impl OnReplyEnded {
-    pub fn new(told: impl Fn(ReplyEnded) + Send + Sync + 'static) -> OnReplyEnded {
-        OnReplyEnded(Callback::new(told))
-    }
-
-    /// What the page gave the view that is being drawn; none on a page that keeps no reply.
-    pub fn given() -> Option<OnReplyEnded> {
-        use_context()
-    }
-
-    /// Tells the page, unless it is gone.
-    pub fn tell(self, ended: ReplyEnded) {
-        self.0.try_run(ended);
-    }
-}
-
-/// Empties the box a reply was sent from, where it still holds the reply's words after the write failed, with
-/// why it did. It does nothing once the box is gone.
-pub type EmptyBox = Arc<dyn Fn() + Send + Sync>;
 
 /// The reply box a row of some models takes, or the box that edits a row's own text in place
 /// ([`edit_box`]).
@@ -839,9 +802,12 @@ impl ThreadState {
     /// it, ready for the next reply; any other box closes, its row opens so the reply shows
     /// beneath it, and the reply's row takes the focus when it arrives. A failed send puts the
     /// text back with the reason under the row, where the text shows too when something new was
-    /// written in the box meanwhile.
+    /// written in the box meanwhile. Words that the page is sending again stay in the box.
     fn send(self, tree: Tree, row: Appearance) {
         let Some(editor) = self.facts.with_value(|facts| facts.get(&row).and_then(|f| f.editor)) else { return };
+        if untrack(|| self.is_being_sent_again(tree, row)) {
+            return;
+        }
         let Some(text) = self.take_written(tree, row) else { return };
         let stands = self.box_stands(tree, row);
         let under = self.entity(row);
@@ -849,7 +815,7 @@ impl ThreadState {
             self.focus(row, true);
         }
         self.set_open(row, true, true);
-        let (me, Hooks { sent, reply_ended, .. }) = (self.me, tree.hooks);
+        let (me, Hooks { sent, reply_keeper, .. }) = (self.me, tree.hooks);
         spawn_local(async move {
             let outcome = match (editor.send)(me, under, text.clone()).await {
                 Ok(reply) => {
@@ -874,10 +840,10 @@ impl ThreadState {
                     Err(why)
                 }
             };
-            if let Some(ended) = reply_ended {
+            if let Some(keeper) = reply_keeper {
                 let reason = outcome.as_ref().err().map(ToString::to_string);
                 let empty_box = self.empty_box(row, text.clone(), reason);
-                ended.tell(ReplyEnded { to: under, words: text, outcome, send: editor.send, empty_box });
+                keeper.tell(ReplyEnded { to: under, words: text, outcome, send: editor.send, empty_box });
             }
         });
     }
@@ -1498,6 +1464,7 @@ fn reply_box(state: ThreadState, tree: Tree, row: Appearance, editor: Editor, ca
             drafts.insert(row, text);
         })
     };
+    let again = Memo::new(move |_| state.is_being_sent_again(tree, row));
     let field = NodeRef::<leptos::html::Textarea>::new();
     let mentions = Mentions::new(field);
     // The arrows move between cards, and Shift twice reads aloud, on a page of cards only; a box
@@ -1527,7 +1494,11 @@ fn reply_box(state: ThreadState, tree: Tree, row: Appearance, editor: Editor, ca
                 }></textarea>
             <MentionList mentions=mentions text=draft.into() write=Callback::new(write)/>
             <div class="actions">
-                <button class="btn primary" on:click=move |_| state.send(tree, row)>"Send"</button>
+                <button class="btn primary" disabled=move || again.get()
+                    title=move || again.get().then_some(BEING_SENT_AGAIN)
+                    on:click=move |_| state.send(tree, row)>
+                    "Send"
+                </button>
                 {(!state.box_stands(tree, row)).then(|| view! { <button class="btn subtle" on:click=move |_| state.cancel(row)>"Cancel"</button> })}
                 <span class="keys">{hint}</span>
             </div>

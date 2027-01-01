@@ -1,14 +1,15 @@
 //! What the person wrote from this page that is out of sight and not with the daemon, under the page's
 //! title: what the page keeps of their answers whose box it does not have ([`Replies::apart`]), and a line
 //! for each thing closed over words that were typed in the panel and not sent, which stay in the panel
-//! ([`Panel::closed_over_words`]).
+//! ([`Panel::closed_over_words`]). And what stands beside the Answer of a question that holds other words
+//! ([`Replies::beside_answer`]), with the same choices.
 
 use super::{KeptApart, NamedBy, Replies, SentReply};
 use crate::companion::answer::send_again;
 use crate::companion::overlay::{ClosedOverWords, Panel};
 use crate::companion::this_page::OpenLink;
 use crate::companion::Connected;
-use crate::{fmt, route};
+use crate::{fmt, route, session};
 use ankurah::EntityId;
 use fwd_core::session_view::Document;
 use leptos::prelude::*;
@@ -32,7 +33,7 @@ pub fn RepliesApart(doc: Signal<Option<Document>>, panel: Panel) -> impl IntoVie
                 <section class="replies-apart" role="status">
                     <For each=move || apart.get() key=|apart| *apart children=move |apart| match apart {
                         KeptApart::Typed(question) => view! { <TypedApart question=question/> }.into_any(),
-                        KeptApart::Sent(reply) => view! { <ReplyApart reply=reply/> }.into_any(),
+                        KeptApart::Sent(reply) => view! { <ReplyApart reply=reply writing=is_writing()/> }.into_any(),
                     }/>
                     <For each=move || closed.get() key=|closed| closed.thing children=|closed| {
                         view! { <TypedInPanel closed=closed/> }
@@ -43,11 +44,63 @@ pub fn RepliesApart(doc: Signal<Option<Document>>, panel: Panel) -> impl IntoVie
     }
 }
 
-/// The reply `reply`, apart from its box: that it is being sent or why the daemon has not confirmed it, and
-/// the person's three choices: to send it again, once they have looked at the thread it was sent to; to copy
-/// it, as before a reload of the page, which drops it; or to dismiss it.
+/// The replies that stand beside the Answer of `question`.
 #[component]
-fn ReplyApart(reply: SentReply) -> impl IntoView {
+pub fn BesideAnswer(question: EntityId) -> impl IntoView {
+    let replies = expect_context::<RwSignal<Replies>>();
+    let beside = Memo::new(move |_| replies.with(|r| r.beside_answer(question)));
+    view! {
+        <For each=move || beside.get() key=|reply| *reply children=|reply| {
+            view! { <ReplyBeside reply=reply writing=is_writing()/> }
+        }/>
+    }
+}
+
+/// Whether a write of the page is under way.
+fn is_writing() -> Signal<bool> {
+    Signal::derive(|| session::writes_under_way().get() > 0)
+}
+
+/// What "Send again" says while it is held for another write.
+const WHILE_WRITING: &str = "This page is still sending something. You can send this again once that is done.";
+
+/// The reply `reply`, apart from its box ([`kept_reply`]).
+#[component]
+fn ReplyApart(reply: SentReply, writing: Signal<bool>) -> impl IntoView {
+    kept_reply(reply, writing, move |named, became, words, choices| {
+        apart_article(named, became, words, choices, reply.opened()).into_any()
+    })
+}
+
+/// The reply `reply`, beside the Answer it was sent from ([`kept_reply`]), which names it already and has its
+/// question's "open".
+#[component]
+fn ReplyBeside(reply: SentReply, writing: Signal<bool>) -> impl IntoView {
+    kept_reply(reply, writing, |_, became, words, choices| {
+        view! {
+            <article class="reply-apart reply-beside" role="status">
+                {became}
+                <p class="reply-apart-words">{words}</p>
+                <div class="record-footer">
+                    <span class="reply-apart-actions">{choices}</span>
+                </div>
+            </article>
+        }
+        .into_any()
+    })
+}
+
+/// What `draw` makes of the reply `reply`, which is kept: of what it is named by, that it is being sent or why
+/// the daemon has not confirmed it, its words, and the person's three choices: to send it again, once they have
+/// looked at the thread it was sent to; to copy it, as before a reload of the page, which drops it; or to
+/// dismiss it. It is not sent again while a write of the page is under way, which `writing` says: that may be
+/// the same reply, sent from the box that still has its words, and the page hears that it arrived only as the
+/// write ends.
+fn kept_reply(
+    reply: SentReply,
+    writing: Signal<bool>,
+    draw: impl Fn(NamedBy, AnyView, String, AnyView) -> AnyView + Send + 'static,
+) -> impl IntoView {
     let replies = expect_context::<RwSignal<Replies>>();
     let Connected(connected) = expect_context::<Connected>();
     // Nothing once the reply is gone, confirmed or dismissed.
@@ -66,7 +119,9 @@ fn ReplyApart(reply: SentReply) -> impl IntoView {
                 None => view! { <p class="muted">"being sent…"</p> }.into_any(),
             };
             let choices = view! {
-                <button type="button" class="btn primary" disabled=move || sending || !connected.get()
+                <button type="button" class="btn primary"
+                    disabled=move || sending || writing.get() || !connected.get()
+                    title=move || writing.get().then_some(WHILE_WRITING)
                     on:click=move |_| send_again(replies, reply)>
                     "Send again"
                 </button>
@@ -76,7 +131,7 @@ fn ReplyApart(reply: SentReply) -> impl IntoView {
                     "Dismiss"
                 </button>
             };
-            apart_article(named, became, words, choices.into_any(), reply.opened())
+            draw(named, became, words, choices.into_any())
         })
     }
 }
@@ -212,21 +267,59 @@ mod tests {
         assert!(html.contains(&to) && html.contains(">open<") && !html.contains("<button"), "{html}");
     }
 
-    /// A reply that the daemon has not confirmed offers, in this order, to send it again, to copy it and to
-    /// dismiss it, and then "open".
-    #[test]
-    fn a_reply_set_apart_offers_to_send_it_again_to_copy_it_and_to_dismiss_it() {
-        let html = Owner::new().with(|| {
-            let (mut replies, reply) = (Replies::default(), SentReply::from_row(id(1)));
-            replies.start(reply, "Which shelf takes the atlas?".into(), "The bottom one.".into());
+    /// What the page draws of an answer that the daemon has not confirmed, while a write of the page is under way
+    /// or while none is.
+    fn unconfirmed(writing: bool) -> String {
+        Owner::new().with(|| {
+            let mut replies = Replies::default();
+            let reply = replies.start(id(1), "Which shelf takes the atlas?".into(), "The bottom one.".into()).unwrap();
             replies.end(reply, Err(anyhow!("it may or may not have reached the daemon")));
             provide_context(RwSignal::new(replies));
             provide_context(Connected(Signal::stored(true)));
             provide_context(page());
-            view! { <ReplyApart reply=reply/> }.to_html()
-        });
+            view! { <ReplyApart reply=reply writing=Signal::stored(writing)/> }.to_html()
+        })
+    }
+
+    /// A reply that the daemon has not confirmed offers, in this order, to send it again, to copy it and to
+    /// dismiss it, and then "open".
+    #[test]
+    fn a_reply_set_apart_offers_to_send_it_again_to_copy_it_and_to_dismiss_it() {
+        let html = unconfirmed(false);
         let at = |said: &str| html.find(said).unwrap_or_else(|| panic!("no `{said}`: {html}"));
         let order = ["The bottom one.", ">Send again", ">Copy", ">Dismiss", ">open<"].map(at);
         assert!(order.is_sorted(), "{html}");
+    }
+
+    /// Beside an Answer that holds other words, a reply says why it was not sent, with its words and the same
+    /// three choices; the Answer's own line names the question and opens it.
+    #[test]
+    fn a_reply_beside_an_answer_has_its_reason_its_words_and_the_same_choices() {
+        let html = Owner::new().with(|| {
+            let mut replies = Replies::default();
+            let reply = replies.start(id(1), "Which shelf takes the atlas?".into(), "The bottom one.".into()).unwrap();
+            replies.type_answer(id(1), "Which shelf takes the atlas?".into(), "The top one.".into());
+            replies.end(reply, Err(anyhow!("nothing was sent")));
+            provide_context(RwSignal::new(replies));
+            provide_context(Connected(Signal::stored(true)));
+            view! { <BesideAnswer question=id(1)/> }.to_html()
+        });
+        let at = |said: &str| html.find(said).unwrap_or_else(|| panic!("no `{said}`: {html}"));
+        let order = ["nothing was sent", "The bottom one.", ">Send again", ">Copy", ">Dismiss"].map(at);
+        assert!(order.is_sorted(), "{html}");
+        assert!(!html.contains("The top one.") && !html.contains("atlas") && !html.contains(">open<"), "{html}");
+    }
+
+    /// The person sends a reply from the box that has its words back, and closes the panel at once: where the
+    /// reply stands apart, "Send again" is held until that write is over, and says why. It is free then, where
+    /// the reply stands apart yet.
+    #[test]
+    fn a_reply_is_not_sent_again_while_a_write_is_under_way() {
+        for writing in [true, false] {
+            let html = unconfirmed(writing);
+            let button = html.split("<button").find(|button| button.contains("Send again")).expect("the button");
+            assert_eq!(button.contains(" disabled"), writing, "{button}");
+            assert_eq!(button.contains(WHILE_WRITING), writing, "{button}");
+        }
     }
 }

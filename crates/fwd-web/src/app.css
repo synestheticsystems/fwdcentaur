@@ -1065,6 +1065,8 @@ summary.record-head[hidden] { display: none; }
    why, and what the person can do; and a line for a thing closed over words typed there and not sent. */
 .replies-apart { padding: 10px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
 .reply-apart + .reply-apart { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+/* One beside an Answer that holds other words by then. */
+.reply-beside { margin-top: 14px; }
 .reply-apart p { margin: 0; }
 .reply-apart .error, .reply-apart .muted { margin-top: 4px; font-size: calc(12rem / 14); }
 .reply-apart .reply-apart-words { margin-top: 7px; padding: 6px 9px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
@@ -1080,11 +1082,11 @@ summary.record-head[hidden] { display: none; }
 }
 /* What is open over the view (companion/overlay.rs), in a layer fixed to the window and beneath a
    lozenge's preview, so that the view beneath keeps its layout and its place, and with nothing open is
-   as if the layer were not there. Each thing open has a level that scrolls by itself under the
-   panel's bar; the last shows, and the others are invisible as they stand, which keeps the place each
-   is scrolled to. Up to 900 px the panel fills the window under the view's own title line, and the view
-   beneath is invisible and holds still; wider, it stands at the right edge, 560 px wide or what leaves
-   the view 380, and the view keeps the room at its left. */
+   as if the layer were not there. Each thing open has a level, whose content scrolls by itself under
+   the panel's bar, and under the note where one stands; the last shows, and the others are invisible as
+   they stand, which keeps the place each is scrolled to. Up to 900 px the panel fills the window under
+   the view's own title line, and the view beneath is invisible and holds still; wider, it stands at the
+   right edge, 560 px wide or what leaves the view 380, and the view keeps the room at its left. */
 .companion-column, .overlay { --overlay-width: min(560px, 100vw - 380px); }
 .overlay { position: fixed; z-index: 10; inset: 0; display: flex; flex-direction: column; background: var(--panel); visibility: hidden; }
 .overlay.open, .overlay.open .overlay-level.shown { visibility: visible; }
@@ -1092,10 +1094,14 @@ summary.record-head[hidden] { display: none; }
 .overlay-head { flex: none; width: 100%; max-width: 760px; margin: 0 auto; }
 .overlay > .panel-bar { flex: none; margin: 0; padding: 9px 16px; border-bottom: 1px solid var(--line); }
 .overlay-levels { flex: 1; position: relative; min-height: 0; }
-.overlay-level { position: absolute; inset: 0; padding: 16px 16px 24px; overflow: auto; overscroll-behavior: contain; visibility: hidden; }
-.overlay-level > .reading-note { margin-top: 0; }
+.overlay-level { position: absolute; inset: 0; display: flex; flex-direction: column; visibility: hidden; }
+.overlay-level-content { flex: 1; position: relative; min-height: 0; padding: 16px 16px 24px; overflow: auto; overscroll-behavior: contain; }
+.overlay-level-content > .reading-note { margin-top: 0; }
+/* The note over a thread that may hold a reply of this page's own alone: a band above what scrolls. */
+.overlay-level > .reading-note { flex: none; margin: 0; padding: 8px 16px 8px 13px; border-bottom: 1px solid var(--line); background: var(--bg); }
 @container companion (min-width: 600px) {
-  .overlay > .panel-bar, .overlay-level { padding-inline: 20px; }
+  .overlay > .panel-bar, .overlay-level-content { padding-inline: 20px; }
+  .overlay-level > .reading-note { padding-inline: 17px 20px; }
 }
 @media (max-width: 900px) {
   .companion-column.beneath { visibility: hidden; }

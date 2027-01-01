@@ -9,7 +9,7 @@ use crate::companion::replies::{NamedBy, Replies};
 use crate::companion::Connected;
 use crate::followed::Answer;
 use crate::thread::unsent::UNSENT;
-use crate::thread::OnReplyEnded;
+use crate::thread::{ReplyEnded, ReplyKeeper};
 use crate::{empty, keys, message_row, session, store};
 use ankurah::EntityId;
 use leptos::prelude::*;
@@ -32,14 +32,16 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
         }
     });
     // The page keeps a reply that the connection left unconfirmed, for when the panel is closed over its box.
-    provide_context(OnReplyEnded::new(move |ended| {
+    let ended = move |ended: ReplyEnded| {
         let opened = things.try_with_untracked(|things| things.get(&level)?.clone().ok()).flatten();
         let named = match opened.filter(|opened| !opened.is_message()) {
             Some(opened) => NamedBy::Opened(opened.name_in_a_sentence()),
             None => NamedBy::Answered(untrack(|| message_row::title(ended.to))),
         };
         replies.try_update(|r| r.ended_in_panel(level.thing, named, ended));
-    }));
+    };
+    let sends_again = move |to, words: &str| replies.with(|r| r.sends_again_from_panel(level.thing, to, words));
+    provide_context(ReplyKeeper::new(ended, sends_again));
     let thing = Memo::new(move |_| things.with(|things| things.get(&level).cloned()));
     let shows = Memo::new(move |_| panel.shown.get() == Some(level.thing));
     let drawn = Memo::new(move |was: Option<&bool>| was == Some(&true) || shows.get());
@@ -97,25 +99,30 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
             </p>
         })
     };
+    // The app's store says which thread a message is in, and is open once something is drawn from it.
+    let in_thread = move |id| id == level.thing || (is_store_open() && message_row::is_in_thread_of(id, level.thing));
     view! {
         <div class="overlay-level" id=level.element_id() class:shown=move || shows.get()>
-            {note}
-            {unread}
-            <UnconfirmedReply thing=level.thing/>
-            {content}
+            <UnconfirmedReply in_thread=in_thread/>
+            <div class="overlay-level-content">
+                {note}
+                {unread}
+                {content}
+            </div>
         </div>
     }
 }
 
-/// What stands over the thread of `thing` while the page keeps a reply of the person's in it that the
-/// daemon has not confirmed: the thread is read through this page's own store, which may hold the reply
-/// though the daemon never had it. Reloading is offered once the daemon can answer, with what it costs:
-/// the page's copy of the reply may be the only one.
+/// What stands over a thread while the page keeps a reply of the person's that the daemon has not confirmed
+/// and that was written in it, which `in_thread` says of what the reply was written under: the thread is read
+/// through this page's own store, which may hold the reply though the daemon never had it. Reloading is offered
+/// once the daemon can answer, with what it costs: the page's copy of the reply may be the only one. It stands
+/// above what scrolls, since a long thread opens at its reply box, with its top out of sight.
 #[component]
-fn UnconfirmedReply(thing: EntityId) -> impl IntoView {
+fn UnconfirmedReply(in_thread: impl Fn(EntityId) -> bool + Send + Sync + 'static) -> impl IntoView {
     let replies = expect_context::<RwSignal<Replies>>();
     let connected = expect_context::<Connected>().0;
-    let stands = Memo::new(move |_| replies.with(|r| r.unconfirmed_in(thing)));
+    let stands = Memo::new(move |_| replies.with(|r| r.unconfirmed_in(&in_thread)));
     move || {
         stands.get().then(|| {
             view! {
@@ -183,7 +190,7 @@ fn told_apart(typed: impl Iterator<Item = String>, is_kept: impl Fn(&str) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::companion::replies::SentReply;
+    use crate::companion::replies::{KeptApart, SentReply};
     use crate::companion::this_page::tests::id;
     use anyhow::anyhow;
     use fwd_core::project_graph::ProjectGraphError;
@@ -216,43 +223,78 @@ mod tests {
         assert_eq!(held(&["And the globe?"]), Words::Unsent);
     }
 
-    /// The note over the thread of the question `thing` on a page that keeps `replies` and is `connected`.
-    fn note(replies: Replies, connected: bool, thing: EntityId) -> String {
+    const ATLAS: &str = "Which shelf takes the atlas?";
+
+    fn unconfirmed() -> anyhow::Error {
+        ProjectGraphError::MayNotHaveReached(None).into()
+    }
+
+    /// The page's own replies once "The top one." was sent from the row of question 1 and ended for each of the
+    /// reasons `ended` in turn, sent again after each but the last; and once more then, where `again` says so.
+    fn answered(ended: Vec<anyhow::Error>, again: bool) -> (Replies, SentReply) {
+        let mut replies = Replies::default();
+        let reply = replies.start(id(1), ATLAS.into(), "The top one.".into()).expect("nothing else is being sent");
+        for (at, why) in ended.into_iter().enumerate() {
+            assert!(at == 0 || replies.start_again(reply));
+            replies.end(reply, Err(why));
+        }
+        assert!(!again || replies.start_again(reply));
+        (replies, reply)
+    }
+
+    /// The note over a thread that the messages `in_thread` are in, on a page that keeps `replies` and is
+    /// `connected`.
+    fn note(replies: Replies, connected: bool, in_thread: &'static [u8]) -> String {
         Owner::new().with(|| {
             provide_context(RwSignal::new(replies));
             provide_context(Connected(Signal::stored(connected)));
-            view! { <UnconfirmedReply thing=thing/> }.to_html()
+            let in_thread = |at| in_thread.iter().any(|message| id(*message) == at);
+            view! { <UnconfirmedReply in_thread=in_thread/> }.to_html()
         })
     }
 
     /// An answer sent from the row of question 1 may not have reached the daemon: its thread has the note,
-    /// with what reloads the page once the connection is back. The thread of question 2 has none, and neither
-    /// has that of a question whose reply is being sent or was refused.
+    /// with what reloads the page once the connection is back, whichever of its messages is open. The thread of
+    /// question 2 has none, and neither has that of a question whose reply is being sent for the first time or
+    /// was only ever refused.
     #[test]
     fn a_question_has_the_note_over_its_thread_while_a_reply_to_it_is_unconfirmed() {
-        let answered = |ended: Option<anyhow::Error>| {
-            let mut replies = Replies::default();
-            let reply = SentReply::from_row(id(1));
-            replies.start(reply, "Which shelf takes the atlas?".into(), "The top one.".into());
-            if let Some(why) = ended {
-                replies.end(reply, Err(why));
-            }
-            replies
-        };
-        let unconfirmed = || answered(Some(ProjectGraphError::MayNotHaveReached(None).into()));
         let says = "was not confirmed, so what stands below may be this page's own copy.";
-        let back = note(unconfirmed(), true, id(1));
+        let back = note(answered(vec![unconfirmed()], false).0, true, &[1, 5]);
         let costs = "A reload shows what fwd holds and drops what this page keeps: copy your reply first.";
         assert!(back.contains(says) && back.contains(costs) && back.contains("Reload page</button>"), "{back}");
-        let lost = note(unconfirmed(), false, id(1));
+        let lost = note(answered(vec![unconfirmed()], false).0, false, &[1, 5]);
         assert!(lost.contains(says) && !lost.to_lowercase().contains("reload"), "{lost}");
-        for (what, replies, thing) in [
-            ("another question", unconfirmed(), id(2)),
-            ("being sent", answered(None), id(1)),
-            ("refused", answered(Some(anyhow!("this page finds no such message to answer"))), id(1)),
-        ] {
-            let none = note(replies, true, thing);
+        let refused = || anyhow!("this page finds no such message to answer");
+        let cases: [(_, _, &[u8]); 3] = [
+            ("another question", answered(vec![unconfirmed()], false), &[2]),
+            ("being sent", answered(vec![], false), &[1]),
+            ("refused", answered(vec![refused()], false), &[1]),
+        ];
+        for (what, (replies, _), in_thread) in cases {
+            let none = note(replies, true, in_thread);
             assert!(!none.contains("reading-note"), "{what}: {none}");
         }
+    }
+
+    /// The answer whose first send was left unconfirmed is sent again, and is refused: the page's own copy of the
+    /// first stands in the thread as before, so the note does, also where the same box sends other words in its
+    /// place. It goes once the reply is confirmed, or dismissed.
+    #[test]
+    fn the_note_stands_while_an_unconfirmed_reply_is_sent_again_and_once_that_is_refused() {
+        let refused = || ProjectGraphError::NotConnected.into();
+        let has_note = |replies| note(replies, true, &[1]).contains("reading-note");
+        assert!(has_note(answered(vec![unconfirmed()], true).0), "being sent again");
+        assert!(has_note(answered(vec![unconfirmed(), refused()], false).0), "refused");
+        let (mut replies, _) = answered(vec![unconfirmed()], false);
+        replies.start(id(1), ATLAS.into(), "The bottom one.".into()).expect("nothing else is being sent");
+        assert!(has_note(replies), "other words in its place");
+
+        let (mut replies, reply) = answered(vec![unconfirmed()], true);
+        replies.end(reply, Ok(()));
+        assert!(!has_note(replies), "confirmed");
+        let (mut replies, reply) = answered(vec![unconfirmed(), refused()], false);
+        replies.dismiss(KeptApart::Sent(reply));
+        assert!(!has_note(replies), "dismissed");
     }
 }

@@ -29,7 +29,7 @@ use crate::scope_filter::{PageScope, ScopeChoice};
 use crate::session::{self, graph};
 use crate::steps::{self, Steps};
 use crate::thread::unsent::Apart;
-use crate::thread::{self, Hooks, Model, OnReplyEnded, ThreadState};
+use crate::thread::{self, Hooks, Model, ReplyKeeper, ThreadState};
 use crate::{
     assignee, back, claim, fmt, keys, labels, lozenges, modes, new_task, page_state, references, scope_row, store,
     task_scopes,
@@ -498,7 +498,7 @@ fn Assignment(task: EntityId, may_change: Memo<bool>) -> impl IntoView {
 /// task. that is redundant."), and whose lozenges show under "Relations".
 #[component]
 fn TaskThread(id: EntityId, me: EntityId) -> impl IntoView {
-    let hooks = Hooks { reply_ended: OnReplyEnded::given(), ..Hooks::default() };
+    let hooks = Hooks { reply_keeper: ReplyKeeper::given(), ..Hooks::default() };
     thread::rows_beneath(ThreadState::new(me), id, id, Models::one(Model::Task), hooks)
 }
 
