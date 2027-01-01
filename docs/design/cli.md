@@ -366,10 +366,16 @@ Keyed by its conversation, as in a terminal, it may be an agent relaunched to ca
 fwd: nothing to show: no principal is bound to the agent claude-code:<conversation>/main in any project; name yourself with `fwd principal add <name> --role <role>`, or `fwd principal add <name> --succeeds <old name>` when this session carries on another's work
 ```
 
-Where no principal at work is bound to the own thread of a session named with `--session`, the line names the session as the command did, by its key. Whoever runs the command may be none of that session's agents, so nobody is told to name themselves: the line ends as the person's view of a session nobody is bound to does, in the same words (`COMES_TO_BE_BOUND` in `crates/fwd-core/src/session_view.rs`), which are the JSON's `fix` too:
+Where no principal at work is bound to the own thread of a session named with `--session`, the line names the session as the command did, by its key. Whoever runs the command may be none of that session's agents, so nobody is told to name themselves. Where no principal was ever bound to the own thread, the line ends as the person's view of a session nobody was ever bound to does, in the same words (`COMES_TO_BE_BOUND` in `crates/fwd-core/src/session_view.rs`), which are the JSON's `fix` too:
 
 ```text
 fwd: nothing to show: no principal is bound to the own thread of the session <session> in any project. Its agent names itself with `fwd principal add <name> --role <role>`, or a principal that exists already is bound to it (`fwd principal bind`).
+```
+
+Where every principal bound to it has retired, its agent can take neither of those ways in a project it retired in, since a retired principal still holds its subject. The line then says that only retired ones are bound, and ends, as the JSON's `fix` does, with the command that brings one back, which its own agent runs. The person's view of a session whose principals have all retired says that alone, since it is the person's, who does not run that command:
+
+```text
+fwd: nothing to show: no principal is bound to the own thread of the session <session> in any project, except retired ones. Its agent comes back with `fwd principal add <its own name>`, run in the project it retired in.
 ```
 
 It sets no limit to the questions, the active tasks, the intentions and the memories it lists: what keeps those lists short is that the agent goes through them and closes what no longer matters, not a cut (D332, "Old questions are not collapsed behind a count: a page that spills over is in debt, and past a threshold the asker re-evaluates its questions or stops for answers"). Of the ready tasks, which nobody has taken, it lists the first ten, and of the unread notifications, which are mail, the first twenty; where it leaves out no more than those, its last line says how many of how many it shows and which commands list the rest, as `task list` says its own cut.

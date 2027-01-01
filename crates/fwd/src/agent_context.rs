@@ -40,6 +40,7 @@ use fwd_core::session_view::COMES_TO_BE_BOUND;
 use fwd_core::subject::{self, SessionName};
 use fwd_core::working_set::{self, Addressee, Asking, Extent, Holder, Holding, Known, Record, RecordKind, SectionKind};
 use memories::Memories;
+use own_thread::OwnThread;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::future::Future;
@@ -59,6 +60,13 @@ const LISTED_UNREAD: usize = 20;
 const NAME_YOURSELF: &str = "fwd principal add <name> --role <role>";
 const SUCCEED: &str = "fwd principal add <name> --succeeds <old name>";
 
+/// How a session's own thread comes back where every principal bound to it has retired, said to
+/// whoever names the session and may be none of its agents. To name itself anew, or to be bound to
+/// another principal, is refused it in a retired one's project, whose subject that one still holds;
+/// its own name, given by the agent itself, brings the retired one back (`fwd_core::ops::add_principal`).
+const COMES_BACK: &str =
+    "Its agent comes back with `fwd principal add <its own name>`, run in the project it retired in.";
+
 /// Whose working set `fwd context` reads where no principal is named: an agent's, by the ids its
 /// command carries, the stamp's or the hook's; or the own thread's of the session `--session` names,
 /// found as the person's view of the session finds it (`subject::SessionName::find`).
@@ -73,8 +81,9 @@ pub(crate) enum ContextOf {
 enum ReadFor {
     /// The agent that runs the command, by its subject, and where its session's key comes from.
     Itself { subject: String, origin: Origin },
-    /// The own thread of the session `--session` names, by that name.
-    OwnThreadOf(SessionName),
+    /// The own thread of the session `--session` names, by that name, and whether a principal was
+    /// ever bound to it: where one was and none is at work, every one has retired.
+    OwnThreadOf { session: SessionName, ever_bound: bool },
 }
 
 /// How an agent no principal is bound to comes to hold work, by what fwd knows of its session.
@@ -95,10 +104,14 @@ enum WayIn {
     /// agent of its own; with what it is told then (`session_key::Origin::awaiting_the_app`), which a
     /// refused write tells it too.
     AwaitTheApp(String),
-    /// It is the agent of a session the command names, and whoever runs the command may be none of that
-    /// session's agents, so that nobody is told to name themselves: the line says of the session what the
-    /// person's view of it says (`fwd_core::session_view::COMES_TO_BE_BOUND`).
+    /// It is the own thread of a session the command names, which no principal was ever bound to.
+    /// Whoever runs the command may be none of that session's agents, so that nobody is told to name
+    /// themselves: the line says of the session what the person's view of it says
+    /// (`fwd_core::session_view::COMES_TO_BE_BOUND`).
     AsItsViewSays,
+    /// It is the own thread of a session the command names, and every principal bound to it has
+    /// retired: it comes back as one of those ([`COMES_BACK`]).
+    ComeBack,
 }
 
 /// `fwd context` for the agent `context_of` names. It runs from any directory, joining the daemon
@@ -149,9 +162,13 @@ pub(crate) async fn for_agent(
                 anyhow::Ok((name.find(&client.graph, &known).await?, known))
             };
             let (named, known) = client.while_connected(find).await?;
-            let subject = own_thread::subject_at_work(&named, &known)?;
+            let (subject, ever_bound) = match OwnThread::find(&named, &known)? {
+                OwnThread::AtWork(subject) => (Some(subject), true),
+                OwnThread::AllRetired => (None, true),
+                OwnThread::NeverBound => (None, false),
+            };
             let session = named.name.to_string();
-            (subject, None, ReadFor::OwnThreadOf(named.name), Some(session))
+            (subject, None, ReadFor::OwnThreadOf { session: named.name, ever_bound }, Some(session))
         }
     };
     let read = async {
@@ -663,6 +680,7 @@ impl Contents {
                 }
                 WayIn::AwaitTheApp(words) => words,
                 WayIn::AsItsViewSays => COMES_TO_BE_BOUND.to_string(),
+                WayIn::ComeBack => COMES_BACK.to_string(),
             };
             return json!({"state": "unbound", "page": self.page, "fix": fix});
         }
@@ -711,7 +729,7 @@ impl Contents {
     fn unbound_line(&self) -> String {
         let whom = match &self.agent {
             Some(ReadFor::Itself { subject, .. }) => subject::words(subject),
-            Some(ReadFor::OwnThreadOf(session)) => format!("the own thread of the session {session}"),
+            Some(ReadFor::OwnThreadOf { session, .. }) => format!("the own thread of the session {session}"),
             None => "this agent".to_string(),
         };
         let unbound = format!("fwd: nothing to show: no principal is bound to {whom} in any project");
@@ -722,16 +740,18 @@ impl Contents {
             ),
             WayIn::AwaitTheApp(words) => format!("{unbound}; {words}"),
             WayIn::AsItsViewSays => format!("{unbound}. {COMES_TO_BE_BOUND}"),
+            WayIn::ComeBack => format!("{unbound}, except retired ones. {COMES_BACK}"),
         }
     }
 
     /// How an agent no principal is bound to comes to hold work, by where its session's key comes
     /// from ([`WayIn`]): never by succession where the command carries an app id whose record lists
     /// anything, and never by naming itself inside a desktop session fwd knows. For a session the
-    /// command names, what the person's view of it says, wherever its key comes from.
+    /// command names, wherever its key comes from, by whether its own thread ever had a principal.
     fn way_in(&self) -> WayIn {
         let origin = match &self.agent {
-            Some(ReadFor::OwnThreadOf(_)) => return WayIn::AsItsViewSays,
+            Some(ReadFor::OwnThreadOf { ever_bound: true, .. }) => return WayIn::ComeBack,
+            Some(ReadFor::OwnThreadOf { ever_bound: false, .. }) => return WayIn::AsItsViewSays,
             Some(ReadFor::Itself { origin, .. }) => Some(origin),
             None => None,
         };

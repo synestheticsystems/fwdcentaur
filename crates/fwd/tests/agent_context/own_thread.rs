@@ -35,8 +35,8 @@ fn refused(s: &Scratch, name: &str) -> Result<String> {
 
 /// A skill names the session on the command, since nothing stamps a command it runs as it loads:
 /// `--session` reads what the session's own thread holds, whoever runs it, a subagent's stamp
-/// included, and writes nothing, and only `fwd context` takes it. A session no principal is bound
-/// to gets one line, which names it as the command did and says how a principal comes to be bound to
+/// included, and writes nothing, and only `fwd context` takes it. A session no principal was ever
+/// bound to gets one line, which names it as the command did and says how a principal comes to be bound to
 /// it in the words of the person's view of it, exit 0, and in JSON a state that says so in the same.
 #[test]
 fn a_session_named_on_the_command_reads_as_its_own_thread_whoever_runs_it_and_writes_nothing() -> Result<()> {
@@ -144,27 +144,40 @@ async fn the_own_thread_of_a_session_of_any_issuer_is_read_by_either_name_and_ei
 }
 
 /// A session whose subagent has a principal, and whose own thread has none, or one that retired, has
-/// nothing to show, and the line names the session as the command did.
+/// nothing to show. The line names the session as the command did and tells the two apart: an own
+/// thread never bound is told how it comes to be, and one whose principal retired how its agent comes
+/// back, in text and as the JSON's `fix`. What the second says is so: the agent runs it, with no role
+/// given, and is read for again, where naming itself anew is refused it.
 #[test]
-fn a_session_with_nobody_at_work_on_its_own_thread_has_nothing_to_show() -> Result<()> {
+fn an_own_thread_with_nobody_at_work_has_nothing_to_show_and_a_retired_one_is_told_how_it_comes_back() -> Result<()> {
     let s = Scratch::new()?;
     s.json(&s.alpha, Some("a1"), &["principal", "add", "impl-a1", "--role", "implementer"])?;
     let in_full = format!("claude-code:{SESSION}");
-    let says_so = || -> Result<()> {
+    let says = |but: &str, fix: &str| -> Result<()> {
         for name in [SESSION, &in_full] {
-            let text = of_session(&s, name, &[])?;
-            let nobody = format!(
-                "fwd: nothing to show: no principal is bound to the own thread of the session {name} in any project."
+            assert_eq!(
+                of_session(&s, name, &[])?,
+                format!("fwd: nothing to show: no principal is bound to the own thread of the session {name} in any project{but}. {fix}\n")
             );
-            assert!(text.starts_with(&nobody), "{text}");
+            let state = s.json(&s.alpha, None, &["context", "--session", name])?;
+            assert_eq!((&state["state"], &state["fix"]), (&json!("unbound"), &json!(fix)));
         }
         Ok(())
     };
-    says_so()?;
+    says("", "Its agent names itself with `fwd principal add <name> --role <role>`, or a principal that exists already is bound to it (`fwd principal bind`).")?;
     s.json(&s.alpha, Some("main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
     assert!(of_session(&s, SESSION, &[])?.contains("lead-sam"));
     s.json(&s.alpha, Some("main"), &["principal", "retire", "lead-sam"])?;
-    says_so()
+    says(
+        ", except retired ones",
+        "Its agent comes back with `fwd principal add <its own name>`, run in the project it retired in.",
+    )?;
+    let anew = s.command(&s.alpha, Some("main"), &["principal", "add", "lead-anew", "--role", "lead"]).output()?;
+    let refused = String::from_utf8(anew.stderr)?;
+    assert!(!anew.status.success() && refused.contains("which is @lead-sam already"), "{refused}");
+    s.json(&s.alpha, Some("main"), &["principal", "add", "lead-sam"])?;
+    assert!(of_session(&s, SESSION, &[])?.contains("lead-sam"));
+    Ok(())
 }
 
 /// A key two sessions have names neither: the command says both full ids and reads nothing. By its
