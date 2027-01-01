@@ -44,7 +44,8 @@ how to build, configure, connect and run it, and what to do when something is wr
   has stayed away for some minutes though the server gives it a new ticket. It first asks whether the
   server gives the page, because a load that fails leaves nothing of fwd on the screen. A token the
   server refuses with a 401, whatever the answer's body, ends the pairing, and the page shows a code
-  again; no other failure does, so a server that is down unpairs no display.
+  again; no other failure does, so a server that is down unpairs no display. A program that does not
+  start, or stops on an error, is loaded again by the short script in `wallboard-cloud.html`.
 - **Rust** draws: `wallboard.rs` fetches the configuration and mounts the display, and works out each
   card's availability from its prerequisites, which the store follows wherever they are; its child `wallboard/settings.rs` holds the
   typed settings; the renderer, `graph/wallboard_render.rs`, and the packing,

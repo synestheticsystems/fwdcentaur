@@ -11,6 +11,31 @@
     <link data-trunk rel="css" href="src/wallboard/wallboard.css" />
     <link data-trunk rel="css" href="src/wallboard/hosted/pairing.css" />
     <link data-trunk rel="copy-file" href="assets/mark.png" />
+    <!-- Loads the page again when its program does not start, or stops on an error. Everything else on the
+         page is the program's own, recovery included, and nobody stands at the display to load it again. -->
+    <script>
+      (() => {
+        // Room for the program to arrive over a slow link, which a page loaded again would only cut off.
+        const START_LIMIT = 5 * 60_000;
+        // Between tries, and before the first, so that what the page says of an error can be read.
+        const WAIT = 60_000, ANSWER_LIMIT = 20_000;
+        let waiting = false;
+        const loadAgain = () => {
+          if (waiting) return;
+          waiting = true;
+          setTimeout(async () => {
+            waiting = false;
+            // A load that fails leaves the browser's own error page, which tries nothing: load only a
+            // page that the server gives now.
+            const given = await fetch(location.href, { cache: 'no-store', signal: AbortSignal.timeout(ANSWER_LIMIT) })
+              .then(answer => answer.ok ? answer.text() : '').catch(() => '');
+            if (given.includes(`<title>${document.title}</title>`)) location.reload(); else loadAgain();
+          }, WAIT);
+        };
+        setTimeout(() => { if (!document.querySelector('.wallboard')) loadAgain(); }, START_LIMIT);
+        window.addEventListener('fwd:state', event => { if (event.detail === 'failed') loadAgain(); });
+      })();
+    </script>
   </head>
   <body></body>
 </html>
