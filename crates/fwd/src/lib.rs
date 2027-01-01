@@ -702,10 +702,10 @@ enum PrincipalCommand {
     },
     /// Name yourself as an agent and select your role: the agent with this name belongs to the project
     /// from now on, so the page's pickers offer it. Run from a Claude Code session with the fwd
-    /// plugin, or with neither `--as` nor FWD_AS from the shell of a Codex thread that has no
-    /// principal here, it binds the principal to the agent that runs it, whose commands act as it from
-    /// then on with no `--as`; elsewhere `--as <name>` acts as it. Made when no principal has the
-    /// name. Choose a name no other principal of the project has (`fwd principal list --all`): a name
+    /// plugin, or with neither `--as` nor FWD_AS from the shell of a Codex thread, outside any Claude
+    /// Code session, that has no principal here, it binds the principal to the agent that runs it,
+    /// whose commands act as it from then on with no `--as`; elsewhere `--as <name>` acts as it. Made
+    /// when no principal has the name. Choose a name no other principal of the project has (`fwd principal list --all`): a name
     /// one principal has is refused, saying whose it is, unless you act as that principal (the one
     /// your agent is bound to, or without the plugin `--as` or FWD_AS naming it), when it brings it
     /// back after it retired, as a subagent that retired itself does when its lead resumes it, or
@@ -804,8 +804,8 @@ enum PrincipalCommand {
         handle: String,
     },
     /// Take over a principal that no agent is bound to, such as one you worked as by `--as`, from a
-    /// Codex thread's shell or a Claude Code session with the fwd plugin, so that this agent's
-    /// commands act as it from now on. A retired one stays retired until `fwd principal add <its
+    /// Codex thread's shell, outside any Claude Code session, or a Claude Code session with the fwd
+    /// plugin, so that this agent's commands act as it from now on. A retired one stays retired until `fwd principal add <its
     /// name>`, given neither `--as` nor FWD_AS, brings it back. The name is said twice, `fwd --as
     /// claude principal bind claude`, since it is done once and on purpose. Refused from any other
     /// shell; and for an agent bound already, for a person, and for a principal another agent is bound

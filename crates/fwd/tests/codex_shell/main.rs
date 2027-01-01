@@ -476,7 +476,8 @@ fn the_retirement_a_split_thread_is_told_names_the_project_the_command_was_sent_
 
 /// A thread's own retired principal does not come back while another at work is bound to the thread's id
 /// under another session: two at work would make it two agents, and the daemon's MCP endpoint would
-/// refuse it under both. Once the other has retired, it comes back.
+/// refuse it under both. Once the other has retired, it comes back. A command that names it by `--as`
+/// brings it back even so, as from any shell.
 #[test]
 fn a_retired_principal_does_not_come_back_beside_one_of_another_session() -> Result<()> {
     let s = Scratch::new()?;
@@ -490,6 +491,10 @@ fn a_retired_principal_does_not_come_back_beside_one_of_another_session() -> Res
     let refused = s.refusal(&first, &come_back)?;
     assert!(refused.contains(&format!("is bound to @impl-old as {}", subject(OTHER, SPAWNED))), "{refused}");
     assert_eq!(s.principal("impl-zed")?["active"], false);
+    s.json(&s.alpha, &first, &[&["--as", "impl-zed"][..], &come_back].concat())?;
+    assert_eq!(s.principal("impl-zed")?["active"], true);
+    s.json(&s.alpha, &[], &["principal", "retire", "impl-zed"])?;
+
     assert_eq!(s.typed(&s.alpha, &[], printed(&refused, "principal retire")?)?.status, Some(0));
     s.json(&s.alpha, &first, &come_back)?;
     assert_eq!(s.whoami(&s.alpha, &first)?, (json!("impl-zed"), json!(subject(ROOT, SPAWNED))));
