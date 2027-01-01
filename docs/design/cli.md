@@ -313,6 +313,7 @@ Names are for people to read, so both renames take any text but a blank one, and
 fwd session attach --scope S3 --harness claude --session-id $CLAUDE_SESSION_ID [--messaging-socket $CLAUDE_CODE_MESSAGING_SOCKET]
 fwd session detach
 fwd session view <session> [--follow]   # the person's view of a session of any agent, by its key, its full id (<issuer>:<key>) or any of its recorded conversations, one JSON document a line, for a pane ("The person's view of a session", below)
+fwd session fading [<session>]         # what a session's agents hold, each thing with its age and whether by it the thing stands, fades or is forgotten; hidden from the help ("What a session holds, by its age", below)
 fwd session stop-check --format hook   # emits Stop-hook JSON: block with unread inbox, else {}
 fwd session stamp                      # the fwd plugin's PreToolUse hook on Bash: reads the hook's JSON on standard input and, for a command made only of fwd (never admin, daemon, init, ui or project), cd and filters reading fwd's output, in a call that does not ask to run outside the sandbox, prints the JSON that approves it with FWD_CLAUDE_SESSION and FWD_CLAUDE_AGENT, and in the desktop app FWD_CLAUDE_APP_SESSION, exported before it, the call's other arguments as given; prints nothing for any other command or call; needs no project and no daemon
 fwd context [--session <session>] [--include questions,assigned,unread,ready,memories] [--max-chars N] [--timeout S] [--format hook]   # what the agent holds, in one read
@@ -483,6 +484,34 @@ With `--follow` it prints the document at once, then again whenever it differs f
 Timers serve the rest. An empty line comes every 30 seconds while the stream is healthy, connected and its last read good, and goes on while a read runs, so that a reader tells a quiet stream from a hung one (no empty line for 90 seconds means stale). One observer of the daemon's loss lives as long as the connection: a socket closed for ten seconds, or the daemon come back on another port, or a live query Ankurah gave up on, prints the last document again with no page and a line saying so, and the stream joins the daemon again, after 1 s, then 2 s, doubling up to 30 s, never starting one, as `fwd watch` does; the fresh document follows. A read that fails with the daemon in reach prints the last document with a line saying why in plain words, and is tried again after the same waits until one succeeds; no empty line comes meanwhile.
 
 The process ends by itself, with exit 0, in two cases. The daemon answers running another build than its own, which it checks at its first join, at each join after the daemon was out of reach, and when the socket comes back on the same port, as it does when an install restarts the daemon; a check that could not be made is made again until it is. It says so in a line on standard error, so that whatever runs it starts the build now installed. And its reader is gone: a write that finds standard output closed ends it quietly, and so does finding, at a tick of its timers (the empty line's, a wait before joining again or reading again), that the process that started it is gone, so that one whose reader went while the daemon was out of reach does not wait for ever.
+
+### What a session holds, by its age
+
+```sh
+fwd session fading [<session>] [--format json]
+```
+
+`fwd session fading` says of each thing that a session's agents hold, in every project, how old it is to the session and whether by that it stands there, fades or is forgotten (`data-model.md`, "The age of a thing in a session", "What stands, fades and is forgotten" and "What is a use of a thing in a session"; `crates/fwd/src/fading.rs`). It is there to see what would fade beside what is used, before anything goes by it: no list, no view, no page and no other command shows an answer of it or leaves a thing out for one, and it closes, ends and takes off nothing. So it is hidden from `fwd session --help`.
+
+The things are the questions the session's agents asked or are asked, the tasks assigned to them, the intentions assigned to its own thread and the open memories attached to any of them, each once. They are printed by kind, in each the oldest to the session first and last those whose age is not known, and how many of each kind stand, fade, are forgotten and are not known is said with them. As JSON:
+
+```json
+{"session": "claude-code:s1",
+ "counts": {"question": {"stands": 0, "fades": 1, "forgotten": 0, "not_known": 0}, "...": {}},
+ "things": [
+   {"id": "K8sWq2Zr...", "kind": "question", "title": "Is the retry capped?", "fading": "fades",
+    "age": {"active_hours": 12, "clock_hours": 61, "given_by": "work"},
+    "last_uses": {"work": 1794606769000, "touch": null, "mention": null}}]}
+```
+
+- `session` is the session's full id, by its key as it is now, whichever of its names was given.
+- `counts` has every kind, `question`, `active_task` (in progress or in review), `waiting_task` (open, proposed or on hold), `intention` and `memory`, and under each every answer, a nought where there is none; the text gives the answers there are. Only a memory is ever `forgotten`.
+- `last_uses` is when the session last worked on the thing, touched it and mentioned it, each in milliseconds since the epoch, and null where it never did. It is null whole where the thing, or a record that may be a use of it, could not be read.
+- `age` counts from the use that `given_by` names, `work`, `touch` or `mention`: `active_hours` is the age that the answer goes by, and `clock_hours` the whole hours of the clock since that use, printed beside it to be compared and gone by nowhere. A mention counts as a use that was past the kind's first line when it was made, so a memory mentioned just now is 9 active hours old and 0 by the clock. The age is null, and the answer `not_known`, where the uses or the session's active hours could not be read. The age may differ from the one a row of the session's view carries, which counts from the moment that the row's tag dates.
+
+With no session named it is about the session of the agent that runs it, or, for a command that carries no agent's stamp, of the one that `--as` or `FWD_AS` names. Who is of no known session, a person or an agent that is bound to none, is refused. A session is named as `fwd session view` takes one ("The person's view of a session", above); a key that several sessions have is refused, with each one's full id, and so is a session to none of whose agents a principal was ever bound, since a name mistyped would else look like a session that holds nothing. It runs in a project, as most commands do, and prints the same in each.
+
+It writes no record of the project's work. Where it names no session it is a command of the agent's own, which opens the hour as an active one of the agent's session before it reads (`agents-and-inbox.md`, "The active hours of a session"), so that its own answer counts the hour. One that names a session is none of that session's, and opens no hour for anyone, as `fwd context --session` opens none.
 
 ## Inbox and notifications
 

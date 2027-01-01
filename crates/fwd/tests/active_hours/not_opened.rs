@@ -30,7 +30,12 @@ async fn a_person_and_an_agent_of_no_session_open_no_hour() -> Result<()> {
         succeeded(in_the_session)?;
     }
     succeeded(project.command("json", &["session", "view", "s1", "--as", "tester"]))?;
-    for args in [&["context", "--session", "s1"][..], &["context", "--session", "s2"], &["watch", "--timeout", "1"]] {
+    for args in [
+        &["context", "--session", "s1"][..],
+        &["context", "--session", "s2"],
+        &["session", "fading", "s1"],
+        &["watch", "--timeout", "1"],
+    ] {
         succeeded(stamped(project.command("json", args), "s1", "main"))?;
     }
     succeeded(stamped(project.command("pane", &["reply", &asked, "Yes."]), "s1", "main"))?;

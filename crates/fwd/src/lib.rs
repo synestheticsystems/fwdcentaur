@@ -39,7 +39,12 @@ use std::time::Duration;
 mod active_hours;
 mod agent_context;
 mod claude_code;
+// A store whose cap a test lowers, for the tests of each command that reads a store too large to read whole.
+#[cfg(test)]
+#[path = "../../fwd-core/tests/common/mod.rs"]
+mod common;
 mod dev_runner;
+mod fading;
 mod intentions;
 pub mod mcp;
 mod mcp_stdio;
@@ -1707,6 +1712,18 @@ enum SessionCommand {
         #[arg(long)]
         follow: bool,
     },
+    /// What a session's agents hold, of any project, each thing with its age: how many of the session's
+    /// active hours have begun since the session last used it. With it go the hours of the clock since
+    /// that use, when the thing was last worked on, touched and mentioned, whether by its age it stands,
+    /// fades or is forgotten, and how many things of each kind do each. What could not be read is not
+    /// known, and is counted so. Nothing is hidden, ended or written for any of it, and no other command
+    /// and no page goes by it.
+    #[command(hide = true)]
+    Fading {
+        /// The session, as `fwd session view` takes one: its key, the id of any of its recorded
+        /// conversations, or its full id, `<issuer>:<key>`; your own where none is named.
+        session: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -2395,6 +2412,7 @@ const JOINING: &[(&str, Writes)] = &[
     ("session stop-check", Writes::No),
     ("session stamp", Writes::No),
     ("session view", Writes::No),
+    ("session fading", Writes::No),
     ("admin bind", Writes::No),
     // It writes what the agents' work shows, and none of it is work of whoever runs it.
     ("admin record-past-hours", Writes::No),
@@ -3090,12 +3108,13 @@ pub(crate) const STAMP_FAILED: &str = "the command's work is recorded, so do not
 /// the part of a command the CLI and the daemon's MCP endpoint (`mcp`) share, so that a tool
 /// call refuses, writes, makes its principal belong and stamps it as the command does. One that
 /// carries an agent, whether it writes, reads or is refused here, first opens the hour it runs in for
-/// the agent's session ([`active_hours::open`]). One that writes work (`joining`, [`JOINING`]) is
-/// refused to an agent with no role, and makes the principal belong once it has run; one that
-/// `stamping` ([`stamps`]) records that it wrote just now. The outer result is the command's; the
-/// inner one the stamp's, which fails after the work was made and is told apart ([`STAMP_FAILED`]).
+/// the agent's session ([`active_hours::open`]), unless it names a session ([`names_a_session`]). One
+/// that writes work (`joining`, [`JOINING`]) is refused to an agent with no role, and makes the
+/// principal belong once it has run; one that `stamping` ([`stamps`]) records that it wrote just now.
+/// The outer result is the command's; the inner one the stamp's, which fails after the work was made
+/// and is told apart ([`STAMP_FAILED`]).
 pub(crate) async fn run_as_caller(app: &App, command: Command, joining: bool, stamping: bool) -> Result<Result<()>> {
-    if let Some(subject) = &app.subject {
+    if let Some(subject) = app.subject.as_ref().filter(|_| !names_a_session(&command)) {
         if let Some(not_opened) = active_hours::open(app.graph(), subject).await {
             app.note(not_opened);
         }
@@ -3512,19 +3531,26 @@ fn stamps(joining: bool, words: &str) -> bool {
 
 /// Whether `command` reads about the principal it acts as, which a command that acts as no one is
 /// refused rather than run for the person (task JFASz_E2): `inbox` and `watch` for no one else
-/// (`--for` naming no one, or `me`), `context`, `session stop-check`, `task list --mine`, `task
-/// next`, which offers the caller's own tasks first, and `memory list` but for `--all`. `--for`
-/// naming someone says whose inbox it reads, so that read runs.
+/// (`--for` naming no one, or `me`), `context`, `session stop-check`, `session fading` that names no
+/// session, `task list --mine`, `task next`, which offers the caller's own tasks first, and `memory
+/// list` but for `--all`. `--for` naming someone says whose inbox it reads, so that read runs.
 fn reads_about_caller(command: &Command) -> bool {
     let own = |whose: &Option<String>| whose.as_deref().is_none_or(|w| w == "me");
     match command {
         Command::Inbox { for_handle, .. } | Command::Watch { for_handle, .. } => own(for_handle),
         Command::Context { .. } | Command::Session { command: SessionCommand::StopCheck } => true,
+        Command::Session { command: SessionCommand::Fading { session } } => session.is_none(),
         Command::Task { command: TaskCommand::List { mine, .. } } => *mine,
         Command::Task { command: TaskCommand::Next { .. } } => true,
         Command::Memory { command: memories::MemoryCommand::List { all, .. } } => !all,
         _ => false,
     }
+}
+
+/// Whether `command`, which is run as its caller, names the session it reads of. Such a command is none of
+/// that session's own, whoever runs it, so it opens no hour, as `fwd context --session` opens none.
+fn names_a_session(command: &Command) -> bool {
+    matches!(command, Command::Session { command: SessionCommand::Fading { session: Some(_) } })
 }
 
 /// Refuses what the command may not do as whoever it runs as (docs/design/agents-and-inbox.md, "An
@@ -6455,6 +6481,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 }
                 Ok(())
             }
+            SessionCommand::Fading { session } => fading::print(app, session.as_deref()).await,
             SessionCommand::Stamp | SessionCommand::View { .. } => unreachable!("handled before connecting"),
         },
     }

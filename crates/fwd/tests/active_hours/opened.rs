@@ -1,6 +1,8 @@
 use super::*;
-use fwd_core::model::{PrincipalKind, PrincipalView};
+use ankurah::property::Json;
+use fwd_core::model::{AgentRole, MessageRouting, PrincipalKind, PrincipalView};
 use fwd_core::ops;
+use serde_json::{json, Value};
 use std::io::Write;
 
 /// An agent that has not named itself reads, and its session's hour is open; nothing that an agent of the
@@ -46,6 +48,31 @@ async fn an_agents_context_opens_the_hour_from_any_folder_and_from_a_hook() -> R
     elsewhere.current_dir(project.dir.path());
     succeeded(elsewhere)?;
     assert_eq!(sessions_at_work(&project).await?, ["claude-code:s1", "claude-code:s2", "claude-code:s3"]);
+    Ok(())
+}
+
+/// An agent's `fwd session fading` that names no session is its own command, and opens the hour before it
+/// reads, so that the age of each thing counts it: one that came to the session in an earlier hour is one
+/// active hour old at the first command of this one.
+#[tokio::test]
+async fn an_agents_reading_of_what_its_session_holds_opens_the_hour_and_counts_it() -> Result<()> {
+    early_in_an_hour();
+    let project = Checkout::new("hours")?;
+    let client = project.client().await?;
+    let (role, bound) = (Some(AgentRole::Implementer), bound_to("s1", "main"));
+    let sam = ops::add_principal(&client.graph, "impl-sam", role, None, None, None, Some(&bound)).await?;
+    let two_hours_ago = fwd_core::now_ms() - 7_200_000;
+    let (placement, said, made, routing) =
+        message::by_hand(client.graph.project(), sam, two_hours_ago, "Is the retry capped?");
+    let trx = client.graph.begin();
+    let asking = MessageRouting { context: Json::new(json!({"asks": "project"})), ..routing };
+    trx.create(&(placement, said, made, asking)).await?;
+    trx.commit().await?;
+
+    let printed = succeeded(stamped(project.command("json", &["session", "fading"]), "s1", "main"))?.stdout;
+    let held: Value = serde_json::from_slice(&printed)?;
+    assert_eq!(held["things"][0]["age"], json!({"active_hours": 1, "clock_hours": 2, "given_by": "work"}));
+    assert_eq!(sessions_at_work(&project).await?, ["claude-code:s1"]);
     Ok(())
 }
 

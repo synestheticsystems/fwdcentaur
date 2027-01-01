@@ -12,6 +12,8 @@ mod past;
 mod checkout;
 #[path = "../common/clock.rs"]
 mod clock;
+#[path = "../../../fwd-core/tests/common/message.rs"]
+mod message;
 
 use ankurah::View;
 use anyhow::{anyhow, Result};
