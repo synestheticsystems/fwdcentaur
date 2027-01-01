@@ -20,6 +20,8 @@ use wasm_bindgen_futures::spawn_local;
 /// The presentation settings the bundle carries beside its page.
 const SETTINGS_PATH: &str = "/wallboard/wallboard-config.json";
 /// What the wallboard's page holds and no other does, such as one that a gateway gives in its place.
+/// Never change it: a display that runs already looks for these words in the page of whatever version
+/// the server gives by then, and without them it never loads its page again until a person does.
 const PAGE_TITLE: &str = "<title>fwd wallboard</title>";
 /// Where the page counts its failed openings, for as long as its tab is open.
 const FAILED_OPENINGS: &str = "fwd.wallboard.failed-openings";
