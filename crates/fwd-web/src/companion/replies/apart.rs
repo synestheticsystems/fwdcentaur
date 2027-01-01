@@ -105,7 +105,7 @@ fn TypedApart(question: EntityId) -> impl IntoView {
     }
 }
 
-/// The line for a thing in the panel that is closed over words typed there and not sent, with "open", which
+/// The line for a thing in the panel that is closed over words the person typed there, with "open", which
 /// shows them where they were left.
 #[component]
 fn TypedInPanel(closed: ClosedOverWords) -> impl IntoView {
@@ -117,9 +117,10 @@ fn TypedInPanel(closed: ClosedOverWords) -> impl IntoView {
     }
 }
 
-/// What the page says of words typed in the thing that a sentence calls `name`, and not sent.
+/// What the page says of words that stand in the thing that a sentence calls `name`. Not that they were not
+/// sent: a form keeps the reason of a move, or the text of an edit, that was sent and not confirmed.
 fn typed_in_panel(name: &str) -> String {
-    format!("You typed in {name} and did not send it.")
+    format!("What you typed in {name} is still there.")
 }
 
 /// The button that copies `words`, which stand apart.
@@ -196,16 +197,17 @@ mod tests {
         assert!(comment.contains(">Your reply in “Ship it” in beta<"), "{comment}");
     }
 
-    /// A task closed over words that were not sent: the line says so and leads to the task, and says no more.
+    /// A task closed over words: the line says that they are still there and leads to the task, and says nothing
+    /// of whether they were sent.
     #[test]
     fn a_thing_closed_over_words_has_one_line_that_says_so_and_opens_it() {
-        assert_eq!(typed_in_panel("“Ship it” in beta"), "You typed in “Ship it” in beta and did not send it.");
+        assert_eq!(typed_in_panel("“Ship it” in beta"), "What you typed in “Ship it” in beta is still there.");
         let html = Owner::new().with(|| {
             provide_context(page());
             let closed = ClosedOverWords { thing: id(1), name: "“Ship it”".into() };
             view! { <TypedInPanel closed=closed/> }.to_html()
         });
-        assert!(html.contains(">You typed in “Ship it” and did not send it.<"), "{html}");
+        assert!(html.contains(">What you typed in “Ship it” is still there.<"), "{html}");
         let to = format!("href=\"{}\"", page().link_to(id(1)));
         assert!(html.contains(&to) && html.contains(">open<") && !html.contains("<button"), "{html}");
     }
