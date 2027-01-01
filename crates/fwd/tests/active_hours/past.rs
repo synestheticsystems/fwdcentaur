@@ -1,6 +1,5 @@
 use super::*;
 use ankurah::EntityId;
-use fwd_core::active_hours::past::MIGRATION;
 use fwd_core::daemon::Client;
 use fwd_core::model::{AgentRole, MessagePriority, MigratedView, SessionConversation};
 use fwd_core::ops::{self, MessageContext};
@@ -63,7 +62,7 @@ Left out, since their conversation is recorded for more than one session and fwd
     assert_eq!(sessions_at_work(&project).await?, ["claude-code:s1", "claude-code:s2"]);
     for hour in client.graph.all::<ActiveHourView>().await? {
         let mark = client.graph.component_of::<MigratedView>(&hour).await?.expect("is marked");
-        assert_eq!(mark.migration()?, MIGRATION);
+        assert_eq!(mark.migration()?, "past-hours");
     }
     Ok(())
 }

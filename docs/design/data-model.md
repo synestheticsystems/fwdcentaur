@@ -471,7 +471,7 @@ pub struct Migrated {
 }
 ```
 
-A comment that carries it names as its author whom the earlier record leads to, who may never have written the words, so wherever such a comment is shown with its author the name is followed by "carried over at the migration", and its JSON has a key `migrated` (`crates/fwd-core/src/messages/migrated.rs`; D326, "A hold's comment that the move to Ankurah 0.10.2 wrote is marked as carried over"). Quotations of the words that intentions once held themselves carry it too. One command of fwd makes records that carry one, `fwd admin record-past-hours`, which writes the active hours of the past (ActiveHour, below) under the name `past_hours`; no other does.
+A comment that carries it names as its author whom the earlier record leads to, who may never have written the words, so wherever such a comment is shown with its author the name is followed by "carried over at the migration", and its JSON has a key `migrated` (`crates/fwd-core/src/messages/migrated.rs`; D326, "A hold's comment that the move to Ankurah 0.10.2 wrote is marked as carried over"). Quotations of the words that intentions once held themselves carry it too. One command of fwd makes records that carry one, `fwd admin record-past-hours`, which writes the active hours of the past (ActiveHour, below) under the name `past-hours`; no other does.
 
 ### FormerId
 

@@ -31,9 +31,10 @@ async fn marked(graph: &ProjectGraph) -> Result<Vec<(String, i64, Option<String>
     Ok(hours)
 }
 
-/// The records that the past's are of `hours` of the session `id`.
+/// The records that the past's are of `hours` of the session `id`, each marked with the word that the store
+/// keeps.
 fn of_the_past(id: &str, hours: impl IntoIterator<Item = i64>) -> Vec<(String, i64, Option<String>)> {
-    hours.into_iter().map(|hour| (id.to_string(), hour, Some(past::MIGRATION.to_string()))).collect()
+    hours.into_iter().map(|hour| (id.to_string(), hour, Some("past-hours".to_string()))).collect()
 }
 
 fn recorded_of(sessions: &[(&Session, usize, usize)], left_out: LeftOut) -> Recorded {

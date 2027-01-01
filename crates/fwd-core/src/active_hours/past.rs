@@ -24,8 +24,8 @@ use anyhow::{Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 
-/// What the mark of an hour recorded here names as the migration that made it.
-pub const MIGRATION: &str = "past_hours";
+/// What the mark of an hour recorded here names as the migration that made it: a word the store holds.
+const MIGRATION: &str = "past-hours";
 
 /// The most hours one transaction records, so that a run that is cut off has recorded what came before.
 pub const HOURS_PER_TRANSACTION: usize = 200;
