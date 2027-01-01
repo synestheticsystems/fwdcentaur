@@ -1065,6 +1065,8 @@ summary.record-head[hidden] { display: none; }
    why, and what the person can do; and a line for a thing closed over words typed there and not sent. */
 .replies-apart { padding: 10px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
 .reply-apart + .reply-apart { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+/* One beside an Answer that holds other words by then. */
+.reply-beside { margin-top: 14px; }
 .reply-apart p { margin: 0; }
 .reply-apart .error, .reply-apart .muted { margin-top: 4px; font-size: calc(12rem / 14); }
 .reply-apart .reply-apart-words { margin-top: 7px; padding: 6px 9px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
