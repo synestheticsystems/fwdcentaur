@@ -1,11 +1,17 @@
-//! The fwd plugin's hook for Claude Code (`integrations/claude-code/hooks`): which Bash commands it
-//! stamps with the ids of the session and the agent that run them, and the stamp. It exists so that
-//! an agent's fwd commands act as that agent's own principal, with no `--as`
-//! (docs/design/agents-and-inbox.md, "An agent's identity"; docs/DECISIONS.md, D112 and D118). The
-//! stamp carries the id of the session's conversation, the agent's id and, where the Claude desktop
-//! app hosts the session, the app's id for it, by which fwd keeps the session across its
-//! conversations where the app's own record lists the conversation ([`app_record`];
-//! `fwd_core::session_key`; D276, D277 and D278).
+//! Claude Code's recognizer: what the command line knows of that harness, in order to match one of
+//! its agents to its principal and session (docs/DECISIONS.md, D306). Here is what the fwd plugin's
+//! hook does. Under it, [`agent_ids`] holds the ids a command carries of the agent that runs it,
+//! the issuer of the agents' subjects, and the refusal of a command that carries no agent's;
+//! [`app_record`] the Claude desktop app's record of a session; and [`principals`] what an agent of
+//! Claude Code's alone can do about the principals bound to it, or to none.
+//!
+//! The hook (`integrations/claude-code/hooks`) stamps an agent's Bash commands with the ids of the
+//! session and the agent that run them. It exists so that an agent's fwd commands act as that
+//! agent's own principal, with no `--as` (docs/design/agents-and-inbox.md, "An agent's identity";
+//! docs/DECISIONS.md, D112 and D118). The stamp carries the id of the session's conversation, the
+//! agent's id and, where the Claude desktop app hosts the session, the app's id for it, by which
+//! fwd keeps the session across its conversations where the app's own record lists the conversation
+//! ([`app_record`]; `fwd_core::session_key`; D276, D277 and D278).
 //!
 //! Claude Code applies a PreToolUse hook's change to a command only when the hook also approves the
 //! command (`permissionDecision: "allow"`), which skips the permission prompt and, in auto mode, the
@@ -24,16 +30,15 @@
 //! agent's principal ([`hook_ids`]), or, on a session's own thread that has none yet, for the
 //! one FWD_AS names, as the hooks did before, so that no subagent reads or marks its lead's inbox.
 
+pub(crate) mod agent_ids;
 pub(crate) mod app_record;
+pub(crate) mod principals;
 
+use agent_ids::AgentIds;
 use anyhow::{anyhow, Result};
 use fwd_core::session_key::AppRecord;
-use fwd_core::subject::{self, AgentIds, Issuer, SeveralNotRetired};
+use fwd_core::subject;
 use serde_json::{json, Value};
-
-/// The issuer of the subjects of Claude Code's agents (`fwd_core::subject`), whose conversations
-/// alone are recorded for the sessions they belong to (`fwd_core::session_key`).
-pub static ISSUER: Issuer = Issuer::new("claude-code");
 
 /// fwd's commands the hook never approves: they act for the machine or its person, not for an
 /// agent, so they need no agent's stamp, and approving them without a prompt would give away more
@@ -52,17 +57,17 @@ const GLOBAL_WITH_VALUE: &[&str] = &["--project", "--format", "--as", "--scope"]
 /// the person sees the request: the hook approves a command for what it runs, and that approval
 /// must not extend to a call the agent asked to elevate, as the lead ruled on 2026-09-30 (task
 /// W-ysfMYD). Unstamped, the call's fwd writes are refused in a session whose agents are bound,
-/// and the refusal (`subject::unstamped`) says to run fwd without this argument.
+/// and the refusal ([`agent_ids::unstamped`]) says to run fwd without this argument.
 const LEAVES_THE_SANDBOX: &str = "dangerouslyDisableSandbox";
 
 /// What the hook prints for the PreToolUse input `input`, the JSON Claude Code hands it on standard
 /// input: the JSON that approves the Bash command with `FWD_CLAUDE_SESSION` and `FWD_CLAUDE_AGENT`
 /// exported before it, and `FWD_CLAUDE_APP_SESSION` where `app_session`, the hook's own
-/// CLAUDE_CODE_HOST_SESSION_ID, is an app's id (`subject::app_session`), when [`stampable`] accepts
-/// the command, the call does not ask to run outside the sandbox ([`LEAVES_THE_SANDBOX`]) and the
-/// ids are ones a subject holds (`subject::valid_id`); otherwise none, and the hook prints nothing.
-/// `agent_id`, which Claude Code gives only inside a subagent, is `main` without one. The stamp
-/// runs before every Bash command of every session, so it reads nothing but its input and its
+/// CLAUDE_CODE_HOST_SESSION_ID, is an app's id ([`agent_ids::app_session`]), when [`stampable`]
+/// accepts the command, the call does not ask to run outside the sandbox ([`LEAVES_THE_SANDBOX`])
+/// and the ids are ones a subject holds (`subject::valid_id`); otherwise none, and the hook prints
+/// nothing. `agent_id`, which Claude Code gives only inside a subagent, is `main` without one. The
+/// stamp runs before every Bash command of every session, so it reads nothing but its input and its
 /// environment: the app's record of the session is read by the fwd command it stamps, where the
 /// graph cannot say which session the conversation is ([`app_record_here`]).
 ///
@@ -91,9 +96,9 @@ pub fn stamp(input: &str, app_session: Option<&str>) -> Option<String> {
     if !subject::valid_id(session) || !subject::valid_id(agent) || !stampable(command) {
         return None;
     }
-    let mut exported = format!("{}='{session}' {}='{agent}'", subject::SESSION_VAR, subject::AGENT_VAR);
-    if let Some(app) = subject::app_session(app_session) {
-        exported.push_str(&format!(" {}='{app}'", subject::APP_SESSION_VAR));
+    let mut exported = format!("{}='{session}' {}='{agent}'", agent_ids::SESSION_VAR, agent_ids::AGENT_VAR);
+    if let Some(app) = agent_ids::app_session(app_session) {
+        exported.push_str(&format!(" {}='{app}'", agent_ids::APP_SESSION_VAR));
     }
     let stamped = format!("export {exported}; {command}");
     let mut updated = tool_input.clone();
@@ -114,7 +119,7 @@ pub fn stamp(input: &str, app_session: Option<&str>) -> Option<String> {
 /// one, as in the stamp, and the app's id, from which the subject whose principal the command acts
 /// for is found (`fwd_core::session_key`). None when `input` is no hook's JSON, no JSON object with
 /// a `session_id`, as when a person or a script runs the command, which then reads `--as` and
-/// `FWD_AS`; refused for ids a subject cannot hold (`subject::claude_code`).
+/// `FWD_AS`; refused for ids a subject cannot hold ([`AgentIds::new`]).
 pub fn hook_ids(input: &str, app_session: Option<&str>) -> Option<Result<AgentIds>> {
     let v: Value = serde_json::from_str(input).ok()?;
     let session = v.get("session_id")?.as_str()?;
@@ -132,26 +137,6 @@ fn agent_id(v: &Value) -> Option<&str> {
         None | Some(Value::Null) => Some(subject::MAIN),
         Some(id) => id.as_str(),
     }
-}
-
-/// How a Claude Code agent that two principals which are not retired are bound to retires the one it
-/// is not itself, though each command that carries its subject is refused: in a command the plugin
-/// does not stamp, with `--as` naming the one it is, since a typed `--as` writes in a session whose
-/// agents are bound (docs/DECISIONS.md, D120). The command it is given starts with `env`, which the
-/// hook leaves alone ([`stampable`]): the same command without it is stamped, carries the subject,
-/// and is refused in its turn.
-const RETIRES_ONE_BY_ITSELF: &str = ", or the agent itself does in a command the fwd plugin does not stamp, as one that starts with `env` is not, with `--as` naming the one it is (`env fwd --as <its id> principal retire <the other's id>`)";
-
-/// `error`, which ends a command, with what a Claude Code agent alone can do about it added: where
-/// it refuses an agent of Claude Code's that several principals are bound to, how the agent retires
-/// one itself.
-pub fn with_its_own_way_out(mut error: anyhow::Error) -> anyhow::Error {
-    if let Some(several) = error.downcast_mut::<SeveralNotRetired>() {
-        if ISSUER.issued(&several.subject) {
-            several.by_itself = Some(RETIRES_ONE_BY_ITSELF);
-        }
-    }
-    error
 }
 
 /// What the Claude desktop app's record of the session whose app id is `app_session` lists, as this
@@ -771,7 +756,7 @@ mod tests {
         let batch = json!({"session_id": session, "hook_event_name": "PostToolBatch", "agent_id": "a7b8a42", "agent_type": "general-purpose", "tool_calls": []});
         assert_eq!(ids(&batch, None).agent, "a7b8a42");
         let null = json!({"session_id": session, "hook_event_name": "Stop", "agent_id": null});
-        assert!(ids(&null, None).is_main_thread());
+        assert!(ids(&null, None).is_own_thread());
         // No hook's JSON: the command reads --as and FWD_AS, whatever the environment holds.
         for input in ["", "not json", "{}", "[]", r#"{"session_id": 7}"#] {
             assert!(hook_ids(input, Some(app)).is_none(), "{input}");

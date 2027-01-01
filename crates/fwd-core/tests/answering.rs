@@ -9,7 +9,7 @@ use anyhow::Result;
 use fwd_core::answering::{Answerer, AnswererNotKnown, Answering, PrincipalField};
 use fwd_core::model::{AgentRole, Principal, PrincipalKind, PrincipalView};
 use fwd_core::project_graph::ProjectGraph;
-use fwd_core::subject::{self, Issuer};
+use fwd_core::subject::Issuer;
 use fwd_core::{durable, ops};
 
 /// Three projects over one store, and the node's context.
@@ -49,7 +49,7 @@ async fn two_bound_to(graph: &ProjectGraph, subject: &str) -> Result<[EntityId; 
 
 /// The subject of `agent` of the Claude Code session `session`.
 fn claude(session: &str, agent: &str) -> Result<String> {
-    subject::claude_code(session, agent)
+    Ok(Issuer::new("claude-code").agent(session, agent)?.to_string())
 }
 
 impl Projects {
@@ -151,14 +151,15 @@ async fn the_last_of_its_successors_answers_for_an_asker_that_was_succeeded() ->
 async fn the_own_thread_of_its_session_answers_for_a_finished_subagent() -> Result<()> {
     let p = projects().await?;
     let of_claude_code = agent(&p.widgets, "lead-1", Some(&claude("s1", "main")?)).await?;
-    let of_codex = agent(&p.widgets, "lead-2", Some(&subject::codex("s1", "s1")?)).await?;
-    let unknown = Issuer::new("zed9").session("s1");
-    let of_an_unknown_issuer = agent(&p.widgets, "lead-4", Some(&format!("{unknown}/main"))).await?;
+    let codex = |agent: &str| anyhow::Ok(Issuer::new("codex").agent("s1", agent)?.to_string());
+    let of_codex = agent(&p.widgets, "lead-2", Some(&codex("s1")?)).await?;
+    let unknown = |agent: &str| anyhow::Ok(Issuer::new("zed9").agent("s1", agent)?.to_string());
+    let of_an_unknown_issuer = agent(&p.widgets, "lead-4", Some(&unknown("main")?)).await?;
     agent(&p.widgets, "lead-3", Some(&claude("s2", "main")?)).await?;
     agent(&p.widgets, "impl-c", Some(&claude("s1", "a2")?)).await?;
     let of_a_claude_code_session = agent(&p.widgets, "impl-a", Some(&claude("s1", "a1")?)).await?;
-    let of_a_codex_session = agent(&p.widgets, "impl-b", Some(&subject::codex("s1", "t1")?)).await?;
-    let of_an_unknown_issuers_session = agent(&p.widgets, "impl-d", Some(&format!("{unknown}/a1"))).await?;
+    let of_a_codex_session = agent(&p.widgets, "impl-b", Some(&codex("t1")?)).await?;
+    let of_an_unknown_issuers_session = agent(&p.widgets, "impl-d", Some(&unknown("a1")?)).await?;
     for finished in ["impl-a", "impl-b", "impl-d"] {
         ops::retire_principal(&p.widgets, finished).await?;
     }

@@ -4,7 +4,6 @@ use fwd_core::active_hours::past::MIGRATION;
 use fwd_core::daemon::Client;
 use fwd_core::model::{AgentRole, MessagePriority, MigratedView, SessionConversation};
 use fwd_core::ops::{self, MessageContext};
-use fwd_core::subject;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
@@ -13,7 +12,7 @@ const RECORD: [&str; 2] = ["admin", "record-past-hours"];
 /// An agent bound to the agent `agent` of the session `session`, which wrote a comment in this hour through no
 /// command, as it would have before a command opened an hour.
 async fn wrote(client: &Client, name: &str, session: &str, agent: &str) -> Result<EntityId> {
-    let bound = subject::claude_code(session, agent)?;
+    let bound = bound_to(session, agent);
     let role = Some(AgentRole::Implementer);
     let by = ops::add_principal(&client.graph, name, role, None, None, None, Some(&bound)).await?;
     ops::post_message(&client.graph, by, "At a minute?", MessagePriority::Next, MessageContext::default()).await?;

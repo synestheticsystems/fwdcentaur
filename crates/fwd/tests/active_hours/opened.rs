@@ -1,7 +1,6 @@
 use super::*;
 use fwd_core::model::{PrincipalKind, PrincipalView};
 use fwd_core::ops;
-use fwd_core::subject;
 use std::io::Write;
 
 /// An agent that has not named itself reads, and its session's hour is open; nothing that an agent of the
@@ -68,7 +67,7 @@ async fn an_agent_that_names_itself_opens_the_hour_it_did_so_in() -> Result<()> 
 async fn a_write_refused_to_an_agent_with_no_role_opens_the_hour() -> Result<()> {
     early_in_an_hour();
     let project = Checkout::new("hours")?;
-    let bound = subject::claude_code("s1", subject::MAIN)?;
+    let bound = bound_to("s1", "main");
     // No command makes an agent without a role, as one from before the roles has none.
     let client = project.client().await?;
     let graph = &client.graph;

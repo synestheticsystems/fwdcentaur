@@ -8,6 +8,7 @@ use anyhow::{anyhow, bail, Context as _, Result};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
+use claude_code::agent_ids::{self, AgentIds};
 use fwd_core::anchor_name::{self, AnchorName};
 use fwd_core::anchoring::Resolution;
 use fwd_core::backup;
@@ -26,7 +27,7 @@ use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
 use fwd_core::question_priority;
 use fwd_core::rules::{self, DecisionMove, Verb};
 use fwd_core::session_key::{self, Key, Origin};
-use fwd_core::subject::{self, AgentIds, Session};
+use fwd_core::subject::{self, Session, SessionName};
 use fwd_core::task_move;
 use fwd_core::working_set::Holder;
 use serde::{Deserialize, Serialize};
@@ -471,9 +472,11 @@ enum Command {
     // The name it had before is read as it, and listed nowhere (`agent_context::old_name`).
     #[command(alias = agent_context::old_name::NAME)]
     Context {
-        /// A Claude Code session's id: read for the session's own thread, whoever runs the command,
-        /// stamped or not, for a command nothing stamps, such as one a skill runs as it loads. Only
-        /// this command takes it, and it only reads.
+        /// A session, by its key, by the id of any of its recorded conversations, or by its full id,
+        /// `<issuer>:<key>`, as `fwd session view` takes one: read for the session's own thread, whoever
+        /// runs the command, stamped or not, for a command nothing stamps, such as one a skill runs as it
+        /// loads. A key that several sessions have is refused, with each one's full id. Only this command
+        /// takes it, and it only reads.
         #[arg(long)]
         session: Option<String>,
         /// A budget of characters for the whole output, a guard for when the agent holds more than
@@ -2512,13 +2515,13 @@ fn format_of(cli: &Cli) -> Format {
 
 /// Runs the command line ([`run_cli`]) and adds to an error that ends it what is the same whichever
 /// read of the command raised it: first what the agent's harness alone can say of it
-/// (`claude_code::with_its_own_way_out`), which finds the error by its type; then, where the command
-/// was placed, where it ran, and that what it suggests runs there (`runs_in::RanIn::failure`), which
-/// can make a new error of its text.
+/// (`claude_code::principals::with_its_own_way_out`), which finds the error by its type; then,
+/// where the command was placed, where it ran, and that what it suggests runs there
+/// (`runs_in::RanIn::failure`), which can make a new error of its text.
 async fn run_and_explain() -> Result<()> {
     let mut ran_in = None;
     let ran = run_cli(&mut ran_in).await;
-    ran.map_err(claude_code::with_its_own_way_out).map_err(|error| match ran_in {
+    ran.map_err(claude_code::principals::with_its_own_way_out).map_err(|error| match ran_in {
         Some(ran_in) => ran_in.failure(error),
         None => error,
     })
@@ -2535,7 +2538,7 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     if let Command::Session { command: SessionCommand::Stamp } = &cli.command {
         let mut input = String::new();
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
-        let app_session = std::env::var(subject::CLAUDE_CODE_HOST_SESSION_VAR).ok();
+        let app_session = std::env::var(agent_ids::CLAUDE_CODE_HOST_SESSION_VAR).ok();
         if let Some(out) = claude_code::stamp(&input, app_session.as_deref()) {
             println!("{out}");
         }
@@ -2544,9 +2547,9 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     agent_context::old_name::say_if_typed(&cli.command);
     let joining = joins(&matches);
     // The `--as` typed on the command line, told apart from FWD_AS, which is not read where the fwd
-    // plugin stamped the command with a Claude Code agent (`fwd_core::subject`), and which does not
-    // let an unstamped command write in a Claude Code session whose agents are bound, where a typed
-    // `--as` does ([`refuse_unstamped`]).
+    // plugin stamped the command with a Claude Code agent (`claude_code::agent_ids`), and which does
+    // not let an unstamped command write in a Claude Code session whose agents are bound, where a
+    // typed `--as` does ([`refuse_unstamped`]).
     let typed_as = cli.act_as.clone().filter(|_| matches.value_source("act_as") == Some(ValueSource::CommandLine));
     // Whether `--scope` was typed on the command line, told apart from FWD_SCOPE and from the scope
     // the checkout finds: a question names the scope it asks only so (`fwd ask --scope`), and a
@@ -2902,7 +2905,7 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     // principal --as or FWD_AS names, and a subagent's, which the session's FWD_AS reaches too, for
     // no one: it prints nothing (docs/design/agents-and-inbox.md, "The hooks").
     let hooked = if format == Format::Hook { hook_ids_here()? } else { None };
-    let (hook, thread_hook) = (hooked.is_some(), hooked.as_ref().is_some_and(AgentIds::is_main_thread));
+    let (hook, thread_hook) = (hooked.is_some(), hooked.as_ref().is_some_and(AgentIds::is_own_thread));
     let carried = match hooked {
         Some(ids) => Some(ids),
         None => stamped_here()?,
@@ -2910,7 +2913,7 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     // An agent's working set is read in every project, from any directory (`fwd context`).
     if let Command::Context { session, .. } = &cli.command {
         let agent = match (session, &carried) {
-            (Some(named), _) => Some(agent_context::ContextOf::Session(named.clone())),
+            (Some(named), _) => Some(agent_context::ContextOf::Session(SessionName::parse(named)?)),
             (None, Some(ids)) => Some(agent_context::ContextOf::Agent(ids.clone())),
             (None, None) => None,
         };
@@ -3134,14 +3137,14 @@ fn load_identity(paths: &Paths) -> Result<Identity> {
 }
 
 /// The Claude Code agent the fwd plugin stamped this command with, from FWD_CLAUDE_SESSION,
-/// FWD_CLAUDE_AGENT and FWD_CLAUDE_APP_SESSION (`fwd_core::subject`): none without the first two,
-/// refused with one alone.
+/// FWD_CLAUDE_AGENT and FWD_CLAUDE_APP_SESSION (`claude_code::agent_ids`): none without the first
+/// two, refused with one alone.
 fn stamped_here() -> Result<Option<AgentIds>> {
     let var = |name: &str| std::env::var(name).ok();
-    subject::from_env(
-        var(subject::SESSION_VAR).as_deref(),
-        var(subject::AGENT_VAR).as_deref(),
-        var(subject::APP_SESSION_VAR).as_deref(),
+    agent_ids::from_env(
+        var(agent_ids::SESSION_VAR).as_deref(),
+        var(agent_ids::AGENT_VAR).as_deref(),
+        var(agent_ids::APP_SESSION_VAR).as_deref(),
     )
 }
 
@@ -3157,7 +3160,7 @@ fn hook_ids_here() -> Result<Option<AgentIds>> {
     let mut input = String::new();
     std::io::Read::read_to_string(&mut stdin.lock(), &mut input)
         .context("a command given --format hook reads the hook's JSON on standard input")?;
-    let app_session = std::env::var(subject::CLAUDE_CODE_HOST_SESSION_VAR).ok();
+    let app_session = std::env::var(agent_ids::CLAUDE_CODE_HOST_SESSION_VAR).ok();
     claude_code::hook_ids(&input, app_session.as_deref()).transpose()
 }
 
@@ -3173,7 +3176,7 @@ async fn key_here(client: &Client, conversation: &str, app_session: Option<&str>
     let finding = session_key::find(&client.graph, conversation, app_session, claude_code::app_record_here);
     let found = client.while_connected(finding).await?;
     if let Some(recording) = found.recording {
-        say_left_behind(&client.while_finishing(recording.write(&client.graph, &claude_code::ISSUER)).await?);
+        say_left_behind(&client.while_finishing(recording.write(&client.graph, &agent_ids::ISSUER)).await?);
     }
     tracing::debug!("the Claude Code session is keyed by {} ({:?})", found.key.id, found.key.origin);
     Ok(found.key)
@@ -3182,7 +3185,7 @@ async fn key_here(client: &Client, conversation: &str, app_session: Option<&str>
 /// The session `key` is the key of, as the subjects of its agents name it: Claude Code's, the only
 /// one whose commands carry the ids a key is found from ([`key_here`]).
 fn session_keyed(key: &Key) -> Session {
-    claude_code::ISSUER.session(&key.id)
+    agent_ids::ISSUER.session(&key.id)
 }
 
 /// Says, on standard error, each principal a move to its session's key left behind, naming the one
@@ -3196,18 +3199,18 @@ fn say_left_behind(left: &[session_key::LeftBehind]) {
 /// The subject of the Claude Code agent `ids` names, and its session's key ([`key_here`]).
 pub(crate) async fn subject_of(client: &Client, ids: &AgentIds) -> Result<(String, Key)> {
     let key = key_here(client, &ids.conversation, ids.app_session.as_deref()).await?;
-    Ok((subject::claude_code(&key.id, &ids.agent)?, key))
+    Ok((agent_ids::ISSUER.agent(&key.id, &ids.agent)?.to_string(), key))
 }
 
 /// The key of the Claude Code session a command that carries no agent runs in, from
 /// CLAUDE_CODE_SESSION_ID and CLAUDE_CODE_HOST_SESSION_ID, which Claude Code sets in every command it
 /// runs, stamped or not ([`key_here`]): none outside Claude Code.
 async fn session_here(client: &Client) -> Result<Option<Key>> {
-    let Some(conversation) = std::env::var(subject::CLAUDE_CODE_SESSION_VAR).ok().filter(|s| !s.is_empty()) else {
+    let Some(conversation) = std::env::var(agent_ids::CLAUDE_CODE_SESSION_VAR).ok().filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
-    let app_session = std::env::var(subject::CLAUDE_CODE_HOST_SESSION_VAR).ok();
-    Ok(Some(key_here(client, &conversation, subject::app_session(app_session.as_deref())).await?))
+    let app_session = std::env::var(agent_ids::CLAUDE_CODE_HOST_SESSION_VAR).ok();
+    Ok(Some(key_here(client, &conversation, agent_ids::app_session(app_session.as_deref())).await?))
 }
 
 /// The person a command acts as when nothing names another principal, outside a Claude Code session
@@ -3581,7 +3584,7 @@ async fn refuse_unstamped(graph: &ProjectGraph, session: Option<&Session>, typed
         return Ok(());
     }
     match bound_session(graph, session).await? {
-        Some((session, bound)) => bail!(subject::unstamped(session.key(), &bound)),
+        Some((session, bound)) => bail!(agent_ids::unstamped(session.key(), &bound)),
         None => Ok(()),
     }
 }
@@ -5531,7 +5534,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 None => {
                     if app.subject.is_none() {
                         if let Some((session, bound)) = bound_session(graph, app.unstamped_session().as_ref()).await? {
-                            eprintln!("fwd: {}", subject::unstamped(session.key(), &bound));
+                            eprintln!("fwd: {}", agent_ids::unstamped(session.key(), &bound));
                         }
                     }
                     Value::Null
@@ -5790,6 +5793,13 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 bail!(
                     "`fwd admin bind` is the person's, run in a terminal, and this command runs as {}: an agent never binds itself to another principal",
                     subject::words(agent)
+                );
+            }
+            if !mcp::caller::ISSUER.issued(&subject) {
+                bail!(
+                    "`{subject}` is not {}; {}",
+                    mcp::caller::A_THREADS_SUBJECT,
+                    claude_code::principals::TAKES_ONE_OVER_BY_ITSELF
                 );
             }
             let id = ops::admin_bind(graph, &handle, &subject).await?;

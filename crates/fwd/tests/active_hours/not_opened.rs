@@ -1,7 +1,6 @@
 use super::*;
 use fwd_core::model::{AgentRole, MessagePriority, PrincipalView};
 use fwd_core::ops::{self, MessageContext};
-use fwd_core::subject;
 use rusqlite::Connection;
 
 /// What no agent of a session runs as its own command opens no hour: a person's command, one of an agent
@@ -13,7 +12,7 @@ async fn a_person_and_an_agent_of_no_session_open_no_hour() -> Result<()> {
     let project = Checkout::new("hours")?;
     let client = project.client().await?;
     let role = Some(AgentRole::Implementer);
-    let bound = subject::claude_code("s1", subject::MAIN)?;
+    let bound = bound_to("s1", "main");
     ops::add_principal(&client.graph, "impl-sam", role, None, None, None, Some(&bound)).await?;
     ops::add_principal(&client.graph, "impl-tide", role, None, None, None, None).await?;
     let (tester, next) = (project.tester()?, MessagePriority::Next);
@@ -26,7 +25,7 @@ async fn a_person_and_an_agent_of_no_session_open_no_hour() -> Result<()> {
     unstamped.env("CLAUDE_CODE_SESSION_ID", "s1");
     succeeded(unstamped)?;
     succeeded(project.command("json", &["session", "view", "s1", "--as", "tester"]))?;
-    for args in [&["context", "--session", "s1"][..], &["watch", "--timeout", "1"]] {
+    for args in [&["context", "--session", "s1"][..], &["context", "--session", "s2"], &["watch", "--timeout", "1"]] {
         succeeded(stamped(project.command("json", args), "s1", "main"))?;
     }
     succeeded(stamped(project.command("pane", &["reply", &asked, "Yes."]), "s1", "main"))?;

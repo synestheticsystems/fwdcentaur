@@ -27,6 +27,12 @@ fn stamped(mut command: Command, session: &str, agent: &str) -> Command {
     command
 }
 
+/// The subject of the agent `agent` of the Claude Code session whose key is `session`, as its principal holds
+/// it.
+fn bound_to(session: &str, agent: &str) -> String {
+    format!("claude-code:{session}/{agent}")
+}
+
 /// What `command` printed and said, which must succeed.
 fn succeeded(mut command: Command) -> Result<Output> {
     let out = command.stdin(Stdio::null()).output()?;
