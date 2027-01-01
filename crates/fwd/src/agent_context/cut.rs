@@ -548,9 +548,16 @@ mod tests {
         [before, &[SHORT]].concat().join("\n")
     }
 
-    /// A text that fits is what it is with no budget. One that is over its budget by no more than the
-    /// standing directions take gives them in one line, which names the command that prints them whole,
-    /// and gives every record, with no last line, since nothing else is left out.
+    /// How many records of each list of [`two_of_each`] `text` gives, in the order a budget leaves them out.
+    fn left_in(text: &str) -> [usize; 6] {
+        ["ready", "unread", "memory", "you_asked", "asked_of_you", "assigned"]
+            .map(|title| (0..2).filter(|n| text.contains(&format!(" {title} {n}"))).count())
+    }
+
+    /// A text that fits is what it is with no budget. One that is over its budget by no more than the one line
+    /// saves has its standing directions in that line, which names the command that prints them whole, and
+    /// gives every record, with no last line, since nothing else is left out. One character more leaves out
+    /// the records whose place the last line takes, and none of the lists after those.
     #[test]
     fn the_standing_directions_are_shortened_before_any_record_is_left_out() {
         let p = two_of_each();
@@ -561,32 +568,32 @@ mod tests {
         for budget in [fits_whole - 1, fits_short] {
             assert_eq!(text_within(&p, Some(budget)), short, "a budget of {budget}");
         }
-        let lines = text_within(&p, Some(fits_short - 1));
-        let lines: Vec<&str> = lines.lines().collect();
+        let text = text_within(&p, Some(fits_short - 1));
+        assert!(text.chars().count() + 1 < fits_short, "{text}");
+        assert_eq!(left_in(&text), [0, 0, 0, 0, 2, 2], "{text}");
+        let lines: Vec<&str> = text.lines().collect();
         let [.., directions, last] = lines.as_slice() else { panic!("{lines:?}") };
         assert_eq!(*directions, SHORT, "{lines:?}");
         assert!(last.starts_with("fwd: this session holds more") && last.ends_with("every ready task"), "{lines:?}");
     }
 
-    /// Under every budget a text that gives the standing directions whole is the whole text: no record and
-    /// no intention's words are left out of it, though the words of the last intention, longer than the
-    /// directions, leave room for them. In any other the directions are the one line, and a list loses
-    /// records only once every list before it has none left.
+    /// Under every budget that the whole text is over, the standing directions are the one line: no record and
+    /// no intention's words are left out beside the whole ones, though the words of the last intention, longer
+    /// than the directions, leave room for them. And a list loses records only once every list before it has
+    /// none left.
     #[test]
     fn nothing_the_agent_holds_is_left_out_while_the_standing_directions_stand_whole() {
         let long = "word ".repeat(300);
         let p = with_intentions(two_of_each(), Format::Text, &[(1, "the list stays", true), (2, long.trim(), true)]);
         let whole = text_within(&p, None);
         let mut kept_words = [false; 3];
-        for budget in (1..=whole.chars().count() + 1).rev() {
+        let fits = whole.chars().count() + 1;
+        assert_eq!(text_within(&p, Some(fits)), whole);
+        for budget in (1..fits).rev() {
             let text = text_within(&p, Some(budget));
-            if text == whole {
-                continue;
-            }
             assert_eq!(text.matches("Keep these lists true").count(), 1, "a budget of {budget}: {text}");
             assert!(text.contains(SHORT) && !text.contains("Use `fwd task next"), "a budget of {budget}: {text}");
-            let of = |title: &str| (0..2).filter(|n| text.contains(&format!(" {title} {n}"))).count();
-            let left = [of("ready"), of("unread"), of("memory"), of("you_asked"), of("asked_of_you"), of("assigned")];
+            let left = left_in(&text);
             let first_kept = left.iter().position(|&n| n > 0).unwrap_or(left.len());
             assert!(left.iter().skip(first_kept + 1).all(|&n| n == 2), "a budget of {budget} left {left:?}: {text}");
             let words = usize::from(text.contains("    the list stays")) + usize::from(text.contains("    word word"));
@@ -595,8 +602,9 @@ mod tests {
         assert_eq!(kept_words, [true; 3], "the budgets leave out no words, one intention's and both's");
     }
 
-    /// An agent whose start is over its budget by less than the standing directions take keeps every
-    /// memory it has, and its notices stand after the directions as they do in a start that fits.
+    /// A start that just fits gives the standing directions whole, with its notices before the line on how to
+    /// go on. One that is over its budget by one keeps every memory the agent has, its notices after the one
+    /// line the directions become.
     #[test]
     fn a_start_over_by_less_than_the_directions_keeps_every_memory() {
         let mut p = Contents { format: Format::Hook, ..two_of_each() };
@@ -606,10 +614,16 @@ mod tests {
             let Answer::Text(text) = p.answer(None, &notices) else { panic!("text") };
             text
         };
-        let room = START_UNITS - units(&start(&p));
-        let task = &mut p.holdings[0].sections[2].records[0];
-        task.title = format!("{} {}", task.title, "x".repeat(room));
+        // Of which the last newline takes one.
+        let room = START_UNITS - 1 - units(&start(&p));
+        p.holdings[0].sections[2].records[0].title.push_str(&"x".repeat(room));
+        let fits = start(&p);
+        assert_eq!(units(&fits) + 1, START_UNITS);
+        assert!(fits.contains("beside your chat as what is current.\na notice\nUse `fwd task next"), "{fits}");
+
+        p.holdings[0].sections[2].records[0].title.push('x');
         let text = start(&p);
+        assert!(units(&text) < START_UNITS, "{} units", units(&text));
         for n in 0..9 {
             assert!(text.contains(&format!(" memory {n}\n")), "memory {n}: {text}");
         }
@@ -631,8 +645,11 @@ mod tests {
         let held = contents(vec![holding(0, &[(YouAsked, 30, 30)])]);
         let p = with_intentions(held, Format::Text, &[(1, words.trim(), true)]);
         let no_record = Shown { directions_whole: false, ..of_sections([vec![0]]) };
-        let text = text_within(&p, Some(just_holds(&p, &no_record, 1)));
+        let budget = just_holds(&p, &no_record, 1);
+        let text = text_within(&p, Some(budget));
         assert!(text.contains(words.trim()) && text.contains(SHORT) && !text.contains(" you_asked 0"), "{text}");
+        let says = format!("fwd: this session holds more than the {budget} characters of this text can give, so some of it is left out: `fwd context --format text` prints every question");
+        assert_eq!((text.lines().last(), text.chars().count() + 1), (Some(says.as_str()), budget));
     }
 
     /// A budget that leaves out every record leaves in the sentence that asks the agent to go through what
@@ -770,14 +787,14 @@ mod tests {
         let held = contents(vec![holding(0, &[(YouAsked, 1, 1), (Assigned, 1, 1), (Unread, 1, 1)])]);
         let three: Vec<(u8, &str, bool)> = (1..=3).map(|n| (n, "the list stays", true)).collect();
         let p = with_intentions(held, Format::Hook, &three);
-        let opens = "fwd: 2 of 3 active intentions with their words fit, since this session holds more than a start can give: `fwd context --format text` prints every intention whole";
-        for (shown, goes_on) in [
-            ([1, 1, 1], ""),
-            ([1, 1, 0], ", `fwd inbox --unread` every unread notification"),
-            ([0, 0, 0], ", and every question and active task, `fwd inbox --unread` every unread notification"),
+        let opens = "active intentions with their words fit, since this session holds more than a start can give: `fwd context --format text` prints every intention whole";
+        for (shown, words, goes_on) in [
+            ([1, 1, 1], 2, ""),
+            ([1, 1, 0], 1, ", `fwd inbox --unread` every unread notification"),
+            ([0, 0, 0], 0, ", and every question and active task, `fwd inbox --unread` every unread notification"),
         ] {
-            let last = p.last_line(&of_sections([shown.to_vec()]), 2, Some(Budget::Start), None);
-            assert_eq!(last, Some(format!("{opens}{goes_on}")));
+            let last = p.last_line(&of_sections([shown.to_vec()]), words, Some(Budget::Start), None);
+            assert_eq!(last, Some(format!("fwd: {words} of 3 {opens}{goes_on}")));
         }
     }
 
@@ -792,10 +809,18 @@ mod tests {
         (p, whole)
     }
 
+    /// Holds that the start `text`, which leaves out active tasks, has no room for one more as long as the last
+    /// it gives.
+    fn has_no_room_for_another_task(text: &str) {
+        let task = text.lines().rfind(|line| line.ends_with("[in_progress]")).expect("an active task");
+        let with_another = units(text) + 1 + units(task) + 1;
+        assert!(with_another > START_UNITS, "{with_another} units with one task more: {text}");
+    }
+
     /// A character beyond the basic plane counts two to a start's budget and one to `--max-chars`: of
-    /// the same contents, longer than 10,000 UTF-16 code units at fewer characters, a start leaves some
-    /// out, says so and fits, and a bound of just their characters leaves out nothing, as text and as
-    /// JSON.
+    /// the same contents, longer than 10,000 UTF-16 code units at fewer characters, a start leaves out as many
+    /// as it must, says so and fits; and a bound of just their characters, their last newline with them,
+    /// leaves out nothing, and one less some of it, as text and as JSON.
     #[test]
     fn a_character_beyond_the_basic_plane_counts_two_to_a_start_and_one_to_max_chars() {
         let (mut p, whole) = a_start_of_tasks_with(&"🦀".repeat(40));
@@ -804,17 +829,22 @@ mod tests {
 
         let Answer::Text(start) = p.answer(None, &[]) else { panic!("text") };
         assert!(units(&start) < 10_000, "{} units", units(&start));
+        has_no_room_for_another_task(&start);
         assert_eq!(
             start.lines().last(),
             Some("fwd: this session holds more than a start can give, so some of it is left out: `fwd context --format text` prints every active task")
         );
         let Answer::Text(text) = p.answer(Some(chars), &[]) else { panic!("text") };
         assert_eq!(text, whole);
+        assert_ne!(text_within(&p, Some(chars - 1)), whole);
 
         p.format = Format::Json;
         let whole = p.json(&of_sections([vec![100]]), 0);
-        let Answer::Json(json, said) = p.answer(Some(pretty(&whole).chars().count() + 1), &[]) else { panic!("JSON") };
-        assert_eq!((json, said), (whole, None));
+        let chars = pretty(&whole).chars().count() + 1;
+        let Answer::Json(json, said) = p.answer(Some(chars), &[]) else { panic!("JSON") };
+        assert_eq!((&json, said), (&whole, None));
+        let Answer::Json(json, _) = p.answer(Some(chars - 1), &[]) else { panic!("JSON") };
+        assert_eq!(json["principals"][0]["sections"][0]["shown"], json!(99));
     }
 
     /// A start's budget does not count bytes: contents of three-byte characters of the basic plane,
@@ -827,20 +857,21 @@ mod tests {
         assert_eq!(start, whole);
     }
 
-    /// A start that is too long with every record left out, here for the title of an intention, states
-    /// its own length as its budget counts it, in UTF-16 code units.
+    /// A start that is too long with every record left out, here for the title of an intention, gives none
+    /// and states its own length as its budget counts it, in UTF-16 code units.
     #[test]
     fn a_start_too_long_without_its_records_states_its_length_as_its_budget_counts_it() {
         let title = Printed::Text { lines: "🦀".repeat(5_100), words: String::new() };
         let intentions = vec![PrintedIntention { active: true, printed: title }];
         let p = Contents { format: Format::Hook, intentions, ..contents(vec![holding(0, &[(Assigned, 1, 1)])]) };
         let Answer::Text(text) = p.answer(None, &[]) else { panic!("text") };
+        assert!(!text.contains(" assigned 0"), "{text}");
         let length = units(&text) + 1;
         let last = text.lines().last().unwrap_or_default();
         assert!(last.ends_with(&format!("; at {length} characters this is longer than the budget of 10000")), "{last}");
     }
 
-    /// A start's text fits in its budget, its last line saying that some of it was left out; where
+    /// A start's text fills its budget and fits in it, its last line saying that some of it was left out; where
     /// leaving out every record is not enough, the last line says by how much, the length it states
     /// being the text's own.
     #[test]
@@ -851,6 +882,7 @@ mod tests {
         }
         let Answer::Text(text) = p.answer(None, &[]) else { panic!("text") };
         assert!(units(&text) < START_UNITS, "{} units", units(&text));
+        has_no_room_for_another_task(&text);
         assert_eq!(
             text.lines().last(),
             Some("fwd: this session holds more than a start can give, so some of it is left out: `fwd context --format text` prints every active task")
@@ -934,6 +966,7 @@ mod tests {
             text.contains("\n    1 word") && text.contains("\n    2 word") && !text.contains("\n    3 word"),
             "{text}"
         );
+        assert!(!text.contains("Unread notifications ("), "{text}");
         assert_eq!(text.lines().last(), Some(cut(budget).as_str()));
 
         let p = read_for(Format::Json);
@@ -944,8 +977,10 @@ mod tests {
             (&section["section"], &section["rest"]),
             (&json!("active_intentions"), &json!("fwd context --format text"))
         );
-        let words: Vec<bool> = (0..3).map(|i| section["records"][i]["words"].is_null()).collect();
-        assert_eq!(words, [false, false, true]);
+        let records = section["records"].as_array().expect("the intentions");
+        // A record without the field would read as null, and has none to compare.
+        let given: Vec<Option<&Value>> = records.iter().map(|record| record.get("words")).collect();
+        assert_eq!(given, [Some(&json!(words[0])), Some(&json!(words[1])), Some(&Value::Null)]);
         assert_eq!((&json["principals"][0]["sections"][0]["shown"], said), (&json!(0), Some(cut(budget))));
     }
 
@@ -969,6 +1004,7 @@ mod tests {
         let budget = just_holds(&p, &of_sections([vec![2]]), 1);
         let Answer::Text(text) = p.answer(Some(budget), &[]) else { panic!("text") };
         assert_eq!(text, p.text(&of_sections([vec![2]]), 1, &[], Some(Budget::MaxChars(budget)), None));
+        assert!(text.contains(SHORT) && !text.contains("Use `fwd inbox pop`"), "{text}");
 
         let p = read_for(Format::Json);
         let expected = p.json(&of_sections([vec![2]]), 1);
@@ -979,12 +1015,17 @@ mod tests {
     /// The JSON holds the words of an intention since ended too, and a budget leaves those out
     /// before any active intention's: with a fulfilled intention whose words alone pass the budget,
     /// the active one keeps its words, the fulfilled one's are null, and the JSON fits; the text,
-    /// which gives an ended intention one line, keeps the active one's words too.
+    /// which gives an ended intention one line, keeps the active one's words too. With no budget the JSON
+    /// gives the words of both.
     #[test]
     fn an_ended_intentions_words_are_left_out_before_an_active_ones() {
         let fulfilled = "fulfilled ".repeat(2_000);
         let both = [(1, fulfilled.as_str(), false), (2, "the list stays", true)];
         let read_for = |format| with_intentions(contents(vec![holding(0, &[])]), format, &both);
+
+        let Answer::Json(json, _) = read_for(Format::Json).answer(None, &[]) else { panic!("JSON") };
+        let records = &json["sections"][0]["records"];
+        assert_eq!((&records[0]["words"], &records[1]["words"]), (&json!(fulfilled), &json!("the list stays")));
 
         let Answer::Json(json, said) = read_for(Format::Json).answer(Some(10_000), &[]) else { panic!("JSON") };
         let records = &json["sections"][0]["records"];
