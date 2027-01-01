@@ -79,7 +79,7 @@ fn the_later_of_the_last_work_and_the_last_touch_gives_the_age() {
     ] {
         let when = |(hour, minute)| at(FRIDAY, hour, minute);
         let uses = LastUses { work: when(work), touch: Some(when(touch)), mention: None };
-        assert_eq!(uses.latest(), when(latest));
+        assert_eq!(uses.latest_work_or_touch(), when(latest));
         let from_the_latest = hours.iter().copied().filter(|hour| *hour >= when((15, 0))).collect();
         for hours in [&hours, &from_the_latest] {
             assert_eq!(Age::of(HeldKind::Memory, &uses, hours), Age { active_hours: 5, given_by });

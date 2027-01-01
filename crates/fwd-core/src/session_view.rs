@@ -101,9 +101,9 @@ fn several_have(name: &SessionName, sessions: &[Session]) -> String {
     )
 }
 
-/// The view of one session at one moment. It holds no clock reading and no counter, so that two
-/// documents are equal when nothing they show changed; an age by the clock is a tag's `at`, and one in the
-/// session's active hours grows only as the session opens an hour ([`Row::age`]).
+/// The view of one session at one moment. It holds no reading of the present and no count of the times it
+/// was made, so that two documents are equal when nothing they show changed; an age by the clock is a tag's
+/// `at`, and one in the session's active hours grows only as the session opens an hour ([`Row::age`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Document {
     pub title: String,
@@ -268,8 +268,8 @@ fn joined_project<'a>(graph: &ProjectGraph, known: &'a Known) -> Result<&'a Proj
 
 impl Held {
     /// When the session last used what it has not used for the longest of all the view shows, in milliseconds
-    /// since the epoch: the hours are read from there on, since from a later hour on a row would come out
-    /// younger than it is (`fading::age`).
+    /// since the epoch: the hours are read from that one on, since from a later one on an hour that ages a
+    /// row may be missing (`fading::age`).
     fn oldest_last_use(&self) -> Option<i64> {
         let of_intentions = self.intentions.iter().filter_map(|i| i.touched);
         let of_memories = self.memories.iter().filter_map(|m| m.touched);

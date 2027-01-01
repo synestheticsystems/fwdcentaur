@@ -38,7 +38,8 @@ pub enum HeldKind {
 
 /// The ages, in active hours, at which a thing of one kind passes from one [`Fading`] to the next.
 struct Lines {
-    /// The last age at which it stands.
+    /// The last age at which it stands, which a mention of it weighs by too ([`Age::of`]). For a task that
+    /// waits, which stands past it as well ([`Fading::of`]), it is there for that alone.
     stands_to: usize,
     /// The last age at which it fades, past which it is forgotten; none for a kind that is never forgotten,
     /// since somebody owes it or works by it.
@@ -76,9 +77,10 @@ pub struct LastUses {
 }
 
 impl LastUses {
-    /// When the session last worked on the thing or touched it. [`Age::of`] needs the session's active hours
-    /// from there on: an earlier use of any kind makes the thing no younger.
-    pub fn latest(&self) -> i64 {
+    /// When the session last worked on the thing or touched it, whichever is later; a mention is left out.
+    /// [`Age::of`] needs the session's active hours from there on: a mention before it makes the thing no
+    /// younger, and the hours since a later one are among them.
+    pub fn latest_work_or_touch(&self) -> i64 {
         self.touch.map_or(self.work, |touch| touch.max(self.work))
     }
 }
@@ -87,16 +89,19 @@ impl LastUses {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Age {
     pub active_hours: usize,
-    /// The use that it is counted from: of two that make the thing as old, the one that [`UseKind`] has first.
+    /// The use that it is counted from: of work and a touch, the one in the later hour of the clock, also where
+    /// no active hour came between them and the thing is as old by either, and the work where both are of one
+    /// hour; and a mention only where it makes the thing younger than that one does.
     pub given_by: UseKind,
 }
 
 impl Age {
     /// The least age that any of `uses` gives a thing of `kind`. Work and a touch are as old as they are
     /// ([`age`]). A mention counts as a use that was already one hour past the kind's first line when it was
-    /// made: it keeps a thing from being forgotten, and never makes one stand.
+    /// made: it keeps a thing from being forgotten for as long as such a use would, and never makes one stand.
     ///
-    /// `hours` are the session's active hours from that of [`LastUses::latest`] on, or from an earlier one on.
+    /// `hours` are the session's active hours from that of [`LastUses::latest_work_or_touch`] on, or from an
+    /// earlier one on.
     pub fn of(kind: HeldKind, uses: &LastUses, hours: &BTreeSet<i64>) -> Age {
         let (at, given_by) = match uses.touch {
             Some(touch) if hour_of(touch) > hour_of(uses.work) => (touch, UseKind::Touch),

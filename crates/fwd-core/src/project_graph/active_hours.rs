@@ -61,8 +61,9 @@ impl ProjectGraph {
     }
 
     /// A live query on every active hour, of every session and project: what a reader waiting for a session's
-    /// next hour listens to while the node holds none, as `LiveRead::active_hours_of` chooses, whose first
-    /// results are none and which changes with the first hour recorded.
+    /// next hour listens to while the node holds none, as `LiveRead::active_hours_of` chooses. Its first
+    /// results are none, but for hours recorded since the node was asked whether it holds one, and it changes
+    /// with the first hour recorded.
     pub(crate) fn query_every_active_hour(&self) -> Result<SelectedQuery<ActiveHourView>, RetrievalError> {
         SelectedQuery::open::<ActiveHour>(&self.ctx, selecting(Predicate::True))
     }

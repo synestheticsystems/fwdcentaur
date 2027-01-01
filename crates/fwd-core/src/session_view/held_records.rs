@@ -29,7 +29,8 @@ pub struct HeldRecords {
     /// When an agent of the session, active or retired, last replied in the thread of each question that its
     /// agents asked or are asked, in milliseconds since the epoch; no entry for one none replied in.
     pub(super) last_replies: HashMap<EntityId, i64>,
-    /// The person, with which of the questions that ask them they have answered.
+    /// The person, with which of the questions that the session's agents asked or are asked they have answered,
+    /// whoever each asks.
     pub person: Person,
 }
 

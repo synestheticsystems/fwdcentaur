@@ -46,7 +46,7 @@ pub(super) async fn add(graph: &ProjectGraph, users: &Users, found: &mut Found) 
 /// The distinct things that one message, or the words of one touch, names.
 #[derive(Default)]
 struct Named {
-    /// Tasks, questions, intentions and memories.
+    /// Tasks, questions, intentions and memories; until what each is has been read, whatever is named.
     counted: BTreeSet<EntityId>,
     /// What may be one of them, where the mention or the thing does not say.
     unsure: BTreeSet<EntityId>,

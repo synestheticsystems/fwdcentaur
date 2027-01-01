@@ -37,8 +37,8 @@
 //!   ([`ProjectGraph::unfinished_tasks_assigned_to`]), the open questions it asked
 //!   ([`ProjectGraph::open_questions_by`]) and those asked of it by its id
 //!   ([`ProjectGraph::open_questions_to`]) in every project, each with its project, which the
-//!   reader names beside it (`working_set`); a fourth, given a question's id, the answers in its
-//!   thread ([`ProjectGraph::answers_to_any`]), wherever they were written (`session_view`); and a
+//!   reader names beside it (`working_set`); a fourth, given several questions' ids, the answers in
+//!   their threads ([`ProjectGraph::answers_to_any`]), wherever they were written (`session_view`); and a
 //!   fifth, given several principals' ids, the unfinished tasks assigned to any of them
 //!   ([`ProjectGraph::unfinished_tasks_assigned_to_any`]), which reads those of a session's retired
 //!   principals at once, however many it has. Each has a live form that follows the same rule. The

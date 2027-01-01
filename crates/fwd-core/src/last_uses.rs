@@ -1,18 +1,22 @@
-//! When a session last used each thing that its agents hold: the questions they asked or are asked, the
-//! tasks assigned to them, its active intentions and its memories, as the person's view of the session has
-//! them (`session_view`). By those times and the session's active hours each thing has an age, and has faded
-//! so far or not (`crate::fading`, which alone weighs them).
+//! When a session last used each thing that its agents hold: the questions they asked or are asked, the tasks
+//! assigned to them, the intentions assigned to its own thread, ended ones among them, and its memories, as
+//! the person's view of the session has them (`session_view`). By those times and the session's active hours
+//! each thing has an age, and has faded so far or not (`crate::fading`, which alone weighs them).
 //!
 //! An act is a use in the session of the agent that did it, and in every session that holds the thing where a
 //! person did it. Three kinds are told apart as they are stored apart: work on the thing, here and for an
 //! intention in `intentions`; a touch of a memory, which its attachments keep the time of; and a mention, in
-//! `mentions`. What a migration wrote names a writer it guessed, and is nobody's use. Nor is reading a thing,
-//! or ending it or its tie to the session.
+//! `mentions`. A reply, a comment, a step and a mention that a migration made name a writer it guessed, and
+//! are nobody's use. Nor is reading a thing, withdrawing it, or taking it off the session. A task keeps when
+//! it last changed and not who changed it, so any change of one counts as the session's.
 //!
-//! Each kind of act is read at once for all the things it may be on (`ProjectGraph::relations_to_any`,
-//! `ProjectGraph::messages_about_any`, `messages::replies_to_any`), never for each. A read that fails fails
-//! the whole; a record that does not read makes what it is of not known, and nothing else. The end of a relation,
-//! and the task of a comment, by which a record was selected reads in each that a read gives.
+//! Each kind of act is read for all the things it may be on together, `IDS_PER_READ` of them at a
+//! time (`ProjectGraph::relations_to_any`, `ProjectGraph::messages_about_any`, `messages::replies_to_any`), and
+//! never by a read for each thing. An edit, an ending and the mark of a migration are taken from the record
+//! in hand (`ProjectGraph::component_of`), which asks the store nothing. A read that fails fails the whole; a
+//! record that does not read makes what it is of not known, and nothing else, but for a principal that does
+//! not say what kind it is, which fails the whole as well. The end of a relation, and the task of a comment,
+//! by which a record was selected reads in each that a read gives.
 
 mod intentions;
 mod mentions;
@@ -78,10 +82,11 @@ pub async fn read(graph: &ProjectGraph, known: &Known, session: &Session) -> Res
 
     let uses: BTreeMap<EntityId, LastUses> =
         found.iter().filter_map(|(id, thing)| Some((*id, thing.uses()?))).collect();
-    let hours = match uses.values().map(LastUses::latest).min() {
+    let hours = match uses.values().map(LastUses::latest_work_or_touch).min() {
         Some(oldest) => match active_hours::of_session(graph, session, oldest).await {
             Ok(hours) => Some(hours),
-            // An hour that does not read leaves every age too low by an unknown number.
+            // An hour that does not read may have begun after any of the uses, and which ages it would leave
+            // too low is not known, so none is given.
             Err(ProjectGraphError::Property(_)) => None,
             Err(failed) => return Err(failed.into()),
         },

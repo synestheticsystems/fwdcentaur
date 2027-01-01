@@ -1,4 +1,4 @@
-//! The last work on each of a session's active intentions.
+//! The last work on each intention assigned to a session's own thread, one that has ended among them.
 
 use super::{id_read, of_a_migration, stands, Found, Thing, Use, Users};
 use crate::fading::{HeldKind, UseKind};

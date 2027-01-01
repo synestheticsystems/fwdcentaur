@@ -34,9 +34,9 @@ pub enum LiveRead {
     /// holds none: any one made, by whichever command, says that the conversation a reader waits
     /// for may be recorded, and that [`LiveRead::SessionOfConversation`] can be listened to.
     AnySessionConversation,
-    /// The active hours of a session from one of them on, in every project: each that its agents open, and
-    /// each of the past that is recorded later. Only [`LiveRead::active_hours_of`] gives it, where the node
-    /// holds an active hour.
+    /// The active hours of a session from an hour on, in every project: each that its agents open, and each
+    /// of the past that is recorded later. Only [`LiveRead::active_hours_of`] gives it, where the node holds
+    /// an active hour.
     ActiveHours(FollowedHours),
     /// Every active hour, of every session and project, while the node holds none: the first recorded, of
     /// whichever session, says that [`LiveRead::ActiveHours`] can be listened to.
@@ -99,7 +99,7 @@ pub struct FollowedConversation(String);
 pub struct FollowedHours {
     /// The session, by each name an hour of its own may be recorded under.
     names: BTreeSet<Session>,
-    /// The first of the hours, by its first millisecond.
+    /// The hour from which on they are, by its first millisecond, whether or not it is one of them.
     from: i64,
 }
 
