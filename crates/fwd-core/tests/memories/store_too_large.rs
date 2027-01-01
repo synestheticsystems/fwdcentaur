@@ -1,7 +1,10 @@
 use super::*;
+use ankurah_commons::records::{Created, Description, Reason, Title};
 use fwd_core::intentions;
 use fwd_core::ops::{CreateDecision, CreateScope, CreateTask, Kind};
 use fwd_core::project_graph::RECORDS_PER_READ;
+use relation_of_a_word::make_relation;
+use std::cmp::Reverse;
 
 /// Every read of a memory, on `w`, as an agent of the session s1 and through a command and a message:
 /// what each finds of `expected`, the memories the store holds, all of them impl-sam's and each touched
@@ -14,6 +17,7 @@ async fn every_read_finds(w: &World, expected: &[&PlacedMemory], touched: usize)
     assert_eq!(BTreeSet::from_iter(session.listed.iter().map(|a| id(&a.memory))), ids, "to its session");
     let project = memories::of_project(&w.widgets).await?;
     assert_eq!(BTreeSet::from_iter(project.listed.iter().map(|(m, _)| id(m))), ids, "of the project");
+    assert!(project.unreadable.is_empty(), "{:?}", project.unreadable);
     for memory in expected {
         assert_eq!(attached_to(w, memory).await?, [w.sam], "where it stands");
         let touches = memories::touches(&w.widgets, id(memory)).await?;
@@ -130,5 +134,60 @@ async fn a_new_memory_is_compared_with_every_one_of_a_project_that_holds_too_man
     let made =
         memories::create(&w.widgets, &sam, NewMemory { title: "It is read once", why: RETRY_WHY, description: "" });
     assert!(made.await?.not_compared.is_empty());
+    Ok(())
+}
+
+/// Gives widgets `count` memories, each attached to impl-tide and every two of them written down at one
+/// moment, and three that cannot be read: one that lacks its why and is attached to no one, one whose
+/// attachment has no status, and one that an attachment names and the node does not hold. Answers the ids
+/// of the first in the order of a project's list, and those of the three.
+async fn fill(w: &World, count: usize) -> Result<(Vec<EntityId>, BTreeSet<EntityId>)> {
+    let placement = || Placement { project: w.widgets.project() };
+    let title = |at: usize| Title { title: format!("lesson {at}") };
+    let why = || Reason { reason: RETRY_WHY.into() };
+    let description = || Description { description: String::new() };
+    let created = |at: usize| Created { created: Timestamp::from_unix_millis(at as i64 / 2), by: Ref::new(w.tide) };
+    let trx = w.widgets.begin();
+    let mut whole = Vec::with_capacity(count);
+    for at in 0..count {
+        let made = (placement(), Memory {}, title(at), why(), description(), created(at));
+        let made = trx.create(&made).await?.0.id();
+        trx.create(&accepted(&w.widgets, RelationKind::AttachedTo, made, w.tide, at as i64)).await?;
+        whole.push((Reverse(at / 2), made));
+    }
+    let partly = trx.create(&(placement(), Memory {}, title(count), description(), created(count))).await?.0.id();
+    let unsure = (placement(), Memory {}, title(count), why(), description(), created(count));
+    let unsure = trx.create(&unsure).await?.0.id();
+    trx.commit().await?;
+    make_relation(&w.widgets, w.tide, Some("attached_to"), (unsure, w.tide), None::<RelationStatus>).await?;
+    let nothing = EntityId::from_bytes([7; 32]);
+    related_at(&w.widgets, RelationKind::AttachedTo, nothing, w.tide, 10).await?;
+    whole.sort();
+    Ok((whole.into_iter().map(|(_, id)| id).collect(), BTreeSet::from([partly, unsure, nothing])))
+}
+
+/// A project's memories are listed whole and in order, each with its attachment, and those that cannot be
+/// read are given beside them, where the project holds a few on a store too large to read whole, and where
+/// it holds more than one part takes and than SQLite takes values in one statement, so that one read of
+/// them all fails.
+#[tokio::test]
+async fn a_projects_memories_are_listed_whole_however_many_it_holds() -> Result<()> {
+    for (count, values) in [(40, common::VALUES_PER_STATEMENT), (RECORDS_PER_READ + 200, RECORDS_PER_READ as i32 + 50)]
+    {
+        let (store, cap) = common::store_to_cap().await?;
+        let w = world_over(store).await?;
+        let (whole, unreadable) = fill(&w, count).await?;
+        cap.lower_to(values).await?;
+        let at_once = w.widgets.all::<PlacedMemory>().await;
+        assert_eq!(at_once.is_err(), count > values as usize, "{count} memories in one read");
+
+        let read = memories::of_project(&w.widgets).await?;
+        assert!(read.listed.iter().map(|(m, _)| id(m)).eq(whole), "{} of {count}, or another order", read.listed.len());
+        for (_, standing) in &read.listed {
+            let attached = standing.attached.iter().map(|r| r.to_id()).collect::<Result<Vec<_>, _>>()?;
+            assert_eq!((attached, standing.detached.len()), (vec![w.tide], 0));
+        }
+        assert_eq!(read.unreadable.into_keys().collect::<BTreeSet<_>>(), unreadable);
+    }
     Ok(())
 }
