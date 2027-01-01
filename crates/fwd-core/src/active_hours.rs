@@ -1,7 +1,11 @@
 //! The hours of the clock in which a session was at work: those in which one of its agents, its own
 //! thread or a subagent, ran an fwd command, a read among them. Each is a record of its own
 //! ([`ActiveHour`]), which the first such command of the hour makes. An hour in which the agents worked
-//! and ran no fwd command is not among them, since fwd knows of none.
+//! and ran no fwd command is not among them, since fwd knows of none. The hours from before fwd recorded
+//! any are worked out once, from what the agents wrote in them (`past`).
+
+#[cfg(feature = "native")]
+pub mod past;
 
 use crate::calendar::hour_of;
 use crate::model::ActiveHour;
@@ -37,10 +41,16 @@ pub async fn of_session(
     session: &Session,
     since: i64,
 ) -> Result<BTreeSet<i64>, ProjectGraphError> {
-    let mut recorded_under = BTreeSet::from([session.clone()]);
-    for recorded in graph.conversations_of_session(session.key()).await? {
-        recorded_under.insert(session.issuer().session(&recorded.conversation()?));
-    }
-    let records = graph.active_hours_of_any(&recorded_under, hour_of(since)).await?;
+    let records = graph.active_hours_of_any(&recorded_under(graph, session).await?, hour_of(since)).await?;
     records.iter().map(|record| Ok(record.hour()?)).collect()
+}
+
+/// `session`, named by its key as it is now, and as each conversation recorded for it names it: what an
+/// hour of the session's may be recorded under.
+async fn recorded_under(graph: &ProjectGraph, session: &Session) -> Result<BTreeSet<Session>, ProjectGraphError> {
+    let mut names = BTreeSet::from([session.clone()]);
+    for recorded in graph.conversations_of_session(session.key()).await? {
+        names.insert(session.issuer().session(&recorded.conversation()?));
+    }
+    Ok(names)
 }

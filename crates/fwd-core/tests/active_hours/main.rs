@@ -1,10 +1,13 @@
 //! The active hours of a session (`active_hours`): the first command of an hour records it, once for each
 //! project, session and hour (`opening`), and a session's are read together, each once, whichever project
 //! and whichever id of the session they were recorded under (`reading`), both on a store too large to read
-//! whole as well (`store_too_large`).
+//! whole as well (`store_too_large`). The hours from before fwd recorded any are written once, from what a
+//! project's records show (`past`).
 
 mod opening;
+mod past;
 mod reading;
+mod records;
 mod store_too_large;
 
 // What this suite shares with others of the crate lies beside this folder, not in it.
@@ -12,7 +15,7 @@ mod store_too_large;
 mod common;
 
 use ankurah::policy::DEFAULT_CONTEXT;
-use ankurah::View;
+use ankurah::{EntityId, View};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::active_hours;
@@ -59,4 +62,10 @@ async fn record_conversation(graph: &ProjectGraph, conversation: &str, session: 
     let found = session_key::find(graph, conversation, Some(session.key()), listed).await?;
     found.recording.expect("the conversation is recorded for no session").write(graph, &ISSUER).await?;
     Ok(())
+}
+
+/// An agent of the project, bound to the agent `id` of `session`.
+async fn agent(graph: &ProjectGraph, name: &str, session: &Session, id: &str) -> Result<EntityId> {
+    let subject = ISSUER.agent(session.key(), id)?.to_string();
+    ops::add_principal(graph, name, Some(AgentRole::Implementer), None, None, None, Some(&subject)).await
 }
