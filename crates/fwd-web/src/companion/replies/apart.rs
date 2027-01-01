@@ -106,21 +106,24 @@ fn kept_reply(
             Some((reply.named.clone(), reply.words.clone(), reply.why_unconfirmed()))
         })
     });
-    let refused = RwSignal::new(None::<StillSending>);
-    let refusal =
-        move || refused.get().filter(|_| writing.get()).map(|why| view! { <p class="error">{why.to_string()}</p> });
+    // The button is held, and says why, for as long as `send_again` would refuse.
+    let send_it_again = move |_| {
+        if let Err(why) = send_again(replies, reply) {
+            tracing::warn!("a reply was not sent again: {why}");
+        }
+    };
     move || {
         shown.get().map(|(named, words, why)| {
             let sending = why.is_none();
             let became = match why {
-                Some(why) => view! { <p class="error">{why}</p> {refusal} }.into_any(),
+                Some(why) => view! { <p class="error">{why}</p> }.into_any(),
                 None => view! { <p class="muted">"being sent…"</p> }.into_any(),
             };
             let choices = view! {
                 <button type="button" class="btn primary"
                     disabled=move || sending || writing.get() || !connected.get()
                     title=move || writing.get().then(|| StillSending.to_string())
-                    on:click=move |_| refused.set(send_again(replies, reply).err())>
+                    on:click=send_it_again>
                     "Send again"
                 </button>
                 <CopyWords words=words.clone()/>

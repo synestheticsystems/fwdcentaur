@@ -219,6 +219,7 @@ impl Replies {
                 self.confirmed(reply.to, &words);
             }
             Err(why) => {
+                log_cause(&why);
                 kept.left_unconfirmed |= session::left_unconfirmed(&why);
                 kept.ended = Some(why);
                 if reply.from != SentFrom::Row || kept.beside {
@@ -242,6 +243,7 @@ impl Replies {
         match ended.outcome {
             Ok(()) => self.confirmed(to, &ended.words),
             Err(why) if session::left_unconfirmed(&why) => {
+                log_cause(&why);
                 let ReplyEnded { words, send, empty_box, .. } = ended;
                 let kept = Reply {
                     named,
@@ -366,7 +368,7 @@ impl Reply {
     }
 
     /// Why the daemon has not confirmed it, once it has ended, in the page's own sentence, as beside any box: what
-    /// the library says beneath that tells the person nothing more.
+    /// the library says beneath that goes to the console ([`log_cause`]).
     pub fn why_unconfirmed(&self) -> Option<String> {
         self.ended.as_ref().map(ToString::to_string)
     }
@@ -380,6 +382,12 @@ impl Reply {
     fn sending(&self) -> bool {
         self.ended.is_none()
     }
+}
+
+/// Logs why a reply kept here was not confirmed, with the library's words, which the page does not show and the
+/// person may be asked for.
+fn log_cause(why: &anyhow::Error) {
+    tracing::warn!("a reply was not confirmed: {why:#}");
 }
 
 #[cfg(test)]
