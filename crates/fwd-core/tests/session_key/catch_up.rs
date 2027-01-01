@@ -53,11 +53,14 @@ async fn a_principal_left_behind_moves_once_the_one_that_kept_it_out_is_retired_
 /// A principal bound under a recorded conversation's id after the conversation was recorded, by an
 /// older build or in the window before the app listed it, is moved by the agent's next command that
 /// finds no principal under the key, in the project it runs in; another agent's straggler is its own
-/// agent's to catch up.
+/// agent's to catch up. The principals another issuer binds under the same conversation's id are no
+/// stragglers of the session: with those alone bound there, the command moves nothing.
 #[tokio::test]
 async fn a_straggler_bound_after_its_conversation_was_recorded_is_moved_by_the_agents_next_command() -> Result<()> {
     let t = two().await?;
     command(&t.alpha, C1, Some(X), lists(&[C1])).await?;
+    let theirs = of_another_issuer(&t.alpha, C1).await?;
+    assert!(!catch_up(&t.alpha, &under(X, MAIN)).await? && !catch_up(&t.alpha, &under(X, "a1")).await?);
     let late = name(&t.alpha, &under(C1, MAIN), "lead-late", AgentRole::Lead).await?;
     assert!(catch_up(&t.alpha, &under(X, MAIN)).await?);
     assert_eq!(acting(&t.alpha, &under(X, MAIN)).await?, Some(late));
@@ -67,7 +70,7 @@ async fn a_straggler_bound_after_its_conversation_was_recorded_is_moved_by_the_a
     assert_eq!(bound_subject(&t.alpha, sub).await?, Some(under(C1, "a1")));
     // A subagent that never named itself has no principal of its id anywhere: nothing to move.
     assert!(!catch_up(&t.alpha, &under(X, "a2")).await?);
-    Ok(())
+    unmoved(&t.alpha, &theirs).await
 }
 
 /// The catch-up takes those of a session's conversations that no command has carried, which
@@ -107,7 +110,7 @@ async fn a_listed_conversation_a_command_carries_later_becomes_the_latest() -> R
     later().await;
     let found = session_key::find(&t.alpha, C1, Some(X), |app| panic!("the app's record of {app} was read")).await?;
     assert_eq!(found.key, app_key());
-    found.recording.expect("the date to write").write(&t.alpha).await?;
+    found.recording.expect("the date to write").write(&t.alpha, &ISSUER).await?;
     let again = session_key::find(&t.alpha, C1, Some(X), |app| panic!("the app's record of {app} was read")).await?;
     assert!(again.recording.is_none(), "dated once");
     name(&t.alpha, &under(C1, "a1"), "impl-resumed", AgentRole::Implementer).await?;

@@ -13,6 +13,7 @@ mod sections;
 use super::text::{HOLD_REASON_LIMIT, TAG_LIMIT, TITLE_LIMIT};
 use super::*;
 use crate::model::{AgentRole, MessagePriority, PrincipalKind, TaskStatus};
+use crate::subject::Issuer;
 use crate::working_set::{Addressee, Asking, Party, Record, RecordKind, Section, SectionKind};
 use anyhow::anyhow;
 use serde_json::{json, Value};
@@ -114,6 +115,18 @@ fn holding(n: u8, handle: &str, agent: &str, sections: Vec<Section>) -> Holding 
     }
 }
 
+/// The one session under the key `s1`, asked for by that key alone, as a node that holds Claude
+/// Code's subjects alone gives it.
+fn session() -> NamedSession {
+    let claude_code = Issuer::new("claude-code");
+    NamedSession {
+        key: session_key::Key { id: "s1".into(), origin: session_key::Origin::App },
+        name: SessionName::parse("s1").expect("a session's name"),
+        found: SessionFound::One(claude_code.session("s1")),
+        listened: vec![SessionSubjects::OfKeyAlone { key: "s1".into(), issuers: BTreeSet::from([claude_code]) }],
+    }
+}
+
 /// What the view is drawn from, with the names of the person's principals and of `id(20)` and
 /// `id(30)` known.
 fn held(holdings: Vec<Holding>, person: Person) -> Held {
@@ -125,7 +138,7 @@ fn held(holdings: Vec<Holding>, person: Person) -> Held {
     ]);
     Held {
         conversation_records: Some(LiveRead::AnySessionConversation),
-        session: "s1".into(),
+        session: session(),
         records: HeldRecords { holdings, left_on_hold: Vec::new(), retired: BTreeSet::new(), person },
         projects: vec![project(0), project(1), project(2)],
         names,

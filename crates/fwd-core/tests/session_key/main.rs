@@ -1,13 +1,12 @@
-//! A Claude Code session keyed by the desktop app's id for it, so that it outlives its
-//! conversations (docs/DECISIONS.md, D276, D277 and D278; `session_key`): an agent named in one
-//! conversation acts as the same principal in the next, whatever names a conversation finds its
-//! session, principals bound under the ids of the conversations the app's record lists move to the
-//! key by the rules that bind a principal, what stays is said, nothing joins a session the app's
-//! record of it does not list, and each of these answers on a store too large to read
-//! whole that holds no record of a conversation yet. Two projects share one store, in
-//! memory but where a test runs a command or reads the store beside a write it has paused, as the
-//! daemon keeps every project; what the app's record lists is given to each call, as the CLI reads
-//! it.
+//! A session keyed by the desktop app's id for it, so that it outlives its conversations
+//! (docs/DECISIONS.md, D276, D277 and D278; `session_key`): an agent named in one conversation acts
+//! as the same principal in the next, whatever names a conversation finds its session, principals
+//! bound under the ids of the conversations the app's record lists move to the key by the rules
+//! that bind a principal, what stays is said, nothing joins a session the app's record of it does
+//! not list, and each of these answers on a store too large to read whole that holds no record of a
+//! conversation yet. Two projects share one store, in memory but where a test runs a command or
+//! reads the store beside a write it has paused, as the daemon keeps every project; what the app's
+//! record lists is given to each call, as the CLI reads it.
 
 mod catch_up;
 mod finding;
@@ -28,11 +27,17 @@ use fwd_core::model::*;
 use fwd_core::ops;
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::session_key::{self, AppRecord, Key, LeftBehind, NotVouched, Origin, Why};
-use fwd_core::subject::{self, MAIN};
+use fwd_core::subject::{self, Issuer, MAIN};
 use std::future::Future;
 use std::pin::Pin;
 use std::task::Poll;
 
+/// The issuer of the subjects of the tests' agents, a word no source holds, so that every scenario
+/// here runs for an issuer the code has never heard of.
+static ISSUER: Issuer = Issuer::new("kite7");
+/// Another issuer, whose sessions no command here records a conversation of: what is bound under it
+/// stays as it is, whichever ids it shares with [`ISSUER`]'s.
+static ANOTHER: Issuer = Issuer::new("yak3");
 /// The app's id for the session the tests' agents run in.
 const X: &str = "local_0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a";
 /// The app's id for another session.
@@ -87,7 +92,7 @@ async fn command(
 ) -> Result<(Key, Vec<LeftBehind>)> {
     let found = session_key::find(graph, conversation, app, |_| record).await?;
     let left = match found.recording {
-        Some(recording) => recording.write(graph).await?,
+        Some(recording) => recording.write(graph, &ISSUER).await?,
         None => Vec::new(),
     };
     Ok((found.key, left))
@@ -146,7 +151,28 @@ async fn records(t: &Two) -> Result<usize> {
 }
 
 fn under(key: &str, agent: &str) -> String {
-    subject::claude_code(key, agent).expect("a subject")
+    ISSUER.agent(key, agent).expect("a subject").to_string()
+}
+
+/// Binds three principals of `graph`'s project to agents of [`ANOTHER`]'s session under `key`: its
+/// own thread by each of its two spellings, and a subagent. Gives each with its subject, for
+/// [`unmoved`].
+async fn of_another_issuer(graph: &ProjectGraph, key: &str) -> Result<Vec<(EntityId, String)>> {
+    let mut theirs = Vec::new();
+    for (handle, agent) in [("theirs-by-key", key), ("theirs-main", MAIN), ("theirs-sub", "a1")] {
+        let subject = ANOTHER.agent(key, agent)?.to_string();
+        theirs.push((name(graph, &subject, handle, AgentRole::Implementer).await?, subject));
+    }
+    Ok(theirs)
+}
+
+/// Fails the test where one of `theirs`, which [`of_another_issuer`] bound, is bound to another
+/// subject now.
+async fn unmoved(graph: &ProjectGraph, theirs: &[(EntityId, String)]) -> Result<()> {
+    for (principal, subject) in theirs {
+        assert_eq!(bound_subject(graph, *principal).await?.as_ref(), Some(subject));
+    }
+    Ok(())
 }
 
 /// Moves to `subject` what the catch-up finds for it in `graph`'s project, as a command that found

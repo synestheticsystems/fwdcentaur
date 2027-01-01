@@ -9,116 +9,8 @@
 
 use super::*;
 use fwd_core::ops::{self, CreateTask};
-use std::io::{BufRead, BufReader, Read};
+use std::io::Read;
 use std::net::TcpListener;
-use std::process::{Child, ExitStatus};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::time::Duration;
-
-/// A running `fwd session view --follow`, or a shell that runs one, its standard output read line
-/// by line by a thread of its own. It is killed when the test ends.
-struct Stream {
-    child: Child,
-    lines: Receiver<String>,
-}
-
-impl Stream {
-    fn start(s: &Scratch) -> Result<Stream> {
-        Stream::of(s.command(s.dir.path(), None, &["session", "view", SESSION, "--follow"]))
-    }
-
-    fn of(mut command: Command) -> Result<Stream> {
-        let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-        let out = child.stdout.take().ok_or_else(|| anyhow!("no stdout"))?;
-        let (sent, lines) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(out).lines() {
-                let Ok(line) = line else { break };
-                if sent.send(line).is_err() {
-                    break;
-                }
-            }
-        });
-        Ok(Stream { child, lines })
-    }
-
-    /// The next line the stream prints, within `limit`.
-    fn line(&self, limit: Duration) -> Result<String> {
-        self.lines.recv_timeout(limit).map_err(|why| anyhow!("no line within {}s: {why}", limit.as_secs()))
-    }
-
-    /// The next document the stream prints, within `limit`, past any empty line.
-    fn document(&self, limit: Duration) -> Result<Value> {
-        let until = std::time::Instant::now() + limit;
-        loop {
-            let left = until.saturating_duration_since(std::time::Instant::now());
-            let line = self.line(left)?;
-            if !line.is_empty() {
-                return Ok(serde_json::from_str(&line)?);
-            }
-        }
-    }
-
-    /// The next document the stream prints that `shows` the whole of a change, within `limit`, past
-    /// those that show only part of it, as an act that writes more than one record can print as
-    /// two; failing, it gives the last document it read past.
-    fn document_showing(&self, limit: Duration, shows: impl Fn(&Value) -> bool) -> Result<Value> {
-        let until = std::time::Instant::now() + limit;
-        let mut last = None;
-        loop {
-            let left = until.saturating_duration_since(std::time::Instant::now());
-            let document = self.document(left).map_err(|why| match &last {
-                Some(last) => anyhow!("no document within {}s showed it ({why}); the last: {last}", limit.as_secs()),
-                None => why,
-            })?;
-            if shows(&document) {
-                return Ok(document);
-            }
-            last = Some(document);
-        }
-    }
-
-    /// The lines left, once standard output closes within `limit`.
-    fn rest(&self, limit: Duration) -> Result<Vec<String>> {
-        let until = std::time::Instant::now() + limit;
-        let mut rest = Vec::new();
-        loop {
-            match self.lines.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
-                Ok(line) => rest.push(line),
-                Err(RecvTimeoutError::Disconnected) => return Ok(rest),
-                Err(RecvTimeoutError::Timeout) => {
-                    return Err(anyhow!("the stream had not ended {}s on: {rest:?}", limit.as_secs()))
-                }
-            }
-        }
-    }
-
-    /// The stream's exit, once its standard output closes within `limit`, the lines it printed
-    /// before, and what it said on standard error; one that has not ended by then is killed, and the
-    /// failure gives what it had said there.
-    fn exit(mut self, limit: Duration) -> Result<(ExitStatus, Vec<String>, String)> {
-        let rest = self.rest(limit);
-        if rest.is_err() {
-            self.child.kill()?;
-        }
-        let status = self.child.wait()?;
-        // Read as bytes: a stream killed with its pipe full can end in the middle of a character.
-        let mut said = Vec::new();
-        if let Some(mut err) = self.child.stderr.take() {
-            err.read_to_end(&mut said)?;
-        }
-        let said = String::from_utf8_lossy(&said).into_owned();
-        let rest = rest.map_err(|why| anyhow!("{why}; on standard error: {said:?}"))?;
-        Ok((status, rest, said))
-    }
-}
-
-impl Drop for Stream {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
 
 /// A copy of this build of fwd that says it is another, its build's name changed by one character
 /// wherever the binary holds it, and signed again where the system asks a binary to be; with this
@@ -156,8 +48,6 @@ fn port(s: &Scratch) -> Result<u64> {
     status["port"].as_u64().ok_or_else(|| anyhow!("no port in {status}"))
 }
 
-const SOON: Duration = Duration::from_secs(30);
-
 /// The stream prints the view at once, and again when what it shows changes, from another
 /// command's write, with no timer in the path: a change that leaves the view as it was prints
 /// nothing, so the next document after one is the next that differs; and the person's answer,
@@ -166,7 +56,7 @@ const SOON: Duration = Duration::from_secs(30);
 fn the_view_is_printed_again_when_what_it_shows_changes_and_only_then() -> Result<()> {
     let s = Scratch::new()?;
     s.json(&s.alpha, Some("main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
-    let stream = Stream::start(&s)?;
+    let stream = Stream::start(&s, SESSION)?;
     let first = stream.document(SOON)?;
     assert_eq!(first["lines"], json!([]), "the session has a principal: {first}");
     assert_eq!(list(&first, "waits_on_you"), None);
@@ -208,7 +98,7 @@ async fn a_session_that_holds_more_than_the_pane_takes_is_printed_cut_to_the_pan
         ops::assign(&client.graph, tester, task, Some(lead)).await?;
     }
     let once = s.view()?;
-    let streamed = Stream::start(&s)?.document(SOON)?;
+    let streamed = Stream::start(&s, SESSION)?.document(SOON)?;
     assert_eq!(streamed, once, "the stream's first document is the view printed once");
     assert!(once.to_string().len() <= PANE_TAKES, "{} bytes", once.to_string().len());
     assert_eq!(titles(&once, "waits_on_you"), ["Should the primer name the page?"]);
@@ -242,7 +132,7 @@ fn each_part_of_what_the_view_is_made_from_is_followed() -> Result<()> {
     s.json(&s.alpha, Some("main"), &["task", "start", &task])?;
     let asked_of = s.made(&s.alpha, None, &["ask", "--to", "lead-sam", "How long a wait?"])?;
     let asked = s.made(&s.alpha, Some("main"), &["ask", "--to", "tester", "Should the primer name the page?"])?;
-    let stream = Stream::start(&s)?;
+    let stream = Stream::start(&s, SESSION)?;
     let first = stream.document(SOON)?;
     let active = |document: &Value| titles(document, "active_tasks");
     assert_eq!(active(&first), ["How long a wait?", "Retry on disconnect"], "{first}");
@@ -296,7 +186,7 @@ fn the_active_intentions_are_followed_as_they_are_assigned_reworded_and_taken_of
     s.json(&s.alpha, Some("main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
     let it =
         s.made(&s.alpha, None, &["intention", "create", "Readers keep their place", "--words", "the list stays"])?;
-    let stream = Stream::start(&s)?;
+    let stream = Stream::start(&s, SESSION)?;
     let records = |document: &Value| document["sections"][0]["records"].clone();
     assert_eq!(records(&stream.document(SOON)?), json!([]));
 
@@ -332,7 +222,7 @@ fn a_holds_reason_is_followed_as_its_comment_is_edited_until_the_task_is_release
     s.json(&s.alpha, None, &["task", "hold", &task, "--reason", "waits for the merge of pull request 12"])?;
     let shown = s.json(&s.alpha, None, &["task", "show", &task, "--include", "messages"])?;
     let comment = shown["messages"][0]["id"].as_str().ok_or_else(|| anyhow!("no comment of the hold in {shown}"))?;
-    let stream = Stream::start(&s)?;
+    let stream = Stream::start(&s, SESSION)?;
     let row = |document: &Value| -> Result<Value> {
         let held = list(document, "on_hold").ok_or_else(|| anyhow!("no list on hold: {document}"))?;
         Ok(held["records"][0].clone())
@@ -365,7 +255,7 @@ fn the_stream_beats_while_healthy_and_follows_the_daemon_out_of_reach_and_back()
     s.json(&s.alpha, Some("main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
     let task = s.made(&s.alpha, None, &["task", "create", "Retry on disconnect"])?;
     s.json(&s.alpha, None, &["task", "assign", &task, "lead-sam"])?;
-    let stream = Stream::start(&s)?;
+    let stream = Stream::start(&s, SESSION)?;
     let first = stream.document(SOON)?;
     assert_eq!(titles(&first, "backlog"), ["Retry on disconnect"], "{first}");
     assert_eq!(stream.line(Duration::from_secs(45))?, "", "the heartbeat, and nothing else");
@@ -396,7 +286,7 @@ fn the_stream_beats_while_healthy_and_follows_the_daemon_out_of_reach_and_back()
 fn a_daemon_that_answers_running_another_build_ends_the_stream() -> Result<()> {
     let s = Scratch::new()?;
     s.json(&s.alpha, Some("main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
-    let stream = Stream::start(&s)?;
+    let stream = Stream::start(&s, SESSION)?;
     stream.document(SOON)?;
     stop(&s)?;
     stream.document(SOON)?;
@@ -542,7 +432,7 @@ async fn a_read_that_fails_is_tried_again_and_the_stream_is_not_healthy_meanwhil
     let trx = ctx.begin();
     let broken = trx.create(&fwd_core::model::Project { uuid: "not a uuid".into(), name: "broken".into() }).await?.id();
     trx.commit().await?;
-    let stream = Stream::start(&s)?;
+    let stream = Stream::start(&s, SESSION)?;
     let failed = stream.document(SOON)?;
     assert_eq!(
         failed["lines"],
