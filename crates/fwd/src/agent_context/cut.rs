@@ -1,6 +1,6 @@
 //! What of `fwd context`'s answer fits in a budget of characters: whether the standing directions are
-//! shortened to one line ([`Contents::short_directions`]), which records and which words are left out
-//! ([`Contents::fit`], [`Contents::fit_words`]), and the last line, which says so of those and names
+//! shortened to one line ([`Contents::short_directions`]), which words and which records are left out,
+//! chosen together ([`Contents::fit_with_words`]), and the last line, which says so of those and names
 //! the commands that print it all ([`Contents::last_line`]). The budget is a guard and not what keeps
 //! the text short: that is the session's own lists, kept to what is still open (D332, "Old questions are
 //! not collapsed behind a count: a page that spills over is in debt, and past a threshold the asker
@@ -14,14 +14,14 @@ use std::fmt;
 use uuid::Uuid;
 
 /// What a budget leaves in: how many of the records of each list are shown, the first of each, and
-/// whether the standing directions stand whole.
+/// whether the standing directions may stand whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Shown {
     /// For each holding, for each of its sections.
     pub(super) sections: Vec<Vec<usize>>,
     pub(super) memories: usize,
-    /// Whether there is room for the standing directions whole. Where an intention lost its words they
-    /// are short all the same ([`Contents::gives_directions_whole`]).
+    /// Whether the budget lets the standing directions stand whole. What the text then gives is for
+    /// [`Contents::gives_directions_whole`] to say, which goes by the intentions' words too.
     pub(super) directions_whole: bool,
 }
 
@@ -159,7 +159,7 @@ impl Cut<'_> {
 }
 
 impl Contents {
-    /// Every record, and the standing directions whole.
+    /// Every record, with the standing directions let stand whole.
     fn everything(&self) -> Shown {
         Shown {
             sections: self.holdings.iter().map(|h| h.sections.iter().map(|s| s.records.len()).collect()).collect(),
@@ -168,7 +168,8 @@ impl Contents {
         }
     }
 
-    /// What fits in `budget` characters as `measure` counts what it prints. The standing directions are
+    /// What fits in `budget` characters beside a given count of the intentions' words, as `measure` counts
+    /// what prints with that count: the inner step of [`Contents::fit_with_words`]. The standing directions are
     /// shortened first, so that they never take the place of a record; then one record at a time is left
     /// out, in the order of [`LEFT_OUT`], until the rest fits or nothing is left to leave out. The active
     /// intentions are in no section, and none is left out.
@@ -205,34 +206,39 @@ impl Contents {
         shown
     }
 
-    /// How many of the intentions keep their words, of the first `most` in the order they keep them
-    /// ([`Contents::keeping`]), in `budget` characters as `measure` counts what prints with that
-    /// many: all `most`, unless that is longer than the budget, when the last lose theirs first and
-    /// every title stays. It is measured with the standing directions short and every record left out,
-    /// since those go before any words; and with every record too, which may be shorter where the records
-    /// take less than the last line that says they are left out.
-    pub(super) fn fit_words(
+    /// What fits in `budget` characters as `measure` counts what it prints, and how many of the intentions
+    /// keep their words in it, of the first `most` in the order they keep them ([`Contents::keeping`]):
+    /// as many as fit beside any of the arrangements the records are left out in, and beside them as many
+    /// records as fit. So no intention loses its words where leaving out records makes the room for them.
+    /// Each count of words is tried along that whole order ([`Contents::fit`]), since a text does not
+    /// shorten with every record it loses: the last line can say of a short section that it was left out
+    /// in more characters than the section takes. Where nothing fits, no words are kept and no record.
+    pub(super) fn fit_with_words(
         &self,
         budget: Option<usize>,
         most: usize,
         measure: impl Fn(&Shown, usize) -> usize,
-    ) -> usize {
-        let Some(budget) = budget else { return most };
-        let every = Shown { directions_whole: false, ..self.everything() };
-        let none = Shown {
-            sections: every.sections.iter().map(|section| vec![0; section.len()]).collect(),
-            memories: 0,
-            directions_whole: false,
-        };
-        let fits = |words: &usize| [&none, &every].into_iter().any(|shown| measure(shown, *words) <= budget);
-        (1..=most).rev().find(fits).unwrap_or(0)
+    ) -> (Shown, usize) {
+        let fitted = |words| (self.fit(budget, |shown| measure(shown, words)), words);
+        let fits = |(shown, words): &(Shown, usize)| budget.is_none_or(|budget| measure(shown, *words) <= budget);
+        (1..=most).rev().map(fitted).find(fits).unwrap_or_else(|| fitted(0))
     }
 
     /// Whether the text gives the standing directions whole ([`Contents::upkeep`], [`Contents::next`])
-    /// and not in one line ([`Contents::short_directions`]), `shown` and `words` being what it gives:
-    /// never where an active intention lost its words, whatever room they left.
-    pub(super) fn gives_directions_whole(&self, shown: &Shown, words: usize) -> bool {
-        shown.directions_whole && words >= self.active()
+    /// and not in one line ([`Contents::short_directions`]), `shown` and `words` being what it gives.
+    /// A `budget` has them in one line where they do not fit whole, and wherever an active intention lost
+    /// its words, whatever room those left; but never where the one line is no shorter.
+    pub(super) fn gives_directions_whole(&self, shown: &Shown, words: usize, budget: Option<Budget>) -> bool {
+        let stand_whole = shown.directions_whole && words >= self.active();
+        stand_whole || budget.is_none_or(|budget| !self.one_line_is_shorter(budget))
+    }
+
+    /// Whether the standing directions take less in one line than whole, as `budget` counts. They do not
+    /// where few sections are included and the command the one line names is long, as it is with a long
+    /// project's name and a long `--as`.
+    fn one_line_is_shorter(&self, budget: Budget) -> bool {
+        let whole = budget.size(&self.upkeep()) + self.next().map_or(0, |next| budget.size(&next));
+        budget.size(&self.short_directions()) < whole
     }
 
     /// The standing directions in one line, with the command that prints them whole.
@@ -430,6 +436,9 @@ fn and_list(items: &[String]) -> String {
 }
 
 #[cfg(test)]
+mod words_and_records;
+
+#[cfg(test)]
 mod tests {
     use super::super::memories::tests::{memories, of_a_session_with};
     use super::super::tests::{contents, holding, of_sections};
@@ -444,7 +453,7 @@ mod tests {
     use serde_json::{json, Value};
 
     /// A measure that counts the records shown, so that a budget of n keeps n of them.
-    fn records(shown: &Shown) -> usize {
+    pub(super) fn records(shown: &Shown) -> usize {
         shown.sections.iter().flatten().sum::<usize>() + shown.memories
     }
 
@@ -516,16 +525,17 @@ mod tests {
     }
 
     /// What the standing directions are under a budget that does not hold them whole.
-    const SHORT: &str = "Keep these lists true as you work, not at the end: `fwd context --format text` says how.";
+    pub(super) const SHORT: &str =
+        "Keep these lists true as you work, not at the end: `fwd context --format text` says how.";
 
     /// What an agent holds that has two records of every list, two of them its memories, read for the text.
-    fn two_of_each() -> Contents {
+    pub(super) fn two_of_each() -> Contents {
         let sections = [(AskedOfYou, 2, 2), (YouAsked, 2, 2), (Assigned, 2, 2), (Unread, 2, 2), (Ready, 2, 2)];
         Contents { memories: Some(Ok(memories(2))), ..contents(vec![holding(0, &sections)]) }
     }
 
     /// The text `p` prints within `chars` characters, or whole where none are given.
-    fn text_within(p: &Contents, chars: Option<usize>) -> String {
+    pub(super) fn text_within(p: &Contents, chars: Option<usize>) -> String {
         let Answer::Text(text) = p.answer(chars, &[]) else { panic!("text") };
         text
     }
@@ -898,7 +908,7 @@ mod tests {
     }
 
     /// `p` read for `format`, holding `intentions`, each as it prints in `format`.
-    fn with_intentions(p: Contents, format: Format, intentions: &[(u8, &str, bool)]) -> Contents {
+    pub(super) fn with_intentions(p: Contents, format: Format, intentions: &[(u8, &str, bool)]) -> Contents {
         let intentions = intentions.iter().map(|&(n, words, active)| assigned(n, words, active, format)).collect();
         Contents { format, intentions, ..p }
     }
