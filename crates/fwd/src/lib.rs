@@ -9,7 +9,7 @@ use carried_agent::{with_its_own_way_out, AgentHere, CarriedAgent};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
-use codex::shell::told::Told;
+use codex::shell::told::{self, Told};
 use fwd_core::anchor_name::{self, AnchorName};
 use fwd_core::anchoring::Resolution;
 use fwd_core::backup;
@@ -1775,8 +1775,10 @@ struct App {
     /// ([`App::needed_scope`]).
     several: Option<(Option<String>, Vec<EntityId>)>,
     format: Format,
-    /// Whether `--project` was typed on the command line ([`App::project_flag`]).
-    project_typed: bool,
+    /// The flag, with the space after it, that a command this one suggests needs to run in the same
+    /// project when it is typed where this one was: empty where this one runs in the project it started
+    /// in and no `--project` was typed, and for an MCP caller, which types nothing.
+    project_flag_if_needed: String,
     /// The name of the project the command was placed in because the record it acts on, or the
     /// scope it works in, is a record of that project (docs/DECISIONS.md, D181; [`App::place_in`]),
     /// which its answer names; none for a command that runs in the project it started in.
@@ -1797,17 +1799,6 @@ impl App {
     fn place_in(&mut self, because: &str, project: &str) {
         self.note(format!("NOTE: {because} is from project `{project}`, so this command ran there"));
         self.placed_in = Some(project.to_string());
-    }
-
-    /// The flag, with the space after it, that a command this one suggests needs to run in the same
-    /// project when it is typed where this one was: empty where this one runs in the project it started
-    /// in and no `--project` was typed.
-    fn project_flag(&self) -> String {
-        if self.project_typed || self.placed_in.is_some() {
-            format!("{} ", runs_in::project_flag(&self.project.name))
-        } else {
-            String::new()
-        }
     }
 
     /// Anchors are made from files, so this needs a checkout of one of the project's repositories:
@@ -2865,7 +2856,9 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
                         },
                     };
                     if let Some(me) = named {
-                        refuse_retired(&client.graph, me, typed_as.is_some(), "", "").await?;
+                        let p: PrincipalView = client.graph.get(me).await?;
+                        let way_back = WayBack { named: typed_as.is_some(), ..WayBack::default() };
+                        refuse_retired(&client.graph, &p, way_back).await?;
                         refuse_without_role(&client.graph, me).await?;
                         // Ended with an error when the socket closed meanwhile, as any other write
                         // is (`run_cli`).
@@ -2969,7 +2962,12 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
         }
         Whose::This => (resolved, client),
     };
-    let calling = Calling { carried, session_key, typed_as, project_typed, thread_hook, scope_typed };
+    let project_flag_if_needed = if project_typed || matches!(placed.project, Whose::Other(_)) {
+        format!("{} ", runs_in::project_flag(&resolved.project.name))
+    } else {
+        String::new()
+    };
+    let calling = Calling { carried, session_key, typed_as, project_flag_if_needed, thread_hook, scope_typed };
     let mut app = connect(&cli, paths, resolved, client, format, calling, placed.typed).await?;
     app.moving = placed.moving.take();
     if let Whose::Other(there) = &placed.project {
@@ -3004,7 +3002,7 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     }
     let client = app.client.as_ref().expect("the CLI connected through its client");
     let told = match &app.codex_thread {
-        Some(thread) => client.while_connected(Told::after(thread, &app, &cli)).await?,
+        Some(thread) => told::or_nothing(client.while_connected(Told::after(thread, &app, &cli)).await),
         None => None,
     };
     let command = cli.command;
@@ -3034,11 +3032,8 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     // is recorded.
     stamped.context(STAMP_FAILED)?;
     if let Some(told) = told {
-        // The command has done its work, which a line that cannot be read does not fail.
-        match client.while_connected(told.line(&app)).await {
-            Ok(Some(line)) => app.note(line),
-            Ok(None) => {}
-            Err(error) => tracing::debug!("what the Codex thread would be told after its command: {error:#}"),
+        if let Some(line) = told::or_nothing(client.while_connected(told.line(&app)).await) {
+            app.note(line);
         }
     }
     Ok(())
@@ -3218,8 +3213,8 @@ struct Calling {
     session_key: Option<Key>,
     /// The `--as` typed on the command line, told apart from FWD_AS ([`App::typed_as`]).
     typed_as: Option<String>,
-    /// Whether `--project` was typed on the command line ([`App::project_typed`]).
-    project_typed: bool,
+    /// The flag of the project a command this one suggests runs in ([`App::project_flag_if_needed`]).
+    project_flag_if_needed: String,
     /// Whether the command is the hook of a Claude Code session's own thread.
     thread_hook: bool,
     /// Whether `--scope` was typed on the command line ([`App::scope_typed`]).
@@ -3242,7 +3237,7 @@ async fn connect(
 ) -> Result<App> {
     let Caller { me, me_handle, acting, subject, scope, several } =
         client.while_connected(caller(cli, &paths, &client, &resolved, &calling, &typed)).await?;
-    let Calling { carried, session_key, typed_as, project_typed, scope_typed, .. } = calling;
+    let Calling { carried, session_key, typed_as, project_flag_if_needed, scope_typed, .. } = calling;
     let codex_thread = match carried {
         Some((CarriedAgent::Codex(thread), _)) => Some(thread),
         Some((CarriedAgent::ClaudeCode(_), _)) | None => None,
@@ -3269,7 +3264,7 @@ async fn connect(
         scope_typed,
         several,
         format,
-        project_typed,
+        project_flag_if_needed,
         placed_in: None,
         typed,
         moving: None,
@@ -3559,14 +3554,21 @@ pub(crate) async fn refuse_by_identity(app: &App, command: &Command, writes: boo
     }
     let comes_back = matches!(command, Command::Principal { command: PrincipalCommand::Add { .. } });
     let Some(me) = app.acting.filter(|_| writes && !comes_back) else { return Ok(()) };
-    match &app.codex_thread {
-        // A name in the thread's FWD_AS would make the command that brings its principal back another's.
-        Some(thread) => {
-            let another = codex::shell::principals::held_still(app, thread, command).await?;
-            refuse_retired(app.graph(), me, true, &app.project_flag(), &another).await
-        }
-        None => refuse_retired(app.graph(), me, app.typed_as.is_some(), "", "").await,
+    let p: PrincipalView = app.graph().get(me).await?;
+    if p.active()? {
+        return Ok(());
     }
+    let way_back = match &app.codex_thread {
+        Some(thread) => WayBack {
+            // A name in the thread's FWD_AS would make the command that brings its principal back
+            // another's.
+            named: true,
+            project_flag: &app.project_flag_if_needed,
+            harness_adds: codex::shell::principals::held_still(app, thread, command).await?,
+        },
+        None => WayBack { named: app.typed_as.is_some(), ..WayBack::default() },
+    };
+    refuse_retired(app.graph(), &p, way_back).await
 }
 
 /// Refuses a command that carries no subject, and writes or reads the inbox or the tasks of the
@@ -4071,24 +4073,27 @@ async fn refuse_without_role(graph: &ProjectGraph, principal: EntityId) -> Resul
     bail!("`@{handle}` holds no role, and an agent selects one before it writes: {}", ops::select_role_command(&handle))
 }
 
-/// Refuses a write by `principal` while it is retired (task Wbkkwpyq): a principal retires when its
+/// What the way back of a retired principal ([`refuse_retired`]) says that the principal itself does not
+/// decide: by default its command gives neither `--as` nor `--project`, and nothing follows it.
+#[derive(Default)]
+struct WayBack<'a> {
+    /// Whether the command that brings the principal back names it by `--as`.
+    named: bool,
+    /// The flag of the project that command is to run in, where it needs one
+    /// ([`App::project_flag_if_needed`]).
+    project_flag: &'a str,
+    /// What the harness of the agent that runs the refused command alone says, which ends the sentence.
+    harness_adds: String,
+}
+
+/// Refuses a write by `p` while it is retired (task Wbkkwpyq): a principal retires when its
 /// job ends (docs/DECISIONS.md, D123, "A subagent retires its own user when its job ends"), and no
 /// picker offers it from then on, while a write of its would not bring it back, so an agent resumed
 /// after it retired itself would write on as an author the pickers hide. The sentence names the way
-/// back, `fwd principal add` run as the principal, which [`refuse_by_identity`] lets through: with
-/// `--as` in it where `named`, as where the refused command named the principal by a typed `--as`, with
-/// `project`, the flag of the project it is to run in where it needs one ([`App::project_flag`]), with
-/// the role the principal holds, and for one succeeded, which holds none since its role moved, with
-/// the roles to choose from and the name of its successor, which carries on its job. `another` ends the
-/// sentence: what the harness of the agent that runs the command alone says of it, or nothing.
-async fn refuse_retired(
-    graph: &ProjectGraph,
-    principal: EntityId,
-    named: bool,
-    project: &str,
-    another: &str,
-) -> Result<()> {
-    let p: PrincipalView = graph.get(principal).await?;
+/// back, `fwd principal add` run as the principal, which [`refuse_by_identity`] lets through, as
+/// `way_back` has it: with the role the principal holds, and for one succeeded, which holds none since
+/// its role moved, with the roles to choose from and the name of its successor, which carries on its job.
+async fn refuse_retired(graph: &ProjectGraph, p: &PrincipalView, way_back: WayBack<'_>) -> Result<()> {
     if p.active()? {
         return Ok(());
     }
@@ -4096,7 +4101,7 @@ async fn refuse_retired(
     let role = match p.kind()? {
         PrincipalKind::Human => String::new(),
         PrincipalKind::Agent => {
-            format!(" --role {}", ops::role_of(&p).map_or_else(|| ops::ROLE_WORDS.to_string(), |r| r.to_string()))
+            format!(" --role {}", ops::role_of(p).map_or_else(|| ops::ROLE_WORDS.to_string(), |r| r.to_string()))
         }
     };
     let succeeded = match p.succeeded_by()?.map(|r| r.id()).transpose()? {
@@ -4105,9 +4110,10 @@ async fn refuse_retired(
         }
         None => String::new(),
     };
+    let WayBack { named, project_flag, harness_adds } = way_back;
     let as_it = if named { format!("--as {handle} ") } else { String::new() };
     bail!(
-        "`@{handle}` is retired{succeeded}, and a retired principal writes nothing, since no picker offers it: to write again, bring it back first with `fwd {as_it}{project}principal add {handle}{role}`, run as it{another}"
+        "`@{handle}` is retired{succeeded}, and a retired principal writes nothing, since no picker offers it: to write again, bring it back first with `fwd {as_it}{project_flag}principal add {handle}{role}`, run as it{harness_adds}"
     )
 }
 

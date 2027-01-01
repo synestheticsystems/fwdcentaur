@@ -41,7 +41,7 @@ impl BindHint {
         if naming::by_name(&principals, &handle, None).len() > 1 {
             return Ok(None);
         }
-        let project = app.project_flag();
+        let project = &app.project_flag_if_needed;
         Ok(Some(format!(
             "fwd: @{handle} is bound to no agent. If it is this thread's own principal, `fwd --as {handle} {project}principal bind {handle}` binds it to this thread ({subject}), once: the session's page then shows its work, and its commands need no `--as`."
         )))

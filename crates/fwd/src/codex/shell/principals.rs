@@ -29,7 +29,7 @@ pub async fn held_still(app: &App, thread: &Agent, command: &Command) -> Result<
     Ok(match ops::admin_bind_refusal(graph, &principals, &asked, thread).await? {
         None => format!(
             "; it still holds this thread, to which only a person binds @{name}: `fwd {}admin bind {name} --subject {subject}`",
-            app.project_flag()
+            app.project_flag_if_needed
         ),
         Some(_) => format!(
             "; it still holds this thread, and no command binds @{name} to it: the person's `fwd admin bind` takes only a lead at work that no agent is bound to, in a session with no other lead"

@@ -64,6 +64,15 @@ impl Told {
     }
 }
 
+/// What `read`, a read for what a thread is told, gives: nothing where it failed, which leaves a trace and
+/// fails no command, since what a thread is told is beside the command's work.
+pub(crate) fn or_nothing<T>(read: Result<Option<T>>) -> Option<T> {
+    read.unwrap_or_else(|error| {
+        tracing::debug!("what the Codex thread would be told after its command: {error:#}");
+        None
+    })
+}
+
 /// The line that says that `p` is bound to `thread` now.
 fn now_bound(p: &PrincipalView, thread: &Agent, app: &App) -> Result<String> {
     Ok(format!(
@@ -80,6 +89,6 @@ fn retired_still(p: &PrincipalView, named: &str, thread: &Agent, app: &App) -> R
     Ok(format!(
         "fwd: @{} is bound to this thread ({thread}) and is retired still: `fwd {}principal add {named}{role}`, given neither `--as` nor FWD_AS, brings it back, and until then the thread's commands that give neither act as the person",
         p.handle()?,
-        app.project_flag()
+        app.project_flag_if_needed
     ))
 }

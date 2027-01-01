@@ -345,7 +345,7 @@ impl Operations {
                 scope_typed: scope.is_some(),
                 several: None,
                 format: Format::Json,
-                project_typed: false,
+                project_flag_if_needed: String::new(),
                 placed_in: None,
                 typed: placed.typed,
                 moving: placed.moving.take(),
