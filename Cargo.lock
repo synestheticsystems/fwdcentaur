@@ -85,9 +85,9 @@ dependencies = [
 
 [[package]]
 name = "ankql"
-version = "0.10.2"
+version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "710195fa623e71b650b87c30667258e2916310a4e5067c48d438f1ac471db70f"
+checksum = "881a0c9e3227e8c7e3b69f68753e4a8aa6168758579386c0ab15c981754df547"
 dependencies = [
  "ankurah-core-types",
  "pest",
@@ -100,9 +100,9 @@ dependencies = [
 
 [[package]]
 name = "ankurah"
-version = "0.10.2"
+version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "043a4cd211f6cafc0172fb842394385bda73b76092ecd8ef339e229fcfffb8e8"
+checksum = "2e3337936f1b9c4136c0974c3f13dfd894c642a19eb15f8d0be89f128818618f"
 dependencies = [
  "ankql",
  "ankurah-core",
@@ -137,9 +137,9 @@ dependencies = [
 
 [[package]]
 name = "ankurah-core"
-version = "0.10.2"
+version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ebbc7260cfe59ba3a14f826a03cf9ba6cb5092ad30e54c6b563312cce4fd323"
+checksum = "f6424bb3835b77e9599f3956fcd3e5930966af4dfa57a0468553256120d29c58"
 dependencies = [
  "ankql",
  "ankurah-core-types",
@@ -181,9 +181,9 @@ dependencies = [
 
 [[package]]
 name = "ankurah-core-types"
-version = "0.10.2"
+version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "515aca97acfe99beae0b08fbbc3196f1c87fb8a9d37ed3aa56cc7f8abdb475e0"
+checksum = "aba8f9e7cfb030e5c3184028c2f4a055e9bf93140e2d93cab2f260d3e84b9c62"
 dependencies = [
  "anyhow",
  "append-only-vec",
@@ -202,9 +202,9 @@ dependencies = [
 
 [[package]]
 name = "ankurah-derive"
-version = "0.10.2"
+version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "056e08bdf09276d03df90da1f01b22e70a18e98200a37a7f80fb5cd9f1bd87bb"
+checksum = "29a87416f1a62033ad0fadd275139f1d618cbf18870eb4b63c8478199becbd3c"
 dependencies = [
  "ankql",
  "ankurah-core-types",
@@ -223,9 +223,9 @@ dependencies = [
 
 [[package]]
 name = "ankurah-digest-tree"
-version = "0.10.2"
+version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fddc8ea098d6408aae4826a9da28d497ada573f3e6a2a64183943b8d75560bb6"
+checksum = "8a0342dce27add96dba8fbb043b95c34eaf1bdc94b310c310567402f498b8fbd"
 dependencies = [
  "ankurah-core-types",
  "blake3",
@@ -239,9 +239,9 @@ dependencies = [
 
 [[package]]
 name = "ankurah-evpack"
-version = "0.10.2"
+version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "848eb44e3d716f86765928a27b89d9026f3d8def27c08c55c9b6a72f426dab08"
+checksum = "6bbd738c3764721fe97fdcf08e4130dd2ed6e4cc879767388efa8056bbce22bc"
 dependencies = [
  "ankurah-core-types",
  "base64 0.22.1",
@@ -249,9 +249,9 @@ dependencies = [
 
 [[package]]
 name = "ankurah-jwt-auth"
-version = "0.10.2"
+version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "43fb80dd61dbc275639a70f67914a3f2d3217f46943c23052a226235883866b9"
+checksum = "1e0e1ae692043c66fc53282c21aff407232f909c7606a54691efc283621c3d15"
 dependencies = [
  "ankql",
  "ankurah",
@@ -273,9 +273,9 @@ dependencies = [
 
 [[package]]
 name = "ankurah-proto"
-version = "0.10.2"
+version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a4c28446220a42230eb0ff9454d58ffb54d29c2b93afa5c4e6730394cd5fe54"
+checksum = "1e6efb4160969bef83467b0f4bb14877f7c94bf6b7006c0665ae7c7b72781611"
 dependencies = [
  "ankql",
  "ankurah-core-types",
@@ -301,9 +301,9 @@ dependencies = [
 
 [[package]]
 name = "ankurah-signals"
-version = "0.10.2"
+version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d403cbd126b0bc96c36272dafd36243c969011c67badf96ac7a4475477d67952"
+checksum = "382073687928dc7f139f69a8f16920a47ea0235066e6cdee1e4dc15fa755db45"
 dependencies = [
  "js-sys",
  "reactive_graph",
@@ -316,9 +316,9 @@ dependencies = [
 
 [[package]]
 name = "ankurah-storage-common"
-version = "0.10.2"
+version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "35d4d6bd07bea9c5557a455e5046158f3d163ec977542030eaf85f8631c600fb"
+checksum = "fe864eb1d00e1eee6baffb1ac97a0b9cf66a7a8ff0a66e8edf6bb88fe9c8ad0e"
 dependencies = [
  "ankql",
  "ankurah-core",
@@ -333,9 +333,9 @@ dependencies = [
 
 [[package]]
 name = "ankurah-storage-sqlite"
-version = "0.10.2"
+version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b4b25c88bba740bc2f31a82e1309561de20c5c5581c14635c1ccebd551d83e3"
+checksum = "d2b7e3437f9d4a275fbc7b977e67bc091de1790983b6f0e8b9c5beb584d07fa6"
 dependencies = [
  "ankql",
  "ankurah-core",
@@ -357,9 +357,9 @@ dependencies = [
 
 [[package]]
 name = "ankurah-stream"
-version = "0.10.2"
+version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1faec1d0c54538be0f8e2c8c0aad429c88bd42722ca4767562b6792b77d2ff18"
+checksum = "8689a20ad10e02f6d6b087c6367de08cc075eff9f4da1fbd3807552521e551fe"
 dependencies = [
  "ankurah-core-types",
  "ankurah-signals",
@@ -374,9 +374,9 @@ dependencies = [
 
 [[package]]
 name = "ankurah-websocket-client"
-version = "0.10.2"
+version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "87d6b8fd2e7ce213e9c74138b807c0782fc982af8315d62ed1d71220ae44b4b9"
+checksum = "8c3ef460aa314064ef1a0542c14ae8a8c297461fe369f21baf74693ded5d16a6"
 dependencies = [
  "ankurah-core",
  "ankurah-proto",
@@ -396,9 +396,9 @@ dependencies = [
 
 [[package]]
 name = "ankurah-websocket-server"
-version = "0.10.2"
+version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a57c43d261eadc222853d0cbb00559e1fb8cda21057c2c8fea874bf974115c57"
+checksum = "d2f3f167afbfca865d25b2093575c651c49e3fd55b842d2832c3b285eb934f32"
 dependencies = [
  "ankurah-core",
  "ankurah-proto",
