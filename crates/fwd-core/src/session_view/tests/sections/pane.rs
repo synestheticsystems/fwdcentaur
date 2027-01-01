@@ -5,7 +5,7 @@
 use super::*;
 
 /// The most bytes the pane's document takes as it is printed, as docs/design/cli.md gives them.
-const PANE_TAKES: usize = 60_000;
+const PANE_TAKES: usize = 70_000;
 
 /// `n` questions the person is asked in alpha, by their principal there, each as long as a record's
 /// text is shown.

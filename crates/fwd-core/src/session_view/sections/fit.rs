@@ -12,7 +12,7 @@ use crate::session_view::{Document, Held};
 
 /// The most bytes a document takes, as it is printed. Bytes are never fewer than characters, so it
 /// bounds those too.
-const BUDGET: usize = 60_000;
+const BUDGET: usize = 70_000;
 
 /// The sections by how soon each loses rows, what concerns the person least first: the
 /// memories, then the backlog, the tasks on hold, what waits on others, the active tasks, and, last
@@ -301,20 +301,20 @@ mod tests {
     #[test]
     fn what_waits_on_the_person_keeps_the_most_urgent_and_the_newest_of_the_last_priority_kept() {
         let by_priority = [MessagePriority::Now, MessagePriority::Next, MessagePriority::Later];
-        let question = |n: usize| Row { priority: Some(by_priority[n / 20]), ..row(n) };
-        let whole = ListKind::WaitsOnYou.list(Vec::new(), (0..60).map(question).collect());
-        // Its first twenty, the blockers, and the last of its second twenty.
+        let question = |n: usize| Row { priority: Some(by_priority[n / 30]), ..row(n) };
+        let whole = ListKind::WaitsOnYou.list(Vec::new(), (0..90).map(question).collect());
+        // Its first thirty, the blockers, and the last of its second thirty.
         let keeping = |shown: usize| {
-            let kept = whole.records[..20].iter().chain(&whole.records[60 - shown..40]);
-            let said = format!("{shown} of 60 shown: the least urgent are left out first, then the oldest.");
+            let kept = whole.records[..30].iter().chain(&whole.records[90 - shown..60]);
+            let said = format!("{shown} of 90 shown: the least urgent are left out first, then the oldest.");
             document(vec![List { shown, lines: vec![said], records: kept.cloned().collect(), ..whole.clone() }])
         };
         let mut cut = document(vec![whole.clone()]);
         cut_to_budget(&mut cut);
         let shown = cut.sections[0].shown;
-        assert!(shown > 20 && shown < 40, "every blocker, and some of those wanted next: {shown}");
+        assert!(shown > 30 && shown < 60, "every blocker, and some of those wanted next: {shown}");
         assert_eq!(cut, keeping(shown));
-        assert!(printed_len(&cut) <= BUDGET && printed_len(&keeping(shown + 1)) > BUDGET, "{shown} of 60");
+        assert!(printed_len(&cut) <= BUDGET && printed_len(&keeping(shown + 1)) > BUDGET, "{shown} of 90");
     }
 
     /// A section the cut leaves nothing of keeps its place and says how many it holds, what waits on
