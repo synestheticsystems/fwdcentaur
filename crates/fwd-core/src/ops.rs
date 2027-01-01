@@ -680,17 +680,20 @@ pub async fn bind_principal(
 /// worked by `--as` and is bound to no agent, over to one, keeping its name, its history and its
 /// inbox; an agent never chooses another principal to act as. Which harnesses' agents the person
 /// binds a lead to is the command line's to say, whose recognizers know a subject's issuer. Refused
-/// for a text that is no agent's subject, for a name no principal has, for anyone but an agent that
-/// holds lead, is not retired and was not succeeded, for one bound to a subject already, and for a
-/// subject a principal that is not retired is bound to (the one the agent was made as on its first
-/// call that needed one, or named itself as), naming it: nothing is retired or replaced here. The
-/// person retires that one first if it is not the agent's; a retired principal bound to the subject
-/// is unbound as the lead is bound, its work staying attributed to it. Lead is refused while
-/// another lead is bound to an agent of the subject's session ([`one_lead_per_session`]).
+/// for a text that is no agent's subject, or that has a part no subject is made of, which no call
+/// would carry ([`crate::subject::Issuer::agent`]), for a name no principal has, for anyone but an
+/// agent that holds lead, is not retired and was not succeeded, for one bound to a subject already,
+/// and for a subject a principal that is not retired is bound to (the one the agent was made as on
+/// its first call that needed one, or named itself as), naming it: nothing is retired or replaced
+/// here. The person retires that one first if it is not the agent's; a retired principal bound to
+/// the subject is unbound as the lead is bound, its work staying attributed to it. Lead is refused
+/// while another lead is bound to an agent of the subject's session ([`one_lead_per_session`]).
 pub async fn admin_bind(graph: &ProjectGraph, name: &str, subject: &str) -> Result<EntityId> {
-    if Agent::read(subject).is_none() {
+    let Some(read) = Agent::read(subject) else {
         bail!("`{subject}` is not an agent's subject, `<issuer>:<key>/<agent>`, and a lead is bound to an agent");
-    }
+    };
+    // A stored subject is read whatever its parts are; one to be stored is made, which checks each.
+    let subject: &str = &read.session().issuer().agent(read.session().key(), read.id())?.to_string();
     let name = naming::bare(name);
     let Some(p) = naming::principal_named(graph, name, None).await? else {
         bail!("no principal of this project is named `{name}`, so there is none to bind");

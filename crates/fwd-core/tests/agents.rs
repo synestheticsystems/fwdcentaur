@@ -184,8 +184,10 @@ async fn bind_takes_over_a_principal_from_before_the_plugin_once_and_on_purpose(
     Ok(())
 }
 
-/// The person's bind takes the subject of an agent, whatever its issuer, and no other text, a person's
-/// account elsewhere among them, which leaves the lead bound to nothing.
+/// The person's bind takes the subject of an agent, whatever its issuer, and no other text, which
+/// leaves the lead bound to nothing: neither one that is no agent's, a person's account elsewhere
+/// among them, nor one in an agent's form with a part no id may be, which no call would carry. An id
+/// is as long as 128 characters and no longer.
 #[tokio::test]
 async fn the_persons_bind_takes_an_agents_subject_and_no_other_text() -> Result<()> {
     let graph = project().await?;
@@ -195,8 +197,29 @@ async fn the_persons_bind_takes_an_agents_subject_and_no_other_text() -> Result<
         assert!(refused.starts_with(&format!("`{text}` is not an agent's subject")), "{refused}");
         assert_eq!(subject_of(&graph, lead).await?, None, "{text}");
     }
+    let (longest, too_long) = ("a".repeat(128), "a".repeat(129));
+    for (text, part, what) in [
+        ("zed 9:s/t", "zed 9", "an issuer"),
+        (":s/t", "", "an issuer"),
+        ("codex:/t", "", "a session's key"),
+        ("codex:bad key/t1", "bad key", "a session's key"),
+        (&format!("codex:{too_long}/t"), &too_long, "a session's key"),
+        ("codex:s/", "", "an agent's id"),
+        ("codex:s/t/u", "t/u", "an agent's id"),
+        ("codex:s/t ", "t ", "an agent's id"),
+        (&format!("codex:s/{too_long}"), &too_long, "an agent's id"),
+    ] {
+        let refused = refusal(ops::admin_bind(&graph, "lead-streams", text).await);
+        let words = format!("`{part}` is not {what}: an id is 1 to 128 letters, digits, `.`, `_` and `-`");
+        assert_eq!(refused, words, "{text}");
+        assert_eq!(subject_of(&graph, lead).await?, None, "{text}");
+    }
     assert_eq!(ops::admin_bind(&graph, "lead-streams", "zed9:s1/main").await?, lead);
     assert_eq!(subject_of(&graph, lead).await?.as_deref(), Some("zed9:s1/main"));
+    let long = ops::add_principal(&graph, "lead-long", Some(AgentRole::Lead), None, None, None, None).await?;
+    let subject = format!("zed9:{longest}/{longest}");
+    assert_eq!(ops::admin_bind(&graph, "lead-long", &subject).await?, long);
+    assert_eq!(subject_of(&graph, long).await?, Some(subject));
     Ok(())
 }
 

@@ -559,14 +559,17 @@ async fn the_person_binds_a_lead_from_before_to_its_thread_and_nothing_else() ->
     assert_eq!(as_lead["record"]["created_by"], three["id"]);
     let bound = s.bound_to(&w.subject())?;
     assert_eq!(bound.len(), 1, "the retired stub was unbound: {bound:?}");
-    // Only a lead is bound so; nor is a Claude Code subject.
+    // Only a lead is bound so; and to a Codex thread alone, not to an agent of Claude Code's or of an
+    // issuer the command line knows no harness by, though its subject is well formed.
     s.run(&["--as", "impl-x", "principal", "add", "impl-x", "--role", "implementer"])?;
     let v = Thread::top("019a3333-0000-7000-8000-00000000000c");
     let not_lead = s.output(&["admin", "bind", "impl-x", "--subject", &v.subject()])?.expect_err("not a lead");
     assert!(not_lead.contains("is not a lead"), "{not_lead}");
-    let claude = s.output(&["admin", "bind", "lead-two", "--subject", "claude-code:s/main"])?.expect_err("not Codex");
-    let words = "`claude-code:s/main` is not a Codex thread's subject, `codex:<session id>/<thread id>`, which `whoami` over the daemon's MCP endpoint gives the thread that calls it; a Claude Code agent takes over a principal from before the plugin itself, with `fwd --as <name> principal bind <name>`";
-    assert!(claude.contains(words), "{claude}");
+    for subject in ["claude-code:s/main", "zed9:s/main"] {
+        let not_codexs = s.output(&["admin", "bind", "lead-two", "--subject", subject])?.expect_err("not Codex");
+        let words = format!("`{subject}` is not a Codex thread's subject, `codex:<session id>/<thread id>`, which `whoami` over the daemon's MCP endpoint gives the thread that calls it; a Claude Code agent takes over a principal from before the plugin itself, with `fwd --as <name> principal bind <name>`");
+        assert!(not_codexs.contains(&words), "{not_codexs}");
+    }
     // An agent cannot run the person's bind: a Claude Code agent that named itself is refused.
     let agent = [("FWD_CLAUDE_SESSION", "s-1"), ("FWD_CLAUDE_AGENT", "main")];
     s.output_with(&["principal", "add", "claude-lead", "--role", "lead"], &agent)?.map_err(|e| anyhow!(e))?;
