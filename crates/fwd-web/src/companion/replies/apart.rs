@@ -4,7 +4,7 @@
 //! ([`Panel::closed_over_words`]).
 
 use super::{KeptApart, Replies, SentReply};
-use crate::companion::answer::send;
+use crate::companion::answer::send_again;
 use crate::companion::overlay::{ClosedOverWords, Panel};
 use crate::companion::this_page::OpenLink;
 use crate::companion::Connected;
@@ -61,16 +61,13 @@ fn ReplyApart(reply: SentReply) -> impl IntoView {
     move || {
         shown.get().map(|(title, words, why)| {
             let sending = why.is_none();
-            let again = {
-                let (title, words) = (title.clone(), words.clone());
-                move |_| send(replies, reply, title.clone(), words.clone())
-            };
             let became = match why {
                 Some(why) => view! { <p class="error">{why}</p> }.into_any(),
                 None => view! { <p class="muted">"being sent…"</p> }.into_any(),
             };
             let choices = view! {
-                <button type="button" class="btn primary" disabled=move || sending || !connected.get() on:click=again>
+                <button type="button" class="btn primary" disabled=move || sending || !connected.get()
+                    on:click=move |_| send_again(replies, reply)>
                     "Send again"
                 </button>
                 <CopyWords words=words.clone()/>

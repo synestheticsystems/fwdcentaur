@@ -121,11 +121,23 @@ pub fn Answer(question: EntityId, title: Signal<String>, label: String, input: I
 /// Sends `words` as the person's reply `sent`, to a question titled `title`, which `replies` keeps until
 /// the daemon confirms it or the person dismisses it. Nothing is sent while a reply from the same box is
 /// being sent, or from a page that acts as no one.
-pub(super) fn send(replies: RwSignal<Replies>, sent: SentReply, title: String, words: String) {
+fn send(replies: RwSignal<Replies>, sent: SentReply, title: String, words: String) {
     let Some(me) = session::me() else { return };
-    if !replies.try_update(|r| r.start(sent, title, words.clone())).unwrap_or(false) {
-        return;
+    if replies.try_update(|r| r.start(sent, title, words.clone())) == Some(true) {
+        post(replies, me, sent, words);
     }
+}
+
+/// Sends the reply `sent`, which `replies` keeps as unconfirmed, again, as [`send`] sends one.
+pub(super) fn send_again(replies: RwSignal<Replies>, sent: SentReply) {
+    let Some(me) = session::me() else { return };
+    if let Some(words) = replies.try_update(|r| r.start_again(sent)).flatten() {
+        post(replies, me, sent, words);
+    }
+}
+
+/// Posts `words` as `me`'s reply `sent`, which `replies` keeps as being sent, and tells it how that ended.
+fn post(replies: RwSignal<Replies>, me: EntityId, sent: SentReply, words: String) {
     spawn_local(async move {
         let outcome = reply(me, sent.question, &words).await;
         let confirmed = outcome.is_ok();

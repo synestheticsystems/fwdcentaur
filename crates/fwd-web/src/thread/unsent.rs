@@ -31,6 +31,15 @@ pub fn put_back(held: Option<&mut String>, apart: &mut Vec<Unsent>, text: String
     Some(why)
 }
 
+/// Takes out `text`, which was put back after its write failed and has since been written, or is not to be:
+/// from the box, where `held`, what the box holds now, is still that text, and from `apart`. New words in
+/// the box stay as they are. Answers whether the box held it.
+pub fn take_out(held: Option<&mut String>, apart: &mut Vec<Unsent>, text: &str) -> bool {
+    apart.retain(|unsent| unsent.text != text);
+    let held = held.filter(|held| held.trim() == text.trim());
+    held.map(String::clear).is_some()
+}
+
 /// The unsent texts of one box that is no row's (a row's are its thread's, `ThreadState`).
 #[derive(Clone, Copy)]
 pub struct Apart(RwSignal<Vec<Unsent>>);
@@ -111,6 +120,26 @@ mod tests {
                 assert_eq!(reason, None, "{case}: the reason stands with the text");
                 assert_eq!(apart.0.get(), vec![Unsent { text: sent.into(), why: why.into() }], "{case}");
             }
+        }
+    }
+
+    /// "ship it" was put back, and has been written since: it goes from the box that still holds it, whatever
+    /// blanks stand around it, and from beside one that held new words by then, which keeps them, as it keeps
+    /// another text whose write failed.
+    #[test]
+    fn a_text_written_since_goes_from_its_box_and_from_beside_it_and_new_words_stay() {
+        let beside = |text: &str| Unsent { text: text.into(), why: "lost".into() };
+        for (held, apart, left) in [
+            (Some("ship it"), vec![], Some("")),
+            (Some("ship it \n"), vec![], Some("")),
+            (Some("ship it, and paint it"), vec![], Some("ship it, and paint it")),
+            (Some("and paint it"), vec![beside("ship it")], Some("and paint it")),
+            (None, vec![beside("ship it")], None),
+        ] {
+            let was_held = left == Some("");
+            let (mut held, mut apart) = (held.map(String::from), [apart, vec![beside("sand it")]].concat());
+            assert_eq!(take_out(held.as_mut(), &mut apart, "ship it"), was_held);
+            assert_eq!((held.as_deref(), apart), (left, vec![beside("sand it")]));
         }
     }
 
