@@ -25,7 +25,7 @@ pub(super) async fn add(graph: &ProjectGraph, users: &Users, holdings: &[Holding
         found.insert(id, Thing::not_read(HeldKind::Intention));
         let Followed::Held { found: (placement, (_, title, ..)), .. } = &held.followed else { continue };
         let closed = graph.component_of::<ClosedView>(placement).await?;
-        let (Ok(title), Ok(ended)) = (title.title(), withdrawal(closed.as_ref())) else { continue };
+        let Ok(title) = title.title() else { continue };
         let mut thing = Thing::read(HeldKind::Intention, title);
         thing.add(UseKind::Work, Some(held.assigned.map_or(Use::NotRead, Use::At)));
         match graph.component_of::<EditedView>(placement).await?.as_ref().map(messages::last_edit) {
@@ -34,9 +34,13 @@ pub(super) async fn add(graph: &ProjectGraph, users: &Users, holdings: &[Holding
             // An edit that names nobody is nobody's use: no editor is guessed.
             Some(Ok((_, None))) | None => {}
         }
+        match withdrawal(closed.as_ref()) {
+            Ok(ended) => withdrawn.extend(ended.map(|ended| (id, ended))),
+            // Which of its comments, if any, says that it was withdrawn cannot be told, nor so which are uses.
+            Err(_) => thing.add(UseKind::Work, Some(Use::NotRead)),
+        }
         found.insert(id, thing);
         intentions.insert(id);
-        withdrawn.extend(ended.map(|ended| (id, ended)));
     }
     for (intention, comments) in comments_on(graph, users, &intentions, found).await? {
         let saying_so = withdrawn.get(&intention).and_then(|ended| ended.said_by(&comments));

@@ -4,6 +4,7 @@ use ankurah::property::value::LWWMut;
 use ankurah::{Property, Value};
 use ankurah_commons::property::Timestamp;
 use ankurah_commons::records::{Closed, Edited, Title};
+use fwd_core::intentions::Outcome;
 
 /// A conversation's record as a writer that left a field out stores one, by a component of the name fwd's is
 /// read by.
@@ -168,10 +169,20 @@ async fn a_thing_whose_relation_cannot_be_read_is_not_known() -> Result<()> {
 }
 
 /// An intention is not known where its title, its rewording, its ending or a comment of the session's on it
-/// does not read, or where the node does not hold it, and another that the session holds is known.
+/// does not read, or where the node does not hold it, and another that the session holds is known. It is given
+/// with its title wherever that reads, also where its withdrawal does not say when it was, by whom, or that it
+/// is one.
 #[tokio::test]
 async fn an_intention_that_cannot_be_read_is_not_known() -> Result<()> {
-    for value in ["its title", "its rewording", "its ending", "a comment", "the intention"] {
+    for value in [
+        "its title",
+        "its rewording",
+        "when it was withdrawn",
+        "who withdrew it",
+        "how it ended",
+        "a comment",
+        "the intention",
+    ] {
         let team = team().await?;
         let (intention, missing) = (team.intention(team.lead, FRIDAY).await?, EntityId::from_bytes([9; 32]));
         team.intention(team.lead, FRIDAY).await?;
@@ -184,9 +195,16 @@ async fn an_intention_that_cannot_be_read_is_not_known() -> Result<()> {
                 let edited = Edited { edited: at, by: Some(Ref::new(team.lead)) };
                 mistype(trx.edit(&placement)?.add_components(edited).await?.edited()?);
             }
-            "its ending" => {
-                let ended = Closed { closed: None, by: None, outcome: None, reason: None };
-                mistype(trx.edit(&placement)?.add_components(ended).await?.closed()?);
+            "when it was withdrawn" | "who withdrew it" | "how it ended" => {
+                let (at, by) = (Timestamp::from_unix_millis(LATER), Ref::new(team.lead));
+                let outcome = Some(Outcome::Withdrawn.to_string());
+                let withdrawn = Closed { closed: Some(at), by: Some(by), outcome, reason: None };
+                let withdrawn = trx.edit(&placement)?.add_components(withdrawn).await?;
+                match value {
+                    "when it was withdrawn" => mistype(withdrawn.closed()?),
+                    "who withdrew it" => mistype(withdrawn.by()?),
+                    _ => mistype(withdrawn.outcome()?),
+                }
             }
             "a comment" => {
                 let comment = says_unread(&team, team.lead, Saying::default(), Of::Context).await?;
@@ -202,6 +220,8 @@ async fn an_intention_that_cannot_be_read_is_not_known() -> Result<()> {
         let expected = expected.map(|(fading, count)| ((HeldKind::Intention, fading), count)).into();
         assert_eq!(counted(&team).await?, expected, "{value}");
         assert_eq!(not_known_of(&team).await?, [not_known].into(), "{value}");
+        let title = (!["its title", "the intention"].contains(&value)).then_some("Readers keep their place");
+        assert_eq!(team.held(&team.s1).await?[&not_known].title.as_deref(), title, "{value}");
     }
     Ok(())
 }
