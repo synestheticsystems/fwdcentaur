@@ -1,21 +1,21 @@
-//! The project's relations of one kind, however many there are, in reads that each find a bounded
-//! number. The store's engine binds one value for each record a read finds, and SQLite binds 32,766 at
-//! most in one statement (`super`, [`super::IDS_PER_READ`]), so one read of them all fails whole once a
-//! project holds more than that. A read here selects a range of ids beside the project and the kind,
-//! which every relation has, and is limited; one that comes back full may have left some out, so its range
-//! is read again as its two halves.
+//! A project's records of one kind, or its relations of one kind, however many there are, in reads that
+//! each find a bounded number. The store's engine binds one value for each record a read finds, and SQLite
+//! binds 32,766 at most in one statement (`super`, [`super::IDS_PER_READ`]), so one read of them all fails
+//! whole once a project holds more than that. A read here selects a range of ids beside the project, and
+//! beside a relation's kind, which every relation has, and is limited; one that comes back full may have
+//! left some out, so its range is read again as its two halves.
 
 use super::selections::equals;
-use super::ProjectGraph;
+use super::{ProjectGraph, RecordViews};
 use crate::model::{RelationKind, RelationView};
 use crate::query::comparing;
 use ankurah::ankql::ast::{ComparisonOperator, Parsed, Predicate, Selection};
 use ankurah::error::RetrievalError;
 use ankurah::{EntityId, Value};
 
-/// The most relations one read of [`ProjectGraph::relations_of_kind`] finds: more than one, so that a
-/// range of one id is never full.
-pub const RELATIONS_PER_READ: usize = 1_000;
+/// The most records one read of [`ProjectGraph::all_in_parts`] or [`ProjectGraph::relations_of_kind`]
+/// finds: more than one, so that a range of one id is never full.
+pub const RECORDS_PER_READ: usize = 1_000;
 
 /// The ids whose first `shared` bits are those of `first`, whose other bits are zeros.
 struct Ids {
@@ -60,20 +60,30 @@ impl Ids {
 }
 
 impl ProjectGraph {
+    /// Every record of the project's read as `R`, as [`ProjectGraph::all`] reads them, each once and in no
+    /// order, in reads that each find [`RECORDS_PER_READ`] at most: one read where there are fewer.
+    pub async fn all_in_parts<R: RecordViews>(&self) -> Result<Vec<R>, RetrievalError> {
+        self.in_parts(Predicate::True).await
+    }
+
     /// Every relation of `kind` that the project made, whatever its status, each once and in no order, in
-    /// reads that each find [`RELATIONS_PER_READ`] at most: one read where there are fewer.
+    /// reads that each find [`RECORDS_PER_READ`] at most: one read where there are fewer.
     pub async fn relations_of_kind(&self, kind: RelationKind) -> Result<Vec<RelationView>, RetrievalError> {
-        let of_kind = equals("kind", Value::String(kind.to_string()));
+        self.in_parts(equals("kind", Value::String(kind.to_string()))).await
+    }
+
+    /// The project's records that `selected` selects, a range of ids at a time.
+    async fn in_parts<R: RecordViews>(&self, selected: Predicate<Parsed>) -> Result<Vec<R>, RetrievalError> {
         let mut found = Vec::new();
         let mut ranges = vec![Ids::every()];
         while let Some(ids) = ranges.pop() {
             let part = Selection {
-                predicate: Predicate::And(Box::new(of_kind.clone()), Box::new(ids.selected())),
+                predicate: Predicate::And(Box::new(selected.clone()), Box::new(ids.selected())),
                 order_by: None,
-                limit: Some(RELATIONS_PER_READ as u64),
+                limit: Some(RECORDS_PER_READ as u64),
             };
-            let part: Vec<RelationView> = self.fetch(part).await?;
-            if part.len() < RELATIONS_PER_READ {
+            let part: Vec<R> = self.fetch(part).await?;
+            if part.len() < RECORDS_PER_READ {
                 found.extend(part);
             } else {
                 ranges.extend(ids.halves());
