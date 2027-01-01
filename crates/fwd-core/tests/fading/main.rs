@@ -1,7 +1,9 @@
 //! How old what a session holds is to it (`fading`): a thing's age is counted in the hours in which the
-//! session's agents ran commands, as the store holds them (`age`).
+//! session's agents ran commands, as the store holds them (`age`); and how far it has faded by that age, by
+//! its kind (`lines`).
 
 mod age;
+mod lines;
 
 // What this suite shares with others of the crate lies beside this folder, not in it.
 #[path = "../common/message.rs"]
@@ -14,13 +16,14 @@ use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::{Context, Result};
 use fwd_core::active_hours;
 use fwd_core::durable;
-use fwd_core::fading;
+use fwd_core::fading::{self, Age, Fading, HeldKind, LastUses, UseKind};
 use fwd_core::model::{ActiveHour, AgentRole, MessageRouting};
 use fwd_core::ops;
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::session_view::{self, List, Reader, RowAge};
 use fwd_core::subject::{Agent, Issuer, Session, MAIN};
 use serde_json::json;
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 /// The issuer of the tests' sessions, a word no source holds, so that what is asserted here is so of an
