@@ -119,12 +119,14 @@ struct Cli {
     /// Act as the project's principal with this name (`impl-alice`), which an agent gave itself with
     /// `fwd principal add <name> --role <role>`, or with this id (whole, or its first six characters
     /// or more); a name the project has no principal for is refused, never made, and a name two or
-    /// more principals share is refused, listing each by its id. Local trust only. A command the fwd
-    /// plugin stamped with a Claude Code agent (FWD_CLAUDE_SESSION and FWD_CLAUDE_AGENT), and a hook's
-    /// command given `--format hook` with the hook's JSON on standard input, acts as the principal
-    /// bound to that agent instead: there FWD_AS is not read, and --as is refused unless it names
-    /// that principal, except by `fwd principal bind`, which reads it, and by the hook of a session's
-    /// own thread that no principal is bound to, which acts as the principal --as or FWD_AS names.
+    /// more principals share is refused, listing each by its id. Local trust only. In a Codex thread's
+    /// shell a command needs it only to act as another principal than the one bound to the thread.
+    /// A command the fwd plugin stamped with a Claude Code agent (FWD_CLAUDE_SESSION and
+    /// FWD_CLAUDE_AGENT), and a hook's command given `--format hook` with the hook's JSON on standard
+    /// input, acts as the principal bound to that agent instead: there FWD_AS is not read, and --as is
+    /// refused unless it names that principal, except by `fwd principal bind`, which reads it, and by
+    /// the hook of a session's own thread that no principal is bound to, which acts as the principal
+    /// --as or FWD_AS names.
     /// A command the plugin did not stamp, in a Claude Code session one of whose agents is bound,
     /// acts as the principal a --as typed on its command line names, a choice no agent inherits, and
     /// is refused its writes with FWD_AS alone, which every agent of the session inherits; with
@@ -467,10 +469,10 @@ enum Command {
     /// it, its unread notifications and the ready tasks it could start; then the memories attached to
     /// it.
     ///
-    /// Without an agent (no stamp, no hook's JSON, no --session), it reads for the principal the
-    /// command acts as, in its project. The text, and the JSON a panel draws, list each record on
-    /// one line by its id, and end, when they do not give a list whole, with a line that says so and
-    /// names the command that does.
+    /// Without an agent (no stamp, no hook's JSON, no Codex thread bound here, no --session), it reads
+    /// for the principal the command acts as, in its project. The text, and the JSON a panel draws,
+    /// list each record on one line by its id, and end, when they do not give a list whole, with a
+    /// line that says so and names the command that does.
     // The name it had before is read as it, and listed nowhere (`agent_context::old_name`).
     #[command(alias = agent_context::old_name::NAME)]
     Context {
@@ -524,7 +526,8 @@ enum AdminCommand {
     /// Bind the lead from before automatic attachment, which worked by `--as` and is bound to no
     /// thread, to the Codex thread that now does its job, so that the thread's calls to the daemon's
     /// MCP endpoint act as that lead, keeping its name, history and inbox: the person's deliberate
-    /// step, since an agent never chooses another principal to act as.
+    /// step. A thread no principal is bound to can do it itself, from its shell: `fwd --as <lead>
+    /// principal bind <lead>`.
     ///
     /// The subject is `codex:<session id>/<thread id>`, which the `whoami` tool of the daemon's MCP
     /// endpoint gives the thread that calls it. Refused for anyone but a lead at work that is bound
@@ -697,14 +700,14 @@ enum PrincipalCommand {
     },
     /// Name yourself as an agent and select your role: the agent with this name belongs to the
     /// project from now on, so the page's pickers offer it. Run from a Claude Code session with the
-    /// fwd plugin, it binds the principal to the agent that runs it, whose commands act as it from
-    /// then on with no `--as`; elsewhere `--as <name>` acts as it. Made when no principal has the
-    /// name. Choose a name no other principal of the project has (`fwd principal list --all`): a
-    /// name one principal has is refused, saying whose it is, unless you act as that principal (the
-    /// one your agent is bound to, or without the plugin `--as` or FWD_AS naming it), when it brings
-    /// it back after it retired, as a subagent that retired itself does when its lead resumes it, or
-    /// changes its role; a name two or more share is refused, listing each by its id, which this
-    /// takes too.
+    /// fwd plugin, or with no `--as` from the shell of a Codex thread that has no principal here, it
+    /// binds the principal to the agent that runs it, whose commands act as it from then on with no
+    /// `--as`; elsewhere `--as <name>` acts as it. Made when no principal has the name. Choose a name
+    /// no other principal of the project has (`fwd principal list --all`): a name one principal has is
+    /// refused, saying whose it is, unless you act as that principal (the one your agent is bound to,
+    /// or without the plugin `--as` or FWD_AS naming it), when it brings it back after it retired, as
+    /// a subagent that retired itself does when its lead resumes it, or changes its role; a name two
+    /// or more share is refused, listing each by its id, which this takes too.
     ///
     /// Every agent selects one role of the fixed set: lead (coordinates the project's work with its
     /// person), triage (answers first for the scopes it serves: the questions asked of no one about
@@ -797,13 +800,13 @@ enum PrincipalCommand {
         #[arg(allow_hyphen_values = true)]
         handle: String,
     },
-    /// Take over, from a Claude Code session with the fwd plugin, a principal from before the
-    /// plugin that no agent is bound to (`claude`, a pilot's lead), so that this agent's commands
-    /// act as it from now on. The name is said twice, `fwd --as claude principal bind claude`,
-    /// since it is done once and on purpose. Refused without the plugin's stamp, for an agent bound
-    /// already, for a person, and for a principal another agent is bound to, which a relaunched
-    /// agent succeeds instead; and for a lead while another lead is bound to an agent of the same
-    /// session, which has one.
+    /// Take over a principal that no agent is bound to, such as one you worked as by `--as`, from a
+    /// Codex thread's shell or a Claude Code session with the fwd plugin, so that this agent's
+    /// commands act as it from now on. The name is said twice, `fwd --as claude principal bind
+    /// claude`, since it is done once and on purpose. Refused elsewhere, for an agent bound already,
+    /// for a person, and for a principal another agent is bound to, which a relaunched agent succeeds
+    /// instead; and for a lead while another lead is bound to an agent of the same session, which has
+    /// one.
     Bind {
         /// The principal's name, or its id.
         #[arg(allow_hyphen_values = true)]
