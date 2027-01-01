@@ -2,7 +2,7 @@
 //! and when by itself, whether a message names it or the words of a touch do. What names many things lists
 //! them, and mentions none (`fading::is_inventory`).
 
-use super::{id_read, stands, Found, Use, Users};
+use super::{id_read, of_a_migration, stands, Found, Use, Users};
 use crate::fading::{is_inventory, UseKind};
 use crate::messages::MessageParts;
 use crate::model::{MemoryView, PlacementView, RelationKind, TaskView};
@@ -20,6 +20,9 @@ pub(super) async fn add(graph: &ProjectGraph, users: &Users, found: &mut Found) 
     for r in graph.relations_to_any(&held, RelationKind::Mention).await? {
         let made = users.use_by(id_read(r.created_by().map(|by| by.id())), r.created().ok());
         let Some(made) = made else { continue };
+        if of_a_migration(graph, &r).await? {
+            continue;
+        }
         let (from, made) = match (r.from_id(), stands(&r, RelationKind::Mention)) {
             (_, Some(false)) => continue,
             (Ok(from), Some(true)) => (Some(from), made),

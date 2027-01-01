@@ -209,6 +209,11 @@ pub(crate) fn titled(title: &str) -> Title {
     Title { title: title.into() }
 }
 
+/// The mark of what a migration made, which names as its maker whom it guessed.
+pub(crate) fn migrated() -> Migrated {
+    Migrated { migration: "ankurah-0.10/hold-reason".into() }
+}
+
 /// That `by` made a record at `at`.
 pub(crate) fn made(by: EntityId, at: i64) -> Created {
     Created { created: Timestamp::from_unix_millis(at), by: Ref::new(by) }

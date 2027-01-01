@@ -42,6 +42,10 @@ async fn last_uses_are_read_on_a_store_too_large_to_read_whole_whichever_uses_it
     team.responds(team.lead, noon, held[2]).await?;
     let worked = LastUses { work: noon, ..named };
     assert_eq!(uses(&held).await?, [named, worked, worked]);
+    for (kind, ends) in [(RelationKind::StepOf, (ruled, held[1])), (RelationKind::Mention, (ruled, held[0]))] {
+        team.make((team.relation(kind, ends, team.lead, noon + 2 * HOUR), migrated())).await?;
+    }
+    assert_eq!(uses(&held).await?, [named, worked, worked], "the first two that a migration made are nobody's");
     let memory = team.memory(&[team.lead], FRIDAY).await?;
     let with_it = [held[0], held[1], held[2], memory];
     team.names(team.lead, noon + 2 * HOUR, &with_it).await?;

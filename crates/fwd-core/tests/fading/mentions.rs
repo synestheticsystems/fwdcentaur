@@ -65,14 +65,18 @@ async fn a_message_that_names_four_things_renews_none_of_them() -> Result<()> {
     Ok(())
 }
 
-/// A thing is mentioned by the session's own agents and by people alone, and by a text that names it still;
-/// of a text that named four things until an edit took one out, each of the three left is.
+/// A thing is mentioned by the session's own agents and by people alone, by no mention that a migration made
+/// whomever it names, and by a text that names it still; of a text that named four things until an edit took one
+/// out, each of the three left is.
 #[tokio::test]
 async fn a_mention_is_of_the_session_or_a_person_and_stands_in_the_text() -> Result<()> {
     let team = team().await?;
     let held = four(&team).await?;
     team.names(team.other, NAMED + 9 * HOUR, &[held[0]]).await?;
-    assert_eq!(mentioned(&team, &held[..1]).await?, [None], "another session's");
+    let carried_over = team.says(team.lead, FRIDAY, Saying::default()).await?;
+    let mention = team.relation(RelationKind::Mention, (carried_over, held[0]), team.lead, NAMED + 9 * HOUR);
+    team.make((mention, migrated())).await?;
+    assert_eq!(mentioned(&team, &held[..1]).await?, [None], "another session's, and one that a migration made");
     team.names(team.person, NAMED, &[held[0]]).await?;
     team.names(team.sub, NAMED + HOUR, &[held[0]]).await?;
     assert_eq!(mentioned(&team, &held[..1]).await?, [Some(NAMED + HOUR)], "the last of them");

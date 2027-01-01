@@ -1,10 +1,10 @@
 //! The last work on each of a session's active intentions.
 
-use super::{id_read, stands, Found, Thing, Use, Users};
+use super::{id_read, of_a_migration, stands, Found, Thing, Use, Users};
 use crate::fading::{HeldKind, UseKind};
 use crate::intentions::{outcome, Outcome};
 use crate::messages::{self, MessageParts};
-use crate::model::{MigratedView, PlacementView, RelationKind};
+use crate::model::{PlacementView, RelationKind};
 use crate::ops::MessageContext;
 use crate::project_graph::{Followed, ProjectGraph};
 use crate::session_view::held_by_own_thread;
@@ -104,7 +104,7 @@ async fn comments_on(
     let mut comments: BTreeMap<EntityId, Comments> = BTreeMap::new();
     for (id, intention) in on {
         let said = match read.get(&id) {
-            Some(comment) if graph.component_of::<MigratedView>(&comment.0).await?.is_some() => continue,
+            Some(comment) if of_a_migration(graph, &comment.0).await? => continue,
             Some(comment) => said(comment).ok(),
             None => None,
         };

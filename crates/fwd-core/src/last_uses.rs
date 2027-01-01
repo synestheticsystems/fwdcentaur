@@ -28,8 +28,9 @@ use crate::project_graph::{ProjectGraph, ProjectGraphError};
 use crate::rules::{self, ListedAs};
 use crate::subject::Session;
 use crate::working_set::{self, Extent, Holding, Known, SectionKind};
+use ankurah::error::RetrievalError;
 use ankurah::property::PropertyAccessError;
-use ankurah::EntityId;
+use ankurah::{EntityId, View};
 use ankurah_commons::records::CreatedView;
 use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet};
@@ -156,6 +157,11 @@ fn stands(r: &RelationView, kind: RelationKind) -> Option<bool> {
     r.status().ok().map(|status| rules::holds(kind, status))
 }
 
+/// Whether a migration made `record`, which names a writer that it guessed, so that nobody used anything by it.
+async fn of_a_migration(graph: &ProjectGraph, record: &impl View) -> Result<bool, RetrievalError> {
+    Ok(graph.component_of::<MigratedView>(record).await?.is_some())
+}
+
 /// What has been read of one thing and its uses so far.
 struct Thing {
     kind: HeldKind,
@@ -256,7 +262,7 @@ async fn add_tasks<'a>(
     type OnTask = (PlacementView, (CreatedView, MessageRoutingView));
     for (placement, (written, routing)) in graph.messages_about_any::<OnTask>("task", &tasks).await? {
         let Some(task) = routing.task()?.and_then(|task| task.id().ok()) else { continue };
-        if graph.component_of::<MigratedView>(&placement).await?.is_some() {
+        if of_a_migration(graph, &placement).await? {
             continue;
         }
         let at = messages::written_at(&written).ok();
@@ -266,6 +272,9 @@ async fn add_tasks<'a>(
     }
     for step in graph.relations_to_any(&tasks, RelationKind::StepOf).await? {
         let Some(thing) = found.get_mut(&step.to_id()?) else { continue };
+        if of_a_migration(graph, &step).await? {
+            continue;
+        }
         thing.add(UseKind::Work, users.use_by(id_read(step.created_by().map(|by| by.id())), step.created().ok()));
         match (step.closed_by(), step.closed()) {
             (Ok(None), _) | (_, Ok(None)) => {}

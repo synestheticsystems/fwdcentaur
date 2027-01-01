@@ -12,10 +12,6 @@ fn t(hour: i64) -> i64 {
     at(FRIDAY, hour, 10)
 }
 
-fn migrated() -> Migrated {
-    Migrated { migration: "ankurah-0.10/hold-reason".into() }
-}
-
 /// Says on the placed record `id` that `by` edited it at `at`.
 async fn edited(team: &Team, id: EntityId, by: Option<EntityId>, at: i64) -> Result<()> {
     let placement: PlacementView = team.graph.get(id).await?;
@@ -93,6 +89,10 @@ async fn work_on_a_task_is_a_change_of_it_a_comment_on_it_and_a_step_of_it() -> 
     step(team.other, t(9), Some((team.other, t(9)))).await?;
     let (placement, said, made, routing) = team.message(team.lead, t(9), on_it());
     team.make((placement, said, made, routing, migrated())).await?;
+    let step_of = (team.says(team.other, t(0), Saying::default()).await?, task);
+    let made = team.relation(RelationKind::StepOf, step_of, team.lead, t(9));
+    let checked = Relation { closed_by: Some(Ref::new(team.lead)), closed: Some(t(9)), ..made };
+    team.make((Relation { status: RelationStatus::Resolved, ..checked }, migrated())).await?;
     assert_eq!(team.worked_on(task).await?, t(0), "another session's, and what a migration wrote");
 
     team.says(team.sub, t(1), on_it()).await?;
@@ -119,7 +119,11 @@ async fn work_on_an_intention_is_its_assignment_a_rewording_and_a_comment_on_it(
     let retracted = team.says(team.lead, t(9), Saying::default()).await?;
     let concerns = team.relation(RelationKind::Concerns, (retracted, intention), team.lead, t(9));
     team.make(Relation { status: RelationStatus::Retracted, ..concerns }).await?;
-    assert_eq!(team.worked_on(intention).await?, t(1), "another session's, and one that is on it no more");
+    let (placement, said, made, routing) = team.message(team.lead, t(9), Saying::default());
+    let carried_over = team.make((placement, said, made, routing, migrated())).await?;
+    team.relates(RelationKind::Concerns, (carried_over, intention), team.lead, t(9)).await?;
+    let used = team.worked_on(intention).await?;
+    assert_eq!(used, t(1), "another session's, one that is on it no more, and one that a migration wrote");
     team.responds(team.sub, t(2), intention).await?;
     assert_eq!(team.worked_on(intention).await?, t(2));
     team.responds(team.person, t(3), intention).await?;
