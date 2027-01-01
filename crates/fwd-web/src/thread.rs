@@ -208,27 +208,29 @@ pub fn messages_about(field: &'static str, id: EntityId) -> Query {
 
 /// What a link answered by a live message query lists: a child for each member `child` accepts,
 /// once the daemon has answered the query ([`Live`]), and until then that it is loading, as it says
-/// again of no child while a query given up is asked for again: what it holds says nothing then. Read
-/// inside a reactive closure, so the level redraws when the query's results change and when the
-/// daemon's answer arrives.
+/// again of no child while a query given up is asked for again: what it holds says nothing then. A
+/// query that failed lists what it still holds, so that no row goes from the page with what someone is
+/// writing in it. Read inside a reactive closure, so the level redraws when the query's results change
+/// and when the daemon's answer arrives.
 pub fn from_messages(
     query: Option<&Query>,
     child: impl Fn(&(PlacementView, MessageParts)) -> Option<Child<EntityId, Model, Link>>,
 ) -> Listing<EntityId, Model, Link> {
     let live = match query {
         Some(Query::Live(live)) => live,
-        Some(Query::Refused(reason)) => return Listing::Failed(reason.clone()),
-        None => return Listing::Failed("the thread opened no query for this link".into()),
+        Some(Query::Refused(reason)) => return Listing::refused(reason),
+        None => return Listing::refused("the thread opened no query for this link"),
     };
     // Read before anything else, so the level depends on the results even while they load.
     let members = live.query.get();
+    let children = || members.iter().filter_map(child).collect::<Vec<_>>();
     if let Some(error) = live.query.error().get() {
-        return Listing::Failed(format!("the thread's query failed: {error}"));
+        return Listing::Failed { children: children(), why: format!("the thread's query failed: {error}") };
     }
     if !live.answered.get() {
         return Listing::Loading;
     }
-    let children: Vec<_> = members.iter().filter_map(child).collect();
+    let children = children();
     if children.is_empty() && live.query.is_behind() {
         return Listing::Loading;
     }
@@ -1448,14 +1450,43 @@ fn reply_box(state: ThreadState, tree: Tree, row: Appearance, editor: Editor, ca
     .into_any()
 }
 
-#[cfg(all(test, feature = "cloud"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::kept_query::tests::{until, Askings, Hosted};
+    use fwd_core::model::MessagePriority;
+    use fwd_core::ops::{self, MessageContext};
+
+    /// A question has two answers on the page, the connection is lost, and the server refuses the thread
+    /// at the page's return: both answers stay listed, with why there may be more.
+    #[tokio::test]
+    async fn a_thread_that_fails_keeps_the_rows_its_query_still_holds() -> anyhow::Result<()> {
+        let mut hosted = Hosted::open().await?;
+        let (graph, person) = (hosted.graph.clone(), hosted.person);
+        let say = async |text, reply_to| {
+            let mc = MessageContext { reply_to, ..Default::default() };
+            ops::post_message(&graph, person, text, MessagePriority::Next, mc).await
+        };
+        let question = say("Which shelf takes the atlas?", None).await?;
+        let answers =
+            HashSet::from([say("The top one.", Some(question)).await?, say("The bottom one.", Some(question)).await?]);
+        let thread = Query::Live(Live::new(graph.query_messages_about("reply_to", question)?));
+        let listing = || message_row::listing(question, Link::Replies, Some(&thread));
+        let ids = |children: &[Child<_, _, _>]| children.iter().map(|child| child.id).collect::<HashSet<_>>();
+        until("the thread loads", || matches!(listing(), Listing::Ready(rows) if ids(&rows) == answers)).await;
+
+        hosted.come_back("While away", Askings::Refused).await?;
+        until("the thread fails", || matches!(listing(), Listing::Failed { .. })).await;
+        let Listing::Failed { children, why } = listing() else { panic!("the thread fails no longer") };
+        assert_eq!(ids(&children), answers);
+        assert!(why.starts_with("the thread's query failed: "), "{why}");
+        Ok(())
+    }
 
     /// The server refuses a thread as its row opens, and has yet to answer when the page asks again:
     /// the row says that the thread failed, then that it is loading, and that nothing hangs beneath it
     /// only once the server has answered.
+    #[cfg(feature = "cloud")]
     #[tokio::test]
     async fn a_thread_asked_for_again_is_loading_until_the_server_answers() -> anyhow::Result<()> {
         let mut hosted = Hosted::open().await?;
@@ -1464,10 +1495,10 @@ mod tests {
         let waited = live.answered.clone();
         let thread = Query::Live(live);
         let listing = || from_messages(Some(&thread), |_| None);
-        until("the thread fails", || waited.get_untracked() && matches!(listing(), Listing::Failed(_))).await;
+        until("the thread fails", || waited.get_untracked() && matches!(listing(), Listing::Failed { .. })).await;
 
         hosted.askings_are(Askings::Unanswered);
-        until("it is asked for again", || !matches!(listing(), Listing::Failed(_))).await;
+        until("it is asked for again", || !matches!(listing(), Listing::Failed { .. })).await;
         assert!(matches!(listing(), Listing::Loading), "the page says what it does not know");
 
         hosted.come_back("While away", Askings::Answered).await?;

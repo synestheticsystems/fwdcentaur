@@ -59,7 +59,7 @@ pub fn listing(parent: EntityId, link: Link, query: Option<&Query>) -> Listing<E
                 created: messages::written_at(written).unwrap_or(0),
             })
         }),
-        other => Listing::Failed(format!("a message does not follow {other:?}")),
+        other => Listing::refused(format!("a message does not follow {other:?}")),
     }
 }
 

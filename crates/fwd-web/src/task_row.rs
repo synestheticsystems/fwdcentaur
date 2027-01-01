@@ -96,7 +96,7 @@ pub fn listing(parent: EntityId, link: Link, query: Option<&Query>) -> Listing<E
             })
         }),
         Link::Concerns => concerning(parent, link),
-        other => Listing::Failed(format!("a task does not follow {other:?}")),
+        other => Listing::refused(format!("a task does not follow {other:?}")),
     }
 }
 

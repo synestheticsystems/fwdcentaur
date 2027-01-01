@@ -130,8 +130,16 @@ pub enum Listing<I, M, L> {
     Loading,
     /// The query answered with these children.
     Ready(Vec<Child<I, M, L>>),
-    /// The query failed, for this reason (a sentence).
-    Failed(String),
+    /// The query failed, for the reason `why` (a sentence). It still holds `children`, which changes no
+    /// longer reach and which may not be all there are.
+    Failed { children: Vec<Child<I, M, L>>, why: String },
+}
+
+impl<I, M, L> Listing<I, M, L> {
+    /// What a link lists whose query could not be made, for this reason (a sentence).
+    pub fn refused(why: impl Into<String>) -> Self {
+        Listing::Failed { children: Vec::new(), why: why.into() }
+    }
 }
 
 /// One place an entity shows on the page: as the entity a card is about (the root of that card's
@@ -269,7 +277,7 @@ pub struct Level<I, M, L> {
     pub hidden: usize,
     /// True while a link's query has not answered, so the rows so far may not be all there is.
     pub loading: bool,
-    /// Why a link's children could not be listed, a sentence for each link whose query failed.
+    /// A sentence for each link whose query failed, saying why: what it listed may not be all there is.
     pub failed: Vec<String>,
 }
 
@@ -283,7 +291,8 @@ pub enum State {
     Complete,
     /// Every link answered and `hidden` more children exist than show.
     Truncated { hidden: usize },
-    /// A link's query failed; the rows the other links found show, with the reason below them.
+    /// A link's query failed; the rows it still holds show with those the other links found, and the
+    /// reason below them.
     Unavailable { reason: String },
 }
 
@@ -338,7 +347,10 @@ where
         match listing {
             Listing::Loading => loading = true,
             Listing::Ready(children) => found.extend(children),
-            Listing::Failed(reason) => failed.push(reason),
+            Listing::Failed { children, why } => {
+                found.extend(children);
+                failed.push(why);
+            }
         }
     }
     found.sort_by_key(|child| (child.created, child.id));
@@ -499,9 +511,6 @@ pub(crate) mod fake {
         }
 
         pub fn listing(&self, parent: u32, link: Link) -> Listing<u32, Model, Link> {
-            if self.failing.contains(&(parent, link)) {
-                return Listing::Failed(format!("{link:?} of {parent} could not be listed"));
-            }
             if self.loading.contains(&(parent, link)) {
                 return Listing::Loading;
             }
@@ -514,6 +523,9 @@ pub(crate) mod fake {
                     Child { id: *child, models, link: *link, label: String::new(), created }
                 })
                 .collect();
+            if self.failing.contains(&(parent, link)) {
+                return Listing::Failed { children, why: format!("{link:?} of {parent} could not be listed") };
+            }
             Listing::Ready(children)
         }
 
@@ -653,9 +665,12 @@ mod tests {
         graph.failing.insert((1, Link::Comments));
         let failed = level(&mut appearances, root, graph.listings(1), 50);
         assert!(matches!(failed.state(), State::Unavailable { reason } if reason.contains("Comments of 1")));
-        assert!(failed.rows.is_empty() && failed.may_have_children(), "a failure is never a leaf");
+        assert_eq!(ids(&failed), vec![2, 3], "the comments the failed query still holds still show");
+        graph.failing.insert((4, Link::Replies));
+        let unlisted = level(&mut appearances, root, graph.listings(4), 50);
+        assert!(unlisted.rows.is_empty() && unlisted.may_have_children(), "a failure is never a leaf");
 
-        let leaf = level(&mut appearances, root, graph.listings(4), 50);
+        let leaf = level(&mut appearances, root, graph.listings(3), 50);
         assert_eq!(leaf.state(), State::Complete);
         assert!(!leaf.may_have_children());
     }
