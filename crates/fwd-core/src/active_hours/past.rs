@@ -48,7 +48,7 @@ pub struct Counts {
 }
 
 /// What is recorded for no session, since the conversation that an agent's principal is bound under is
-/// recorded for two and fwd does not guess which it belongs to ([`SessionsDisagree`]).
+/// recorded for several and fwd does not guess which it belongs to ([`SessionsDisagree`]).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct LeftOut {
     pub principals: usize,
@@ -151,7 +151,7 @@ async fn shown(graph: &ProjectGraph) -> Result<Shown> {
 }
 
 /// `session`, which a principal's subject names, by its key as it is now: where the key is the id of a
-/// conversation recorded for a session since, that session's. None where the conversation is recorded for two.
+/// conversation recorded for a session since, that session's. None where the conversation is recorded for several.
 async fn by_its_key_now(graph: &ProjectGraph, session: &Session) -> Result<Option<Session>> {
     match session_key::named(graph, session.key()).await {
         Ok(key) => Ok(Some(session.issuer().session(&key.id))),

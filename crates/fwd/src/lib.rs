@@ -536,6 +536,16 @@ enum AdminCommand {
         #[arg(long)]
         subject: String,
     },
+    /// Write down the hours in which each session's agents wrote in the project before fwd kept its
+    /// active hours, as its records show them: once in each project, after the first install of a build
+    /// that keeps them.
+    ///
+    /// An hour is taken from who made, edited or ended a record, and when; one in which an agent only
+    /// read shows nowhere and is not found, and no writer is guessed. Each is marked as written by a
+    /// migration. Running it again writes nothing twice, and finishes a run that was cut off. It prints,
+    /// for each session, how many it wrote and how many the project holds, and counts the principals it
+    /// left out because their conversation is recorded for more than one session.
+    RecordPastHours,
     /// Copy every project's graph, with the files beside it in the data folder, into a new dated
     /// folder while the daemon runs, and remove the oldest backups beyond --keep.
     ///
@@ -2377,6 +2387,8 @@ const JOINING: &[(&str, Writes)] = &[
     ("session stamp", Writes::No),
     ("session view", Writes::No),
     ("admin bind", Writes::No),
+    // It writes what the agents' work shows, and none of it is work of whoever runs it.
+    ("admin record-past-hours", Writes::No),
     ("admin backup", Writes::No),
     ("admin restore", Writes::No),
 ];
@@ -2988,9 +3000,8 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     // only brings the same notifications back at the next pop, while Claude Code drops what a
     // hook printed when the hook exits 7, and the notifications whose mark did reach the daemon
     // would reach no one.
-    // A move run again finishes what it began, so its loss says to run it again.
     let client = app.client.as_ref().expect("the CLI connected through its client");
-    let stamped = if words == "task move" {
+    let stamped = if FINISHED_BY_A_SECOND_RUN.contains(&words.as_str()) {
         client.while_finishing(body).await
     } else if writes && words != "inbox pop" {
         client.while_writing(body).await
@@ -3471,7 +3482,13 @@ const WRITES_TOO: &[&str] = &[
     "dismiss",
     // It binds a principal to a thread, which writes the principal, but is the person's upkeep.
     "admin bind",
+    // It writes records of hours, which are the person's upkeep too.
+    "admin record-past-hours",
 ];
+
+/// The commands that write whose second run finishes what a first one began, so that one cut off from
+/// its daemon says to run it again (`Client::while_finishing`).
+const FINISHED_BY_A_SECOND_RUN: &[&str] = &["task move", "admin record-past-hours"];
 
 /// Whether a command, once it has run, records that the principal it acts as wrote just now
 /// (`dormancy::wrote`), so that the pickers never list an agent at work as dormant
@@ -5778,6 +5795,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             let id = ops::admin_bind(graph, &handle, &subject).await?;
             print_principal(app, id).await
         }
+        Command::Admin { command: AdminCommand::RecordPastHours } => active_hours::record_past(app).await,
         Command::Link { from, kind, to, note, propose } => {
             let id = ops::link(
                 graph,
@@ -6975,6 +6993,10 @@ mod tests {
                 "`{line}` in WRITES_TOO is no command, or one JOINING says writes work already"
             );
         }
+        for line in FINISHED_BY_A_SECOND_RUN {
+            let writes_work = JOINING.iter().any(|(joining, writes)| joining == line && *writes != Writes::No);
+            assert!(writes_work || WRITES_TOO.contains(line), "`{line}` is no command that writes");
+        }
     }
 
     /// What the rule says of the commands the design names: a command that writes work into the
@@ -7019,6 +7041,7 @@ mod tests {
             &["graph"],
             &["principal", "add", "impl-bob"],
             &["admin", "bind", "lead-ana", "--subject", "codex:s1/t1"],
+            &["admin", "record-past-hours"],
         ] {
             assert!(!joins_for(reads), "{reads:?} writes no work into the project");
         }
@@ -7057,8 +7080,8 @@ mod tests {
 
     /// A command that writes work into the project or changes a principal records that the
     /// principal it acts as wrote just now, which keeps an agent at work off the pickers' dormant
-    /// list; marking notifications, the person's bind of a lead to its thread and reading stamp no
-    /// one (docs/DECISIONS.md, D123).
+    /// list; marking notifications, the person's bind of a lead to its thread, the writing of the past
+    /// hours and reading stamp no one (docs/DECISIONS.md, D123).
     #[test]
     fn a_write_of_work_or_of_a_principal_stamps_its_principal_and_nothing_else_does() {
         let stamps_for = |argv: &[&str]| {
@@ -7088,6 +7111,7 @@ mod tests {
             &["read", "N1"],
             &["dismiss", "N1"],
             &["admin", "bind", "lead-ana", "--subject", "codex:s1/t1"],
+            &["admin", "record-past-hours"],
             &["principal", "list"],
             &["task", "list"],
             &["task", "next"],

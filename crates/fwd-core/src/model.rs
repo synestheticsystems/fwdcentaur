@@ -951,7 +951,8 @@ pub struct Memory {}
 /// intention once held itself or a comment of the reason a task once held for its hold, states what it
 /// read there, and the mark tells it from a record someone made: a comment that carries it is shown as
 /// carried over beside its author (`crate::messages::migrated`). A migration is no record of its own,
-/// so it is named by text. No command of fwd makes a record that carries one.
+/// so it is named by text. One command of fwd makes records that carry one: `fwd admin record-past-hours`,
+/// which writes the active hours of the past from what the records show (`crate::active_hours::past`).
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 #[component(no_ffi)]
 pub struct Migrated {
@@ -1026,7 +1027,9 @@ pub struct SessionConversation {
 /// Current Session page shows how fresh it is, by a small age and a subtle colour, measured in the
 /// session's active hours"). The first such command of an hour in a project makes it, and nothing
 /// changes it afterwards. Two first commands at once may each make one, and a session whose agents act in
-/// several projects has one in each, so whoever counts a session's hours counts the distinct ones.
+/// several projects has one in each, so whoever counts a session's hours counts the distinct ones. An hour
+/// from before fwd kept any is made once from what the agents wrote in it, and carries [`Migrated`]
+/// (`crate::active_hours::past`); one that has a record of each kind is an hour that a command opened.
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 #[component(no_ffi)]
 pub struct ActiveHour {

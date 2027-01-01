@@ -1,10 +1,12 @@
 //! The active hours of a session as `fwd` opens them, through the CLI against a scratch daemon of the
 //! test's own, in a project that the person `tester` made. `opened`: which commands of an agent open the
 //! hour they run in. `not_opened`: which commands open none, and what an hour that could not be opened
-//! costs a command. What the daemon's MCP endpoint opens for a Codex thread is in tests/mcp.rs.
+//! costs a command. `past`: the command that writes the hours from before any was opened. What the daemon's
+//! MCP endpoint opens for a Codex thread is in tests/mcp.rs.
 
 mod not_opened;
 mod opened;
+mod past;
 
 #[path = "../common/checkout.rs"]
 mod checkout;
