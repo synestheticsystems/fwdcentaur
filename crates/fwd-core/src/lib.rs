@@ -27,6 +27,7 @@ pub mod decision_log;
 pub mod dormancy;
 #[cfg(feature = "native")]
 pub mod durable;
+pub mod fading;
 pub mod file_mention;
 pub mod former_ids;
 pub mod guidance;
