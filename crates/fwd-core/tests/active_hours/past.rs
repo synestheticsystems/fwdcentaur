@@ -79,7 +79,7 @@ async fn the_hours_of_the_past_are_written_once_from_who_wrote_what_and_when() -
     let (said, routing) = comment();
     make(&alpha, (placed(), said, created(sam, 20), routing, mark())).await?;
     make(&alpha, (task(&alpha, sam, 21), mark())).await?;
-    commented(&alpha, ada, 50, Some(edited(None, 22)), None).await?;
+    commented(&alpha, sam, 0, Some(edited(None, 22)), None).await?;
     let open_again = commented(&alpha, ada, 50, None, Some(closed(sam, 23))).await?;
     ops::unresolve_message(&alpha, ada, open_again).await?;
     make(&alpha, decision(&alpha, ada, 50, Some((sam, 24)), None)).await?;
