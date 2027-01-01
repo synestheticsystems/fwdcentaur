@@ -195,8 +195,9 @@ impl Operations {
                 v["first_write_makes"] =
                     json!({"handle": free_handle(&graph, thread).await?, "role": thread.default_role().to_string()});
                 v["bind_instead"] = json!(format!(
-                    "a lead from before automatic attachment, which worked by --as, is carried over to this thread by a person in a terminal: fwd admin bind <its name> --subject {} --project '{}'. Bind it before this thread's first call that writes or reads its own inbox or tasks, even one that is refused, which makes the thread a principal of its own; if that happened, retire that one first (fwd principal retire <its id>)",
-                    thread.subject, project.name
+                    "a principal this thread worked as by --as, which no agent is bound to, is carried over to it by the thread itself, from its shell: fwd --as <its name> --project '{project}' principal bind <its name>; or, where it is a lead, by a person in a terminal: fwd admin bind <its name> --subject {} --project '{project}'. Bind it before this thread's first call that writes or reads its own inbox or tasks, even one that is refused, which makes the thread a principal of its own; if that happened, retire that one first (fwd principal retire <its id>), and only the person's command then binds",
+                    thread.subject,
+                    project = project.name
                 ));
             }
         }

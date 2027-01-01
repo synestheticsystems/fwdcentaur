@@ -32,7 +32,7 @@ pub fn refuse_split(principals: &[PrincipalView], thread: &Agent) -> Result<()> 
         let Some(bound) = bound_agent(p) else { continue };
         if thread.has_its_id_in_another_session(&bound) {
             bail!(
-                "this thread, {}, is bound to @{} as {bound}, under another session than this call's ({}): fwd refuses rather than make the thread a second principal. No command moves a principal to another session; a person can retire @{} in a terminal (`fwd principal retire {}`), and the thread's next call that needs one then makes it anew under this session, its earlier work staying with @{}",
+                "this thread, {}, is bound to @{} as {bound}, under another session than its present one ({}): fwd refuses rather than make the thread a second principal. No command moves a principal to another session; a person can retire @{} in a terminal (`fwd principal retire {}`), and the thread then gets one anew under this session, its earlier work staying with @{}",
                 thread.id(),
                 p.handle()?,
                 thread.session().key(),

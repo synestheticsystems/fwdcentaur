@@ -396,7 +396,10 @@ fn a_thread_bound_under_another_session_is_not_split_in_two() -> Result<()> {
     s.unbound("impl-old", "implementer")?;
     let bind = ["--as", "impl-old", "principal", "bind", "impl-old"];
     let refused = s.refusal(&now, &bind)?;
-    let split = format!("is bound to @impl-zed as {}, under another session than this call's", subject(ROOT, SPAWNED));
+    let split = format!(
+        "is bound to @impl-zed as {}, under another session than its present one ({OTHER})",
+        subject(ROOT, SPAWNED)
+    );
     assert!(refused.contains(&split), "{refused}");
     assert_eq!(s.principal("impl-old")?["subject"], Value::Null);
     assert_eq!(s.adds(&now, &[], "impl-new")?, Value::Null);

@@ -506,11 +506,11 @@ pub async fn add_principal(
     if let Some(p) = existing.as_ref().filter(|p| acting != Some(p.id())) {
         let handle = p.handle()?;
         // Where the command carries a subject, a principal acts as itself by being bound to it, and
-        // an agent from before the plugin is taken over by binding it, not by naming it again.
+        // an agent's that no agent is bound to is taken over by binding it, not by naming it again.
         let (acts_as_itself, bind) = match (subject, acting, p.kind()?, p.subject().ok().flatten()) {
             (Some(_), None, PrincipalKind::Agent, None) => (
                 " (from the agent bound to it)",
-                format!("; if it is yours from before the fwd plugin, take it over, once: `fwd --as {handle} principal bind {handle}`"),
+                format!("; if it is yours, take it over, once: `fwd --as {handle} principal bind {handle}`"),
             ),
             (Some(_), ..) => (" (from the agent bound to it)", String::new()),
             (None, ..) => (" (`--as` or FWD_AS naming it)", String::new()),

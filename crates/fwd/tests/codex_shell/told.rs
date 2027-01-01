@@ -1,5 +1,6 @@
 //! What a thread is told of itself and of the principal it works as: the line after a command run by
-//! `--as` that says how the thread becomes that principal, and what `fwd whoami` says of the thread.
+//! `--as` that says how the thread becomes that principal, what `fwd whoami` says of the thread, and
+//! the refusals that name `fwd principal bind` or the way around one.
 
 use super::*;
 use fwd_core::model::PrincipalKind;
@@ -148,5 +149,41 @@ async fn whoami_says_the_thread_whoever_the_command_acts_as() -> Result<()> {
     let why = two["why"].as_str().unwrap_or_default();
     assert!(why.contains("2 principals of this project that are not retired are bound to"), "{two}");
     assert_eq!(line(&["--as", "lead-old"])?, said(why));
+    Ok(())
+}
+
+/// The sentences that lead an agent to `fwd principal bind` say it for a thread as for an agent of Claude
+/// Code's: the refusal of a command that carries neither, and of a name that is taken by a principal
+/// nobody is bound to.
+#[test]
+fn the_sentences_that_lead_to_a_bind_say_it_for_a_thread() -> Result<()> {
+    let s = Scratch::new()?;
+    s.unbound("impl-old", "implementer")?;
+    let none = s.refusal(&[], &["--as", "impl-old", "principal", "bind", "impl-old"])?;
+    assert!(none.contains("run it from a Codex thread's shell, or from a Claude Code session"), "{none}");
+    let taken = s.refusal(&shell(ROOT, ROOT), &["principal", "add", "impl-old", "--role", "implementer"])?;
+    let bind = "if it is yours, take it over, once: `fwd --as impl-old principal bind impl-old`";
+    assert!(taken.contains("the name `impl-old` is taken") && taken.contains(bind), "{taken}");
+    Ok(())
+}
+
+/// A thread whose own principal has retired, and that asks to be bound to another, is told who binds it
+/// one: the person, whose command then does, though the retired one holds the thread still. A write it
+/// is refused says nothing of it.
+#[test]
+fn a_thread_whose_principal_retired_is_told_who_binds_it_another() -> Result<()> {
+    let s = Scratch::new()?;
+    let (env, thread) = (shell(ROOT, ROOT), subject(ROOT, ROOT));
+    s.json(&s.alpha, &env, &["principal", "add", "impl-gone", "--role", "implementer"])?;
+    s.json(&s.alpha, &env, &["principal", "retire", "impl-gone"])?;
+    s.unbound("lead-old", "lead")?;
+    let refused = s.refusal(&env, &["--as", "lead-old", "principal", "bind", "lead-old"])?;
+    let person = format!("only a person binds another, a lead, with `fwd admin bind <its name> --subject {thread}`");
+    assert!(refused.contains("`@impl-gone` is retired") && refused.contains(&person), "{refused}");
+    let write = s.refusal(&env, &["--as", "impl-gone", "task", "create", "x"])?;
+    assert!(write.contains("`@impl-gone` is retired") && !write.contains("admin bind"), "{write}");
+    let bound = s.json(&s.alpha, &[], &["admin", "bind", "lead-old", "--subject", &thread])?;
+    assert_eq!(bound["subject"], thread);
+    assert_eq!(s.whoami(&s.alpha, &env)?.0, "lead-old");
     Ok(())
 }

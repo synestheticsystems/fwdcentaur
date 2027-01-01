@@ -2845,7 +2845,7 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
                         },
                     };
                     if let Some(me) = named {
-                        refuse_retired(&client.graph, me, typed_as.is_some()).await?;
+                        refuse_retired(&client.graph, me, typed_as.is_some(), None).await?;
                         refuse_without_role(&client.graph, me).await?;
                         // Ended with an error when the socket closed meanwhile, as any other write
                         // is (`run_cli`).
@@ -3530,8 +3530,10 @@ pub(crate) async fn refuse_by_identity(app: &App, command: &Command, writes: boo
         None => {}
     }
     let comes_back = matches!(command, Command::Principal { command: PrincipalCommand::Add { .. } });
+    let binds = matches!(command, Command::Principal { command: PrincipalCommand::Bind { .. } });
+    let binding = app.codex_thread.as_ref().filter(|_| binds);
     match app.acting {
-        Some(me) if writes && !comes_back => refuse_retired(app.graph(), me, app.typed_as.is_some()).await,
+        Some(me) if writes && !comes_back => refuse_retired(app.graph(), me, app.typed_as.is_some(), binding).await,
         _ => Ok(()),
     }
 }
@@ -4045,8 +4047,15 @@ async fn refuse_without_role(graph: &ProjectGraph, principal: EntityId) -> Resul
 /// back, `fwd principal add` run as the principal, which [`refuse_by_identity`] lets through: with
 /// `--as` in it where the refused command named the principal by a typed `--as` (`typed_as`), with
 /// the role the principal holds, and for one succeeded, which holds none since its role moved, with
-/// the roles to choose from and the name of its successor, which carries on its job.
-async fn refuse_retired(graph: &ProjectGraph, principal: EntityId, typed_as: bool) -> Result<()> {
+/// the roles to choose from and the name of its successor, which carries on its job. A Codex thread
+/// that asks to be bound to another principal (`binding`) is told too who does that, since neither
+/// its retired principal, while it holds the thread, nor that one brought back leaves it to the thread.
+async fn refuse_retired(
+    graph: &ProjectGraph,
+    principal: EntityId,
+    typed_as: bool,
+    binding: Option<&Agent>,
+) -> Result<()> {
     let p: PrincipalView = graph.get(principal).await?;
     if p.active()? {
         return Ok(());
@@ -4065,8 +4074,12 @@ async fn refuse_retired(graph: &ProjectGraph, principal: EntityId, typed_as: boo
         None => String::new(),
     };
     let as_it = if typed_as { format!("--as {handle} ") } else { String::new() };
+    let another = match binding {
+        Some(thread) => format!("; it still holds this thread, to which only a person binds another, a lead, with `fwd admin bind <its name> --subject {thread}`"),
+        None => String::new(),
+    };
     bail!(
-        "`@{handle}` is retired{succeeded}, and a retired principal writes nothing, since no picker offers it: to write again, bring it back first with `fwd {as_it}principal add {handle}{role}`, run as it"
+        "`@{handle}` is retired{succeeded}, and a retired principal writes nothing, since no picker offers it: to write again, bring it back first with `fwd {as_it}principal add {handle}{role}`, run as it{another}"
     )
 }
 
@@ -5470,7 +5483,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             PrincipalCommand::Bind { handle } => {
                 let Some(subject) = app.subject.as_deref() else {
                     bail!(
-                        "`fwd principal bind` ties a principal to the Claude Code agent that runs it, which the fwd plugin names in the command (FWD_CLAUDE_SESSION and FWD_CLAUDE_AGENT), and this command carries none: run it from a Claude Code session with the plugin installed (integrations/claude-code/README.md)"
+                        "`fwd principal bind` ties a principal to the agent that runs it, and this command carries none: run it from a Codex thread's shell, or from a Claude Code session with the fwd plugin installed, which names the agent in the command (integrations/claude-code/README.md)"
                     );
                 };
                 // The principal the typed `--as` names, which must be the one bound: it is said twice.

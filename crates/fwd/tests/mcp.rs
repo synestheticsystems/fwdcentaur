@@ -501,7 +501,9 @@ async fn the_person_binds_a_lead_from_before_to_its_thread_and_nothing_else() ->
     let t = Thread::top("019a3333-0000-7000-8000-00000000000a");
     let whoami = ok(&client, &t, "whoami", json!({"project": "mcp"})).await?;
     assert_eq!(whoami["principal"], Value::Null);
-    assert!(whoami["bind_instead"].as_str().unwrap().contains(&format!("--subject {}", t.subject())), "{whoami}");
+    let bind = whoami["bind_instead"].as_str().unwrap();
+    assert!(bind.contains(&format!("fwd admin bind <its name> --subject {} --project 'mcp'", t.subject())), "{whoami}");
+    assert!(bind.contains("fwd --as <its name> --project 'mcp' principal bind <its name>"), "{whoami}");
     // A thread never takes over another principal itself: its name is another's.
     let why = refused(&client, Some(t.meta()), "principal_add", json!({"handle": "lead-old", "role": "lead"})).await?;
     assert!(why.contains("is taken"), "{why}");
