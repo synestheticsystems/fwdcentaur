@@ -516,12 +516,13 @@ async fn the_messages_about_records_that_two_parts_of_a_read_ask_for_are_all_fou
     Ok(())
 }
 
-/// The answers to several questions are read at once, each once: one of a thread that one question opens,
-/// which replies to another, among them, also where the two questions fall to two reads of the store. For no
-/// question nothing is read.
+/// The answers to several questions are each given once: one of a thread that one question opens, which
+/// replies to another, among them, also where the two questions fall to two reads of the store, as they do on
+/// one that takes fewer values in a statement than the questions are. For no question nothing is read.
 #[tokio::test]
-async fn the_answers_to_several_questions_are_each_read_once_however_many_the_questions_are() -> Result<()> {
-    let t = two().await?;
+async fn the_answers_to_several_questions_are_each_given_once_however_many_the_questions_are() -> Result<()> {
+    let (store, cap) = common::store_to_cap().await?;
+    let t = two_over(store).await?;
     let question = posted(&t.alpha, t.ines, "Is the retry capped?", None).await?;
     let first = posted(&t.beta, t.omar, "At two seconds.", Some(question)).await?;
     let to_both = posted(&t.alpha, t.ines, "And doubled.", Some(first)).await?;
@@ -531,17 +532,23 @@ async fn the_answers_to_several_questions_are_each_read_once_however_many_the_qu
     posted(&t.alpha, t.ines, "And its reply.", Some(remark)).await?;
 
     let questions = BTreeSet::from([question, first, another]);
-    // Between the lowest and the others stand as many more as one read takes: ids that name no record.
-    let after = |lowest: &EntityId| -> Vec<EntityId> {
-        let next = |n: usize| {
-            let mut bytes = lowest.to_bytes();
-            let end = u16::from_be_bytes([bytes[30], bytes[31]]).wrapping_add(n as u16);
-            bytes[30..].copy_from_slice(&end.to_be_bytes());
-            EntityId::from_bytes(bytes)
-        };
-        (1..=IDS_PER_READ).map(next).collect()
+    // Between the two that have an answer in common stand as many more as one read takes: ids that name no
+    // record.
+    let next = |n: usize| {
+        let (mut bytes, at) = (question.min(first).to_bytes(), EntityId::BYTE_LEN - size_of::<u64>());
+        let end = u64::from_be_bytes(bytes[at..].try_into().expect("eight bytes")) + n as u64;
+        bytes[at..].copy_from_slice(&end.to_be_bytes());
+        EntityId::from_bytes(bytes)
     };
-    let apart = &questions | &after(questions.first().expect("three")).into_iter().collect();
+    let apart = &questions | &(1..=IDS_PER_READ).map(next).collect();
+    // A read names each question twice, by what replies to it and by its thread.
+    let values = 2 * IDS_PER_READ as i32 + 4;
+    let trx = t.alpha.begin();
+    for n in 0..values {
+        trx.create(&message::by_hand(t.alpha.project(), t.ines, i64::from(n), "a remark")).await?;
+    }
+    trx.commit().await?;
+    cap.lower_to(values).await?;
     for asked in [&questions, &apart] {
         let read = t.beta.answers_to_any(asked).await?;
         assert_eq!((ids(&read), read.len()), (BTreeSet::from([first, to_both, to_another]), 3), "{}", asked.len());

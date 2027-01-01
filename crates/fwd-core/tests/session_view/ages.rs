@@ -5,7 +5,8 @@
 
 use super::*;
 use ankurah_commons::messaging::Message;
-use ankurah_commons::records::EditedView;
+use ankurah_commons::property::Timestamp;
+use ankurah_commons::records::{Edited, EditedView};
 use fwd_core::memories::{Actor, NewMemory};
 use fwd_core::working_set::Holder;
 
@@ -49,6 +50,12 @@ async fn aged(graph: &ProjectGraph) -> Result<BTreeMap<String, (String, Value, V
         }
     }
     Ok(aged)
+}
+
+/// `ms` as the view writes a moment, in UTC to the second, by another calendar than the view's own.
+fn in_utc(ms: i64) -> Result<String> {
+    let written = "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', ?, 'unixepoch')";
+    Ok(rusqlite::Connection::open_in_memory()?.query_row(written, [ms / 1000], |row| row.get(0))?)
 }
 
 /// The age, in active hours, of the one row of the view.
@@ -262,6 +269,37 @@ async fn a_question_the_session_replied_to_is_as_fresh_as_its_reply() -> Result<
     Ok(())
 }
 
+/// A question is as old to the session as whichever is later, the last edit of its text or the session's last
+/// reply to it: an edit after a reply makes it as old as the edit, and a reply after that edit as old as the
+/// reply, while the tag that dates the row goes by the edit alone.
+#[tokio::test]
+async fn a_question_edited_after_the_session_replied_to_it_is_as_fresh_as_its_edit_until_the_next_reply() -> Result<()>
+{
+    let t = two().await?;
+    let question = said_at(&t.alpha, t.lead, TEN, None, json!({"asks": "project"})).await?;
+    for hour in 0..6 {
+        opens_an_hour(&t.alpha, LEAD, TEN + hour * HOUR).await?;
+    }
+    let row = async |hours: usize, last_use: &str, tagged: &str| {
+        let [(_, age, at)] = &aged(&t.alpha).await?.into_values().collect::<Vec<_>>()[..] else { panic!("one row") };
+        assert_eq!((age, at), (&json!({"active_hours": hours, "last_use": last_use}), &json!(tagged)));
+        anyhow::Ok(())
+    };
+    said_at(&t.alpha, t.lead, TEN + HOUR, Some(question), json!({})).await?;
+    row(4, "2026-11-13T11:00:00Z", "2026-11-13T10:00:00Z").await?;
+
+    let placement: PlacementView = t.alpha.get(question).await?;
+    let trx = t.alpha.begin();
+    let edited = Edited { edited: Timestamp::from_unix_millis(TEN + 3 * HOUR), by: Some(Ref::new(t.lead)) };
+    trx.edit(&placement)?.add_components(edited).await?;
+    trx.commit().await?;
+    row(2, "2026-11-13T13:00:00Z", "2026-11-13T13:00:00Z").await?;
+
+    said_at(&t.alpha, t.lead, TEN + 4 * HOUR, Some(question), json!({})).await?;
+    row(1, "2026-11-13T14:00:00Z", "2026-11-13T13:00:00Z").await?;
+    Ok(())
+}
+
 /// A question's first edit and its first resolving, each of which gives the record a component that it did
 /// not have, reach a view that stands: the edit makes the question as old as the edit, and resolved it is no
 /// longer there.
@@ -283,7 +321,8 @@ async fn a_first_edit_and_a_first_resolving_of_a_question_reach_the_open_view() 
     let edited = t.alpha.component_of::<EditedView>(&placement).await?.expect("edited").edited()?.unix_millis();
     assert!(edited > TEN + HOUR);
     let touched = row["tags"].as_array().and_then(|tags| tags.last()).expect("a tag");
-    assert_eq!(row["age"], json!({"active_hours": 0, "last_use": touched["at"]}));
+    assert_eq!(touched["at"], in_utc(edited)?);
+    assert_eq!(row["age"], json!({"active_hours": 0, "last_use": in_utc(edited)?}));
 
     ops::resolve_message(&t.alpha, t.lead, question).await?;
     following.until(&asked_by_lead, 3).await;
