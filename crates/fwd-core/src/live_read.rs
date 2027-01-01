@@ -117,14 +117,14 @@ impl LiveRead {
     /// at each change.
     pub fn listen(&self, graph: &ProjectGraph, listener: Listener) -> Result<Listening> {
         Ok(match self {
-            LiveRead::Projects => listening(graph.query_projects()?, listener),
+            LiveRead::Projects => listening(graph.query_projects()?.into(), listener),
             LiveRead::SessionOfConversation(FollowedConversation(conversation)) => {
                 listening(graph.query_sessions_of_conversation(conversation)?, listener)
             }
             LiveRead::AnySessionConversation => listening(graph.query_every_session_conversation()?, listener),
             LiveRead::SessionPrincipals { project, subjects } => {
                 let bound = graph.graph_of_project(project).query::<PrincipalView>(subjects.selection()?)?;
-                listening(bound, listener)
+                listening(bound.into(), listener)
             }
             LiveRead::TasksAssignedTo(principal) => {
                 listening(graph.query_unfinished_tasks_assigned_to(*principal)?, listener)
@@ -135,13 +135,13 @@ impl LiveRead {
             LiveRead::MemoriesAttachedToAny(principals) => {
                 listening(graph.query_relations_to_any(principals, RelationKind::AttachedTo)?, listener)
             }
-            LiveRead::CommentsOnTask(task) => listening(graph.query_messages_about("task", *task)?, listener),
+            LiveRead::CommentsOnTask(task) => listening(graph.query_messages_about("task", *task)?.into(), listener),
             LiveRead::QuestionsBy(principal) => listening(graph.query_open_questions_by(*principal)?, listener),
             LiveRead::QuestionsTo(principal) => listening(graph.query_open_questions_to(*principal)?, listener),
             LiveRead::QuestionsByName { project, handle, of_no_one } => {
                 let there = graph.graph_of_project(project);
                 listening(
-                    there.query::<(PlacementView, MessageRoutingView)>(questions_by_name(handle, *of_no_one)?)?,
+                    there.query::<(PlacementView, MessageRoutingView)>(questions_by_name(handle, *of_no_one)?)?.into(),
                     listener,
                 )
             }

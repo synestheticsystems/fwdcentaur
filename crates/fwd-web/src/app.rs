@@ -18,6 +18,7 @@ pub mod daemon;
 pub use daemon as host;
 
 use crate::cards::Notifications;
+use crate::kept_query::{given_up, GivenUp};
 use crate::route::{self, Route};
 use crate::scope_filter::{self, HeaderScope, PageScope};
 use crate::session::{self, graph};
@@ -186,13 +187,19 @@ fn Header(scope: PageScope) -> impl IntoView {
 /// and not sent yet.
 #[component]
 pub fn ReloadBar() -> impl IntoView {
-    reload_bar(session::may_hold_unsaved(), session::newer_build())
+    reload_bar(session::may_hold_unsaved(), given_up(), session::newer_build())
 }
 
-/// The bar, drawn by whether the page may hold an `unsaved` change and by the `newer` build there is.
-fn reload_bar(unsaved: ArcRwSignal<bool>, newer: ArcRwSignal<Option<String>>) -> impl IntoView {
+/// The bar, drawn by whether the page may hold an `unsaved` change, by the live queries `given_up` and by
+/// the `newer` build there is.
+pub fn reload_bar(
+    unsaved: ArcRwSignal<bool>,
+    given_up: ArcRwSignal<GivenUp>,
+    newer: ArcRwSignal<Option<String>>,
+) -> impl IntoView {
     move || {
-        asks_to_reload(unsaved.get(), newer.get(), session::locked()).map(|ReloadAsked { says, button, builds }| {
+        let asked = asks_to_reload(unsaved.get(), given_up.get(), newer.get(), session::locked());
+        asked.map(|ReloadAsked { says, button, builds }| {
             view! {
                 <div class="reload-bar" role="status" title=builds>
                     <span class="reload-bar-text">{says}</span>
@@ -220,16 +227,26 @@ struct ReloadAsked {
 
 /// Why the page should be loaded again, if it should. First, that it may show a change the server
 /// does not have, `unsaved` (`session::may_hold_unsaved`): the page then saves nothing more, and a
-/// newer build, which the same reload loads, can go unsaid. Else, that the daemon came back on a build
-/// other than the one the page booted against, `newer` (`session::follow_restarts`), so that a page
+/// newer build, which the same reload loads, can go unsaid. Else, that a live query `given_up`
+/// has failed again (`kept_query.rs`), at the server or on the page: what it shows may be untrue now,
+/// where a page of an older build is only older. Else, that the daemon came back on a build other than
+/// the one the page booted against, `newer` (`session::follow_restarts`), so that a page
 /// left open across the restart does not go on showing the old build's page unnoticed. In the VS Code
 /// webview, whose page is `locked` to its project, the page comes with the extension, so the bar
 /// offers to reload the window instead (`session::reload`).
-fn asks_to_reload(unsaved: bool, newer: Option<String>, locked: bool) -> Option<ReloadAsked> {
+fn asks_to_reload(unsaved: bool, given_up: GivenUp, newer: Option<String>, locked: bool) -> Option<ReloadAsked> {
     if unsaved {
         return Some(ReloadAsked {
             says: "The connection was lost while a change was being saved, so this page may show a change that was \
                    not saved. It saves nothing more until you reload it. Then look whether your last change is there.",
+            button: "Reload page",
+            builds: None,
+        });
+    }
+    if given_up.any_failed_again() {
+        return Some(ReloadAsked {
+            says: "This page may be out of date: some of it could not be loaded. It keeps trying. If this message \
+                   stays, reload the page.",
             button: "Reload page",
             builds: None,
         });
@@ -410,10 +427,25 @@ fn VoicePicker() -> impl IntoView {
 
 #[component]
 fn Connection() -> impl IntoView {
+    connection_mark(|| session::client().connection_state().get().to_string())
+}
+
+/// What the header shows of a connection whose own state is `state`.
+pub fn connection_mark(state: impl Fn() -> String + Send + 'static) -> impl IntoView {
     move || {
-        let state = session::client().connection_state().get().to_string();
+        let state = shown_connection(state(), given_up().get());
         let class = format!("conn conn-{}", state.to_lowercase());
         view! { <span class=class title=state.clone()>{state.clone()}</span> }
+    }
+}
+
+/// What the header calls a connection in `state`: a page that is connected and not told of every change
+/// has yet to be connected again as it was, so the header says that it is still connecting.
+fn shown_connection(state: String, given_up: GivenUp) -> String {
+    if state == "Connected" && given_up.any() {
+        "Connecting".to_string()
+    } else {
+        state
     }
 }
 
@@ -427,7 +459,7 @@ mod tests {
     fn the_bar_asks_for_a_reload_once_the_page_may_show_a_change_that_was_not_saved() {
         let bar = |unsaved| {
             let (unsaved, newer) = (ArcRwSignal::new(unsaved), ArcRwSignal::new(None));
-            Owner::new().with(|| reload_bar(unsaved, newer).to_html())
+            Owner::new().with(|| reload_bar(unsaved, given_up(), newer).to_html())
         };
         assert!(!bar(false).contains("reload-bar"), "{}", bar(false));
         let drawn = bar(true);
@@ -448,13 +480,40 @@ mod tests {
     #[test]
     fn the_bar_offers_a_newer_build_unless_an_unsaved_change_comes_first() {
         let newer = || Some("0.0.1-12.g2222222".to_string());
-        assert_eq!(asks_to_reload(false, None, false), None);
+        assert_eq!(asks_to_reload(false, GivenUp::default(), None, false), None);
         for (locked, button) in [(false, "Reload page"), (true, "Reload window")] {
-            let asked = asks_to_reload(false, newer(), locked).expect("the newer build is offered");
+            let asked = asks_to_reload(false, GivenUp::default(), newer(), locked).expect("the newer build is offered");
             assert!(asked.says.starts_with("The daemon restarted on a newer build of fwd"), "{asked:?}");
             assert_eq!(asked.button, button);
             assert!(asked.builds.is_some_and(|builds| builds.ends_with("the daemon now runs 0.0.1-12.g2222222.")));
         }
-        assert_eq!(asks_to_reload(true, newer(), false), asks_to_reload(true, None, false));
+        let fine = GivenUp::default();
+        assert_eq!(asks_to_reload(true, fine, newer(), false), asks_to_reload(true, fine, None, false));
+    }
+
+    /// A page of which some could not be loaded again says so before it offers a newer build, and after
+    /// it has said that it may hold an unsaved change. One whose lists are being asked for again for the
+    /// first time does not ask for a reload, which it will most likely not need.
+    #[test]
+    fn the_bar_says_that_the_page_may_be_out_of_date_once_a_list_has_failed_again() {
+        let newer = || Some("0.0.1-12.g2222222".to_string());
+        let (once, again) = (GivenUp::of(1, 0), GivenUp::of(2, 1));
+        assert_eq!(asks_to_reload(false, once, None, false), None);
+        let asked = asks_to_reload(false, again, newer(), false).expect("the page says so");
+        assert!(asked.says.starts_with("This page may be out of date: some of it could not be loaded."), "{asked:?}");
+        assert_eq!((asked.button, asked.builds), ("Reload page", None));
+        let unsaved = asks_to_reload(true, GivenUp::default(), None, false);
+        assert_eq!(asks_to_reload(true, again, newer(), false), unsaved);
+    }
+
+    /// The header says that the page is connected only while it is told of every change, and passes on
+    /// every other state of the connection as it is.
+    #[test]
+    fn the_header_says_connected_only_while_every_list_follows() {
+        let shown = |state: &str, given_up| shown_connection(state.to_string(), given_up);
+        assert_eq!(shown("Connected", GivenUp::default()), "Connected");
+        assert_eq!(shown("Connected", GivenUp::of(1, 0)), "Connecting");
+        assert_eq!(shown("Connected", GivenUp::of(1, 1)), "Connecting");
+        assert_eq!(shown("Error", GivenUp::of(1, 1)), "Error");
     }
 }
