@@ -108,6 +108,10 @@ impl Thing {
         ops::in_project(self.name.clone(), &self.project)
     }
 
+    pub fn is_message(&self) -> bool {
+        self.kind == Kind::Message
+    }
+
     /// Its name as a sentence has it, in quotation marks, which the name of a message has already.
     pub fn name_in_a_sentence(&self) -> String {
         let name = match self.kind {

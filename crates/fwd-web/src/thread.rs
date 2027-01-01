@@ -285,9 +285,8 @@ pub struct Hooks {
     /// A reply was sent from one of the card's reply boxes, or a move was made from its own row
     /// (a proposal accepted): the card's notifications are dealt with.
     pub sent: Option<Callback<()>>,
-    /// A reply sent from one of the card's reply boxes ended, whichever way: a page that outlives the
-    /// thread keeps one whose end left it unconfirmed.
-    pub reply_ended: Option<Callback<ReplyEnded>>,
+    /// A reply sent from one of the card's reply boxes ended, whichever way.
+    pub reply_ended: Option<OnReplyEnded>,
     /// The task's prose the card's own row shows beneath its line, labelled, when the card's own
     /// row is a task: what a reviewer or an approver needs without opening the task.
     pub task_fields: Option<Signal<Vec<task_row::Field>>>,
@@ -309,14 +308,43 @@ pub struct Hooks {
 /// A reply box's text, sent: the id of the entity it became, or why it could not be sent.
 pub type Sending = Pin<Box<dyn Future<Output = anyhow::Result<EntityId>>>>;
 
-/// How a reply sent from a thread's reply box ended ([`Hooks::reply_ended`]).
+/// Sends a text written under an entity, as the acting principal (first); answers the id of the entity the
+/// text became.
+pub type Sender = fn(EntityId, EntityId, String) -> Sending;
+
+/// How a reply ended: one sent from a thread's reply box, or from the box beneath a thread that comments on
+/// what the page shows (`comment_box.rs`).
 pub struct ReplyEnded {
-    /// What it answers.
+    /// What it was written under.
     pub to: EntityId,
     pub words: String,
     pub outcome: anyhow::Result<()>,
-    /// For a page that keeps the reply, once it is done with it.
+    /// For a page that keeps the reply, to send it again as its box did.
+    pub send: Sender,
+    /// For such a page as well, once it is done with the reply.
     pub empty_box: EmptyBox,
+}
+
+/// What a page gives the views it draws, as context, to be told how each reply sent from them ended: it
+/// outlives them, and keeps one whose end left it unconfirmed. A view that draws a thread passes it on
+/// ([`Hooks::reply_ended`]).
+#[derive(Clone, Copy)]
+pub struct OnReplyEnded(Callback<ReplyEnded>);
+
+impl OnReplyEnded {
+    pub fn new(told: impl Fn(ReplyEnded) + Send + Sync + 'static) -> OnReplyEnded {
+        OnReplyEnded(Callback::new(told))
+    }
+
+    /// What the page gave the view that is being drawn; none on a page that keeps no reply.
+    pub fn given() -> Option<OnReplyEnded> {
+        use_context()
+    }
+
+    /// Tells the page, unless it is gone.
+    pub fn tell(self, ended: ReplyEnded) {
+        self.0.try_run(ended);
+    }
 }
 
 /// Empties the box a reply was sent from, where it still holds the reply's words after the write failed, with
@@ -328,10 +356,10 @@ pub type EmptyBox = Arc<dyn Fn() + Send + Sync>;
 #[derive(Clone, Copy)]
 pub struct Editor {
     pub placeholder: &'static str,
-    /// Sends the text written under an entity, as the acting principal (first); answers the id
-    /// of the entity the text became, whose row takes the focus once it arrives. For an edit box,
-    /// saves the text as the entity's own and answers the entity's id.
-    pub send: fn(EntityId, EntityId, String) -> Sending,
+    /// Sends the text written in the box under the row's entity; the row of the entity it became takes the
+    /// focus once it arrives. For an edit box, saves the text as the entity's own and answers the
+    /// entity's id.
+    pub send: Sender,
 }
 
 /// What a row does besides showing itself: the reply box it takes, or what choosing it does.
@@ -849,7 +877,7 @@ impl ThreadState {
             if let Some(ended) = reply_ended {
                 let reason = outcome.as_ref().err().map(ToString::to_string);
                 let empty_box = self.empty_box(row, text.clone(), reason);
-                ended.try_run(ReplyEnded { to: under, words: text, outcome, empty_box });
+                ended.tell(ReplyEnded { to: under, words: text, outcome, send: editor.send, empty_box });
             }
         });
     }

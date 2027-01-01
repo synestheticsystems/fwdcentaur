@@ -57,6 +57,12 @@ impl Apart {
         })?
     }
 
+    /// [`take_out`] for the box whose text is `held`.
+    pub fn take_out(self, held: RwSignal<String>, text: &str) -> bool {
+        let taken = held.try_update(|held| self.0.try_update(|apart| take_out(Some(held), apart, text)));
+        taken.flatten() == Some(true)
+    }
+
     /// The texts, each with its reason, for beside the box.
     pub fn view(self) -> impl IntoView {
         shown(self.0.into(), move |at| {

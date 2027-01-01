@@ -3,7 +3,7 @@
 //! for each thing closed over words that were typed in the panel and not sent, which stay in the panel
 //! ([`Panel::closed_over_words`]).
 
-use super::{KeptApart, Replies, SentReply};
+use super::{KeptApart, NamedBy, Replies, SentReply};
 use crate::companion::answer::send_again;
 use crate::companion::overlay::{ClosedOverWords, Panel};
 use crate::companion::this_page::OpenLink;
@@ -44,7 +44,7 @@ pub fn RepliesApart(doc: Signal<Option<Document>>, panel: Panel) -> impl IntoVie
 }
 
 /// The reply `reply`, apart from its box: that it is being sent or why the daemon has not confirmed it, and
-/// the person's three choices: to send it again, once they have looked at the question's thread; to copy
+/// the person's three choices: to send it again, once they have looked at the thread it was sent to; to copy
 /// it, as before a reload of the page, which drops it; or to dismiss it.
 #[component]
 fn ReplyApart(reply: SentReply) -> impl IntoView {
@@ -55,11 +55,11 @@ fn ReplyApart(reply: SentReply) -> impl IntoView {
         replies.with(|r| {
             let reply = r.get(reply)?;
             let why = reply.ended.as_ref().map(|why| format!("{why:#}"));
-            Some((reply.title.clone(), reply.words.clone(), why))
+            Some((reply.named.clone(), reply.words.clone(), why))
         })
     });
     move || {
-        shown.get().map(|(title, words, why)| {
+        shown.get().map(|(named, words, why)| {
             let sending = why.is_none();
             let became = match why {
                 Some(why) => view! { <p class="error">{why}</p> }.into_any(),
@@ -76,7 +76,7 @@ fn ReplyApart(reply: SentReply) -> impl IntoView {
                     "Dismiss"
                 </button>
             };
-            apart_article(title, became, words, choices.into_any(), reply.opened())
+            apart_article(named, became, words, choices.into_any(), reply.opened())
         })
     }
 }
@@ -100,7 +100,7 @@ fn TypedApart(question: EntityId) -> impl IntoView {
                     "Dismiss"
                 </button>
             };
-            apart_article(title, became.into_any(), words, choices.into_any(), question)
+            apart_article(NamedBy::Answered(title), became.into_any(), words, choices.into_any(), question)
         })
     }
 }
@@ -129,12 +129,16 @@ fn CopyWords(words: String) -> impl IntoView {
     view! { <button type="button" class="btn" on:click=copy>"Copy" {outcome}</button> }
 }
 
-/// Something that stands apart: the title of the question it answers, what became of it, its words, the
+/// Something that stands apart: what it is named by, what became of it, its words, the
 /// person's `choices`, and "open", which opens `thing`.
-fn apart_article(title: String, became: AnyView, words: String, choices: AnyView, thing: EntityId) -> impl IntoView {
+fn apart_article(named: NamedBy, became: AnyView, words: String, choices: AnyView, thing: EntityId) -> impl IntoView {
+    let named = match named {
+        NamedBy::Answered(title) => view! { <p>"Your answer to " <q>{title}</q></p> }.into_any(),
+        NamedBy::Opened(name) => view! { <p>{format!("Your reply in {name}")}</p> }.into_any(),
+    };
     view! {
         <article class="reply-apart">
-            <p>"Your answer to " <q>{title}</q></p>
+            {named}
             {became}
             <p class="reply-apart-words">{words}</p>
             <div class="record-footer reply-apart-footer">
@@ -173,6 +177,23 @@ mod tests {
             assert!(html.contains(said), "no `{said}`: {html}");
         }
         assert!(!html.contains("Send"), "{html}");
+    }
+
+    /// An answer to a question is named by the question, and a comment on a task by the task it was sent in, whose
+    /// name stands in its quotation marks already.
+    #[test]
+    fn what_stands_apart_is_named_by_what_it_answers_or_by_what_it_was_sent_in() {
+        let named = |named| {
+            let drawn = move || apart_article(named, ().into_any(), "Yes.".into(), ().into_any(), id(1)).to_html();
+            Owner::new().with(|| {
+                provide_context(page());
+                drawn()
+            })
+        };
+        let answer = named(NamedBy::Answered("Which shelf takes the atlas?".into()));
+        assert!(answer.contains(">Your answer to <q>Which shelf takes the atlas?</q><"), "{answer}");
+        let comment = named(NamedBy::Opened("“Ship it” in beta".into()));
+        assert!(comment.contains(">Your reply in “Ship it” in beta<"), "{comment}");
     }
 
     /// A task closed over words that were not sent: the line says so and leads to the task, and says no more.

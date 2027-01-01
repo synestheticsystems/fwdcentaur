@@ -5,11 +5,11 @@ use super::failed_read::FailedRead;
 use super::levels::{PanelLevel, Words};
 use super::{thing, Panel};
 use crate::app::ReloadPage;
-use crate::companion::replies::Replies;
+use crate::companion::replies::{NamedBy, Replies};
 use crate::companion::Connected;
 use crate::followed::Answer;
 use crate::thread::unsent::UNSENT;
-use crate::thread::ReplyEnded;
+use crate::thread::OnReplyEnded;
 use crate::{empty, keys, message_row, session, store};
 use ankurah::EntityId;
 use leptos::prelude::*;
@@ -32,9 +32,13 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
         }
     });
     // The page keeps a reply that the connection left unconfirmed, for when the panel is closed over its box.
-    provide_context(Callback::new(move |ended: ReplyEnded| {
-        let title = untrack(|| message_row::title(ended.to));
-        replies.try_update(|r| r.ended_in_panel(level.thing, title, ended));
+    provide_context(OnReplyEnded::new(move |ended| {
+        let opened = things.try_with_untracked(|things| things.get(&level)?.clone().ok()).flatten();
+        let named = match opened.filter(|opened| !opened.is_message()) {
+            Some(opened) => NamedBy::Opened(opened.name_in_a_sentence()),
+            None => NamedBy::Answered(untrack(|| message_row::title(ended.to))),
+        };
+        replies.try_update(|r| r.ended_in_panel(level.thing, named, ended));
     }));
     let thing = Memo::new(move |_| things.with(|things| things.get(&level).cloned()));
     let shows = Memo::new(move |_| panel.shown.get() == Some(level.thing));
