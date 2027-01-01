@@ -48,8 +48,7 @@ pub fn Answer(question: EntityId, title: Signal<String>, label: String, input: I
     let held = Memo::new(move |_| replies.with(|r| r.is_answer_held(question, r.in_answer(question))));
     // Whether it is held for a reply that is being sent from elsewhere, beneath it or from its thread.
     let sent_by_page = Memo::new(move |_| held.get() && !replies.with(|r| r.is_answer_being_sent(question)));
-    let why =
-        Memo::new(move |_| replies.with(|r| r.reply_in_answer(question)?.ended.as_ref().map(|why| format!("{why:#}"))));
+    let why = Memo::new(move |_| replies.with(|r| r.reply_in_answer(question)?.why_unconfirmed()));
     // Nothing is sent while the connection to the daemon is lost; the words stay in the box.
     let Connected(connected) = expect_context::<Connected>();
     let field_id = format!("answer-{}", question.to_base64());
@@ -183,6 +182,18 @@ mod tests {
 
     const ATLAS: &str = "Which shelf takes the atlas?";
 
+    /// What the page draws of the Answer to question 1 while it keeps `replies`.
+    fn drawn(replies: Replies) -> String {
+        Owner::new().with(|| {
+            provide_context(RwSignal::new(replies));
+            provide_context(Connected(Signal::stored(true)));
+            provide_context(page());
+            let input = Input { prompt: "Your answer".into(), multiline: true, default: None };
+            let title = Signal::stored(ATLAS.to_string());
+            view! { <Answer question=id(1) title=title label="Answer".into() input=input writing=true/> }.to_html()
+        })
+    }
+
     /// A reply was left unconfirmed and a write of the page is under way, which may be the same reply: whatever
     /// asks for it to be sent again is refused, with why, and the reply stands as it did. It is not refused once
     /// that write is over.
@@ -195,7 +206,7 @@ mod tests {
             replies.end(reply, Err(anyhow!("it may or may not have reached the daemon")));
             let replies = RwSignal::new(replies);
             assert_eq!(writes.during_one(|| send_again(replies, reply)), Err(StillSending));
-            assert!(replies.with(|r| r.get(reply).is_some_and(|reply| reply.ended.is_some())), "it is being sent");
+            assert!(replies.with(|r| r.get(reply)?.why_unconfirmed()).is_some(), "it is being sent");
             assert_eq!(send_again(replies, reply), Ok(()));
         });
     }
@@ -206,27 +217,34 @@ mod tests {
     #[test]
     fn an_answer_says_that_its_words_are_being_sent_from_beneath_it() {
         let button = |typed: &str, again: bool| {
-            let html = Owner::new().with(|| {
-                let mut replies = Replies::default();
-                let reply = replies.start(id(1), ATLAS.into(), "The bottom one.".into()).unwrap();
-                if again {
-                    replies.type_answer(id(1), ATLAS.into(), "The top one.".into());
-                    replies.end(reply, Err(anyhow!("nothing was sent")));
-                    assert!(replies.start_again(reply));
-                }
-                replies.type_answer(id(1), ATLAS.into(), typed.into());
-                provide_context(RwSignal::new(replies));
-                provide_context(Connected(Signal::stored(true)));
-                provide_context(page());
-                let input = Input { prompt: "Your answer".into(), multiline: true, default: None };
-                let title = Signal::stored(ATLAS.to_string());
-                view! { <Answer question=id(1) title=title label="Answer".into() input=input writing=true/> }.to_html()
-            });
+            let mut replies = Replies::default();
+            let reply = replies.start(id(1), ATLAS.into(), "The bottom one.".into()).unwrap();
+            if again {
+                replies.type_answer(id(1), ATLAS.into(), "The top one.".into());
+                replies.end(reply, Err(anyhow!("nothing was sent")));
+                assert!(replies.start_again(reply));
+            }
+            replies.type_answer(id(1), ATLAS.into(), typed.into());
+            let html = drawn(replies);
             let button = html.split("<button").find(|button| button.contains("submit")).expect("the button");
             (button.contains(" disabled"), button.contains(SENT_BY_PAGE))
         };
         assert_eq!(button("The bottom one.", true), (true, true));
         assert_eq!(button("The top one.", true), (false, false));
         assert_eq!(button("The bottom one.", false), (true, false));
+    }
+
+    /// A reply was left unconfirmed, for a reason that has the library's words beneath the page's sentence: in the
+    /// Answer, beneath it once that holds other words, the page says its own sentence alone.
+    #[test]
+    fn why_a_reply_was_not_confirmed_is_said_in_the_pages_own_sentence() {
+        for typed in ["The bottom one.", "The top one."] {
+            let mut replies = Replies::default();
+            let reply = replies.start(id(1), ATLAS.into(), "The bottom one.".into()).unwrap();
+            replies.type_answer(id(1), ATLAS.into(), typed.into());
+            replies.end(reply, Err(anyhow!("Internal channel closed").context("look before sending it again")));
+            let html = drawn(replies);
+            assert!(html.contains(">look before sending it again<") && !html.contains("channel"), "{typed}: {html}");
+        }
     }
 }

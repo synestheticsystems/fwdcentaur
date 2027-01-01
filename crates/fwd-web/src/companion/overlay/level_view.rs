@@ -173,10 +173,11 @@ fn within(element: &Element, selector: &str) -> Vec<Element> {
 }
 
 /// Whether the person typed what a text box holds, `written`: it holds words, and others than it was opened
-/// with, as the box that edits a message is with the message's own text.
+/// with, as the box that edits a message is with the message's own text. A box gives each end of a line back as
+/// `\n`, which the text it was opened with may have as `\r\n`.
 fn was_typed(written: &str, opened_with: &str) -> bool {
     let written = written.trim();
-    !written.is_empty() && written != opened_with.trim()
+    !written.is_empty() && written != opened_with.replace("\r\n", "\n").trim()
 }
 
 /// What a level that holds the texts `typed` holds.
@@ -200,7 +201,8 @@ mod tests {
     use fwd_core::project_graph::ProjectGraphError;
 
     /// A box holds words of the person's where it holds others than it was opened with: an edit box does not
-    /// while it is as it was opened, whatever blanks stand around the text, and no box does that is empty.
+    /// while it is as it was opened, whatever blanks stand around the text and however the lines of it end, and no
+    /// box does that is empty.
     #[test]
     fn a_box_holds_words_only_where_they_are_not_what_it_was_opened_with() {
         for (written, opened_with, typed) in [
@@ -209,6 +211,8 @@ mod tests {
             (" \n", "", false),
             ("Which shelf?", "Which shelf?", false),
             ("Which shelf?\n", "Which shelf?", false),
+            ("Which shelf?\n\nThe top one?", "Which shelf?\r\n\r\nThe top one?\r\n", false),
+            ("Which shelf?\nThe top one?", "Which shelf?\r\n\r\nThe top one?", true),
             ("Which shelf, then?", "Which shelf?", true),
             ("", "Which shelf?", false),
         ] {

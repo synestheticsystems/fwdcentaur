@@ -86,7 +86,7 @@ pub struct Reply {
     send: Sender,
     /// None while it is being sent; then the error it ended with, which says why the daemon has not
     /// confirmed it.
-    pub ended: Option<anyhow::Error>,
+    ended: Option<anyhow::Error>,
     /// Whether a send of it ended unconfirmed, or one of the reply from the same box whose place it took, so
     /// that the page's own store may hold that one, whatever became of the sends after it.
     left_unconfirmed: bool,
@@ -357,6 +357,12 @@ impl Reply {
     /// Sends it as `me`'s under `to`, as its box did.
     pub fn sending_to(&self, me: EntityId, to: EntityId) -> Sending {
         (self.send)(me, to, self.words.clone())
+    }
+
+    /// Why the daemon has not confirmed it, once it has ended, in the page's own sentence, as beside any box: what
+    /// the library says beneath that tells the person nothing more.
+    pub fn why_unconfirmed(&self) -> Option<String> {
+        self.ended.as_ref().map(ToString::to_string)
     }
 
     /// Whether a box that holds `written` holds it.

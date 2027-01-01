@@ -103,8 +103,7 @@ fn kept_reply(
     let shown = Memo::new(move |_| {
         replies.with(|r| {
             let reply = r.get(reply)?;
-            let why = reply.ended.as_ref().map(|why| format!("{why:#}"));
-            Some((reply.named.clone(), reply.words.clone(), why))
+            Some((reply.named.clone(), reply.words.clone(), reply.why_unconfirmed()))
         })
     });
     let refused = RwSignal::new(None::<StillSending>);
@@ -273,7 +272,8 @@ mod tests {
         Owner::new().with(|| {
             let mut replies = Replies::default();
             let reply = replies.start(id(1), "Which shelf takes the atlas?".into(), "The bottom one.".into()).unwrap();
-            replies.end(reply, Err(anyhow!("it may or may not have reached the daemon")));
+            let of_the_library = anyhow!("retrieval error: Request error: Internal channel closed");
+            replies.end(reply, Err(of_the_library.context("it may or may not have reached the daemon")));
             provide_context(RwSignal::new(replies));
             provide_context(Connected(Signal::stored(true)));
             provide_context(page());
@@ -281,13 +281,14 @@ mod tests {
         })
     }
 
-    /// A reply that the daemon has not confirmed offers, in this order, to send it again, to copy it and to
-    /// dismiss it, and then "open".
+    /// A reply that the daemon has not confirmed says why, in the page's sentence without the library's words
+    /// beneath it, and offers, in this order, to send it again, to copy it and to dismiss it, and then "open".
     #[test]
-    fn a_reply_set_apart_offers_to_send_it_again_to_copy_it_and_to_dismiss_it() {
+    fn a_reply_set_apart_says_why_and_offers_to_send_it_again_to_copy_it_and_to_dismiss_it() {
         let html = unconfirmed(false);
         let at = |said: &str| html.find(said).unwrap_or_else(|| panic!("no `{said}`: {html}"));
-        let order = ["The bottom one.", ">Send again", ">Copy", ">Dismiss", ">open<"].map(at);
+        let why = ">it may or may not have reached the daemon<";
+        let order = [why, "The bottom one.", ">Send again", ">Copy", ">Dismiss", ">open<"].map(at);
         assert!(order.is_sorted(), "{html}");
     }
 
