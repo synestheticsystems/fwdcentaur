@@ -614,7 +614,7 @@ impl Contents {
     /// misleads them from the moment it is so until the agent says it, and an agent that says it
     /// only at the end says it late. So the line names, for the tasks, the questions and the memories
     /// when they are included and for the intentions always, the commands that say it; those of the
-    /// memories to an agent alone, since each refuses a person.
+    /// memories to an agent alone, since each, as it is given there, refuses a person.
     fn upkeep(&self) -> String {
         let mut ways = Vec::new();
         if self.includes(SectionKind::Assigned) {
