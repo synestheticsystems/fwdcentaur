@@ -578,6 +578,24 @@ async fn a_lead_binds_and_frees_its_triage_agents_scopes_and_endorses_one_for_th
     Ok(())
 }
 
+/// What a triage agent serves is stored with its keys sorted: of one that serves a scope and is then
+/// endorsed for the whole project, the endorsement stands before the scopes in the stored text. Without
+/// `serde_json/preserve_order` a map is sorted by itself, so only a run with that feature on can see the
+/// sorting missing.
+#[tokio::test]
+async fn what_a_triage_agent_serves_is_stored_with_its_keys_sorted() -> Result<()> {
+    let graph = project().await?;
+    let dana = ops::ensure_principal(&graph, "dana", "Dana", PrincipalKind::Human, None).await?;
+    let storage = scope(&graph, dana, "Storage").await?;
+    let serves_storage = Some(ops::Serves::Scope(storage));
+    let triage =
+        ops::add_principal(&graph, "triage-a", Some(AgentRole::Triage), serves_storage, None, None, None).await?;
+    ops::serve(&graph, "triage-a", ops::Serves::ProjectWide).await?;
+    let stored = principal(&graph, triage).await?.serves()?;
+    assert_eq!(stored, Some(format!(r#"{{"project_wide":true,"scopes":["{}"]}}"#, storage.to_base64())));
+    Ok(())
+}
+
 /// The scope a command finds (its checkout's, or FWD_SCOPE's) is what an agent taking triage serves
 /// only where it would serve nothing else, so that an agent that serves scopes, coming back or
 /// changing its display name in another checkout, takes nothing it did not ask for, while a scope
