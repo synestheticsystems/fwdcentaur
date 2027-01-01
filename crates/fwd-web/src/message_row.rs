@@ -243,6 +243,15 @@ fn edited(
     })
 }
 
+/// What a message's row says: its text, as `content` draws it, or in place of that the quiet words of a row
+/// whose text the page says elsewhere (`in_its_place`, `thread::Hooks::retold`).
+fn said(in_its_place: Option<String>, content: impl Fn() -> AnyView + Send + 'static) -> AnyView {
+    match in_its_place {
+        Some(says) => view! { <p class="content muted">{says}</p> }.into_any(),
+        None => view! { <p class="content">{content}</p> }.into_any(),
+    }
+}
+
 #[component]
 pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
     let (id, row) = (at.id, at.appearance);
@@ -278,11 +287,12 @@ pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
         let text = references::editable(&stored.unwrap_or_default(), store::current, references::as_typed);
         state.start_edit(row, text);
     };
+    let in_its_place = at.in_place_of_its_text();
     let text = move || {
         if editing.get() {
             thread::edit_box(state, row, EDIT)
         } else {
-            view! { <p class="content">{content}</p> }.into_any()
+            said(in_its_place(), content)
         }
     };
     let strip = at.strip();
@@ -443,6 +453,17 @@ mod tests {
             let mark = html.find(&format!("class=\"{flag}\"")).expect("the flag of its priority");
             assert!(html[mark..].contains(&format!("></span>{word}<")), "the word right after it: {html}");
         }
+    }
+
+    /// The comment of the move that closed a ruling, whose reason the ruling's panel says above; and any
+    /// other message.
+    #[test]
+    fn a_row_whose_text_the_page_says_elsewhere_says_what_it_is_in_place_of_it() {
+        let text = || view! { "Superseded by D3: jitter is better" }.into_any();
+        let html = said(Some("superseded this decision".into()), text).to_html();
+        assert!(html.contains(">superseded this decision<") && !html.contains("jitter"), "{html}");
+        let html = said(None, text).to_html();
+        assert!(html.contains("Superseded by D3: jitter is better") && !html.contains("muted"), "{html}");
     }
 
     #[test]

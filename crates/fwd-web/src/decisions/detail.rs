@@ -258,10 +258,12 @@ fn Governs(decision: EntityId) -> impl IntoView {
 
 /// The rows beneath the decision, as a card shows them beneath a decision's row: its comments, those
 /// its moves wrote among them, worked from the keyboard as every thread is. No row restates the
-/// decision, which the panel's head names.
+/// decision, which the panel's head names, nor why it closed, which its record says: the closing move's row
+/// says which move it was.
 #[component]
 fn DecisionThread(id: EntityId, me: EntityId) -> impl IntoView {
-    thread::rows_beneath(ThreadState::new(me), id, id, Models::one(Model::Decision), Hooks::default())
+    let hooks = Hooks { retold: Some(decision_row::closing_row_of(id)), ..Hooks::default() };
+    thread::rows_beneath(ThreadState::new(me), id, id, Models::one(Model::Decision), hooks)
 }
 
 #[cfg(test)]

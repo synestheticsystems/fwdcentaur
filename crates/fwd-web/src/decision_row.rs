@@ -15,6 +15,7 @@ use crate::lozenges::{self, Target};
 use crate::modes::LineParts;
 use crate::referents::{Child, Listing, Mode, Models};
 use crate::session::{self, graph};
+use crate::thread::retold::Retold;
 use crate::thread::{self, Actions, Editor, Link, Model, Query, RowAt, Sending, ThreadState};
 use crate::{empty, fmt, modes, references, store};
 use ankurah::EntityId;
@@ -116,14 +117,36 @@ pub fn why_it_closed(
 pub fn closing_section(id: EntityId) -> impl IntoView {
     let note = Memo::new(move |_| {
         let (d, _) = store::decision(id)?;
-        let comments: Vec<DecisionComment> = store::messages()
-            .iter()
-            .filter(|(_, (_, _, routing))| routing.decision().ok().flatten().and_then(|r| r.id().ok()) == Some(id))
-            .filter_map(|m| DecisionComment::of(m).ok())
-            .collect();
-        why_it_closed(d.status().ok(), d.closed_reason().ok().flatten(), &comments)
+        why_it_closed(d.status().ok(), d.closed_reason().ok().flatten(), &comments_on(id))
     });
     move || note.get().and_then(|note| references::labelled("Why it closed", note))
+}
+
+/// The comments on the decision `id` among the page's messages, as the core reads them.
+fn comments_on(id: EntityId) -> Vec<DecisionComment> {
+    store::messages()
+        .iter()
+        .filter(|(_, (_, _, routing))| routing.decision().ok().flatten().and_then(|r| r.id().ok()) == Some(id))
+        .filter_map(|m| DecisionComment::of(m).ok())
+        .collect()
+}
+
+/// The row among the comments of the decision `id` that [`closing_section`] takes the reason from, and what
+/// it says in its place where both are drawn ([`closing_row`]).
+pub fn closing_row_of(id: EntityId) -> Memo<Option<Retold>> {
+    Memo::new(move |_| {
+        let (d, _) = store::decision(id)?;
+        closing_row(d.status().ok()?, &comments_on(id))
+    })
+}
+
+/// The comment of the move that closed a decision in `status`, among its `comments`
+/// (`ops::closing_comment`), and the move in words: "superseded this decision". None where no move wrote a
+/// comment that says why, whose reason "Why it closed" then does not take from a row ([`why_it_closed`]).
+fn closing_row(status: DecisionStatus, comments: &[DecisionComment]) -> Option<Retold> {
+    ops::closing_note(status, comments).filter(|note| !note.trim().is_empty())?;
+    let (mv, comment) = ops::closing_comment(status, comments)?;
+    Some(Retold { id: comment.id, says: format!("{} this decision", mv.participle()) })
 }
 
 /// Who ruled on a decision and when, or who proposed it: "decided by dnorman, 2026-09-24".
@@ -281,5 +304,31 @@ mod tests {
         // with nothing to say shows nothing.
         assert_eq!(why_it_closed(Some(Accepted), None, &superseded[..1]), None);
         assert_eq!(why_it_closed(Some(Rejected), Some("  ".into()), &[]), None);
+    }
+
+    /// Each move that closes a decision, among the comment of its acceptance and a remark after it: the row
+    /// of that move alone says which it was, and where no such comment says why, no row says anything but its
+    /// text.
+    #[test]
+    fn the_row_that_why_it_closed_is_taken_from_says_which_move_it_was() {
+        use DecisionStatus::*;
+        for (status, mv, text, says) in [
+            (Superseded, "superseded", "Superseded by D4: jitter is better", "superseded this decision"),
+            (Repealed, "repealed", "Repealed: nobody retries", "repealed this decision"),
+            (Rejected, "rejected", "a reason its author wrote anew", "rejected this decision"),
+        ] {
+            let comments = [
+                comment(1, Some("accepted"), "Accepted: measured it"),
+                comment(2, Some(mv), text),
+                comment(3, None, "a remark after the move"),
+            ];
+            let row = Retold { id: comments[1].id, says: says.into() };
+            assert_eq!(closing_row(status, &comments), Some(row), "{status}");
+            assert_eq!(closing_row(status, &comments[..1]), None, "{status} before its moves wrote comments");
+            let blank = [comment(2, Some(mv), " ")];
+            assert_eq!(closing_row(status, &blank), None, "{status}, with no reason to say above");
+        }
+        let accepted = [comment(1, Some("accepted"), "Accepted: measured it")];
+        assert_eq!(closing_row(Accepted, &accepted), None, "the note of an acceptance is in its comment alone");
     }
 }

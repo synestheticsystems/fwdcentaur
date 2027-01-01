@@ -476,6 +476,11 @@ a.loz:hover { text-decoration: none; border-color: var(--accent); }
 .loz-section.empty { display: none; }
 .loz-section .loz-strip { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .loz-section .loz-group { margin-left: 0; }
+/* The ruling that replaced a fallen one, under its heading: its title whole, on as many lines as it takes
+   beside the label. */
+.loz-section .loz-group:has(> .loz.whole) { flex-wrap: nowrap; }
+.loz-section .loz.whole { max-width: 100%; white-space: normal; }
+.loz-section .loz.whole > .loz-num { flex: none; }
 /* The preview of the lozenge the pointer rests on or the keyboard is on (on a touch screen, the
    one tapped once): beside it, inside the viewport. */
 .loz-preview { position: fixed; z-index: 20; max-width: min(360px, calc(100vw - 16px)); padding: 8px 10px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, .18); font-size: calc(13rem / 14); overflow-wrap: anywhere; }

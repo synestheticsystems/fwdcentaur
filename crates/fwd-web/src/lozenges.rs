@@ -833,7 +833,7 @@ fn next_serial() -> u32 {
 /// `parent` is the entity of the row it hangs under, which shows just above it and gets none.
 pub fn strip(id: EntityId, parent: Option<EntityId>) -> AnyView {
     let groups = planned(id, parent, &[]);
-    view! { <span class="loz-strip">{drawn(groups)}</span> }.into_any()
+    view! { <span class="loz-strip">{drawn(groups, false)}</span> }.into_any()
 }
 
 /// The same lozenges under a heading, one group a line, for a task's, a decision's or a
@@ -844,21 +844,29 @@ pub fn section(id: EntityId, heading: &'static str, leave_out: &'static [Facet])
     view! {
         <section class="prose loz-section" class:empty=move || groups.with(Vec::is_empty)>
             <h4>{heading}</h4>
-            <div class="loz-strip">{drawn(groups)}</div>
+            <div class="loz-strip">{drawn(groups, true)}</div>
         </section>
     }
     .into_any()
 }
 
-/// The groups of a plan as they are drawn now. Which groups a person expanded is kept beside the
-/// plan, so a group stays expanded while the plan changes around it.
-fn drawn(groups: Memo<Vec<Group<EntityId>>>) -> impl Fn() -> Vec<AnyView> + Send + Sync + 'static {
-    let expanded = RwSignal::new(HashSet::<Facet>::new());
-    let strip = next_serial();
-    move || groups.get().into_iter().map(|g| group_view(g, expanded, strip)).collect()
+/// Whether the lozenge of `end` in the group of `facet` gives its name whole, on as many lines as it needs:
+/// under a heading of its own (`headed`), that of the ruling that replaced the fallen one shown, which is what
+/// its reader goes on to. Every other lozenge is a few words on one line.
+fn is_whole(headed: bool, facet: Facet, end: &End) -> bool {
+    headed && facet == Facet::SupersededBy && matches!(end, End::Decision { .. })
 }
 
-fn group_view(group: Group<EntityId>, expanded: RwSignal<HashSet<Facet>>, strip: u32) -> AnyView {
+/// The groups of a plan as they are drawn now, under a heading of their own (`headed`) or on a row's line.
+/// Which groups a person expanded is kept beside the plan, so a group stays expanded while the plan changes
+/// around it.
+fn drawn(groups: Memo<Vec<Group<EntityId>>>, headed: bool) -> impl Fn() -> Vec<AnyView> + Send + Sync + 'static {
+    let expanded = RwSignal::new(HashSet::<Facet>::new());
+    let strip = next_serial();
+    move || groups.get().into_iter().map(|g| group_view(g, expanded, strip, headed)).collect()
+}
+
+fn group_view(group: Group<EntityId>, expanded: RwSignal<HashSet<Facet>>, strip: u32, headed: bool) -> AnyView {
     let (_, t) = treatment(group.facet);
     let facet = group.facet;
     let is_open = move || expanded.with(|e| e.contains(&facet));
@@ -871,7 +879,7 @@ fn group_view(group: Group<EntityId>, expanded: RwSignal<HashSet<Facet>>, strip:
     let body = move || {
         let open = is_open();
         let each = |n: usize| {
-            group.lozenges.iter().take(n).map(|l| lozenge_view(l.clone(), t, strip)).collect::<Vec<AnyView>>()
+            group.lozenges.iter().take(n).map(|l| lozenge_view(l.clone(), t, strip, headed)).collect::<Vec<AnyView>>()
         };
         match &group.rest {
             Rest::Counted(words) => {
@@ -924,12 +932,14 @@ fn tone_class(tone: Tone) -> &'static str {
     }
 }
 
-fn lozenge_view(l: Lozenge<EntityId>, t: &'static Treatment, strip: u32) -> AnyView {
+fn lozenge_view(l: Lozenge<EntityId>, t: &'static Treatment, strip: u32, headed: bool) -> AnyView {
+    let whole = is_whole(headed, t.facet, &l.end);
     let target = Target::of(l.other, l.end);
     let element = format!("loz-{strip}-{:?}-{}", t.facet, l.other.to_base64());
     let class = format!(
-        "loz {}{}{}",
+        "loz {}{}{}{}",
         tone_class(l.tone),
+        if whole { " whole" } else { "" },
         if l.proposed { " proposed" } else { "" },
         if t.glyph.is_empty() { "" } else { " tree" }
     );
@@ -943,7 +953,7 @@ fn lozenge_view(l: Lozenge<EntityId>, t: &'static Treatment, strip: u32) -> AnyV
             name
         }
     };
-    element_view(target, element, move || class.clone(), aria, t.glyph, proposed)
+    element_view(target, element, move || class.clone(), aria, t.glyph, proposed, whole)
 }
 
 /// One lozenge standing alone, in no group and with no label: the lozenge mode of every kind,
@@ -971,6 +981,7 @@ pub fn single(target: Target) -> AnyView {
         move || plain_name(target),
         "",
         false,
+        false,
     )
 }
 
@@ -983,6 +994,7 @@ fn element_view(
     aria: impl Fn() -> String + Send + Sync + 'static,
     glyph: &'static str,
     proposed: bool,
+    whole: bool,
 ) -> AnyView {
     let href = move || href(target);
     // Each handler keeps the lozenge's element id, by which the preview finds it.
@@ -1014,7 +1026,7 @@ fn element_view(
             }
             on:blur=move |_| preview::hide_unpinned(&blurred)>
             {(!glyph.is_empty()).then(|| view! { <span class="loz-glyph" aria-hidden="true">{glyph}</span> })}
-            {name_view(target)}
+            {name_view(target, whole)}
             {proposed.then(|| view! { <span class="loz-mark">"proposed"</span> })}
         </a>
     }
@@ -1027,8 +1039,8 @@ fn element_view(
 /// handle, with the role or "agent" beside an agent's. A record of another project is named with
 /// that project's name after it (`store::named`): a message's and a highlight's own project, which
 /// their author's does not tell, a message's author named with theirs only when it is another
-/// still (`store::handle_beside`).
-fn name_view(target: Target) -> AnyView {
+/// still (`store::handle_beside`). A ruling's title is cut to a few words unless it is given `whole`.
+fn name_view(target: Target, whole: bool) -> AnyView {
     match target {
         Target::File(id, version) => {
             let file = Memo::new(move |_| {
@@ -1060,7 +1072,9 @@ fn name_view(target: Target) -> AnyView {
         Target::Decision(id) => {
             let decision = Memo::new(move |_| {
                 store::decision(id).map(|(d, title)| {
-                    (d.number().unwrap_or(0), store::named(fmt::truncate(&title.title().unwrap_or_default(), 36), &d))
+                    let title = title.title().unwrap_or_default();
+                    let words = if whole { title } else { fmt::truncate(&title, 36) };
+                    (d.number().unwrap_or(0), store::named(words, &d))
                 })
             });
             view! {
@@ -1206,6 +1220,18 @@ mod tests {
             assert_eq!(destination_from(Some(page.clone()), target), over, "{target:?}");
         }
         assert_eq!(destination_from(Some(page.clone()), Target::Message(thing)), over);
+    }
+
+    /// What replaced a ruling, under the heading of its panel: that ruling's title is given whole, and no
+    /// other lozenge there is, nor any on a row's line.
+    #[test]
+    fn only_the_ruling_that_replaced_a_fallen_one_has_its_title_whole_and_only_under_a_heading() {
+        let successor = ruling(3, D::Accepted);
+        for facet in TABLE.iter().map(|treatment| treatment.facet) {
+            assert_eq!(is_whole(true, facet, &successor), facet == Facet::SupersededBy, "{facet:?}");
+            assert!(!is_whole(false, facet, &successor), "{facet:?} on a row's line");
+        }
+        assert!(!is_whole(true, Facet::SupersededBy, &task(TaskStatus::Open)), "a task's successor");
     }
 
     #[test]

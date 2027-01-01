@@ -45,9 +45,11 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
 pub mod opens_at;
+pub mod retold;
 mod shown_beneath;
 pub mod unsent;
 use opens_at::OpensAt;
+use retold::Retold;
 use unsent::{put_back, Unsent};
 
 /// How many children a row shows before "N more", and how many more each click shows.
@@ -284,6 +286,8 @@ pub struct Hooks {
     pub strip_above: bool,
     /// The message the card opens its thread at, on a page that shows the message in full.
     pub opens_at: Option<OpensAt>,
+    /// The one row, if any, whose text the page says elsewhere on it, and what the row says in place of it.
+    pub retold: Option<Memo<Option<Retold>>>,
     /// The entity the page shows the card's own row beneath, as a step opened in place shows
     /// beneath its task: the row leaves that entity's lozenge out, as a row does the entity of
     /// the row it hangs under.
@@ -366,6 +370,13 @@ impl RowAt {
     /// The task prose the card asks its own row to show; none for any other row.
     pub fn card_task_fields(&self) -> Option<Signal<Vec<task_row::Field>>> {
         self.tree.hooks.task_fields.filter(|_| self.is_card_row())
+    }
+
+    /// What the row says in place of its entity's text, where the page says that text elsewhere
+    /// ([`Hooks::retold`]). The answer is read inside a closure, which then runs again when that changes.
+    pub fn in_place_of_its_text(&self) -> impl Fn() -> Option<String> + Copy + Send + Sync + 'static {
+        let (retold, id) = (self.tree.hooks.retold, self.id);
+        move || retold?.with(|retold| retold.as_ref()?.in_row(id))
     }
 
     /// What tells the card that its row dealt with what the card is about (a move made on its
