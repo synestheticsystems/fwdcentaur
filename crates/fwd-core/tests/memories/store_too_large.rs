@@ -1,7 +1,7 @@
 use super::*;
 use fwd_core::intentions;
 use fwd_core::ops::{CreateDecision, CreateScope, CreateTask, Kind};
-use fwd_core::project_graph::RELATIONS_PER_READ;
+use fwd_core::project_graph::RECORDS_PER_READ;
 
 /// Every read of a memory, on `w`, as an agent of the session s1 and through a command and a message:
 /// what each finds of `expected`, the memories the store holds, all of them impl-sam's and each touched
@@ -112,16 +112,16 @@ async fn a_new_memory_is_compared_with_every_one_of_a_project_that_holds_too_man
     let sam = w.sam().await?;
     let first = memory(&w.widgets, &sam, RETRY).await?;
     let trx = w.widgets.begin();
-    for at in 0..RELATIONS_PER_READ as i64 + 200 {
+    for at in 0..RECORDS_PER_READ as i64 + 200 {
         trx.create(&accepted(&w.widgets, RelationKind::AttachedTo, id(&first), w.tide, at)).await?;
     }
     trx.commit().await?;
     let last = memory(&w.widgets, &sam, "The backoff has a cap").await?;
-    cap.lower_to(RELATIONS_PER_READ as i32 + 50).await?;
+    cap.lower_to(RECORDS_PER_READ as i32 + 50).await?;
     assert!(w.widgets.fetch::<RelationView>("kind = 'attached_to'").await.is_err(), "too many for one read");
 
     let read = w.widgets.relations_of_kind(RelationKind::AttachedTo).await?;
-    assert_eq!(read.len(), RELATIONS_PER_READ + 202);
+    assert_eq!(read.len(), RECORDS_PER_READ + 202);
     assert_eq!(read.iter().map(|r| r.id()).collect::<BTreeSet<_>>().len(), read.len(), "each once");
     for held in [&first, &last] {
         let refused = refusal(memory(&w.widgets, &sam, &held.1 .1.title()?).await);
