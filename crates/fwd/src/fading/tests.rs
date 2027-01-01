@@ -13,6 +13,9 @@ use uuid::Uuid;
 /// The subject of the own thread of the session `s1`, whose issuer no source holds.
 const LEAD: &str = "kite7:s1/main";
 
+/// The moment an answer is printed as of, earlier than any reading of the clock.
+const NOW: i64 = 1_794_606_769_000;
+
 fn s1() -> Session {
     Agent::read(LEAD).expect("an agent's subject").session().clone()
 }
@@ -40,8 +43,7 @@ fn thing(
 /// of every kind in JSON, and in text of the answers there are.
 #[test]
 fn each_thing_is_printed_by_its_age_and_what_is_not_known_has_none() {
-    // Half an hour past the whole hours, so that the test may take a while.
-    let ago = |hours: i64| now_ms() - hours * HOUR_MS - HOUR_MS / 2;
+    let ago = |hours: i64| NOW - hours * HOUR_MS;
     let (old, older) = (ago(50), ago(99));
     let touched = thing(HeldKind::Memory, Some("Touched"), Some((older, Some(old), None)), Some((3, UseKind::Touch)));
     let named = thing(HeldKind::Memory, Some("Named"), Some((older, None, Some(ago(2)))), Some((10, UseKind::Mention)));
@@ -53,7 +55,7 @@ fn each_thing_is_printed_by_its_age_and_what_is_not_known_has_none() {
     let given = [&untitled, &touched, &waiting, &forgotten, &without_hours, &named, &asked].map(Clone::clone);
     let held = HeldBySession::new(s1(), given.to_vec());
 
-    let json = held.as_json();
+    let json = held.as_json(NOW);
     let printed = |thing: &HeldThing| {
         let things = json["things"].as_array().expect("a list");
         things.iter().find(|printed| printed["id"] == thing.id.to_base64()).expect("is printed").clone()
@@ -101,10 +103,39 @@ fn each_thing_is_printed_by_its_age_and_what_is_not_known_has_none() {
         format!("  {} stands, 3 active hours old by touch (50 hours by the clock); last worked on 4d ago, touched 2d ago: Touched", id(&touched)),
         format!("  {} not known: (its title could not be read)", id(&untitled)),
     ];
-    assert_eq!(held.as_text(), lines.join("\n"));
+    assert_eq!(held.as_text(NOW), lines.join("\n"));
     let in_json: Vec<_> = json["things"].as_array().expect("a list").iter().map(|t| t["id"].clone()).collect();
     let in_text = [&asked, &without_hours, &waiting, &forgotten, &named, &touched, &untitled];
     assert_eq!(in_json, in_text.map(|thing| thing.id.to_base64()));
+}
+
+/// A thing that is one hour old, by the session's hours and by the clock, is said to be `1 active hour old`.
+#[test]
+fn one_hour_is_said_in_the_singular() {
+    let asked =
+        thing(HeldKind::Question, Some("Is it capped?"), Some((NOW - HOUR_MS, None, None)), Some((1, UseKind::Work)));
+    assert_eq!(
+        thing_text(&asked, NOW),
+        format!(
+            "  {} stands, 1 active hour old by work (1 hour by the clock); last worked on 1h ago: Is it capped?",
+            short_id(&asked.id)
+        )
+    );
+}
+
+/// A thing whose record keeps a time as far back as a time can be is printed with the hours that can be told,
+/// and one whose record keeps a time still to come is 0 hours old by the clock.
+#[test]
+fn a_time_that_no_clock_gave_is_printed_all_the_same() {
+    for (work, hours, ago) in
+        [(i64::MIN, i64::MAX / HOUR_MS, format!("{}d ago", i64::MAX / HOUR_MS / 24)), (i64::MAX, 0, "just now".into())]
+    {
+        let asked =
+            thing(HeldKind::Question, Some("Is it capped?"), Some((work, None, None)), Some((3, UseKind::Work)));
+        assert_eq!(thing_json(&asked, NOW)["age"]["clock_hours"], hours);
+        let text = thing_text(&asked, NOW);
+        assert!(text.contains(&format!("({hours} hours by the clock); last worked on {ago}: ")), "{text}");
+    }
 }
 
 #[test]

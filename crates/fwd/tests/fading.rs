@@ -168,7 +168,8 @@ async fn a_caller_of_no_known_session_and_a_name_of_no_one_session_are_refused()
     assert!(said.contains("which has not named itself in this project"), "{said}");
     for name in ["s2", "claude-code:s2"] {
         let said = refused(&project, PERSON, &["session", "fading", name])?;
-        assert!(said.contains(&format!("ever bound to an agent of the session {name}")), "{said}");
+        let never_bound = format!("no fwd principal was ever bound to an agent of the session {name}\n");
+        assert!(said.ends_with(&never_bound), "{said}");
     }
     let said = refused(&project, PERSON, &["session", "fading", "s1"])?;
     let several = "Several sessions have the key s1: claude-code:s1, kite7:s1. Name one by its full id.";

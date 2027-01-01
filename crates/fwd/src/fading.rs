@@ -10,7 +10,7 @@ use fwd_core::fading::{Age, Fading, HeldKind, LastUses, UseKind};
 use fwd_core::last_uses::{self, HeldThing};
 use fwd_core::model::PrincipalView;
 use fwd_core::project_graph::ProjectGraph;
-use fwd_core::reason::ago;
+use fwd_core::reason::ago_at;
 use fwd_core::rules::short_id;
 use fwd_core::session_view::{one_line, several_have};
 use fwd_core::subject::{Agent, Session, SessionFound, SessionName};
@@ -39,12 +39,14 @@ pub(crate) async fn print(app: &App, typed: Option<&str>) -> Result<()> {
         None => callers_session(app).await?,
     };
     let held = HeldBySession::read(app.graph(), &name).await?;
+    // Read once for the whole answer, so that two things last used at one moment are as old by the clock.
+    let now = fwd_core::now_ms();
     match app.format {
         Format::Text => {
-            println!("{}", held.as_text());
+            println!("{}", held.as_text(now));
             Ok(())
         }
-        _ => app.print(held.as_json()),
+        _ => app.print(held.as_json(now)),
     }
 }
 
@@ -80,7 +82,7 @@ impl HeldBySession {
                 session
             }
             SessionFound::One(_) | SessionFound::NoOne => {
-                bail!("no fwd principal was ever bound to an agent of the session {}, so it holds nothing", named.name)
+                bail!("no fwd principal was ever bound to an agent of the session {}", named.name)
             }
             SessionFound::Several(sessions) => {
                 bail!("{} Name one by its full id.", several_have(&named.name, &sessions))
@@ -97,7 +99,8 @@ impl HeldBySession {
         HeldBySession { session, things }
     }
 
-    fn as_json(&self) -> Value {
+    /// The answer as JSON, its ages by the clock as they are at `now`.
+    fn as_json(&self, now: i64) -> Value {
         let counted = last_uses::counts(&self.things);
         let counts: Map<String, Value> = KINDS
             .iter()
@@ -114,11 +117,12 @@ impl HeldBySession {
         json!({
             "session": self.session.to_string(),
             "counts": counts,
-            "things": self.things.iter().map(thing_json).collect::<Vec<_>>(),
+            "things": self.things.iter().map(|thing| thing_json(thing, now)).collect::<Vec<_>>(),
         })
     }
 
-    fn as_text(&self) -> String {
+    /// The answer as text, its ages by the clock as they are at `now`.
+    fn as_text(&self, now: i64) -> String {
         let counted = last_uses::counts(&self.things);
         let mut lines = vec![format!(
             "What the session {} holds, each thing by its age in the session's active hours",
@@ -134,7 +138,7 @@ impl HeldBySession {
                 .collect();
             let by_answer = if answers.is_empty() { String::new() } else { format!(" ({})", answers.join(", ")) };
             lines.push(format!("{heading}: {}{by_answer}", of_kind().count()));
-            lines.extend(of_kind().map(thing_text));
+            lines.extend(of_kind().map(|thing| thing_text(thing, now)));
         }
         lines.join("\n")
     }
@@ -150,12 +154,12 @@ fn counted_from(thing: &HeldThing) -> Option<i64> {
     }
 }
 
-/// The whole hours of the clock since `at`.
-fn clock_hours(at: i64) -> i64 {
-    (fwd_core::now_ms() - at).max(0) / HOUR_MS
+/// The whole hours of the clock from `at` to `now`.
+fn clock_hours(at: i64, now: i64) -> i64 {
+    now.saturating_sub(at).max(0) / HOUR_MS
 }
 
-fn thing_json(thing: &HeldThing) -> Value {
+fn thing_json(thing: &HeldThing, now: i64) -> Value {
     json!({
         "id": thing.id.to_base64(),
         "kind": kind_word(thing.kind),
@@ -163,7 +167,7 @@ fn thing_json(thing: &HeldThing) -> Value {
         "fading": answer_word(thing.fading()),
         "age": thing.age.map(|Age { active_hours, given_by }| json!({
             "active_hours": active_hours,
-            "clock_hours": counted_from(thing).map(clock_hours),
+            "clock_hours": counted_from(thing).map(|at| clock_hours(at, now)),
             "given_by": use_word(given_by),
         })),
         "last_uses": thing.uses.map(|LastUses { work, touch, mention }| json!({
@@ -174,16 +178,18 @@ fn thing_json(thing: &HeldThing) -> Value {
     })
 }
 
-fn thing_text(thing: &HeldThing) -> String {
+fn thing_text(thing: &HeldThing, now: i64) -> String {
     let mut line = format!("  {} {}", short_id(&thing.id), answer_word(thing.fading()).replace('_', " "));
     if let (Some(Age { active_hours, given_by }), Some(at)) = (thing.age, counted_from(thing)) {
-        let (by_the_clock, by) = (clock_hours(at), use_word(given_by));
-        line.push_str(&format!(", {active_hours} active hours old by {by} ({by_the_clock} hours by the clock)"));
+        let (by_the_clock, by) = (clock_hours(at, now), use_word(given_by));
+        let active = if active_hours == 1 { "active hour" } else { "active hours" };
+        let of_the_clock = if by_the_clock == 1 { "hour" } else { "hours" };
+        line.push_str(&format!(", {active_hours} {active} old by {by} ({by_the_clock} {of_the_clock} by the clock)"));
     }
     if let Some(LastUses { work, touch, mention }) = thing.uses {
-        line.push_str(&format!("; last worked on {}", ago(work)));
+        line.push_str(&format!("; last worked on {}", ago_at(now, work)));
         for (used, at) in [("touched", touch), ("mentioned", mention)] {
-            line.extend(at.map(|at| format!(", {used} {}", ago(at))));
+            line.extend(at.map(|at| format!(", {used} {}", ago_at(now, at))));
         }
     }
     let title = thing.title.as_deref().map_or("(its title could not be read)".into(), one_line);
