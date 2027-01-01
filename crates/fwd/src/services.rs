@@ -999,7 +999,8 @@ mod tests {
         LiveQuery<NotificationView>,
         ankurah::signals::SubscriptionGuard,
     )> {
-        let query = graph.query::<NotificationView>(fwd_core::query::with_id("recipient = ?", recipient)?)?;
+        let to_them = fwd_core::query::with_id("recipient = ?", recipient)?;
+        let query: LiveQuery<NotificationView> = graph.query(to_them)?.into();
         let (tx, arrived) = mpsc::unbounded_channel();
         let guard = query.subscribe(move |changes: ChangeSet<NotificationView>| {
             for n in changes.added() {

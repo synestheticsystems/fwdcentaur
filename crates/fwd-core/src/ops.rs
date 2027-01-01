@@ -17,7 +17,7 @@ use crate::query::{with_id, with_ids, with_string};
 use crate::references::Named;
 use crate::rules::{self, DecisionMove, Edge, Readiness, TaskSnapshot, Verb};
 use crate::subject::{self, Agent, Session};
-use ankurah::property::{Json, PropertyAccessError, PropertyError, Ref};
+use ankurah::property::{PropertyAccessError, PropertyError, Ref};
 use ankurah::EntityId;
 use ankurah_commons::cognition::IntentionView;
 #[cfg(feature = "native")]
@@ -94,7 +94,7 @@ impl Serving {
         if self.project_wide {
             v["project_wide"] = json!(true);
         }
-        Some(v.to_string())
+        Some(stored_json_text(v))
     }
 
     /// It with `what` added: a scope it does not serve yet, or the whole project.
@@ -991,7 +991,7 @@ fn hand_over(trx: &ProjectTransaction, old: &PrincipalView, heir: EntityId, unre
         }
         let e = trx.edit(n)?;
         e.recipient()?.set(&Ref::new(heir))?;
-        e.originator()?.set(&Json::new(originator))?;
+        e.originator()?.set(&stored_json(originator))?;
     }
     Ok(())
 }
@@ -1637,7 +1637,7 @@ pub(crate) fn new_relation(
         status,
         created_by: Ref::new(by),
         created: now(),
-        via: Json::new(via),
+        via: stored_json(via),
         note,
         position,
         closed_by: None,
@@ -2186,7 +2186,7 @@ pub async fn create_task(graph: &ProjectGraph, by: EntityId, spec: CreateTask) -
                 needs_review: spec.needs_review,
                 not_before: spec.not_before,
                 assignee: None,
-                context: Json::new(context),
+                context: stored_json(context),
                 created_by: Ref::new(by),
                 created: t,
                 updated: t,
@@ -2201,7 +2201,7 @@ pub async fn create_task(graph: &ProjectGraph, by: EntityId, spec: CreateTask) -
             Reason { reason: spec.why.clone() },
             AcceptanceCriteria { criteria: spec.done_when.clone() },
             Priority { priority: spec.priority },
-            Labels { labels: Json::new(json!(labels)) },
+            Labels { labels: stored_json(json!(labels)) },
         ))
         .await?;
     let task = task.id();
@@ -2215,7 +2215,7 @@ pub async fn create_task(graph: &ProjectGraph, by: EntityId, spec: CreateTask) -
             status: RelationStatus::Accepted,
             created_by: Ref::new(by),
             created: t,
-            via: Json::new(via.clone()),
+            via: stored_json(via.clone()),
             note: None,
             position: None,
             closed_by: None,
@@ -2398,7 +2398,7 @@ pub async fn start(graph: &ProjectGraph, by: EntityId, task: EntityId, scope: Op
     m.assignee()?.set(&Some(Ref::new(by)))?;
     let mut context: Value = view.context()?.into();
     context[ASSIGNED_BY_KEY] = json!(by.to_base64());
-    m.context()?.set(&Json::new(context))?;
+    m.context()?.set(&stored_json(context))?;
     if let Some(scope) = scope {
         // The start rule let it through, so the task is worked in this scope already, among its
         // scopes, or in none.
@@ -2411,7 +2411,7 @@ pub async fn start(graph: &ProjectGraph, by: EntityId, task: EntityId, scope: Op
                 status: RelationStatus::Accepted,
                 created_by: Ref::new(by),
                 created: t,
-                via: Json::new(json!({"actor_id": by.to_base64()})),
+                via: stored_json(json!({"actor_id": by.to_base64()})),
                 note: None,
                 position: None,
                 closed_by: None,
@@ -2492,7 +2492,7 @@ async fn set_assignee(
     m.assignee()?.set(&assignee.map(Ref::new))?;
     let mut context: Value = view.context()?.into();
     context[ASSIGNED_BY_KEY] = json!(by.to_base64());
-    m.context()?.set(&Json::new(context))?;
+    m.context()?.set(&stored_json(context))?;
     m.updated()?.set(&now())?;
     trx.commit().await?;
     Ok(())
@@ -2570,7 +2570,7 @@ pub async fn transition(
     let m = trx.edit(&view)?;
     m.status()?.set(&next)?;
     m.updated()?.set(&t)?;
-    m.context()?.set(&Json::new(context))?;
+    m.context()?.set(&stored_json(context))?;
     if matches!(next, TaskStatus::Done | TaskStatus::Cancelled | TaskStatus::Rejected) {
         m.closed()?.set(&Some(t))?;
         m.closed_reason()?.set(&note.map(str::to_string))?;
@@ -2668,7 +2668,7 @@ pub async fn amend(graph: &ProjectGraph, task: EntityId, amend: Amend) -> Result
         trx.edit_part::<Priority>(&view).await?.priority()?.set(&v)?;
     }
     if let Some(v) = labels {
-        trx.edit_part::<Labels>(&view).await?.labels()?.set(&Json::new(json!(v)))?;
+        trx.edit_part::<Labels>(&view).await?.labels()?.set(&stored_json(json!(v)))?;
     }
     let m = trx.edit(&view)?;
     if let Some(v) = amend.not_before {
@@ -2736,7 +2736,7 @@ async fn change_labels(graph: &ProjectGraph, task: EntityId, add: &[String], rem
         return Ok(());
     };
     let trx = graph.begin();
-    trx.edit_part::<Labels>(&view).await?.labels()?.set(&Json::new(json!(labels)))?;
+    trx.edit_part::<Labels>(&view).await?.labels()?.set(&stored_json(json!(labels)))?;
     trx.edit(&view)?.updated()?.set(&now())?;
     trx.commit().await?;
     Ok(())
@@ -2798,7 +2798,7 @@ pub async fn create_scope(graph: &ProjectGraph, by: EntityId, spec: CreateScope)
         project: graph.project(),
         status: spec.status,
         intention: spec.intention,
-        context: Json::new(json!({"repo": repo, "branches": branches})),
+        context: stored_json(json!({"repo": repo, "branches": branches})),
         started: (spec.status != ScopeStatus::Planned).then_some(t),
         ended: scope_closed(spec.status).then_some(t),
         created_by: Ref::new(by),
@@ -2869,7 +2869,7 @@ pub async fn edit_scope(graph: &ProjectGraph, scope: EntityId, edit: EditScope) 
         m.intention()?.replace(&v)?;
     }
     if place {
-        m.context()?.set(&Json::new(context))?;
+        m.context()?.set(&stored_json(context))?;
     }
     if let Some(status) = edit.status {
         let was = view.status()?;
@@ -2950,7 +2950,7 @@ pub async fn update_scope_context(
     }
     edit(&mut context);
     let trx = graph.begin();
-    trx.edit(&view)?.context()?.set(&Json::new(context.clone()))?;
+    trx.edit(&view)?.context()?.set(&stored_json(context.clone()))?;
     trx.commit().await?;
     Ok(context)
 }
@@ -3348,7 +3348,7 @@ impl Post {
                 status: RelationStatus::Accepted,
                 created_by: Ref::new(author),
                 created: t,
-                via: Json::new(json!({"actor_id": author.to_base64()})),
+                via: stored_json(json!({"actor_id": author.to_base64()})),
                 note: None,
                 position: None,
                 closed_by: None,
@@ -3795,8 +3795,8 @@ pub async fn create_notification(
             priority,
             created: now(),
             updated: None,
-            target: Json::new(target),
-            originator: Json::new(originator),
+            target: stored_json(target),
+            originator: stored_json(originator),
         })
         .await?
         .id();
@@ -3819,8 +3819,8 @@ pub async fn update_notification(
     let m = trx.edit(n)?;
     m.notification_type()?.set(&notification_type)?;
     m.priority()?.set(&priority)?;
-    m.target()?.set(&Json::new(target))?;
-    m.originator()?.set(&Json::new(originator))?;
+    m.target()?.set(&stored_json(target))?;
+    m.originator()?.set(&stored_json(originator))?;
     m.updated()?.set(&Some(now()))?;
     trx.commit().await?;
     Ok(())
@@ -4050,7 +4050,7 @@ pub async fn create_decision(graph: &ProjectGraph, by: EntityId, spec: CreateDec
             status: RelationStatus::Accepted,
             created_by: Ref::new(by),
             created: t,
-            via: Json::new(json!({"actor_id": by.to_base64()})),
+            via: stored_json(json!({"actor_id": by.to_base64()})),
             note: None,
             position: None,
             closed_by: None,
@@ -4350,7 +4350,7 @@ pub async fn supersede_decision(
         status: RelationStatus::Accepted,
         created_by: Ref::new(by),
         created: t,
-        via: Json::new(json!({"actor_id": by.to_base64()})),
+        via: stored_json(json!({"actor_id": by.to_base64()})),
         note: None,
         position: None,
         closed_by: None,
@@ -5070,7 +5070,7 @@ pub async fn ensure_repo(graph: &ProjectGraph, root: &std::path::Path) -> Result
         .ok()
         .map(|s| s.trim().to_string())
         .unwrap_or("main".into());
-    let repository = Repository { name, remote_urls: Json::new(json!([remote])), default_branch };
+    let repository = Repository { name, remote_urls: stored_json(json!([remote])), default_branch };
     let trx = graph.begin();
     let (placement, _) = trx.create(&(Placement { project: trx.project() }, repository)).await?;
     let id = placement.id();
@@ -5190,7 +5190,7 @@ pub async fn highlight(
         anchored_text: spec.anchored_text.clone(),
         context_before: spec.context_before.clone(),
         context_after: spec.context_after.clone(),
-        pieces: Json::new(serde_json::to_value(&spec.pieces)?),
+        pieces: stored_json(serde_json::to_value(&spec.pieces)?),
         symbol_path: None,
         created_by: Ref::new(by),
         created: now(),

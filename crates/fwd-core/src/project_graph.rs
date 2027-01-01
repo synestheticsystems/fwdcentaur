@@ -118,7 +118,7 @@ mod transaction;
 mod write_gate;
 
 pub use in_parts::RECORDS_PER_READ;
-pub use live::LiveFollow;
+pub use live::{LiveFollow, SelectedQuery};
 pub use node::NodeGraph;
 #[cfg(all(test, feature = "native"))]
 pub(crate) use record::components_of_parts;

@@ -24,6 +24,7 @@
 //! lives in [`ThreadState`], keyed by appearance, so a live update never resets it.
 
 use crate::empty::LOADING;
+use crate::kept_query::KeptQuery;
 use crate::mentions::{MentionList, Mentions};
 use crate::navigation::{self, Head, Mounted, PendingFocus, Press, RowFacts, Step, Stop};
 use crate::query_cache::{Hold, QueryCache, QueryLayer};
@@ -31,18 +32,19 @@ use crate::referents::{self, Appearance, Appearances, Child, Level, Listing, Mod
 use crate::session::{self, graph};
 use crate::{anchor_row, decision_row, fmt, keys, lozenges, message_row, modes, person, scope_row, task_row};
 use ankurah::signals::Get as AnkurahGet;
-use ankurah::{EntityId, LiveQuery};
+use ankurah::EntityId;
 use futures::future::{FutureExt, RemoteHandle};
 use fwd_core::messages::MessageParts;
 use fwd_core::model::PlacementView;
+use fwd_core::project_graph::SelectedQuery;
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::OnceLock;
 use wasm_bindgen::JsCast;
-use wasm_bindgen_futures::spawn_local;
 
 pub mod opens_at;
 pub mod retold;
@@ -118,7 +120,7 @@ pub enum Query {
 /// arrives an empty result means not yet rather than none, and a row says it is loading rather
 /// than that nothing hangs beneath it (task tcUrcN1T).
 pub struct Live {
-    query: LiveQuery<(PlacementView, MessageParts)>,
+    query: KeptQuery<(PlacementView, MessageParts)>,
     /// Set once the daemon has answered the query, or the query has failed.
     answered: ArcRwSignal<bool>,
     /// The wait for the daemon's answer, which ends when this is dropped: once the last row
@@ -129,7 +131,7 @@ pub struct Live {
 impl Live {
     /// `query`, with a wait beside it for the daemon's answer. A failure ends the wait too; the
     /// query's own error says what failed.
-    fn new(query: LiveQuery<(PlacementView, MessageParts)>) -> Live {
+    fn new(query: SelectedQuery<(PlacementView, MessageParts)>) -> Live {
         let answered = ArcRwSignal::new(false);
         let (wait, waiting) = {
             let (query, answered) = (query.clone(), answered.clone());
@@ -140,7 +142,7 @@ impl Live {
         }
         .remote_handle();
         spawn_local(wait);
-        Live { query, answered, _waiting: waiting }
+        Live { query: KeptQuery::new(query), answered, _waiting: waiting }
     }
 }
 
@@ -205,7 +207,8 @@ pub fn messages_about(field: &'static str, id: EntityId) -> Query {
 }
 
 /// What a link answered by a live message query lists: a child for each member `child` accepts,
-/// once the daemon has answered the query ([`Live`]), and until then that it is loading. Read
+/// once the daemon has answered the query ([`Live`]), and until then that it is loading, as it says
+/// again of no child while a query given up is asked for again: what it holds says nothing then. Read
 /// inside a reactive closure, so the level redraws when the query's results change and when the
 /// daemon's answer arrives.
 pub fn from_messages(
@@ -225,7 +228,11 @@ pub fn from_messages(
     if !live.answered.get() {
         return Listing::Loading;
     }
-    Listing::Ready(members.iter().filter_map(child).collect())
+    let children: Vec<_> = members.iter().filter_map(child).collect();
+    if children.is_empty() && live.query.is_behind() {
+        return Listing::Loading;
+    }
+    Listing::Ready(children)
 }
 
 /// The messages beneath `parent` through `link`, from the row module whose model follows that
@@ -1439,4 +1446,32 @@ fn reply_box(state: ThreadState, tree: Tree, row: Appearance, editor: Editor, ca
         </div>
     }
     .into_any()
+}
+
+#[cfg(all(test, feature = "cloud"))]
+mod tests {
+    use super::*;
+    use crate::kept_query::tests::{until, Askings, Hosted};
+
+    /// The server refuses a thread as its row opens, and has yet to answer when the page asks again:
+    /// the row says that the thread failed, then that it is loading, and that nothing hangs beneath it
+    /// only once the server has answered.
+    #[tokio::test]
+    async fn a_thread_asked_for_again_is_loading_until_the_server_answers() -> anyhow::Result<()> {
+        let mut hosted = Hosted::open().await?;
+        hosted.askings_are(Askings::Refused);
+        let live = Live::new(hosted.graph.query_messages_about("task", EntityId::random())?);
+        let waited = live.answered.clone();
+        let thread = Query::Live(live);
+        let listing = || from_messages(Some(&thread), |_| None);
+        until("the thread fails", || waited.get_untracked() && matches!(listing(), Listing::Failed(_))).await;
+
+        hosted.askings_are(Askings::Unanswered);
+        until("it is asked for again", || !matches!(listing(), Listing::Failed(_))).await;
+        assert!(matches!(listing(), Listing::Loading), "the page says what it does not know");
+
+        hosted.come_back("While away", Askings::Answered).await?;
+        until("the server answers", || matches!(listing(), Listing::Ready(children) if children.is_empty())).await;
+        Ok(())
+    }
 }

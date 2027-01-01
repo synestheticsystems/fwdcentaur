@@ -141,9 +141,12 @@ async fn within<T>(limit: Pin<&mut impl Future<Output = ()>>, step: impl Future<
 /// once it has stayed away for [`OUTAGE_LIMIT_MS`] and the server answers a request for a ticket all
 /// the same.
 ///
-/// A connection that came back is not enough to go on with. The server's load balancer ends every
-/// socket hourly, and a server error while the connector subscribes again ends that live query for
-/// good, so a fresh page is the sure way back. A connection that stays away from a server that answers
+/// A connection that came back is not enough to go on with. The server may have come back on a newer
+/// build, whose page nobody is there to ask for, and a live query that it never answers as the connector
+/// asks again stays as it was with nothing to tell of it. A live query that ended with an error is not
+/// among the reasons: the page asks again for that by itself (`kept_query.rs`). The server's load
+/// balancer ends every socket hourly, so a fresh page, which takes a new ticket too, comes at least that
+/// often. A connection that stays away from a server that answers
 /// has a ticket or an address that is no longer good, which the connector keeps for its life.
 async fn until_to_start_over<P: Page>(page: &P, configuration: &P::Configuration, pairing: &Pairing) {
     page.connection(false).await;

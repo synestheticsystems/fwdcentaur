@@ -11,16 +11,18 @@
 //! again, or any other key, stops the reading.
 
 use crate::accordion::Section;
+use crate::kept_query::KeptQuery;
 use crate::session::{self, graph};
 use crate::store::{self, Arrivals};
 use crate::thread::{Hooks, ThreadState};
 use crate::waiting::Sorted;
 use crate::{fmt, keys, message_row, notification_card, speech, whose};
 use ankurah::signals::{Get as AnkurahGet, Peek, SubscriptionGuard};
-use ankurah::{EntityId, LiveQuery};
+use ankurah::EntityId;
 use futures::future::{select, Either};
 use fwd_core::model::*;
 use fwd_core::ops;
+use fwd_core::project_graph::SelectedQuery;
 use fwd_core::query::with_id;
 use leptos::prelude::*;
 use serde_json::Value;
@@ -102,7 +104,7 @@ pub struct Notifications(Option<StoredValue<Inbox>>);
 
 /// An inbox's live query, with the readers of each notification looked up in it by id.
 struct Inbox {
-    query: LiveQuery<NotificationView>,
+    query: KeptQuery<NotificationView>,
     arrivals: Arrivals,
     _watching: SubscriptionGuard,
 }
@@ -112,10 +114,10 @@ impl Notifications {
         Notifications(None)
     }
 
-    pub fn of(query: LiveQuery<NotificationView>) -> Notifications {
+    pub fn of(query: SelectedQuery<NotificationView>) -> Notifications {
         let arrivals = Arrivals::default();
         let watching = arrivals.watch(&query);
-        Notifications(Some(StoredValue::new(Inbox { query, arrivals, _watching: watching })))
+        Notifications(Some(StoredValue::new(Inbox { query: KeptQuery::new(query), arrivals, _watching: watching })))
     }
 
     /// Every one, read inside a closure, which then redraws when any of them arrives, leaves or

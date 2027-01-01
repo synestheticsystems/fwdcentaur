@@ -84,6 +84,7 @@ mod tests {
     use {
         super::{may_hold_unsaved, while_writing, write},
         crate::app::ReloadBar,
+        crate::kept_query::{given_up, GivenUp},
         crate::session::{connections::Connections, graph, held_to_connection, CONNECTIONS, GRAPH},
         ankurah::policy::DEFAULT_CONTEXT,
         ankurah::signals::{Mut, Subscribe},
@@ -258,7 +259,8 @@ mod tests {
     ///
     /// It is the page's own way from the gate to the bar: its graph, held to the connections the page
     /// counts, and the signal the bar is drawn by. Each of these a page has once, so this is the one test
-    /// that sets them.
+    /// that sets them, and the one that can see the bar say what else it is drawn by, the page's count of
+    /// its live queries given up.
     #[cfg(feature = "cloud")]
     #[tokio::test]
     async fn a_change_that_may_be_unsaved_raises_the_bar_and_stops_every_write_of_the_page() -> anyhow::Result<()> {
@@ -283,6 +285,9 @@ mod tests {
         let change = async || ops::change_scopes(&graph(), by, task, &[scope], &[]).await;
         write(async { Ok(()) }).await?;
         assert!(!bar().contains("reload-bar"), "the bar stands before anything happened");
+        given_up().set(GivenUp::of(1, 1));
+        assert!(bar().contains("some of it could not be loaded"), "{}", bar());
+        given_up().set(GivenUp::default());
 
         // The page's queries hear of the change as its commit ends, and the connection goes then.
         let relations = held.query_all::<RelationView>()?;

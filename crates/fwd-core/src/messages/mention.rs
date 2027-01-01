@@ -4,7 +4,7 @@
 
 use crate::model::*;
 use crate::project_graph::ProjectTransaction;
-use ankurah::property::{Json, Ref};
+use ankurah::property::Ref;
 use ankurah::EntityId;
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -90,7 +90,7 @@ pub(super) async fn write_mentions(
                         via = json!({"inline": true});
                     }
                     via["ordinal"] = json!(ordinal);
-                    trx.edit(&kept)?.via()?.set(&Json::new(via))?;
+                    trx.edit(&kept)?.via()?.set(&stored_json(via))?;
                     wrote = true;
                 }
             }
@@ -108,7 +108,7 @@ pub(super) async fn write_mentions(
                     status: RelationStatus::Accepted,
                     created_by: Ref::new(by),
                     created: t,
-                    via: Json::new(via),
+                    via: stored_json(via),
                     note: None,
                     position: None,
                     closed_by: None,

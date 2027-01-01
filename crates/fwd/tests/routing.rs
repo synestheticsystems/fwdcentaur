@@ -114,7 +114,7 @@ impl Arrivals {
                 let _ = tx.send(n);
             }
         });
-        Ok(Arrivals { arrived, _query: query, _guard })
+        Ok(Arrivals { arrived, _query: query.into(), _guard })
     }
 
     /// Returns once a notification of type `t` has arrived, about the message `message` when one

@@ -745,7 +745,8 @@ struct Heard {
 }
 
 impl Heard {
-    fn on<V: InProjectView>(query: LiveQuery<V>) -> Heard {
+    fn on<V: InProjectView>(query: impl Into<LiveQuery<V>>) -> Heard {
+        let query = query.into();
         let (tx, arrived) = mpsc::unbounded_channel();
         let _guard = query.subscribe(move |changes: ChangeSet<V>| {
             for change in &changes.changes {
