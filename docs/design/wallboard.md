@@ -37,9 +37,15 @@ how to build, configure, connect and run it, and what to do when something is wr
   letters and as a QR code, and waits until a person approves it from a browser of their own that is
   signed in (RFC 8628's device authorization). It keeps the token and the project it is given in local
   storage, so a display that starts again shows its project without pairing. Its node presents that
-  token (`session/cloud/wallboard.rs`), and the server decides what it may read. A token the server
-  refuses ends the pairing, and the page pairs anew. After any other start that fails, and each time
-  its connection comes back, the page loads itself again.
+  token (`session/cloud/wallboard.rs`), and the server decides what it may read.
+- **The hosted wallboard comes back by itself** (`wallboard/hosted/recovery.rs`, with its limits and
+  waits), since nobody stands at the display to load its page again. The page loads itself again after
+  a start that fails or takes too long, each time its connection comes back, and when the connection
+  has stayed away for some minutes though the server gives it a new ticket. It first asks whether the
+  server gives the page, because a load that fails leaves nothing of fwd on the screen. A token the
+  server refuses with a 401, whatever the answer's body, ends the pairing, and the page shows a code
+  again; no other failure does, so a server that is down unpairs no display. A program that does not
+  start, or stops on an error, is loaded again by the short script in `wallboard-cloud.html`.
 - **Rust** draws: `wallboard.rs` fetches the configuration and mounts the display, and works out each
   card's availability from its prerequisites, which the store follows wherever they are; its child `wallboard/settings.rs` holds the
   typed settings; the renderer, `graph/wallboard_render.rs`, and the packing,
@@ -194,10 +200,10 @@ highlights or decisions, which it never shows, and its readiness waits for no qu
 (`store::Collection`).
 
 A status row above the graph says CONNECTING until the first graph, then LIVE, SYNCING while it
-catches up, OFFLINE with the last view while the connection is down, STALE when a frame could not be
-drawn or settings were refused, and during replay the age and the counts of the changes it plays.
-Replay never covers the others (Replay, below), and while it plays, the connection's own indicator
-shows in the corner.
+catches up, OFFLINE with the last view while the connection is down (on the hosted wallboard also
+since when), STALE when a frame could not be drawn or settings were refused, and during replay the
+age and the counts of the changes it plays. Replay never covers the others (Replay, below), and
+while it plays, the connection's own indicator shows in the corner.
 
 ### Live changes
 
