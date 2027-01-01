@@ -1812,8 +1812,8 @@ impl App {
 
     /// Whom a read that may name a principal (`--for`) is about: the one `named` names, as for any
     /// caller ([`principal_for`]); for `me` or no name the caller, by the principal the command acts
-    /// as. None where it acts as no one, as a signed-in person does until their first write in the
-    /// project: whoever acts as no one holds nothing and is told nothing.
+    /// as. None where it acts as no one, as a signed-in person does in a project that has no principal
+    /// for them, until their first write there: whoever acts as no one holds nothing and is told nothing.
     async fn about(&self, named: Option<&str>) -> Result<Option<EntityId>> {
         match named.filter(|name| *name != "me") {
             Some(name) => principal_for(self, Some(name)).await.map(Some),

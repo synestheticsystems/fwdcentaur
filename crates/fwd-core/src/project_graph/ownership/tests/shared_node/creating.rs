@@ -14,13 +14,13 @@ async fn a_person_makes_a_project_they_own_and_no_other() -> Result<()> {
     let ctx = shared.signed_in(ada, Role::Person).await?;
 
     let uuid = Uuid::new_v4();
-    let made = ProjectGraph::create_owned(ctx.clone(), uuid, "alpha", ada).await?;
+    let made = ProjectGraph::create_owned(ctx.clone(), uuid, "alpha", ada, "ada", "Ada").await?;
     assert_eq!(ProjectGraph::open(ctx.clone(), uuid).await?.record(), made.record());
     assert_eq!(owner_of(&shared.root, &shared.root.get::<Project>(made.record()).await?)?, Some(ada));
-    let principal = signed_in::ensure_principal(&made, &ada.to_base64(), "ada", "Ada").await?;
+    let principal = signed_in::principal(&made, &ada.to_base64()).await?.expect("made with the project");
     let before = shared.holds().await?;
 
-    let project = |owner| ProjectGraph::create_owned(ctx.clone(), Uuid::new_v4(), "beta", owner);
+    let project = |owner| ProjectGraph::create_owned(ctx.clone(), Uuid::new_v4(), "beta", owner, "ada", "Ada");
     refused(project(ines).await, "a project of another's");
     refused(project(principal.id()).await, "a project of one's principal in a project");
     refused(ProjectGraph::ensure(ctx.clone(), Uuid::new_v4(), "beta").await, "a project of no one's");
@@ -38,7 +38,7 @@ async fn a_person_makes_every_kind_of_record_in_their_project_and_none_in_one_th
     let (ada, ines) = (shared.new_person("ada").await?, shared.new_person("ines").await?);
     let ctx = shared.signed_in(ada, Role::Person).await?;
     let uuid = Uuid::new_v4();
-    ProjectGraph::create_owned(ctx.clone(), uuid, "alpha", ada).await?;
+    ProjectGraph::create_owned(ctx.clone(), uuid, "alpha", ada, "ada", "Ada").await?;
     let graph = ProjectGraph::open(ctx, uuid).await?;
 
     work_in(&graph, &checkout).await?;
@@ -54,7 +54,7 @@ async fn a_person_makes_every_kind_of_record_in_their_project_and_none_in_one_th
     owners.extend(owners_among::<PlacementView>(&as_root).await?);
     assert_eq!(owners, BTreeSet::from([Some(ada)]));
 
-    let theirs = ProjectGraph::create_owned(shared.root.clone(), Uuid::new_v4(), "beta", ines).await?;
+    let theirs = ProjectGraph::create_owned(shared.root.clone(), Uuid::new_v4(), "beta", ines, "ines", "Ines").await?;
     let hosted = ProjectGraph::ensure(shared.root.clone(), Uuid::new_v4(), "gamma").await?;
     let before = shared.holds().await?;
     for (project, whose) in [(&theirs, "another's"), (&hosted, "no one's")] {
@@ -77,7 +77,7 @@ async fn a_creation_the_policy_refuses_ends_the_transaction_in_an_owned_project_
     let shared = SharedNode::in_memory(&policy()).await?;
     let ada = shared.new_person("ada").await?;
     let uuid = Uuid::new_v4();
-    ProjectGraph::create_owned(shared.signed_in(ada, Role::Person).await?, uuid, "alpha", ada).await?;
+    ProjectGraph::create_owned(shared.signed_in(ada, Role::Person).await?, uuid, "alpha", ada, "ada", "Ada").await?;
     let graph = ProjectGraph::open(shared.signed_in(ada, Role::Reader).await?, uuid).await?;
     let before = shared.holds().await?;
     let trx = graph.begin();
