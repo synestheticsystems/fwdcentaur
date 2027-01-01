@@ -244,12 +244,11 @@ mod tests {
     use super::*;
     #[cfg(feature = "cloud")]
     use {
-        crate::kept_query::tests::{until, Hosted},
+        crate::kept_query::tests::{until, Askings, Hosted},
         ankurah::signals::Peek,
         ankurah_commons::records::TitleView,
         fwd_core::model::ScopeView,
         leptos::prelude::untrack,
-        std::sync::atomic::Ordering::Relaxed,
     };
 
     fn id(n: u8) -> EntityId {
@@ -318,10 +317,10 @@ mod tests {
         let held = || following.live().live().peek().iter().map(|(scope, _)| scope.id()).collect::<Vec<_>>();
         assert_eq!(held(), [named]);
 
-        hosted.come_back("While away", true).await?;
+        hosted.come_back("While away", Askings::Refused).await?;
         let answer = || untrack(|| following.answer_for(none));
         until("the page cannot tell", || matches!(answer(), Answer::Failed(_))).await;
-        hosted.refuses.store(false, Relaxed);
+        hosted.askings_are(Askings::Answered);
         until("it can again", || answer() == Answer::NotHeld).await;
         assert!(following.live().live().error().peek().is_none());
         assert_eq!(held(), [named], "read for the ids its readers name");

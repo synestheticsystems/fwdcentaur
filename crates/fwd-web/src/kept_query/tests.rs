@@ -19,8 +19,7 @@ use fwd_core::project_graph::ProjectGraph;
 use leptos::prelude::*;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 
@@ -30,33 +29,50 @@ thread_local! {
     static SLEPT: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
 }
 
-/// The page's sleep in a test, over at once: how long it was to last is kept for the test to read.
+/// The page's sleep in a test, over at the page's next turn, so that what the page shows meanwhile can be
+/// looked at: how long it was to last is kept for the test to read.
 pub(super) async fn sleep_ms(ms: i32) {
     SLEPT.with_borrow_mut(|slept| slept.push(ms));
+    tokio::task::yield_now().await;
 }
 
-/// The page's end of the connection: while the server `refuses`, an asking for a live query is answered
-/// with an error, as by a server that fails at it.
+/// What becomes of the page's askings for live queries.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Askings {
+    Answered,
+    /// Each is answered with an error, as by a server that fails at it.
+    Refused,
+    /// None has an answer.
+    #[cfg(feature = "cloud")]
+    Unanswered,
+}
+
+/// The page's end of the connection, which gives the server the page's askings or does with them as
+/// `askings` says.
 struct ToServer {
     server: EntityId,
     requests: UnboundedSender<NodeMessage>,
     answers: UnboundedSender<NodeMessage>,
-    refuses: Arc<AtomicBool>,
+    askings: Arc<Mutex<Askings>>,
 }
 
 impl PeerSender for ToServer {
     fn send_message(&self, message: NodeMessage) -> Result<(), SendError> {
-        let sent = match &message {
-            NodeMessage::Request { request, .. }
-                if self.refuses.load(Relaxed) && matches!(request.body, NodeRequestBody::SubscribeQuery { .. }) =>
-            {
-                self.answers.unbounded_send(NodeMessage::Response(NodeResponse {
-                    request_id: request.id.clone(),
-                    from: self.server,
-                    to: request.from,
-                    body: NodeResponseBody::Error("the server is starting".into()),
-                }))
+        let asking = match &message {
+            NodeMessage::Request { request, .. } if matches!(request.body, NodeRequestBody::SubscribeQuery { .. }) => {
+                Some(request)
             }
+            _ => None,
+        };
+        let sent = match (asking, *self.askings.lock().unwrap()) {
+            #[cfg(feature = "cloud")]
+            (Some(_), Askings::Unanswered) => Ok(()),
+            (Some(request), Askings::Refused) => self.answers.unbounded_send(NodeMessage::Response(NodeResponse {
+                request_id: request.id.clone(),
+                from: self.server,
+                to: request.from,
+                body: NodeResponseBody::Error("the server is starting".into()),
+            })),
             _ => self.requests.unbounded_send(message),
         };
         sent.map_err(|_| SendError::ConnectionClosed)
@@ -71,7 +87,7 @@ impl PeerSender for ToServer {
             server: self.server,
             requests: self.requests.clone(),
             answers: self.answers.clone(),
-            refuses: self.refuses.clone(),
+            askings: self.askings.clone(),
         })
     }
 }
@@ -98,7 +114,7 @@ impl PeerSender for ToPage {
 pub struct Hosted {
     server: Peer,
     page: Peer,
-    pub refuses: Arc<AtomicBool>,
+    askings: Arc<Mutex<Askings>>,
     connection: Vec<JoinHandle<()>>,
     /// The project on the server, and the person who works there.
     project: ProjectGraph,
@@ -117,23 +133,28 @@ impl Hosted {
         let project = ProjectGraph::ensure(server.context_async(DEFAULT_CONTEXT).await?, id, "alpha").await?;
         let person = ops::ensure_principal(&project, "person", "Person", PrincipalKind::Human, None).await?;
         let page = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
-        let refuses = Arc::new(AtomicBool::new(false));
-        let connection = connect(&server, &page, &refuses).await?;
+        let askings = Arc::new(Mutex::new(Askings::Answered));
+        let connection = connect(&server, &page, &askings).await?;
         page.wait_ready().await?;
         let graph = ProjectGraph::open(page.context_async(DEFAULT_CONTEXT).await?, id).await?;
-        Ok(Hosted { server, page, refuses, connection, project, person, graph })
+        Ok(Hosted { server, page, askings, connection, project, person, graph })
     }
 
-    /// Ends the connection, has `meanwhile` done on the server, and connects the page again to a server
-    /// that `refuses` its live queries or does not.
-    pub async fn come_back(&mut self, meanwhile: &str, refuses: bool) -> anyhow::Result<()> {
+    /// Ends the connection, has `meanwhile` done on the server, and connects the page again, whose
+    /// `askings` fare as that says.
+    pub async fn come_back(&mut self, meanwhile: &str, askings: Askings) -> anyhow::Result<()> {
         self.connection.drain(..).for_each(|end| end.abort());
         self.page.deregister_peer(self.server.id);
         self.server.deregister_peer(self.page.id);
         self.write(meanwhile).await?;
-        self.refuses.store(refuses, Relaxed);
-        self.connection = connect(&self.server, &self.page, &self.refuses).await?;
+        self.askings_are(askings);
+        self.connection = connect(&self.server, &self.page, &self.askings).await?;
         Ok(())
+    }
+
+    /// The page's askings are `askings` from now on.
+    pub fn askings_are(&self, askings: Askings) {
+        *self.askings.lock().unwrap() = askings;
     }
 
     /// Makes the scope `title` on the server.
@@ -151,13 +172,13 @@ impl Drop for Hosted {
     }
 }
 
-async fn connect(server: &Peer, page: &Peer, refuses: &Arc<AtomicBool>) -> anyhow::Result<Vec<JoinHandle<()>>> {
+async fn connect(server: &Peer, page: &Peer, askings: &Arc<Mutex<Askings>>) -> anyhow::Result<Vec<JoinHandle<()>>> {
     let (requests, to_server) = unbounded();
     let (answers, to_page) = unbounded();
-    let refuses = refuses.clone();
+    let askings = askings.clone();
     let ends = vec![deliver(server.clone(), to_server), deliver(page.clone(), to_page)];
     server.register_peer(page.presence().await?, Box::new(ToPage(page.id, answers.clone()))).await?;
-    let to_server = ToServer { server: server.id, requests, answers, refuses };
+    let to_server = ToServer { server: server.id, requests, answers, askings };
     page.register_peer(server.presence().await?, Box::new(to_server)).await?;
     Ok(ends)
 }
@@ -204,10 +225,10 @@ async fn a_list_the_server_refused_at_a_return_is_asked_for_again_and_follows() 
     until("the list loads", || titles(&scopes) == ["Before".to_string()].into()).await;
     assert_eq!(given_up().get_untracked(), GivenUp::default());
 
-    hosted.come_back("While away", true).await?;
+    hosted.come_back("While away", Askings::Refused).await?;
     until("Ankurah gives the list up", || scopes.error().peek().is_some()).await;
     assert_eq!(titles(&scopes), ["Before".to_string()].into(), "the list keeps what it held");
-    hosted.refuses.store(false, Relaxed);
+    hosted.askings_are(Askings::Answered);
     until("the list follows again", || titles(&scopes).contains("While away")).await;
     hosted.write("After").await?;
     until("a change made since arrives", || titles(&scopes).contains("After")).await;
@@ -228,7 +249,7 @@ async fn a_list_the_server_goes_on_refusing_raises_the_bar_until_it_answers() ->
     scopes.wait_durable_answered().await?;
     assert!(!bar().contains("reload-bar"), "{}", bar());
 
-    hosted.come_back("While away", true).await?;
+    hosted.come_back("While away", Askings::Refused).await?;
     until("seven askings", || SLEPT.with_borrow(Vec::len) > 7).await;
     SLEPT.with_borrow(|slept| assert_eq!(slept[..7], [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]));
     assert!(scopes.is_behind());
@@ -237,11 +258,11 @@ async fn a_list_the_server_goes_on_refusing_raises_the_bar_until_it_answers() ->
         assert!(bar().contains(said), "no `{said}`: {}", bar());
     }
 
-    hosted.refuses.store(false, Relaxed);
+    hosted.askings_are(Askings::Answered);
     until("the bar goes", || !bar().contains("reload-bar")).await;
     assert!(titles(&scopes).contains("While away"));
 
-    hosted.come_back("Away again", true).await?;
+    hosted.come_back("Away again", Askings::Refused).await?;
     until("the bar stands again", || bar().contains("This page may be out of date")).await;
     drop(scopes);
     until("the bar goes with the list", || !bar().contains("reload-bar")).await;
@@ -258,9 +279,9 @@ async fn a_daemons_page_asks_for_nothing_again() -> anyhow::Result<()> {
     let scopes = KeptQuery::new(hosted.graph.query_all::<(ScopeView, TitleView)>()?);
     until("the list loads", || titles(&scopes) == ["Before".to_string()].into()).await;
 
-    hosted.come_back("While away", true).await?;
+    hosted.come_back("While away", Askings::Refused).await?;
     until("Ankurah gives the list up", || scopes.error().peek().is_some()).await;
-    hosted.refuses.store(false, Relaxed);
+    hosted.askings_are(Askings::Answered);
     for _ in 0..1_000 {
         Executor::poll_local();
         tokio::task::yield_now().await;

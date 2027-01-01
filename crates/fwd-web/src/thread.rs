@@ -37,13 +37,13 @@ use fwd_core::messages::MessageParts;
 use fwd_core::model::PlacementView;
 use fwd_core::project_graph::SelectedQuery;
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::OnceLock;
 use wasm_bindgen::JsCast;
-use wasm_bindgen_futures::spawn_local;
 
 /// How many children a row shows before "N more", and how many more each click shows.
 const PAGE: usize = 50;
@@ -198,7 +198,8 @@ pub fn messages_about(field: &'static str, id: EntityId) -> Query {
 }
 
 /// What a link answered by a live message query lists: a child for each member `child` accepts,
-/// once the daemon has answered the query ([`Live`]), and until then that it is loading. Read
+/// once the daemon has answered the query ([`Live`]), and until then that it is loading, as it says
+/// again of no child while a query given up is asked for again: what it holds says nothing then. Read
 /// inside a reactive closure, so the level redraws when the query's results change and when the
 /// daemon's answer arrives.
 pub fn from_messages(
@@ -218,7 +219,11 @@ pub fn from_messages(
     if !live.answered.get() {
         return Listing::Loading;
     }
-    Listing::Ready(members.iter().filter_map(child).collect())
+    let children: Vec<_> = members.iter().filter_map(child).collect();
+    if children.is_empty() && live.query.is_behind() {
+        return Listing::Loading;
+    }
+    Listing::Ready(children)
 }
 
 /// The messages beneath `parent` through `link`, from the row module whose model follows that
@@ -1391,4 +1396,32 @@ fn reply_box(state: ThreadState, tree: Tree, row: Appearance, editor: Editor, ca
         </div>
     }
     .into_any()
+}
+
+#[cfg(all(test, feature = "cloud"))]
+mod tests {
+    use super::*;
+    use crate::kept_query::tests::{until, Askings, Hosted};
+
+    /// The server refuses a thread as its row opens, and has yet to answer when the page asks again:
+    /// the row says that the thread failed, then that it is loading, and that nothing hangs beneath it
+    /// only once the server has answered.
+    #[tokio::test]
+    async fn a_thread_asked_for_again_is_loading_until_the_server_answers() -> anyhow::Result<()> {
+        let mut hosted = Hosted::open().await?;
+        hosted.askings_are(Askings::Refused);
+        let live = Live::new(hosted.graph.query_messages_about("task", EntityId::random())?);
+        let waited = live.answered.clone();
+        let thread = Query::Live(live);
+        let listing = || from_messages(Some(&thread), |_| None);
+        until("the thread fails", || waited.get_untracked() && matches!(listing(), Listing::Failed(_))).await;
+
+        hosted.askings_are(Askings::Unanswered);
+        until("it is asked for again", || !matches!(listing(), Listing::Failed(_))).await;
+        assert!(matches!(listing(), Listing::Loading), "the page says what it does not know");
+
+        hosted.come_back("While away", Askings::Answered).await?;
+        until("the server answers", || matches!(listing(), Listing::Ready(children) if children.is_empty())).await;
+        Ok(())
+    }
 }
