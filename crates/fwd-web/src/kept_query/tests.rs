@@ -1,7 +1,7 @@
 //! A page on a node of its own, connected to a server's node as the page's socket connects it, and the
 //! server's refusal of the live queries the page asks for when the connection is back.
 
-use super::{given_up, GivenUp, KeptQuery};
+use super::{given_up, wait_within, GivenUp, KeptQuery};
 use crate::app::{reload_bar, shown_connection};
 use ankurah::core::connector::{PeerSender, SendError};
 use ankurah::policy::DEFAULT_CONTEXT;
@@ -34,6 +34,11 @@ thread_local! {
 pub(super) async fn sleep_ms(ms: i32) {
     SLEPT.with_borrow_mut(|slept| slept.push(ms));
     tokio::task::yield_now().await;
+}
+
+/// A chance from 0 to 1, as the browser gives the page one.
+pub(super) fn random() -> f64 {
+    uuid::Uuid::new_v4().as_u128() as f64 / u128::MAX as f64
 }
 
 /// What becomes of the page's askings for live queries.
@@ -214,6 +219,15 @@ fn bar() -> String {
     Owner::new().with(|| reload_bar(ArcRwSignal::new(false), given_up(), ArcRwSignal::new(None)).to_html())
 }
 
+/// Two pages that the server refuses together each ask it again at a moment of their own, somewhere in the
+/// longer half of the wait, and neither ever waits longer than that.
+#[test]
+fn a_wait_is_part_of_its_longest_by_chance() {
+    assert_eq!([0.0, 0.5, 1.0].map(|chance| wait_within(30_000, chance)), [15_000, 22_500, 30_000]);
+    let waits: BTreeSet<i32> = (0..50).map(|_| wait_within(30_000, random())).collect();
+    assert!(waits.len() > 25, "{waits:?}");
+}
+
 /// The server fails at a list as the page asks for it again after a return, once: the page asks again by
 /// itself, and the list then holds what was made while the connection was lost, and what is made after.
 #[cfg(feature = "cloud")]
@@ -251,7 +265,12 @@ async fn a_list_the_server_goes_on_refusing_raises_the_bar_until_it_answers() ->
 
     hosted.come_back("While away", Askings::Refused).await?;
     until("seven askings", || SLEPT.with_borrow(Vec::len) > 7).await;
-    SLEPT.with_borrow(|slept| assert_eq!(slept[..7], [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]));
+    let longest = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000];
+    SLEPT.with_borrow(|slept| {
+        for (slept, longest) in slept.iter().zip(longest) {
+            assert!((longest / 2..=longest).contains(slept), "{slept} ms of {longest}");
+        }
+    });
     assert!(scopes.is_behind());
     assert_eq!(shown_connection("Connected".into(), given_up().get_untracked()), "Connecting");
     for said in ["This page may be out of date", "reload the page", "Reload page</button>"] {

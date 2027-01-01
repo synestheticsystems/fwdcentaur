@@ -5,8 +5,8 @@
 //! and no change to it arrives any more, though the connection is up. It says so in the query's own
 //! error, which comes with the server's answer and so after the connection is back. A server's page
 //! loses its connection often, since what stands in front of the server ends each after a while, so
-//! such a page listens to that error ([`Keeping`]) and asks again after 1 s, then 2 s, doubling up to
-//! 30 s, until the server answers. Meanwhile the header does not say that the page is connected, and
+//! such a page listens to that error ([`Keeping`]) and asks again after at most 1 s, then 2 s, doubling
+//! up to 30 s, until the server answers. Meanwhile the header does not say that the page is connected, and
 //! once the server has refused a query again the bar above it says that the page may be out of date
 //! (`app.rs`).
 //!
@@ -20,16 +20,18 @@ use ankurah::signals::{Read, Wait};
 use ankurah::LiveQuery;
 use futures::future::{FutureExt, RemoteHandle};
 use fwd_core::project_graph::SelectedQuery;
+#[cfg(not(test))]
+use js_sys::Math::random;
 use leptos::prelude::{ArcRwSignal, Get, Set, Update};
 use leptos::task::spawn_local;
 use std::future::Future;
 use std::ops::Deref;
 use std::sync::Arc;
 #[cfg(test)]
-use tests::sleep_ms;
+use tests::{random, sleep_ms};
 
-/// The wait before a query given up is asked for again, doubled after each refusal up to
-/// [`MAX_WAIT_MS`].
+/// The longest wait before a query given up is asked for again, doubled after each refusal up to
+/// [`MAX_WAIT_MS`]: the wait itself is part of it, by chance ([`wait_within`]).
 const FIRST_WAIT_MS: i32 = 1_000;
 const MAX_WAIT_MS: i32 = 30_000;
 
@@ -143,13 +145,20 @@ where
         let mut counted = Counted::given_up(behind.clone());
         let mut wait_ms = FIRST_WAIT_MS;
         loop {
-            sleep_ms(wait_ms).await;
+            sleep_ms(wait_within(wait_ms, random())).await;
             let Err(refused) = ask_again().await else { break };
             tracing::warn!("a live query was asked for again and refused: {refused}");
             counted.refused_again();
             wait_ms = (wait_ms * 2).min(MAX_WAIT_MS);
         }
     }
+}
+
+/// A wait from half of `longest_ms` up to it, by `chance`, from 0 to 1: the pages that a server refused
+/// together do not ask it again together.
+fn wait_within(longest_ms: i32, chance: f64) -> i32 {
+    let half = longest_ms / 2;
+    half + (f64::from(longest_ms - half) * chance) as i32
 }
 
 /// One query's part in [`GivenUp`], taken back when it follows changes again or its holder is gone.
