@@ -37,7 +37,7 @@
 
 use crate::lozenges::{self, Target};
 use crate::referents::{Mode, Models};
-use crate::thread::{self, Hooks, Model, RowAt, ThreadState};
+use crate::thread::{self, Hooks, Model, OnReplyEnded, RowAt, ThreadState};
 use crate::{keys, modes, store};
 use ankurah::EntityId;
 use fwd_core::ops;
@@ -142,7 +142,7 @@ fn own_item(target: &web_sys::Element, list: &web_sys::Element) -> Option<web_sy
 /// of its own for `me`, whose row leaves out the message's lozenge (the message shows just above
 /// it) and opens its box on demand.
 fn opened(me: EntityId, message: EntityId, id: EntityId, models: Models<Model>) -> AnyView {
-    let hooks = Hooks { beneath: Some(message), ..Hooks::default() };
+    let hooks = Hooks { beneath: Some(message), reply_ended: OnReplyEnded::given(), ..Hooks::default() };
     thread::card_row(ThreadState::new(me), id, id, models, hooks)
 }
 

@@ -31,6 +31,15 @@ pub fn put_back(held: Option<&mut String>, apart: &mut Vec<Unsent>, text: String
     Some(why)
 }
 
+/// Takes out `text`, which was put back after its write failed and has since been written, or is not to be:
+/// from the box, where `held`, what the box holds now, is still that text, and from `apart`. New words in
+/// the box stay as they are. Answers whether the box held it.
+pub fn take_out(held: Option<&mut String>, apart: &mut Vec<Unsent>, text: &str) -> bool {
+    apart.retain(|unsent| unsent.text != text);
+    let held = held.filter(|held| held.trim() == text.trim());
+    held.map(String::clear).is_some()
+}
+
 /// The unsent texts of one box that is no row's (a row's are its thread's, `ThreadState`).
 #[derive(Clone, Copy)]
 pub struct Apart(RwSignal<Vec<Unsent>>);
@@ -46,6 +55,12 @@ impl Apart {
             Some(held) => held.try_update(|held| put_back(Some(held), apart, text, why)).flatten(),
             None => put_back(None, apart, text, why),
         })?
+    }
+
+    /// [`take_out`] for the box whose text is `held`.
+    pub fn take_out(self, held: RwSignal<String>, text: &str) -> bool {
+        let taken = held.try_update(|held| self.0.try_update(|apart| take_out(Some(held), apart, text)));
+        taken.flatten() == Some(true)
     }
 
     /// The texts, each with its reason, for beside the box.
@@ -114,6 +129,26 @@ mod tests {
         }
     }
 
+    /// "ship it" was put back, and has been written since: it goes from the box that still holds it, whatever
+    /// blanks stand around it, and from beside one that held new words by then, which keeps them, as it keeps
+    /// another text whose write failed.
+    #[test]
+    fn a_text_written_since_goes_from_its_box_and_from_beside_it_and_new_words_stay() {
+        let beside = |text: &str| Unsent { text: text.into(), why: "lost".into() };
+        for (held, apart, left) in [
+            (Some("ship it"), vec![], Some("")),
+            (Some("ship it \n"), vec![], Some("")),
+            (Some("ship it, and paint it"), vec![], Some("ship it, and paint it")),
+            (Some("and paint it"), vec![beside("ship it")], Some("and paint it")),
+            (None, vec![beside("ship it")], None),
+        ] {
+            let was_held = left == Some("");
+            let (mut held, mut apart) = (held.map(String::from), [apart, vec![beside("sand it")]].concat());
+            assert_eq!(take_out(held.as_mut(), &mut apart, "ship it"), was_held);
+            assert_eq!((held.as_deref(), apart), (left, vec![beside("sand it")]));
+        }
+    }
+
     #[test]
     fn a_second_failure_leaves_the_text_of_the_first() {
         let mut apart = Vec::new();
@@ -123,8 +158,8 @@ mod tests {
         assert_eq!(apart.iter().map(|unsent| unsent.text.as_str()).collect::<Vec<_>>(), ["one", "two"]);
     }
 
-    /// What would take a text away with what holds it asks the page for the class first: it is there
-    /// while a text stands apart, and not where none does.
+    /// What would take a text away with what holds it asks the page for the class first, and for the text in
+    /// it: both are there while a text stands apart, and not where none does.
     #[test]
     fn a_text_that_stands_apart_is_drawn_with_the_class_it_is_found_by() {
         let owner = Owner::new();
@@ -133,6 +168,7 @@ mod tests {
         for (apart, is_found) in [(vec![unsent], true), (vec![], false)] {
             let drawn = view! { <div>{shown(Signal::stored(apart), |_| ())}</div> }.to_html();
             assert_eq!(drawn.contains(&format!("class=\"msg {UNSENT}\"")), is_found, "{drawn}");
+            assert_eq!(drawn.contains("<p class=\"content\">ship it</p>"), is_found, "{drawn}");
         }
     }
 }

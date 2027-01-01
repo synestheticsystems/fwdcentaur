@@ -243,7 +243,7 @@ pub fn DecisionRow(state: ThreadState, at: RowAt) -> impl IntoView {
 const COMMENT: Editor = Editor { placeholder: "comment on this decision", send: send_comment };
 
 /// Posts `text` as `me`'s comment on `decision`, once the daemon has it.
-fn send_comment(me: EntityId, decision: EntityId, text: String) -> Sending {
+pub fn send_comment(me: EntityId, decision: EntityId, text: String) -> Sending {
     Box::pin(async move {
         let mc = MessageContext { decision_id: Some(decision), ..Default::default() };
         session::while_writing(ops::post_message(&graph(), me, &text, MessagePriority::Next, mc)).await

@@ -43,7 +43,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use wasm_bindgen::JsCast;
 
 pub mod opens_at;
@@ -52,7 +52,7 @@ mod shown_beneath;
 pub mod unsent;
 use opens_at::OpensAt;
 use retold::Retold;
-use unsent::{put_back, Unsent};
+use unsent::{put_back, take_out, Unsent};
 
 /// How many children a row shows before "N more", and how many more each click shows.
 const PAGE: usize = 50;
@@ -285,9 +285,8 @@ pub struct Hooks {
     /// A reply was sent from one of the card's reply boxes, or a move was made from its own row
     /// (a proposal accepted): the card's notifications are dealt with.
     pub sent: Option<Callback<()>>,
-    /// A reply sent from one of the card's reply boxes ended, whichever way: a page that outlives the
-    /// thread keeps one whose end left it unconfirmed.
-    pub reply_ended: Option<Callback<ReplyEnded>>,
+    /// A reply sent from one of the card's reply boxes ended, whichever way.
+    pub reply_ended: Option<OnReplyEnded>,
     /// The task's prose the card's own row shows beneath its line, labelled, when the card's own
     /// row is a task: what a reviewer or an approver needs without opening the task.
     pub task_fields: Option<Signal<Vec<task_row::Field>>>,
@@ -309,24 +308,58 @@ pub struct Hooks {
 /// A reply box's text, sent: the id of the entity it became, or why it could not be sent.
 pub type Sending = Pin<Box<dyn Future<Output = anyhow::Result<EntityId>>>>;
 
-/// How a reply sent from a thread's reply box ended ([`Hooks::reply_ended`]).
-#[derive(Debug)]
+/// Sends a text written under an entity, as the acting principal (first); answers the id of the entity the
+/// text became.
+pub type Sender = fn(EntityId, EntityId, String) -> Sending;
+
+/// How a reply ended: one sent from a thread's reply box, or from the box beneath a thread that comments on
+/// what the page shows (`comment_box.rs`).
 pub struct ReplyEnded {
-    /// What it answers.
+    /// What it was written under.
     pub to: EntityId,
     pub words: String,
     pub outcome: anyhow::Result<()>,
+    /// For a page that keeps the reply, to send it again as its box did.
+    pub send: Sender,
+    /// For such a page as well, once it is done with the reply.
+    pub empty_box: EmptyBox,
 }
+
+/// What a page gives the views it draws, as context, to be told how each reply sent from them ended: it
+/// outlives them, and keeps one whose end left it unconfirmed. A view that draws a thread passes it on
+/// ([`Hooks::reply_ended`]).
+#[derive(Clone, Copy)]
+pub struct OnReplyEnded(Callback<ReplyEnded>);
+
+impl OnReplyEnded {
+    pub fn new(told: impl Fn(ReplyEnded) + Send + Sync + 'static) -> OnReplyEnded {
+        OnReplyEnded(Callback::new(told))
+    }
+
+    /// What the page gave the view that is being drawn; none on a page that keeps no reply.
+    pub fn given() -> Option<OnReplyEnded> {
+        use_context()
+    }
+
+    /// Tells the page, unless it is gone.
+    pub fn tell(self, ended: ReplyEnded) {
+        self.0.try_run(ended);
+    }
+}
+
+/// Empties the box a reply was sent from, where it still holds the reply's words after the write failed, with
+/// why it did. It does nothing once the box is gone.
+pub type EmptyBox = Arc<dyn Fn() + Send + Sync>;
 
 /// The reply box a row of some models takes, or the box that edits a row's own text in place
 /// ([`edit_box`]).
 #[derive(Clone, Copy)]
 pub struct Editor {
     pub placeholder: &'static str,
-    /// Sends the text written under an entity, as the acting principal (first); answers the id
-    /// of the entity the text became, whose row takes the focus once it arrives. For an edit box,
-    /// saves the text as the entity's own and answers the entity's id.
-    pub send: fn(EntityId, EntityId, String) -> Sending,
+    /// Sends the text written in the box under the row's entity; the row of the entity it became takes the
+    /// focus once it arrives. For an edit box, saves the text as the entity's own and answers the
+    /// entity's id.
+    pub send: Sender,
 }
 
 /// What a row does besides showing itself: the reply box it takes, or what choosing it does.
@@ -436,8 +469,8 @@ pub struct ThreadState {
     limits: RwSignal<HashMap<Appearance, usize>>,
     editors: RwSignal<HashSet<Appearance>>,
     drafts: RwSignal<HashMap<Appearance, String>>,
-    /// The rows whose own text is being edited in place, with what their edit box holds.
-    edits: RwSignal<HashMap<Appearance, String>>,
+    /// The rows whose own text is being edited in place, with their edit box.
+    edits: RwSignal<HashMap<Appearance, Edit>>,
     errors: RwSignal<HashMap<Appearance, String>>,
     /// The texts sent from a row's boxes whose write failed and which their box could not take back.
     unsent: RwSignal<HashMap<Appearance, Vec<Unsent>>>,
@@ -448,6 +481,14 @@ pub struct ThreadState {
     /// Whether a change to `arrivals` is already on its way.
     announcing: StoredValue<bool>,
     facts: StoredValue<HashMap<Appearance, Facts>>,
+}
+
+/// The text of the box that edits a row's own text in place.
+#[derive(Clone)]
+struct Edit {
+    /// The row's text as the box was opened with it.
+    opened_with: String,
+    written: String,
 }
 
 fn document() -> Option<web_sys::Document> {
@@ -523,7 +564,7 @@ impl ThreadState {
     /// acting principal wrote, or whose author it succeeded.
     pub fn start_edit(self, row: Appearance, text: String) {
         self.edits.update(|edits| {
-            edits.entry(row).or_insert(text);
+            edits.entry(row).or_insert_with(|| Edit { opened_with: text.clone(), written: text });
         });
         self.focus_edit_box(row);
     }
@@ -552,7 +593,7 @@ impl ThreadState {
     /// shows under the row, and the box stays open with the text as written, to correct, or where
     /// the box closed or was written in meanwhile, the text shows under the row too.
     fn save_edit(self, row: Appearance, editor: Editor) {
-        let Some(text) = self.edits.with_untracked(|edits| edits.get(&row).cloned()) else { return };
+        let Some(text) = self.edits.with_untracked(|edits| Some(edits.get(&row)?.written.clone())) else { return };
         let (me, id) = (self.me, self.entity(row));
         self.errors.update(|errors| {
             errors.remove(&row);
@@ -561,7 +602,8 @@ impl ThreadState {
             match (editor.send)(me, id, text.clone()).await {
                 Ok(_) => {
                     session::wrote(me);
-                    let unchanged = self.edits.try_with_untracked(|edits| edits.get(&row) == Some(&text));
+                    let unchanged =
+                        self.edits.try_with_untracked(|edits| edits.get(&row).is_some_and(|edit| edit.written == text));
                     if unchanged == Some(true) {
                         self.edits.try_update(|edits| {
                             edits.remove(&row);
@@ -570,7 +612,10 @@ impl ThreadState {
                     }
                 }
                 Err(why) => {
-                    self.edits.try_update(|edits| self.put_back(row, edits.get_mut(&row), text, why.to_string()));
+                    self.edits.try_update(|edits| {
+                        let held = edits.get_mut(&row).map(|edit| &mut edit.written);
+                        self.put_back(row, held, text, why.to_string());
+                    });
                 }
             }
         });
@@ -586,6 +631,21 @@ impl ThreadState {
                 errors.insert(row, reason);
             });
         }
+    }
+
+    /// What empties `row`'s reply box of `text`, sent from it, whose write failed for `reason` ([`take_out`]).
+    fn empty_box(self, row: Appearance, text: String, reason: Option<String>) -> EmptyBox {
+        Arc::new(move || {
+            let was_held = self.drafts.try_update(|drafts| {
+                self.unsent.try_update(|unsent| take_out(drafts.get_mut(&row), unsent.entry(row).or_default(), &text))
+            });
+            self.errors.try_update(|errors| {
+                // The words may have been sent from the box again since and refused, for another reason.
+                if was_held.flatten() == Some(true) || errors.get(&row) == reason.as_ref() {
+                    errors.remove(&row);
+                }
+            });
+        })
     }
 
     /// Once a box inside the row has gone, gives the row the focus if the box took it along.
@@ -815,7 +875,9 @@ impl ThreadState {
                 }
             };
             if let Some(ended) = reply_ended {
-                ended.try_run(ReplyEnded { to: under, words: text, outcome });
+                let reason = outcome.as_ref().err().map(ToString::to_string);
+                let empty_box = self.empty_box(row, text.clone(), reason);
+                ended.tell(ReplyEnded { to: under, words: text, outcome, send: editor.send, empty_box });
             }
         });
     }
@@ -1373,11 +1435,17 @@ pub fn frame(state: ThreadState, at: RowAt, line: AnyView, actions: Actions) -> 
 /// leaves the text as it was. Its keys are its own: the rows leave a text box's keys alone, and it
 /// marks the ones it uses as used, so the page's own do nothing with them either.
 pub fn edit_box(state: ThreadState, row: Appearance, editor: Editor) -> AnyView {
-    let text = Memo::new(move |_| state.edits.with(|edits| edits.get(&row).cloned().unwrap_or_default()));
+    let text = Memo::new(move |_| {
+        state.edits.with(|edits| edits.get(&row).map(|edit| edit.written.clone()).unwrap_or_default())
+    });
+    // The page's own word for what a box was opened with, by which the panel over a companion view tells
+    // whether anything was typed in it (`companion/overlay/level_view.rs`).
+    let opened_with =
+        state.edits.with_untracked(|edits| edits.get(&row).map(|edit| edit.opened_with.clone()).unwrap_or_default());
     let write = move |written: String| {
         state.edits.update(|edits| {
-            if let Some(text) = edits.get_mut(&row) {
-                *text = written;
+            if let Some(edit) = edits.get_mut(&row) {
+                edit.written = written;
             }
         })
     };
@@ -1399,6 +1467,7 @@ pub fn edit_box(state: ThreadState, row: Appearance, editor: Editor) -> AnyView 
         <div class="reply-box edit-box">
             <textarea id=state.edit_box_id(row) node_ref=field
                 placeholder=editor.placeholder
+                prop:defaultValue=opened_with
                 prop:value=move || text.get()
                 on:input=move |ev| {
                     write(event_target_value(&ev));
@@ -1498,6 +1567,37 @@ mod tests {
         assert_eq!(ids(&children), answers);
         assert!(why.starts_with("the thread's query failed: "), "{why}");
         Ok(())
+    }
+
+    /// A reply's write failed, so its words are back in the row's box with the reason under the row, or beside
+    /// the box where new words were written in it meanwhile. Emptied of it, the thread has neither the words nor
+    /// the reason; what was written since stays, and so does a reason that is another's.
+    #[test]
+    fn a_box_emptied_of_a_reply_keeps_what_was_written_since_and_a_reason_that_is_anothers() {
+        let owner = Owner::new();
+        owner.set();
+        let question = EntityId::from_bytes([1; 32]);
+        for (written, left) in [("", None), ("And the globe?", Some("And the globe?"))] {
+            let state = ThreadState::new(question);
+            let row = state.appearances.try_update_value(|ap| ap.root(question, question)).unwrap();
+            let held = || state.drafts.with(|drafts| drafts.get(&row).filter(|text| !text.is_empty()).cloned());
+            let beside = || state.unsent.with(|unsent| unsent.get(&row).map_or(0, Vec::len));
+            let why = || state.errors.with(|errors| errors.get(&row).cloned());
+            state.drafts.update(|drafts| {
+                let held = drafts.entry(row).or_insert(written.into());
+                state.put_back(row, Some(held), "The top one.".into(), "lost".into());
+            });
+            assert_eq!((held().is_some(), beside() + usize::from(why().is_some())), (true, 1), "it is put back");
+            let empty_box = state.empty_box(row, "The top one.".into(), Some("lost".into()));
+            if left.is_none() {
+                state.report(row).run("refused, as it was sent again".into());
+            }
+            empty_box();
+            assert_eq!((held().as_deref(), beside(), why()), (left, 0, None), "{written:?}");
+            state.report(row).run("it was resolved already".into());
+            empty_box();
+            assert_eq!(why().as_deref(), Some("it was resolved already"));
+        }
     }
 
     /// The server refuses a thread as its row opens, and has yet to answer when the page asks again:

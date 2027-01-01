@@ -1,8 +1,11 @@
-//! What the page keeps of the person's answers whose box it does not have ([`Replies::apart`]), under the
-//! page's title.
+//! What the person wrote from this page that is out of sight and not with the daemon, under the page's
+//! title: what the page keeps of their answers whose box it does not have ([`Replies::apart`]), and a line
+//! for each thing closed over words that were typed in the panel and not sent, which stay in the panel
+//! ([`Panel::closed_over_words`]).
 
-use super::{KeptApart, Replies, SentReply};
-use crate::companion::answer::send;
+use super::{KeptApart, NamedBy, Replies, SentReply};
+use crate::companion::answer::send_again;
+use crate::companion::overlay::{ClosedOverWords, Panel};
 use crate::companion::this_page::OpenLink;
 use crate::companion::Connected;
 use crate::{fmt, route};
@@ -11,22 +14,28 @@ use fwd_core::session_view::Document;
 use leptos::prelude::*;
 
 /// What is kept here whose box the page does not have, under its title, so that the person sees each, with
-/// its words, and decides what becomes of it.
+/// its words, and decides what becomes of it; then what was typed in the panel and not sent, which they
+/// would find only by opening the same thing again.
 #[component]
-pub fn RepliesApart(doc: Signal<Option<Document>>) -> impl IntoView {
+pub fn RepliesApart(doc: Signal<Option<Document>>, panel: Panel) -> impl IntoView {
     let replies = expect_context::<RwSignal<Replies>>();
     let apart = Memo::new(move |_| {
         let page = route::session_page();
         let open = page.as_ref().map_or(&[][..], |page| page.open());
         doc.with(|d| replies.with(|r| r.apart(d.as_ref(), open)))
     });
+    let closed = Memo::new(move |_| panel.closed_over_words());
+    let any = Memo::new(move |_| !apart.with(Vec::is_empty) || !closed.with(Vec::is_empty));
     move || {
-        (!apart.with(Vec::is_empty)).then(|| {
+        any.get().then(|| {
             view! {
                 <section class="replies-apart" role="status">
                     <For each=move || apart.get() key=|apart| *apart children=move |apart| match apart {
                         KeptApart::Typed(question) => view! { <TypedApart question=question/> }.into_any(),
                         KeptApart::Sent(reply) => view! { <ReplyApart reply=reply/> }.into_any(),
+                    }/>
+                    <For each=move || closed.get() key=|closed| closed.thing children=|closed| {
+                        view! { <TypedInPanel closed=closed/> }
                     }/>
                 </section>
             }
@@ -35,7 +44,7 @@ pub fn RepliesApart(doc: Signal<Option<Document>>) -> impl IntoView {
 }
 
 /// The reply `reply`, apart from its box: that it is being sent or why the daemon has not confirmed it, and
-/// the person's three choices: to send it again, once they have looked at the question's thread; to copy
+/// the person's three choices: to send it again, once they have looked at the thread it was sent to; to copy
 /// it, as before a reload of the page, which drops it; or to dismiss it.
 #[component]
 fn ReplyApart(reply: SentReply) -> impl IntoView {
@@ -46,22 +55,19 @@ fn ReplyApart(reply: SentReply) -> impl IntoView {
         replies.with(|r| {
             let reply = r.get(reply)?;
             let why = reply.ended.as_ref().map(|why| format!("{why:#}"));
-            Some((reply.title.clone(), reply.words.clone(), why))
+            Some((reply.named.clone(), reply.words.clone(), why))
         })
     });
     move || {
-        shown.get().map(|(title, words, why)| {
+        shown.get().map(|(named, words, why)| {
             let sending = why.is_none();
-            let again = {
-                let (title, words) = (title.clone(), words.clone());
-                move |_| send(replies, reply, title.clone(), words.clone())
-            };
             let became = match why {
                 Some(why) => view! { <p class="error">{why}</p> }.into_any(),
                 None => view! { <p class="muted">"being sent…"</p> }.into_any(),
             };
             let choices = view! {
-                <button type="button" class="btn primary" disabled=move || sending || !connected.get() on:click=again>
+                <button type="button" class="btn primary" disabled=move || sending || !connected.get()
+                    on:click=move |_| send_again(replies, reply)>
                     "Send again"
                 </button>
                 <CopyWords words=words.clone()/>
@@ -70,7 +76,7 @@ fn ReplyApart(reply: SentReply) -> impl IntoView {
                     "Dismiss"
                 </button>
             };
-            apart_article(title, became, words, choices.into_any(), reply.opened())
+            apart_article(named, became, words, choices.into_any(), reply.opened())
         })
     }
 }
@@ -94,9 +100,27 @@ fn TypedApart(question: EntityId) -> impl IntoView {
                     "Dismiss"
                 </button>
             };
-            apart_article(title, became.into_any(), words, choices.into_any(), question)
+            apart_article(NamedBy::Answered(title), became.into_any(), words, choices.into_any(), question)
         })
     }
+}
+
+/// The line for a thing in the panel that is closed over words the person typed there, with "open", which
+/// shows them where they were left.
+#[component]
+fn TypedInPanel(closed: ClosedOverWords) -> impl IntoView {
+    view! {
+        <article class="reply-apart typed-in-panel">
+            <p>{typed_in_panel(&closed.name)}</p>
+            <OpenLink thing=closed.thing/>
+        </article>
+    }
+}
+
+/// What the page says of words that stand in the thing that a sentence calls `name`. Not that they were not
+/// sent: a form keeps the reason of a move, or the text of an edit, that was sent and not confirmed.
+fn typed_in_panel(name: &str) -> String {
+    format!("What you typed in {name} is still there.")
 }
 
 /// The button that copies `words`, which stand apart.
@@ -106,12 +130,16 @@ fn CopyWords(words: String) -> impl IntoView {
     view! { <button type="button" class="btn" on:click=copy>"Copy" {outcome}</button> }
 }
 
-/// Something that stands apart: the title of the question it answers, what became of it, its words, the
+/// Something that stands apart: what it is named by, what became of it, its words, the
 /// person's `choices`, and "open", which opens `thing`.
-fn apart_article(title: String, became: AnyView, words: String, choices: AnyView, thing: EntityId) -> impl IntoView {
+fn apart_article(named: NamedBy, became: AnyView, words: String, choices: AnyView, thing: EntityId) -> impl IntoView {
+    let named = match named {
+        NamedBy::Answered(title) => view! { <p>"Your answer to " <q>{title}</q></p> }.into_any(),
+        NamedBy::Opened(name) => view! { <p>{format!("Your reply in {name}")}</p> }.into_any(),
+    };
     view! {
         <article class="reply-apart">
-            <p>"Your answer to " <q>{title}</q></p>
+            {named}
             {became}
             <p class="reply-apart-words">{words}</p>
             <div class="record-footer reply-apart-footer">
@@ -150,6 +178,38 @@ mod tests {
             assert!(html.contains(said), "no `{said}`: {html}");
         }
         assert!(!html.contains("Send"), "{html}");
+    }
+
+    /// An answer to a question is named by the question, and a comment on a task by the task it was sent in, whose
+    /// name stands in its quotation marks already.
+    #[test]
+    fn what_stands_apart_is_named_by_what_it_answers_or_by_what_it_was_sent_in() {
+        let named = |named| {
+            let drawn = move || apart_article(named, ().into_any(), "Yes.".into(), ().into_any(), id(1)).to_html();
+            Owner::new().with(|| {
+                provide_context(page());
+                drawn()
+            })
+        };
+        let answer = named(NamedBy::Answered("Which shelf takes the atlas?".into()));
+        assert!(answer.contains(">Your answer to <q>Which shelf takes the atlas?</q><"), "{answer}");
+        let comment = named(NamedBy::Opened("“Ship it” in beta".into()));
+        assert!(comment.contains(">Your reply in “Ship it” in beta<"), "{comment}");
+    }
+
+    /// A task closed over words: the line says that they are still there and leads to the task, and says nothing
+    /// of whether they were sent.
+    #[test]
+    fn a_thing_closed_over_words_has_one_line_that_says_so_and_opens_it() {
+        assert_eq!(typed_in_panel("“Ship it” in beta"), "What you typed in “Ship it” in beta is still there.");
+        let html = Owner::new().with(|| {
+            provide_context(page());
+            let closed = ClosedOverWords { thing: id(1), name: "“Ship it”".into() };
+            view! { <TypedInPanel closed=closed/> }.to_html()
+        });
+        assert!(html.contains(">What you typed in “Ship it” is still there.<"), "{html}");
+        let to = format!("href=\"{}\"", page().link_to(id(1)));
+        assert!(html.contains(&to) && html.contains(">open<") && !html.contains("<button"), "{html}");
     }
 
     /// A reply that the daemon has not confirmed offers, in this order, to send it again, to copy it and to

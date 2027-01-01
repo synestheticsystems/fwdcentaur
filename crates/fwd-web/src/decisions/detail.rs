@@ -8,7 +8,7 @@ use crate::empty::{Empty, Nothing};
 use crate::fmt::{CopyId, FieldGroup};
 use crate::referents::{Mode, Models};
 use crate::session::graph;
-use crate::thread::{self, Hooks, Model, ThreadState};
+use crate::thread::{self, Hooks, Model, OnReplyEnded, ThreadState};
 use crate::{lozenges, modes, references, scope_filter, session, store};
 use ankurah::EntityId;
 use fwd_core::ops;
@@ -262,7 +262,8 @@ fn Governs(decision: EntityId) -> impl IntoView {
 /// says which move it was.
 #[component]
 fn DecisionThread(id: EntityId, me: EntityId) -> impl IntoView {
-    let hooks = Hooks { retold: Some(decision_row::closing_row_of(id)), ..Hooks::default() };
+    let (retold, reply_ended) = (Some(decision_row::closing_row_of(id)), OnReplyEnded::given());
+    let hooks = Hooks { retold, reply_ended, ..Hooks::default() };
     thread::rows_beneath(ThreadState::new(me), id, id, Models::one(Model::Decision), hooks)
 }
 

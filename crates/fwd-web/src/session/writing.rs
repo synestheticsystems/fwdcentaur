@@ -17,7 +17,6 @@ use super::graph;
 use fwd_core::project_graph::ProjectGraphError;
 use leptos::prelude::*;
 use std::future::Future;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 static MAY_HOLD_UNSAVED: OnceLock<ArcRwSignal<bool>> = OnceLock::new();
@@ -41,7 +40,7 @@ pub async fn while_writing<T>(operation: impl Future<Output = anyhow::Result<T>>
     let written = write(operation);
     #[cfg(not(feature = "cloud"))]
     let written = watch::watched(written);
-    counted(&UNDER_WAY, written).await
+    counted(&writes_under_way(), written).await
 }
 
 /// Whether `why`, the error a write of the page's ended with, leaves it unconfirmed: the connection was
@@ -56,24 +55,28 @@ pub fn left_unconfirmed(why: &anyhow::Error) -> bool {
     matches!(why.downcast_ref(), Some(ProjectGraphError::MayNotHaveReached(_)))
 }
 
+static UNDER_WAY: OnceLock<ArcRwSignal<usize>> = OnceLock::new();
+
 /// How many writes are under way that were made through [`while_writing`].
-static UNDER_WAY: AtomicUsize = AtomicUsize::new(0);
+pub fn writes_under_way() -> ArcRwSignal<usize> {
+    UNDER_WAY.get_or_init(|| ArcRwSignal::new(0)).clone()
+}
 
 /// Whether a write made through [`while_writing`] is under way, wherever on the page it was made: what it
 /// was made from must stay, to take back a text whose write fails.
 pub fn write_under_way() -> bool {
-    UNDER_WAY.load(Ordering::Relaxed) > 0
+    writes_under_way().get_untracked() > 0
 }
 
 /// Runs `work` counted in `under_way`, until it ends or is dropped.
-async fn counted<T>(under_way: &AtomicUsize, work: impl Future<Output = T>) -> T {
-    struct Counted<'a>(&'a AtomicUsize);
+async fn counted<T>(under_way: &ArcRwSignal<usize>, work: impl Future<Output = T>) -> T {
+    struct Counted<'a>(&'a ArcRwSignal<usize>);
     impl Drop for Counted<'_> {
         fn drop(&mut self) {
-            self.0.fetch_sub(1, Ordering::Relaxed);
+            self.0.update(|count| *count -= 1);
         }
     }
-    under_way.fetch_add(1, Ordering::Relaxed);
+    under_way.update(|count| *count += 1);
     let _counted = Counted(under_way);
     work.await
 }
@@ -93,7 +96,6 @@ mod tests {
         fwd_core::model::{PrincipalKind, RelationView},
         fwd_core::ops,
         fwd_core::project_graph::ProjectGraph,
-        leptos::prelude::*,
         std::sync::Arc,
     };
 
@@ -104,16 +106,16 @@ mod tests {
     use futures::executor::block_on;
     use futures::FutureExt;
     use fwd_core::project_graph::ProjectGraphError;
+    use leptos::prelude::*;
     use std::ops::Range;
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// Two writes under way, one of which is dropped before it ends, as one is with the page it was made
     /// on: each is counted from its start until it is over, either way.
     #[test]
     fn a_write_is_under_way_from_its_start_until_it_ends_or_is_dropped() {
-        let under_way = AtomicUsize::new(0);
-        let count = || under_way.load(Ordering::Relaxed);
+        let under_way = ArcRwSignal::new(0);
+        let count = || under_way.get_untracked();
         let (release, released) = oneshot::channel::<()>();
         let mut ends = Box::pin(counted(&under_way, released));
         let mut dropped = Box::pin(counted(&under_way, std::future::pending::<()>()));

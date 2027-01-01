@@ -16,13 +16,8 @@ use super::this_page::OpenLink;
 use super::Connected;
 use crate::fmt::CopyId;
 use crate::keys;
-use crate::message_row::reply_priority;
-use crate::session::{self, graph};
+use crate::session;
 use ankurah::EntityId;
-use anyhow::Context as _;
-use fwd_core::model::{MessageRoutingView, PlacementView};
-use fwd_core::ops::{self, MessageContext};
-use fwd_core::project_graph::Followed;
 use fwd_core::session_view::Input;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -121,36 +116,32 @@ pub fn Answer(question: EntityId, title: Signal<String>, label: String, input: I
 /// Sends `words` as the person's reply `sent`, to a question titled `title`, which `replies` keeps until
 /// the daemon confirms it or the person dismisses it. Nothing is sent while a reply from the same box is
 /// being sent, or from a page that acts as no one.
-pub(super) fn send(replies: RwSignal<Replies>, sent: SentReply, title: String, words: String) {
+fn send(replies: RwSignal<Replies>, sent: SentReply, title: String, words: String) {
     let Some(me) = session::me() else { return };
-    if !replies.try_update(|r| r.start(sent, title, words.clone())).unwrap_or(false) {
-        return;
+    if replies.try_update(|r| r.start(sent, title, words)) == Some(true) {
+        post(replies, me, sent);
     }
+}
+
+/// Sends the reply `sent`, which `replies` keeps as unconfirmed, again, as [`send`] sends one.
+pub(super) fn send_again(replies: RwSignal<Replies>, sent: SentReply) {
+    let Some(me) = session::me() else { return };
+    if replies.try_update(|r| r.start_again(sent)) == Some(true) {
+        post(replies, me, sent);
+    }
+}
+
+/// Posts `me`'s reply `sent`, which `replies` keeps as being sent, and tells it how that ended.
+fn post(replies: RwSignal<Replies>, me: EntityId, sent: SentReply) {
+    let Some(sending) = replies.with_untracked(|r| Some(r.get(sent)?.sending_to(me, sent.to))) else { return };
     spawn_local(async move {
-        let outcome = reply(me, sent.question, &words).await;
+        let outcome = sending.await;
         let confirmed = outcome.is_ok();
-        replies.try_update(|r| r.end(sent, outcome));
+        replies.try_update(|r| r.end(sent, outcome.map(drop)));
         if confirmed {
             session::wrote(me);
         }
     });
-}
-
-/// Posts `text` as `me`'s reply in the thread of `question`, at the priority of what it answers,
-/// as the Inbox's reply box posts one ([`reply_priority`], which refuses a question whose priority
-/// cannot be read), and succeeds only once the daemon has it.
-async fn reply(me: EntityId, question: EntityId, text: &str) -> anyhow::Result<()> {
-    let followed = graph()
-        .follow::<(PlacementView, MessageRoutingView)>(question)
-        .await
-        .context("the question this answers could not be read, so nothing was sent")?;
-    let priority = match followed {
-        Followed::Held { found: (_, routing), .. } => reply_priority(Some(routing.priority()))?,
-        Followed::NotHeld => reply_priority(None)?,
-    };
-    let mc = MessageContext { reply_to: Some(question), ..Default::default() };
-    session::while_writing(ops::post_message(&graph(), me, text, priority, mc)).await?;
-    Ok(())
 }
 
 /// Puts the keyboard in the box whose id is `id`.

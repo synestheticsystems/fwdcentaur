@@ -1,16 +1,19 @@
 //! The box beneath a panel's thread (a task's on the Tasks page, a decision's on the Decisions
 //! page) that comments on the thing the panel shows, so a comment needs no row chosen first.
 //! Enter sends, Shift+Enter starts a new line, as in every box on the page that sends something;
-//! an `@` opens the mention search (`mentions.rs`).
+//! an `@` opens the mention search (`mentions.rs`). A page that keeps the replies sent from a thread is told
+//! of these as well (`thread::OnReplyEnded`).
 
-use crate::keys;
 use crate::mentions::{MentionList, Mentions};
 use crate::session::{self, graph};
 use crate::thread::unsent::Apart;
+use crate::thread::{OnReplyEnded, ReplyEnded, Sender, Sending};
+use crate::{decision_row, keys};
 use ankurah::EntityId;
 use fwd_core::model::MessagePriority;
 use fwd_core::ops::{self, MessageContext};
 use leptos::prelude::*;
+use std::sync::Arc;
 use wasm_bindgen_futures::spawn_local;
 
 /// What a comment box comments on.
@@ -21,10 +24,11 @@ pub enum Subject {
 }
 
 impl Subject {
-    fn context(self) -> MessageContext {
+    /// What is commented on, and what posts a comment on it once the daemon has it.
+    fn sends_to(self) -> (EntityId, Sender) {
         match self {
-            Subject::Task(id) => MessageContext { task_id: Some(id), ..Default::default() },
-            Subject::Decision(id) => MessageContext { decision_id: Some(id), ..Default::default() },
+            Subject::Task(id) => (id, send_task_comment),
+            Subject::Decision(id) => (id, decision_row::send_comment),
         }
     }
 
@@ -36,6 +40,14 @@ impl Subject {
     }
 }
 
+/// Posts `text` as `me`'s comment on `task`, once the daemon has it.
+fn send_task_comment(me: EntityId, task: EntityId, text: String) -> Sending {
+    Box::pin(async move {
+        let mc = MessageContext { task_id: Some(task), ..Default::default() };
+        session::while_writing(ops::post_message(&graph(), me, &text, MessagePriority::Next, mc)).await
+    })
+}
+
 #[component]
 pub fn CommentBox(about: Subject) -> impl IntoView {
     let text = RwSignal::new(String::new());
@@ -43,20 +55,30 @@ pub fn CommentBox(about: Subject) -> impl IntoView {
     let unsent = Apart::new();
     let field = NodeRef::<leptos::html::Textarea>::new();
     let mentions = Mentions::new(field);
+    let reply_ended = OnReplyEnded::given();
     let send = move || {
         let comment = text.get_untracked().trim().to_string();
         let Some(me) = session::me().filter(|_| !comment.is_empty()) else { return };
         text.set(String::new());
         spawn_local(async move {
-            let context = about.context();
-            match session::while_writing(ops::post_message(&graph(), me, &comment, MessagePriority::Next, context))
-                .await
-            {
-                Ok(_) => {
+            let (to, send) = about.sends_to();
+            let outcome = send(me, to, comment.clone()).await.map(drop);
+            let reason = outcome.as_ref().err().map(ToString::to_string);
+            match reason.clone() {
+                None => {
                     session::wrote(me);
                     error.set(None);
                 }
-                Err(e) => error.set(unsent.put_back(Some(text), comment, e.to_string())),
+                Some(reason) => error.set(unsent.put_back(Some(text), comment.clone(), reason)),
+            }
+            if let Some(ended) = reply_ended {
+                let words = comment.clone();
+                let empty_box = Arc::new(move || {
+                    if unsent.take_out(text, &words) || error.try_get_untracked().flatten() == reason {
+                        error.try_set(None);
+                    }
+                });
+                ended.tell(ReplyEnded { to, words: comment, outcome, send, empty_box });
             }
         });
     };

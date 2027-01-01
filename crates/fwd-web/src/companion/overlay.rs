@@ -14,7 +14,9 @@
 //! read and drawn `overlay/level_view.rs`'s, what is said where its read failed `overlay/failed_read.rs`'s,
 //! and what its thing is `overlay/thing.rs`'s. The app's views read the app's store, which the companion
 //! view does without: it is opened for the first thing that is drawn from it (`overlay/app_store.rs`).
-//! Where the keyboard's focus goes as things open and close is `overlay/focus.rs`'s.
+//! Where the keyboard's focus goes as things open and close is `overlay/focus.rs`'s. Words typed in the
+//! panel and not sent stay where they are when what holds them is closed, and the page beneath says so
+//! ([`Panel::closed_over_words`], drawn in `replies/apart.rs`).
 
 mod app_store;
 mod failed_read;
@@ -23,6 +25,7 @@ mod level_view;
 mod levels;
 mod thing;
 
+use super::replies::Replies;
 use super::{Connected, ConnectionNote, TitleLine};
 use crate::app::ReloadBar;
 use crate::followed::Answer;
@@ -33,14 +36,17 @@ use app_store::AppStore;
 use failed_read::FailedRead;
 use fwd_core::route::SessionPage;
 use leptos::prelude::*;
-use level_view::{holds_words, LevelView};
-use levels::{PanelLevel, PanelLevels};
+use level_view::LevelView;
+use levels::{PanelLevel, PanelLevels, Words};
 use std::collections::HashMap;
 use thing::Thing;
 
-/// What the parts of the panel share.
+/// What the panel has open and mounted, which its parts share, and the page beneath for what it says of
+/// words left in it.
 #[derive(Clone, Copy)]
-struct Panel {
+pub struct Panel {
+    /// The things open now, oldest first.
+    open: Memo<Vec<EntityId>>,
     levels: RwSignal<PanelLevels>,
     /// What each level's thing is, once the daemon has answered.
     things: RwSignal<HashMap<PanelLevel, Result<Thing, Answer>>>,
@@ -48,10 +54,66 @@ struct Panel {
     failed_reads: Memo<HashMap<PanelLevel, FailedRead>>,
     /// The thing that shows.
     shown: Memo<Option<EntityId>>,
+    /// What the page keeps of the replies sent from it.
+    replies: RwSignal<Replies>,
     app_store: AppStore,
 }
 
+/// A thing that is not open and in whose level words the person typed and has not sent still stand.
+#[derive(Clone, PartialEq, Debug)]
+pub struct ClosedOverWords {
+    pub thing: EntityId,
+    /// Its name as a sentence has it.
+    pub name: String,
+}
+
 impl Panel {
+    /// The panel of the companion view that calls it, whose context has the connection's state and the replies
+    /// it keeps.
+    pub fn new() -> Panel {
+        let open = Memo::new(move |_| route::session_page().map(|page| page.open().to_vec()).unwrap_or_default());
+        let shown = Memo::new(move |_| open.with(|open| open.last().copied()));
+        let things = RwSignal::new(HashMap::new());
+        let connected = expect_context::<Connected>().0;
+        let failed_reads = Memo::new(move |before: Option<&HashMap<PanelLevel, FailedRead>>| {
+            let connected = connected.get();
+            things.with(|things: &HashMap<PanelLevel, Result<Thing, Answer>>| {
+                let failed = things.iter().filter_map(|(level, thing)| {
+                    let Err(Answer::Failed(why)) = thing else { return None };
+                    let before = before.and_then(|before| before.get(level));
+                    Some((*level, FailedRead::standing(why.clone(), connected, before)))
+                });
+                failed.collect()
+            })
+        });
+        let levels = RwSignal::new(PanelLevels::default());
+        let replies = expect_context::<RwSignal<Replies>>();
+        Panel { open, levels, things, failed_reads, shown, replies, app_store: AppStore::new() }
+    }
+
+    /// The things that are not open and whose levels hold words the person typed there and has not sent.
+    pub fn closed_over_words(self) -> Vec<ClosedOverWords> {
+        let named = |level: &PanelLevel| {
+            let name = self.things.with(|things| Some(things.get(level)?.as_ref().ok()?.name_in_a_sentence()))?;
+            Some(ClosedOverWords { thing: level.thing, name })
+        };
+        self.levels.with(|levels| levels.closed_over_words().iter().filter_map(named).collect())
+    }
+
+    /// Finds anew which levels that are not open hold words that were not sent, as the page stands now.
+    fn look_at_closed(self) {
+        let look = |levels: &mut PanelLevels| {
+            let open = self.open.get_untracked();
+            levels.look_at_closed(&open, session::write_under_way(), |level| self.words_in(level))
+        };
+        self.levels.try_maybe_update(|levels| (look(levels), ()));
+    }
+
+    /// What `level` holds of the person's words.
+    fn words_in(self, level: PanelLevel) -> Words {
+        self.replies.with_untracked(|r| level_view::words_in(level, |words| r.keeps_from_panel(level.thing, words)))
+    }
+
     /// What the daemon answered for `thing`, one of those open, once it has.
     fn read(self, thing: EntityId) -> Option<Result<Thing, Answer>> {
         let level = self.levels.with(|levels| levels.of(thing))?;
@@ -81,6 +143,7 @@ fn go(step: fn(&SessionPage) -> SessionPage) {
 /// where it fills the window, and `to_waiting` scrolls the page to what waits on the person.
 #[component]
 pub fn Overlay(
+    panel: Panel,
     title: Memo<String>,
     waiting: Memo<usize>,
     to_waiting: fn(),
@@ -88,27 +151,21 @@ pub fn Overlay(
     is_open: Memo<bool>,
 ) -> impl IntoView {
     let page = Memo::new(|_| route::session_page());
-    let open = Memo::new(move |_| page.with(|page| page.as_ref().map(|page| page.open().to_vec())).unwrap_or_default());
-    let shown = Memo::new(move |_| open.with(|open| open.last().copied()));
+    let Panel { open, levels, things, shown, replies, .. } = panel;
     let beneath = Memo::new(move |_| open.with(|open| open.iter().rev().nth(1).copied()));
-    let levels = RwSignal::new(PanelLevels::default());
-    let things = RwSignal::new(HashMap::new());
     let connected = expect_context::<Connected>().0;
-    let failed_reads = Memo::new(move |before: Option<&HashMap<PanelLevel, FailedRead>>| {
-        let connected = connected.get();
-        things.with(|things: &HashMap<PanelLevel, Result<Thing, Answer>>| {
-            let failed = things.iter().filter_map(|(level, thing)| {
-                let Err(Answer::Failed(why)) = thing else { return None };
-                let before = before.and_then(|before| before.get(level));
-                Some((*level, FailedRead::standing(why.clone(), connected, before)))
-            });
-            failed.collect()
-        })
-    });
-    let panel = Panel { levels, things, failed_reads, shown, app_store: AppStore::new() };
     Effect::new(move |_| {
         let open = open.get();
-        levels.update(|levels| levels.follow(&open, session::write_under_way(), holds_words));
+        levels.update(|levels| levels.follow(&open, session::write_under_way(), |level| panel.words_in(level)));
+    });
+    // What stands in a level that is not open changes as a write made from it ends, or as the page is done
+    // with a reply sent from it.
+    let (writes, kept) = (session::writes_under_way(), Memo::new(move |_| replies.with(Replies::kept_from_panel)));
+    Effect::new(move |_| {
+        writes.track();
+        kept.track();
+        // By then the boxes are drawn with what they hold.
+        request_animation_frame(move || panel.look_at_closed());
     });
     Effect::new(move |_| {
         levels.with(|levels| things.update(|things| things.retain(|level, _| levels.mounted().contains(level))));

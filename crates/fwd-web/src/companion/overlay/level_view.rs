@@ -2,19 +2,20 @@
 //! the page's own copy may be all it gives, and its drawing.
 
 use super::failed_read::FailedRead;
-use super::levels::PanelLevel;
+use super::levels::{PanelLevel, Words};
 use super::{thing, Panel};
 use crate::app::ReloadPage;
-use crate::companion::replies::Replies;
+use crate::companion::replies::{NamedBy, Replies};
 use crate::companion::Connected;
 use crate::followed::Answer;
 use crate::thread::unsent::UNSENT;
-use crate::thread::ReplyEnded;
+use crate::thread::OnReplyEnded;
 use crate::{empty, keys, message_row, session, store};
 use ankurah::EntityId;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
+use web_sys::{Element, HtmlInputElement, HtmlTextAreaElement};
 
 /// One thing open in the panel: read as it is mounted, for its name and its present id, and drawn once it
 /// first shows, so that a page loaded with several things open draws the one it shows. A read that
@@ -23,7 +24,7 @@ use wasm_bindgen_futures::spawn_local;
 /// instead, as it does wherever nothing else would read it again.
 #[component]
 pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
-    let Panel { levels, things, app_store, .. } = panel;
+    let Panel { levels, things, app_store, replies, .. } = panel;
     spawn_local(async move {
         let thing = thing::read(level.thing).await;
         if levels.try_with_untracked(|levels| levels.mounted().contains(&level)) == Some(true) {
@@ -31,10 +32,13 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
         }
     });
     // The page keeps a reply that the connection left unconfirmed, for when the panel is closed over its box.
-    let replies = expect_context::<RwSignal<Replies>>();
-    provide_context(Callback::new(move |ended: ReplyEnded| {
-        let title = untrack(|| message_row::title(ended.to));
-        replies.try_update(|r| r.ended_in_panel(level.thing, title, ended));
+    provide_context(OnReplyEnded::new(move |ended| {
+        let opened = things.try_with_untracked(|things| things.get(&level)?.clone().ok()).flatten();
+        let named = match opened.filter(|opened| !opened.is_message()) {
+            Some(opened) => NamedBy::Opened(opened.name_in_a_sentence()),
+            None => NamedBy::Answered(untrack(|| message_row::title(ended.to))),
+        };
+        replies.try_update(|r| r.ended_in_panel(level.thing, named, ended));
     }));
     let thing = Memo::new(move |_| things.with(|things| things.get(&level).cloned()));
     let shows = Memo::new(move |_| panel.shown.get() == Some(level.thing));
@@ -79,7 +83,7 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
     Effect::new(move |was: Option<bool>| {
         let now = connected.get();
         if now && was == Some(false) && failed_read.with_untracked(Option::is_some) {
-            levels.update(|levels| levels.mount_anew(level, session::write_under_way(), holds_words));
+            levels.update(|levels| levels.mount_anew(level, session::write_under_way(), |level| panel.words_in(level)));
         }
         now
     });
@@ -127,29 +131,53 @@ fn UnconfirmedReply(thing: EntityId) -> impl IntoView {
     }
 }
 
-/// Whether `level` holds words the person typed and has not sent: a text box in it is not empty, or a text
-/// whose write failed stands apart in it (`thread/unsent.rs`). The page is asked, so that a box of any
-/// of the app's views counts without telling anyone.
-pub fn holds_words(level: PanelLevel) -> bool {
+/// What `level` holds of the person's words: those in a text box that are not what the box was opened with,
+/// and a text whose write failed that stands beside its box (`thread/unsent.rs`); `is_kept` says whether
+/// words are those of a reply sent from the level that the page keeps. The page is asked, so that a box of
+/// any of the app's views counts without telling anyone.
+pub fn words_in(level: PanelLevel, is_kept: impl Fn(&str) -> bool) -> Words {
     let Some(element) =
         web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id(&level.element_id()))
     else {
-        return false;
+        return Words::None;
     };
-    if element.query_selector(&format!(".{UNSENT}")).ok().flatten().is_some() {
-        return true;
-    }
-    let Ok(boxes) = element.query_selector_all("textarea, input") else { return false };
-    (0..boxes.length()).filter_map(|at| boxes.item(at)).any(|text_box| {
-        let written = match text_box.dyn_into::<web_sys::HtmlTextAreaElement>() {
-            Ok(text_box) => text_box.value(),
-            Err(other) => match other.dyn_into::<web_sys::HtmlInputElement>() {
-                Ok(input) if keys::is_text_field(&input) => input.value(),
-                _ => return false,
-            },
+    let in_boxes = within(&element, "textarea, input").into_iter().filter_map(|text_box| {
+        let (written, opened_with) = match text_box.dyn_into::<HtmlTextAreaElement>() {
+            Ok(text_box) => (text_box.value(), text_box.default_value().expect("a text box has one")),
+            Err(other) => {
+                let input = other.dyn_into::<HtmlInputElement>().ok().filter(|input| keys::is_text_field(input))?;
+                (input.value(), input.default_value())
+            }
         };
-        !written.trim().is_empty()
-    })
+        was_typed(&written, &opened_with).then_some(written)
+    });
+    let beside = within(&element, &format!(".{UNSENT} > .content")).into_iter().filter_map(|text| text.text_content());
+    told_apart(in_boxes.chain(beside), is_kept)
+}
+
+/// The elements in `element` that `selector` names.
+fn within(element: &Element, selector: &str) -> Vec<Element> {
+    let found = element.query_selector_all(selector).expect("the selector is well formed");
+    (0..found.length()).filter_map(|at| found.item(at)?.dyn_into().ok()).collect()
+}
+
+/// Whether the person typed what a text box holds, `written`: it holds words, and others than it was opened
+/// with, as the box that edits a message is with the message's own text.
+fn was_typed(written: &str, opened_with: &str) -> bool {
+    let written = written.trim();
+    !written.is_empty() && written != opened_with.trim()
+}
+
+/// What a level that holds the texts `typed` holds.
+fn told_apart(typed: impl Iterator<Item = String>, is_kept: impl Fn(&str) -> bool) -> Words {
+    let mut words = Words::None;
+    for text in typed {
+        if !is_kept(text.trim()) {
+            return Words::Unsent;
+        }
+        words = Words::Unconfirmed;
+    }
+    words
 }
 
 #[cfg(test)]
@@ -159,6 +187,34 @@ mod tests {
     use crate::companion::this_page::tests::id;
     use anyhow::anyhow;
     use fwd_core::project_graph::ProjectGraphError;
+
+    /// A box holds words of the person's where it holds others than it was opened with: an edit box does not
+    /// while it is as it was opened, whatever blanks stand around the text, and no box does that is empty.
+    #[test]
+    fn a_box_holds_words_only_where_they_are_not_what_it_was_opened_with() {
+        for (written, opened_with, typed) in [
+            ("The bottom one.", "", true),
+            ("", "", false),
+            (" \n", "", false),
+            ("Which shelf?", "Which shelf?", false),
+            ("Which shelf?\n", "Which shelf?", false),
+            ("Which shelf, then?", "Which shelf?", true),
+            ("", "Which shelf?", false),
+        ] {
+            assert_eq!(was_typed(written, opened_with), typed, "{written:?}, opened with {opened_with:?}");
+        }
+    }
+
+    /// A reply left unconfirmed is back in its box, and the page keeps it: the level holds nothing else, until
+    /// the person types other words in another of its boxes.
+    #[test]
+    fn a_reply_that_the_page_keeps_is_told_apart_from_words_that_were_not_sent() {
+        let held = |typed: &[&str]| told_apart(typed.iter().map(ToString::to_string), |text| text == "The top one.");
+        assert_eq!(held(&[]), Words::None);
+        assert_eq!(held(&[" The top one.\n"]), Words::Unconfirmed);
+        assert_eq!(held(&["The top one.", "And the globe?"]), Words::Unsent);
+        assert_eq!(held(&["And the globe?"]), Words::Unsent);
+    }
 
     /// The note over the thread of the question `thing` on a page that keeps `replies` and is `connected`.
     fn note(replies: Replies, connected: bool, thing: EntityId) -> String {

@@ -22,7 +22,7 @@ use crate::modes::LineParts;
 use crate::referents::{Child, Listing, Models};
 use crate::session::{self, graph};
 use crate::thread::opens_at::OpensAt;
-use crate::thread::{self, Actions, Editor, Hooks, Link, Model, Query, ReplyEnded, RowAt, Sending, ThreadState};
+use crate::thread::{self, Actions, Editor, Hooks, Link, Model, OnReplyEnded, Query, RowAt, Sending, ThreadState};
 use crate::{empty, fmt, navigation, references, steps, store};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
@@ -31,6 +31,7 @@ use anyhow::{bail, Context as _};
 use fwd_core::messages::{self, LastEdit};
 use fwd_core::model::{MessagePriority, MessageRoutingView, MessageStatus, PlacementView};
 use fwd_core::ops::{self, MessageContext};
+use fwd_core::project_graph::Followed;
 use fwd_core::{routing, rules};
 use leptos::prelude::*;
 use serde_json::Value;
@@ -157,10 +158,9 @@ const UNREACHED: &str = "The messages this answers could not be read.";
 /// reply box stands open, since an answer to the thread's first message would leave a question forwarded in it
 /// waiting; then what the message is joined to, among them the messages that mention it. A message that the
 /// thread's rows cannot lead to, since one it answers cannot be read or the answers go round in a loop, is
-/// drawn by itself with its replies and its box, and a line says why. What draws it may have given a
-/// callback as context, which is told how each reply sent from the thread ended.
+/// drawn by itself with its replies and its box, and a line says why.
 pub fn full(id: EntityId) -> AnyView {
-    let reply_ended = use_context::<Callback<ReplyEnded>>();
+    let reply_ended = OnReplyEnded::given();
     // The page may still be reading the message. Once it has, this changes no more, so that what the
     // person writes in the thread is not drawn away.
     let first = Memo::new(move |_| store::message(id).map(|(_, (said, ..))| thread_root(&said).unwrap_or(id)));
@@ -350,22 +350,50 @@ pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
 const REPLY: Editor = Editor { placeholder: "your reply", send: send_reply };
 
 /// Posts `text` as `me`'s reply to `parent`, at the priority of what it answers ([`reply_priority`]),
-/// as `fwd reply` does, once the daemon has it.
+/// as `fwd reply` does, once the daemon has it. The page's store lets go of a message of another project with
+/// the rows that show it, and a reply kept since then may be sent again: the daemon is asked for that one.
 fn send_reply(me: EntityId, parent: EntityId, text: String) -> Sending {
     Box::pin(async move {
-        let answered = store::message(parent).map(|(_, (_, _, routing))| routing.priority());
-        let priority = reply_priority(answered)?;
-        let mc = MessageContext { reply_to: Some(parent), ..Default::default() };
-        session::while_writing(ops::post_message(&graph(), me, &text, priority, mc)).await
+        match store::message(parent) {
+            Some((_, (_, _, routing))) => post_reply(me, parent, &text, Some(routing.priority())).await,
+            None => send_followed_reply(me, parent, text).await,
+        }
     })
+}
+
+/// Posts `text` as `me`'s reply to `parent` as [`send_reply`] does, for a page that may not hold `parent`
+/// in its store: the daemon is asked for it.
+pub fn send_followed_reply(me: EntityId, parent: EntityId, text: String) -> Sending {
+    Box::pin(async move {
+        let followed = graph()
+            .follow::<(PlacementView, MessageRoutingView)>(parent)
+            .await
+            .context("the message this answers could not be read, so nothing was sent")?;
+        let answered = match followed {
+            Followed::Held { found: (_, routing), .. } => Some(routing.priority()),
+            Followed::NotHeld => None,
+        };
+        post_reply(me, parent, &text, answered).await
+    })
+}
+
+/// Posts `text` as `me`'s reply to `parent`, whose priority was read as `answered` ([`reply_priority`]), and
+/// succeeds only once the daemon has it.
+async fn post_reply(
+    me: EntityId,
+    parent: EntityId,
+    text: &str,
+    answered: Option<Result<MessagePriority, PropertyAccessError>>,
+) -> anyhow::Result<EntityId> {
+    let priority = reply_priority(answered)?;
+    let mc = MessageContext { reply_to: Some(parent), ..Default::default() };
+    session::while_writing(ops::post_message(&graph(), me, text, priority, mc)).await
 }
 
 /// The priority a reply is posted at, that of the message it answers: `answered` is that message's
 /// as it was read, none where the page finds no such message. One that could not be read refuses the
 /// reply before anything is sent, since a reply at a priority made up for it would misstate it.
-pub fn reply_priority(
-    answered: Option<Result<MessagePriority, PropertyAccessError>>,
-) -> anyhow::Result<MessagePriority> {
+fn reply_priority(answered: Option<Result<MessagePriority, PropertyAccessError>>) -> anyhow::Result<MessagePriority> {
     match answered {
         Some(read) => read.context("the priority of what this answers could not be read, so nothing was sent"),
         None => bail!("this page finds no such message to answer, so nothing was sent"),
