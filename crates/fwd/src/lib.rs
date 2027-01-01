@@ -37,6 +37,7 @@ use std::time::Duration;
 
 mod agent_context;
 mod claude_code;
+mod codex;
 mod dev_runner;
 mod intentions;
 pub mod mcp;
@@ -5735,10 +5736,10 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     subject::words(agent)
                 );
             }
-            if !mcp::caller::ISSUER.issued(&subject) {
+            if !codex::ISSUER.issued(&subject) {
                 bail!(
                     "`{subject}` is not {}; {}",
-                    mcp::caller::A_THREADS_SUBJECT,
+                    codex::A_THREADS_SUBJECT,
                     claude_code::principals::TAKES_ONE_OVER_BY_ITSELF
                 );
             }

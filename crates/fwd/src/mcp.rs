@@ -27,7 +27,7 @@ pub mod person;
 mod tools;
 mod transport;
 
-use crate::{runs_in, App, Captured, Command, Format, Output, PrincipalCommand};
+use crate::{codex, runs_in, App, Captured, Command, Format, Output, PrincipalCommand};
 use ankurah::EntityId;
 use anyhow::{anyhow, bail, Context as _, Result};
 use caller::{Caller, Thread};
@@ -472,10 +472,10 @@ fn help(args: &Map<String, Value>) -> Result<Value> {
 /// another build or path report another, the thread would otherwise get a second principal, its
 /// inbox and its work split between two. A retired principal counts for nothing here, so a person
 /// who retires the old one lets the thread be made anew; no command moves a principal to another
-/// session. It is a rule of this door's alone: a thread's id is its own in every session, where the
-/// own thread of another harness's session may have the same id in each (`subject::MAIN`).
+/// session. It is a rule of this door's alone: a Codex thread's id is its own in every session, where
+/// the own thread of another harness's session may have the same id in each (`subject::MAIN`).
 async fn refuse_split(graph: &ProjectGraph, caller: &Thread) -> Result<()> {
-    let calling = caller::ISSUER.agent(&caller.session, &caller.thread)?;
+    let calling = codex::ISSUER.agent(&caller.session, &caller.thread)?;
     for p in ops::principals(graph).await? {
         // A retired principal does not split the thread: the person retired it.
         if !p.active().unwrap_or(false) {
