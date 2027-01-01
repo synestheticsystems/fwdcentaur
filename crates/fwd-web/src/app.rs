@@ -186,7 +186,11 @@ fn Header(scope: PageScope) -> impl IntoView {
 /// and not sent yet.
 #[component]
 pub fn ReloadBar() -> impl IntoView {
-    let (unsaved, newer) = (session::may_hold_unsaved(), session::newer_build());
+    reload_bar(session::may_hold_unsaved(), session::newer_build())
+}
+
+/// The bar, drawn by whether the page may hold an `unsaved` change and by the `newer` build there is.
+fn reload_bar(unsaved: ArcRwSignal<bool>, newer: ArcRwSignal<Option<String>>) -> impl IntoView {
     move || {
         asks_to_reload(unsaved.get(), newer.get(), session::locked()).map(|ReloadAsked { says, button, builds }| {
             view! {
@@ -417,19 +421,16 @@ fn Connection() -> impl IntoView {
 mod tests {
     use super::*;
 
-    /// The bar as the page draws it now.
-    fn bar() -> String {
-        Owner::new().with(|| view! { <ReloadBar/> }.to_html())
-    }
-
     /// The bar shows nothing until the page may hold a change that was not saved, and then says so,
     /// that nothing more is saved, and how to go on, with the button that loads the page again.
     #[test]
     fn the_bar_asks_for_a_reload_once_the_page_may_show_a_change_that_was_not_saved() {
-        assert!(!bar().contains("reload-bar"), "{}", bar());
-        session::may_hold_unsaved().set(true);
-        let drawn = bar();
-        session::may_hold_unsaved().set(false);
+        let bar = |unsaved| {
+            let (unsaved, newer) = (ArcRwSignal::new(unsaved), ArcRwSignal::new(None));
+            Owner::new().with(|| reload_bar(unsaved, newer).to_html())
+        };
+        assert!(!bar(false).contains("reload-bar"), "{}", bar(false));
+        let drawn = bar(true);
         for said in [
             "class=\"reload-bar\"",
             "this page may show a change that was not saved",

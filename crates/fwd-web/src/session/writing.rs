@@ -43,6 +43,22 @@ pub async fn while_writing<T>(operation: impl Future<Output = anyhow::Result<T>>
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "cloud")]
+    use {
+        super::{may_hold_unsaved, while_writing, write},
+        crate::app::ReloadBar,
+        crate::session::{connections::Connections, graph, held_to_connection, CONNECTIONS, GRAPH},
+        ankurah::policy::DEFAULT_CONTEXT,
+        ankurah::signals::{Mut, Subscribe},
+        ankurah::{Node, PermissiveAgent},
+        ankurah_storage_sqlite::SqliteStorageEngine,
+        fwd_core::model::{PrincipalKind, RelationView},
+        fwd_core::ops,
+        fwd_core::project_graph::{ProjectGraph, ProjectGraphError},
+        leptos::prelude::*,
+        std::sync::Arc,
+    };
+
     use std::ops::Range;
     use std::path::{Path, PathBuf};
 
@@ -135,5 +151,66 @@ mod tests {
         assert_eq!(operations(through), [("claim".to_string(), true), ("reword".to_string(), true)]);
         let beside = "ops::claim(&graph, me).await; ops::text(said); fwd_core::dormancy::wrote(&there, by)";
         assert_eq!(operations(beside), [("claim".to_string(), false), ("wrote".to_string(), false)]);
+    }
+
+    /// The graph's own answer to a write that did not go through.
+    #[cfg(feature = "cloud")]
+    #[track_caller]
+    fn answer(refused: anyhow::Result<()>) -> ProjectGraphError {
+        refused.expect_err("the write is answered as done").downcast().expect("the graph's own answer")
+    }
+
+    /// A server's page puts a task in a scope, and its connection is lost and back before the commit is
+    /// over: the page then holds the change, and no one has confirmed it. The bar stands from then on, and
+    /// whatever the page starts next is refused, also the same change again, which by itself would find
+    /// the task in the scope already, commit nothing and answer that it is done.
+    ///
+    /// It is the page's own way from the gate to the bar: its graph, held to the connections the page
+    /// counts, and the signal the bar is drawn by. Each of these a page has once, so this is the one test
+    /// that sets them.
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn a_change_that_may_be_unsaved_raises_the_bar_and_stops_every_write_of_the_page() -> anyhow::Result<()> {
+        let storage = SqliteStorageEngine::open_in_memory().await?;
+        let node = Node::new_durable(Arc::new(storage), PermissiveAgent::new());
+        node.wait_ready().await?;
+        let held =
+            ProjectGraph::ensure(node.context_async(DEFAULT_CONTEXT).await?, uuid::Uuid::new_v4(), "alpha").await?;
+        let by = ops::ensure_principal(&held, "person", "Person", PrincipalKind::Human, None).await?;
+        let scope = ops::CreateScope { title: "Docs".into(), ..Default::default() };
+        let scope = ops::create_scope(&held, by, scope).await?;
+        let task =
+            ops::create_task(&held, by, ops::CreateTask { title: "Move me".into(), ..Default::default() }).await?;
+
+        let connected = Mut::new(true);
+        assert!(
+            CONNECTIONS.set(Connections::of(&connected.read())).is_ok(),
+            "the page's connections are counted already"
+        );
+        assert!(GRAPH.set(held_to_connection(held.clone())).is_ok(), "the page has a graph already");
+        let bar = || Owner::new().with(|| view! { <ReloadBar/> }.to_html());
+        let change = async || ops::change_scopes(&graph(), by, task, &[scope], &[]).await;
+        write(async { Ok(()) }).await?;
+        assert!(!bar().contains("reload-bar"), "the bar stands before anything happened");
+
+        // The page's queries hear of the change as its commit ends, and the connection goes then.
+        let relations = held.query_all::<RelationView>()?;
+        relations.wait_initialized().await?;
+        let lost = relations.subscribe(move |_| {
+            connected.set(false);
+            connected.set(true);
+        });
+        assert!(matches!(answer(write(change()).await), ProjectGraphError::MayNotHaveReached(None)));
+        drop(lost);
+
+        assert!(may_hold_unsaved().get_untracked(), "the page does not know that it may hold an unsaved change");
+        assert!(bar().contains("this page may show a change that was not saved"), "{}", bar());
+        change().await.expect("by itself the same change finds itself made, and commits nothing");
+        assert!(matches!(answer(write(change()).await), ProjectGraphError::WritesStopped));
+        assert!(matches!(answer(while_writing(change()).await), ProjectGraphError::WritesStopped));
+        let other = ops::CreateScope { title: "Hosting".into(), ..Default::default() };
+        let made = write(ops::create_scope(&graph(), by, other)).await;
+        assert!(matches!(answer(made.map(drop)), ProjectGraphError::WritesStopped));
+        Ok(())
     }
 }
