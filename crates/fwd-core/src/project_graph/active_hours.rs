@@ -1,8 +1,9 @@
 //! The records of the hours in which a session's agents ran commands (`model::ActiveHour`), as
 //! `crate::active_hours` reads them: one hour's in a project, which every command of an agent looks for
 //! first, and a session's in every project, since its agents act in several and the record names only the
-//! one its command ran in. Both name the record's own properties, so they read nothing while the node
-//! holds no such record, when the store's engine would load the whole store (`held`).
+//! one its command ran in. Both name the record's own properties, and the store's engine would load the
+//! whole store for that while the node holds no such record, so each first asks whether it holds one, by a
+//! read of one record at most, and reads no more where it does not (`held`).
 
 use super::selections::{among_texts, equals};
 use super::ProjectGraph;

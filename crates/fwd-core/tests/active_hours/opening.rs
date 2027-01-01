@@ -44,6 +44,6 @@ async fn an_hour_is_refused_where_the_graphs_writes_have_stopped() -> Result<()>
 
     let next = active_hours::open(&gated, &session, TEN + HOUR).await;
     assert!(matches!(next, Err(ProjectGraphError::WritesStopped)), "{next:?}");
-    assert_eq!(recorded(&alpha).await?, [("kite7:s1".to_string(), TEN)], "the second hour is recorded");
+    assert_eq!(recorded(&alpha).await?, [("kite7:s1".to_string(), TEN)], "the hour that was refused is not recorded");
     Ok(())
 }

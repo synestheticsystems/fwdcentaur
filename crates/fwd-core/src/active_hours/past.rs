@@ -2,11 +2,15 @@
 //! which an agent of a session wrote, by what it made, edited or ended and when. An hour in which its agents
 //! only read shows in no record and is not found. [`record`] writes each once, in the project whose records
 //! show it, with the mark of what a migration made (`model::Migrated`), which tells it from an hour that a
-//! command opened ([`super::open`]).
+//! command opened ([`super::open`]). It knows no moment from which hours were recorded: it takes every hour
+//! that the records show and the project has no record of, whenever the act was, so also one that a command
+//! could not open.
 //!
 //! Who wrote a record and when is taken from what the record holds and never guessed. A record that carries
 //! the mark of a migration is passed over, since a migration names as its writer whom another record led it
-//! to; so is an edit that names no editor, and an ending taken back, which holds no time.
+//! to; so is an edit that names no editor, and an ending taken back, which holds no time. An hour is the
+//! session's that its writer is bound to now: no record says which session used the principal then, so where
+//! that was another, or a person who typed its name, the hour is one that the session did not work in.
 
 use super::recorded_under;
 use crate::calendar::hour_of;
@@ -44,7 +48,8 @@ pub struct Recorded {
 /// How many hours of the past a project holds of one session.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Counts {
-    /// Those of `held` that the project held no record of before this run.
+    /// Those of `held` that the project held no record of before this run: what two readings of the store tell
+    /// apart, so that an hour which another run recorded meanwhile is one of them too.
     pub written: usize,
     /// Every one the project holds, each once, whichever run recorded it. An hour that a command opened too is
     /// none of them.
@@ -73,9 +78,11 @@ pub struct NotAllRecorded {
 }
 
 /// Records in `graph`'s project each active hour that its records show and that it has no record of yet, for
-/// the session by its key as it is now. Run again it records nothing more, and after a run that was cut off
-/// only what that one left. What it gives is counted from the store once it has written, and so is whether a
-/// transaction was kept: a commit can be answered with an error although the store has it.
+/// the session by its key as it is now. Run again it records only what the records have come to show since, and
+/// after a run that was cut off what that one left; two runs at once may each record the same hour. The hours
+/// it gives are counted from the store, read before it writes and after, and so is whether a transaction was
+/// kept: a commit can be answered with an error although the store has it. What is left out is counted as the
+/// records are read, before it writes.
 pub async fn record(graph: &ProjectGraph) -> Result<Recorded> {
     let mut keys = KeysNow::default();
     let Shown { sessions, left_out } = shown(graph, &mut keys).await?;

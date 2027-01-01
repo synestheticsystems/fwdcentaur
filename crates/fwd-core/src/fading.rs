@@ -14,7 +14,8 @@ use std::collections::BTreeSet;
 /// session's next active hour, however long that is.
 ///
 /// `hours` are the session's active hours from that of `last_use` on, or from an earlier one on
-/// (`active_hours::of_session`): from a later one on, hours that age the thing would be missing.
+/// (`active_hours::of_session`). The first that counts is the one after the hour of the use, so that from any
+/// later one on hours that age the thing may be missing.
 pub fn age(last_use: i64, hours: &BTreeSet<i64>) -> usize {
     let used_in = hour_of(last_use);
     hours.iter().rev().take_while(|hour| **hour > used_in).count()

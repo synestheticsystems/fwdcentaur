@@ -543,12 +543,17 @@ enum AdminCommand {
     /// active hours, as its records show them: once in each project, after the first install of a build
     /// that keeps them.
     ///
-    /// An hour is taken from who made, edited or ended a record, and when; one in which an agent only
-    /// read shows nowhere and is not found, and no writer is guessed. Each is marked as written by a
-    /// migration. Running it again writes nothing twice, and finishes a run that was cut off. It prints,
-    /// for each session that the project holds such an hour of, how many it wrote and how many the project
-    /// holds, and counts the principals it left out because their conversation is recorded for more than
-    /// one session.
+    /// It writes every hour that the records show and the project does not hold, whenever the act was. An
+    /// hour is taken from who made, edited or ended a record, and when, and is the session's that the
+    /// writer is bound to now; one in which an agent only read shows nowhere and is not found, and no
+    /// writer is guessed. Each is marked as written by a migration. Running it again finishes a run that
+    /// was cut off, and writes nothing unless the records have changed since and show more. Run it one at a
+    /// time in a project: two at once may each write the same hour.
+    ///
+    /// It prints, for each session that the project holds such an hour of, how many it wrote and how many
+    /// the project holds. `held` counts each hour once, and none that a command of the session recorded
+    /// too. It also counts the principals it left out because their conversation is recorded for more than
+    /// one session, with their hours: one in which two of them wrote is counted for each.
     RecordPastHours,
     /// Copy every project's graph, with the files beside it in the data folder, into a new dated
     /// folder while the daemon runs, and remove the oldest backups beyond --keep.

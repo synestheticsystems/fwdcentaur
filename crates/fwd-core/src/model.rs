@@ -1022,14 +1022,15 @@ pub struct SessionConversation {
 // ActiveHour
 
 /// That a session was at work in an hour of the clock: an agent of it, its own thread or a subagent, ran
-/// an fwd command in that hour, a read among them (`crate::active_hours`). A session's active hours are
-/// what how fresh a thing is to the session is measured in (docs/DECISIONS.md, D288, "A row on the
-/// Current Session page shows how fresh it is, by a small age and a subtle colour, measured in the
-/// session's active hours"). The first such command of an hour in a project makes it, and nothing
-/// changes it afterwards. Two first commands at once may each make one, and a session whose agents act in
-/// several projects has one in each, so whoever counts a session's hours counts the distinct ones. An hour
-/// from before fwd kept any is made once from what the agents wrote in it, and carries [`Migrated`]
-/// (`crate::active_hours::past`); one that has a record of each kind is an hour that a command opened.
+/// an fwd command in that hour, a read among them (`crate::active_hours`). How fresh a thing is to a
+/// session is measured in the session's active hours (docs/DECISIONS.md, D288, "A row on the Current
+/// Session page shows how fresh it is, by a small age and a subtle colour, measured in the session's
+/// active hours"). The first such command of an hour in a project makes it, for the session by the key
+/// that command finds, and nothing changes it afterwards. Two first commands at once may each make one,
+/// so may one after the session's key has changed, and a session whose agents act in several projects has
+/// one in each, so whoever counts a session's hours counts the distinct ones. An hour that no command
+/// recorded, as none was before fwd kept any, is made from what the agents wrote in it, and carries
+/// [`Migrated`] (`crate::active_hours::past`); one that has a record of each kind is an hour that a command opened.
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 #[component(no_ffi)]
 pub struct ActiveHour {
