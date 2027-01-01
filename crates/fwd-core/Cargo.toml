@@ -42,7 +42,7 @@ wasm = [
 # bindings for every component in the build that takes them, fwd-core's included, so fwd-core sets up
 # its own scaffolding and its string enums derive `uniffi::Enum`, so that their getters cross the FFI.
 # uniffi's `tokio` feature runs the derive's generated operations on the Tokio runtime.
-# fwd-core builds with it against Ankurah 0.10.2; no build of fwd and no step of its checks turns it
+# fwd-core builds with it against Ankurah 0.10.3; no build of fwd and no step of its checks turns it
 # on.
 uniffi = ["ankurah/uniffi", "dep:uniffi"]
 
