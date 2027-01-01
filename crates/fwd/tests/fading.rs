@@ -171,7 +171,8 @@ async fn a_caller_of_no_known_session_and_a_name_of_no_one_session_are_refused()
         assert!(said.contains(&format!("ever bound to an agent of the session {name}")), "{said}");
     }
     let said = refused(&project, PERSON, &["session", "fading", "s1"])?;
-    assert!(said.contains("the key of several sessions, claude-code:s1, kite7:s1: name one"), "{said}");
+    let several = "Several sessions have the key s1: claude-code:s1, kite7:s1. Name one by its full id.";
+    assert!(said.contains(several), "{said}");
     Ok(())
 }
 

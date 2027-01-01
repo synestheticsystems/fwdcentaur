@@ -12,7 +12,7 @@ use fwd_core::model::PrincipalView;
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::reason::ago;
 use fwd_core::rules::short_id;
-use fwd_core::session_view::one_line;
+use fwd_core::session_view::{one_line, several_have};
 use fwd_core::subject::{Agent, Session, SessionFound, SessionName};
 use fwd_core::working_set::{Holder, Known};
 use serde_json::{json, Map, Value};
@@ -83,8 +83,7 @@ impl HeldBySession {
                 bail!("no fwd principal was ever bound to an agent of the session {}, so it holds nothing", named.name)
             }
             SessionFound::Several(sessions) => {
-                let each: Vec<String> = sessions.iter().map(Session::to_string).collect();
-                bail!("`{}` is the key of several sessions, {}: name one by its full id", named.name, each.join(", "))
+                bail!("{} Name one by its full id.", several_have(&named.name, &sessions))
             }
         };
         let things = last_uses::read(graph, &known, &session)

@@ -91,14 +91,11 @@ fn never_bound() -> String {
 /// nothing tells it how one names itself.
 const ALL_RETIRED: &str = "Every fwd principal bound to this session has retired.";
 
-/// What the view says of a key alone, `name`, that is the key of each of `sessions`: their full ids,
-/// each of which has a view of its own.
-fn several_have(name: &SessionName, sessions: &[Session]) -> String {
+/// What is said of a key alone, `name`, that is the key of each of `sessions`: their full ids. It is said here
+/// to the person, and by `fwd session fading` to whoever names a session so, in the same words.
+pub fn several_have(name: &SessionName, sessions: &[Session]) -> String {
     let each: Vec<String> = sessions.iter().map(Session::to_string).collect();
-    format!(
-        "Several sessions have the key {name}: {}. This view shows none of them; each has its own under its full id.",
-        each.join(", ")
-    )
+    format!("Several sessions have the key {name}: {}.", each.join(", "))
 }
 
 /// The view of one session at one moment. It holds no reading of the present and no count of the times it
@@ -343,7 +340,10 @@ impl Held {
     pub fn document(&self, page: &str) -> Document {
         let mut lines = self.records.person.lines();
         let which = match &self.session.found {
-            SessionFound::Several(sessions) => Some(several_have(&self.session.name, sessions)),
+            SessionFound::Several(sessions) => Some(format!(
+                "{} This view shows none of them; each has its own under its full id.",
+                several_have(&self.session.name, sessions)
+            )),
             _ if self.has_active_principal() => None,
             _ if self.records.retired.is_empty() => Some(never_bound()),
             _ => Some(ALL_RETIRED.into()),
