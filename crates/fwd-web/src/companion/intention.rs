@@ -235,8 +235,9 @@ enum Written<T> {
     /// The connection to the daemon dropped while it was written, so the daemon may have it or not,
     /// whether the act was made in the page's own store or failed there.
     Unconfirmed,
-    /// Nothing was written, for this reason: the act was refused, or the connection was lost before
-    /// it began.
+    /// The act was refused, or the connection was lost before it began, as the reason says. On a
+    /// server's page, whose graph answers itself what became of a write, the reason is also the graph's
+    /// answer that the act may not have been saved, which sends the person to reload the page.
     Failed(anyhow::Error),
 }
 
@@ -274,7 +275,7 @@ fn written<T>(made: Option<Result<(), String>>, done: anyhow::Result<T>) -> Writ
 /// stamp, so one that fails is logged.
 fn stamp(there: ProjectGraph, by: EntityId) {
     spawn_local(async move {
-        if let Err(e) = fwd_core::dormancy::wrote(&there, by).await {
+        if let Err(e) = session::write(fwd_core::dormancy::wrote(&there, by)).await {
             tracing::warn!("could not record that {} wrote from this page: {e}", by.to_base64());
         }
     });

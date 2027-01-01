@@ -217,28 +217,27 @@ fn ScopeForm(scope: Option<EntityId>, draft: Draft) -> impl IntoView {
         busy.set(true);
         saved.set(false);
         spawn_local(async move {
-            let done = match (scope, maker) {
-                (Some(id), _) => {
-                    let edit = edit(&stored, &shown);
-                    if edit.is_empty() {
-                        Ok(None)
-                    } else {
-                        let edited = ops::edit_scope(&graph(), id, edit).await;
-                        if let (Ok(()), Some(me)) = (&edited, maker) {
-                            session::wrote(me);
+            // An edit that changes nothing is found so by what the page holds, so it goes through `write` too.
+            let done = session::write(async {
+                match (scope, maker) {
+                    (Some(id), _) => {
+                        let edit = edit(&stored, &shown);
+                        if edit.is_empty() {
+                            return Ok(None);
                         }
-                        edited.map(|()| None)
+                        ops::edit_scope(&graph(), id, edit).await?;
+                        maker.into_iter().for_each(session::wrote);
+                        Ok(None)
                     }
-                }
-                (None, Some(maker)) => {
-                    let made = ops::create_scope(&graph(), maker, create(&shown)).await;
-                    if made.is_ok() {
+                    (None, Some(maker)) => {
+                        let made = ops::create_scope(&graph(), maker, create(&shown)).await?;
                         session::wrote(maker);
+                        Ok(Some(made))
                     }
-                    made.map(Some)
+                    (None, None) => Ok(None),
                 }
-                (None, None) => Ok(None),
-            };
+            })
+            .await;
             busy.try_set(false);
             match done {
                 Ok(made) => {

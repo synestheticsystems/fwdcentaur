@@ -221,9 +221,11 @@ pub fn DecisionRow(state: ThreadState, at: RowAt) -> impl IntoView {
         let new = successor.get_untracked();
         spawn_local(async move {
             let done = match (mv, new) {
-                (DecisionMove::Supersede, Some(new)) => ops::supersede_decision(&graph(), me, id, new, &why).await,
+                (DecisionMove::Supersede, Some(new)) => {
+                    session::write(ops::supersede_decision(&graph(), me, id, new, &why)).await
+                }
                 (DecisionMove::Supersede, None) => Err(anyhow::anyhow!("choose the ruling that replaces it")),
-                _ => ops::move_decision(&graph(), me, id, mv, &why).await.map(|_| ()),
+                _ => session::write(ops::move_decision(&graph(), me, id, mv, &why)).await.map(|_| ()),
             };
             match done {
                 Ok(()) => {
@@ -354,7 +356,9 @@ const COMMENT: Editor = Editor { placeholder: "comment on this decision", send: 
 fn send_comment(me: EntityId, decision: EntityId, text: String) -> Sending {
     Box::pin(async move {
         let mc = MessageContext { decision_id: Some(decision), ..Default::default() };
-        ops::post_message(&graph(), me, &text, MessagePriority::Next, mc).await.map_err(|e| e.to_string())
+        session::write(ops::post_message(&graph(), me, &text, MessagePriority::Next, mc))
+            .await
+            .map_err(|e| e.to_string())
     })
 }
 
