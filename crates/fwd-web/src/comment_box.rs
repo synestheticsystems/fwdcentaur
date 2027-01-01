@@ -46,7 +46,9 @@ pub fn CommentBox(about: Subject) -> impl IntoView {
         let Some(me) = session::me().filter(|_| !comment.is_empty()) else { return };
         text.set(String::new());
         spawn_local(async move {
-            match ops::post_message(&graph(), me, &comment, MessagePriority::Next, about.context()).await {
+            match session::write(ops::post_message(&graph(), me, &comment, MessagePriority::Next, about.context()))
+                .await
+            {
                 Ok(_) => {
                     session::wrote(me);
                     error.set(None);

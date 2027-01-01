@@ -1,6 +1,7 @@
 //! A graph's writes held to a connection (`fwd_core::project_graph`, `write_gate`): what the graph
 //! answers for each way a commit can go, held against what the node that keeps the records has once
-//! it is over, and which writes of which graphs the gate holds. The client's node and the server's
+//! it is over and what the client would show; which writes of which graphs the gate holds; and that
+//! nothing more is written once the client may hold a change that no other node has. The client's node and the server's
 //! stand in this process, joined by what a socket would carry, where a commit can be refused, lost
 //! on its way, or kept and its answer lost.
 
@@ -8,12 +9,15 @@ use ankurah::core::connector::{PeerSender, SendError};
 use ankurah::error::MutationError;
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::proto::{NodeMessage, NodeRequestBody, NodeResponse, NodeResponseBody};
+use ankurah::signals::Peek;
 use ankurah::{EntityId, Node, PermissiveAgent};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
-use fwd_core::model::{FormerId, FormerIdView};
+use fwd_core::model::{FormerId, FormerIdView, PrincipalKind, RelationView};
+use fwd_core::ops;
 use fwd_core::project_graph::{ProjectGraph, ProjectGraphError};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -47,6 +51,8 @@ enum Answer {
     MayNotHaveReached {
         with_error: bool,
     },
+    /// Nothing more is written.
+    Stopped,
 }
 
 impl Answer {
@@ -61,6 +67,7 @@ impl Answer {
             Err(ProjectGraphError::MayNotHaveReached(cause)) => {
                 Answer::MayNotHaveReached { with_error: cause.is_some() }
             }
+            Err(ProjectGraphError::WritesStopped) => Answer::Stopped,
             Err(other) => panic!("{other}"),
         }
     }
@@ -105,16 +112,23 @@ impl Joined {
     async fn to(server: &SqliteNode, up: Option<u64>, commit: Commit, up_after: Option<u64>) -> Result<Joined> {
         let client = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
         let joined = Joined { client, server: server.clone(), commit, up: Arc::new(Mutex::new(up)), up_after };
+        joined.connect().await?;
+        joined.client.wait_ready().await?;
+        Ok(joined)
+    }
+
+    /// Joins the two nodes, for the first time or again.
+    async fn connect(&self) -> Result<()> {
         let (to_server, mut asked) = mpsc::unbounded_channel();
         let (to_client, mut answered) = mpsc::unbounded_channel();
-        let asking = joined.clone();
+        let asking = self.clone();
         tokio::spawn(async move {
             while let Some(message) = asked.recv().await {
                 let joined = asking.clone();
                 tokio::spawn(async move { joined.carry(message).await });
             }
         });
-        let client = joined.client.clone();
+        let client = self.client.clone();
         tokio::spawn(async move {
             while let Some(message) = answered.recv().await {
                 let client = client.clone();
@@ -122,10 +136,10 @@ impl Joined {
             }
         });
         let way = |to: &SqliteNode, messages| Box::new(Way { to: to.id, messages });
-        joined.client.register_peer(server.presence().await?, way(server, to_server)).await?;
-        server.register_peer(joined.client.presence().await?, way(&joined.client, to_client)).await?;
-        joined.client.wait_ready().await?;
-        Ok(joined)
+        self.server.deregister_peer(self.client.id);
+        self.client.register_peer(self.server.presence().await?, way(&self.server, to_server)).await?;
+        self.server.register_peer(self.client.presence().await?, way(&self.client, to_client)).await?;
+        Ok(())
     }
 
     /// Takes a message to the server, and a commit as `self.commit` says.
@@ -195,7 +209,9 @@ async fn write(graph: &ProjectGraph) -> Result<(), ProjectGraphError> {
 
 /// Each way a commit can go, by the connection that is up before it and the one that is up after it:
 /// what the gated graph answers, and whether the server has the record. The graph calls a write saved
-/// only where the server has it, and says that nothing was sent only where nothing was.
+/// only where the server has it, and says that nothing was sent only where nothing was. Where the
+/// commit succeeded and may have reached no one, the client shows the record all the same, and that
+/// way alone ends its writes.
 #[tokio::test]
 async fn a_gated_graph_calls_a_write_saved_only_when_one_connection_was_up_throughout() -> Result<()> {
     let may_not = |with_error| Answer::MayNotHaveReached { with_error };
@@ -222,10 +238,25 @@ async fn a_gated_graph_calls_a_write_saved_only_when_one_connection_was_up_throu
         let uuid = Uuid::new_v4();
         let hosted = ProjectGraph::ensure(server.context_async(DEFAULT_CONTEXT).await?, uuid, "alpha").await?;
         let joined = Joined::to(&server, up, commit, up_after).await?;
-        let graph = ProjectGraph::open(joined.client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
+        let told = Arc::new(AtomicUsize::new(0));
+        let on_shut = told.clone();
+        let graph = ProjectGraph::open(joined.client.context_async(DEFAULT_CONTEXT).await?, uuid)
+            .await?
+            .with_write_gate(joined.gate(), move || {
+                on_shut.fetch_add(1, Ordering::Relaxed);
+            });
+        let shown = graph.query_all::<FormerIdView>()?;
+        shown.wait_initialized().await?;
 
-        assert_eq!(Answer::of(write(&graph.with_write_gate(joined.gate())).await), answer, "{way}");
+        assert_eq!(Answer::of(write(&graph).await), answer, "{way}");
         assert_eq!(hosted.all::<FormerIdView>().await?.len(), usize::from(kept), "the server's records: {way}");
+        let stops = answer == may_not(false);
+        if stops {
+            assert_eq!(shown.peek().len(), 1, "what the client shows: {way}");
+        }
+        assert_eq!(told.load(Ordering::Relaxed), usize::from(stops), "told that writing stopped: {way}");
+        let next = Answer::of(graph.write(async { Ok(()) }).await);
+        assert_eq!(next, if stops { Answer::Stopped } else { Answer::Saved }, "the next operation: {way}");
     }
     Ok(())
 }
@@ -247,7 +278,7 @@ async fn the_gate_holds_a_projects_renaming_and_the_graphs_the_gated_graph_gives
 
     let up = Arc::new(Mutex::new(None));
     let gate = up.clone();
-    let gated = alpha.clone().with_write_gate(move || *gate.lock().expect("no test panicked holding it"));
+    let gated = alpha.clone().with_write_gate(move || *gate.lock().expect("no test panicked holding it"), || {});
     let of_beta = gated.projects().await?.into_iter().find(|project| project.name == "beta").expect("beta is listed");
     let gated_beta = gated.graph_of_project(&of_beta);
     assert_eq!(Answer::of(gated.rename("gamma").await), Answer::NotConnected);
@@ -262,4 +293,112 @@ async fn the_gate_holds_a_projects_renaming_and_the_graphs_the_gated_graph_gives
     assert_eq!(names().await?, ["beta", "gamma"]);
     assert_eq!(beta.all::<FormerIdView>().await?.len(), 2);
     Ok(())
+}
+
+/// A person puts a task in a scope, the connection is lost as the change is sent, and it comes back.
+/// The server does not have the change, and the client shows it. Asked again, the operation finds the
+/// task in the scope already and commits nothing, so that by itself it would answer that the change is
+/// made: run through the graph it is refused, without having begun.
+#[tokio::test]
+async fn an_operation_that_would_find_a_change_only_the_client_has_is_refused() -> Result<()> {
+    let server = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+    let uuid = Uuid::new_v4();
+    let hosted = ProjectGraph::ensure(server.context_async(DEFAULT_CONTEXT).await?, uuid, "alpha").await?;
+    let by = ops::ensure_principal(&hosted, "person", "Person", PrincipalKind::Human, None).await?;
+    let scope = ops::CreateScope { title: "Docs".into(), ..Default::default() };
+    let scope = ops::create_scope(&hosted, by, scope).await?;
+    let task = ops::create_task(&hosted, by, ops::CreateTask { title: "Move me".into(), ..Default::default() }).await?;
+
+    let joined = Joined::to(&server, Some(1), Commit::SentToNoOne, Some(2)).await?;
+    let graph = ProjectGraph::open(joined.client.context_async(DEFAULT_CONTEXT).await?, uuid)
+        .await?
+        .with_write_gate(joined.gate(), || {});
+    let shown = graph.query_all::<RelationView>()?;
+    shown.wait_initialized().await?;
+    let change = || ops::change_scopes(&graph, by, task, std::slice::from_ref(&scope), &[]);
+    let answer = |changed: Result<()>| {
+        Answer::of(changed.map_err(|e| e.downcast::<ProjectGraphError>().expect("the graph's own answer")))
+    };
+
+    assert_eq!(answer(graph.write(change()).await), Answer::MayNotHaveReached { with_error: false });
+    joined.connect().await?;
+    assert_eq!(ops::worked_in(&hosted, task).await?, [], "the server has the change");
+    assert_eq!(shown.peek().len(), 1, "the client shows the change");
+    assert_eq!(ops::worked_in(&graph, task).await?, [scope], "the client's reads answer with the change");
+
+    assert_eq!(answer(change().await), Answer::Saved, "by itself the operation no longer ends without a commit");
+    let mut begun = false;
+    let again = graph.write(async {
+        begun = true;
+        change().await
+    });
+    assert_eq!(answer(again.await), Answer::Stopped);
+    assert!(!begun, "the operation began");
+    Ok(())
+}
+
+/// Once the gate is shut, no commit passes it, on a new connection or the old one, also of an
+/// operation run by itself, of a renaming, and of the graph of another project that the gated graph
+/// gave before.
+#[tokio::test]
+async fn once_shut_the_gate_refuses_every_commit_of_the_graphs_that_share_it() -> Result<()> {
+    let node = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+    let context = node.context_async(DEFAULT_CONTEXT).await?;
+    let alpha = ProjectGraph::ensure(context.clone(), Uuid::new_v4(), "alpha").await?;
+    let beta = ProjectGraph::ensure(context, Uuid::new_v4(), "beta").await?;
+    // Another connection is up each time the gate asks, until `up` is held still.
+    let (up, still) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(1)));
+    let (count, step) = (up.clone(), still.clone());
+    let gated = alpha
+        .clone()
+        .with_write_gate(move || Some(count.fetch_add(step.load(Ordering::Relaxed), Ordering::Relaxed) as u64), || {});
+    let of_beta = gated.projects().await?.into_iter().find(|project| project.name == "beta").expect("beta is listed");
+    let gated_beta = gated.graph_of_project(&of_beta);
+
+    assert_eq!(Answer::of(write(&gated).await), Answer::MayNotHaveReached { with_error: false });
+    still.store(0, Ordering::Relaxed);
+    assert_eq!(Answer::of(write(&gated).await), Answer::Stopped);
+    assert_eq!(Answer::of(gated.rename("gamma").await), Answer::Stopped);
+    assert_eq!(Answer::of(write(&gated_beta).await), Answer::Stopped);
+    assert_eq!(Answer::of(gated_beta.write(async { Ok(()) }).await), Answer::Stopped);
+    assert_eq!(alpha.all::<FormerIdView>().await?.len(), 1);
+    assert!(beta.all::<FormerIdView>().await?.is_empty());
+    Ok(())
+}
+
+/// A graph whose writes are held to no connection, as the daemon's page has: a commit that the lost
+/// connection sent to no one is answered as it always was, and the next operation runs.
+#[tokio::test]
+async fn a_graph_without_a_gate_runs_every_operation_whatever_became_of_the_one_before() -> Result<()> {
+    let server = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+    let uuid = Uuid::new_v4();
+    let hosted = ProjectGraph::ensure(server.context_async(DEFAULT_CONTEXT).await?, uuid, "alpha").await?;
+    let joined = Joined::to(&server, Some(1), Commit::Kept, Some(1)).await?;
+    let graph = ProjectGraph::open(joined.client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
+    let sent_to_no_one = async {
+        let trx = graph.begin();
+        let former = FormerId { project: graph.project(), former: "written".into(), record: EntityId::random() };
+        trx.create(&former).await?;
+        joined.lose();
+        trx.commit().await
+    };
+    assert_eq!(Answer::of(graph.write(sent_to_no_one).await), Answer::Saved);
+    assert!(hosted.all::<FormerIdView>().await?.is_empty(), "the server has the first record");
+    joined.connect().await?;
+    assert_eq!(Answer::of(graph.write(write(&graph)).await), Answer::Saved);
+    assert_eq!(hosted.all::<FormerIdView>().await?.len(), 1, "the server has the second");
+    Ok(())
+}
+
+/// What a person reads where a change may not have been saved, of either kind, and where nothing more
+/// is: each sends them to load the page again, and none to look at what the page shows before that.
+#[test]
+fn a_person_is_told_to_reload_the_page_before_they_look() {
+    let lost = MutationError::General("the answer was lost".into());
+    for cause in [None, Some(Box::new(lost))] {
+        assert!(ProjectGraphError::MayNotHaveReached(cause)
+            .to_string()
+            .ends_with("reload the page, then look before sending it again"));
+    }
+    assert!(ProjectGraphError::WritesStopped.to_string().contains("until it is reloaded"));
 }

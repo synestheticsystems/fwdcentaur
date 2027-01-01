@@ -26,7 +26,7 @@ pub use daemon::wallboard_node;
 #[cfg(not(feature = "cloud"))]
 pub use daemon::{boot, page_address, refresh_projects};
 pub use restarts::{booted_on, follow_restarts, newer_build, reload};
-pub use writing::while_writing;
+pub use writing::{may_hold_unsaved, while_writing, write};
 
 use crate::route::Route;
 use ankurah::{EntityId, Node};
@@ -152,7 +152,7 @@ pub fn me() -> Option<EntityId> {
 /// shown: it moves the principal in no picker until its next write stamps it.
 pub fn wrote(me: EntityId) {
     spawn_local(async move {
-        if let Err(e) = fwd_core::dormancy::wrote(&graph(), me).await {
+        if let Err(e) = write(fwd_core::dormancy::wrote(&graph(), me)).await {
             tracing::warn!("could not record that {} wrote from this page: {e}", me.to_base64());
         }
     });
@@ -249,10 +249,11 @@ async fn start(
 
 /// `graph`, its writes held to the page's connection where a server that people sign in to keeps
 /// the records, and not a daemon on this machine: what the page wrote while the connection was down
-/// would live in the page's memory alone, and go with it.
+/// would live in the page's memory alone, and go with it. Once the page may hold such a change, its
+/// writes stop and it says so ([`may_hold_unsaved`]).
 fn held_to_connection(graph: ProjectGraph) -> ProjectGraph {
     #[cfg(feature = "cloud")]
-    let graph = graph.with_write_gate(|| CONNECTIONS.get()?.up());
+    let graph = graph.with_write_gate(|| CONNECTIONS.get()?.up(), || may_hold_unsaved().set(true));
     graph
 }
 
