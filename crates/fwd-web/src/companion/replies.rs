@@ -228,11 +228,15 @@ impl Replies {
         }
     }
 
-    /// The person is done with `apart`.
+    /// The person is done with `apart`. A reply beside an Answer goes alone: what that holds was typed there since,
+    /// also where it is the same words.
     pub fn dismiss(&mut self, apart: KeptApart) {
         match apart {
             KeptApart::Typed(question) => {
                 self.typed.remove(&question);
+            }
+            KeptApart::Sent(reply) if self.get(reply).is_some_and(|kept| kept.beside) => {
+                self.sent.remove(&reply);
             }
             KeptApart::Sent(reply) => self.let_go(reply),
         }
@@ -471,11 +475,12 @@ mod tests {
     /// "The top one." is sent from the Answer of question 1, whose row stays, and "The bottom one." is typed there
     /// before the first is refused: the first stands beside the Answer, which keeps what was typed, and stays
     /// there as that is sent and confirmed. It goes once it is confirmed itself, sent again from beside the Answer
-    /// or from it, or dismissed. Without the row, each stands apart.
+    /// or from it, or dismissed, which leaves its words in the Answer where they were typed there again. Without
+    /// the row, each stands apart.
     #[test]
     fn a_reply_that_failed_stands_beside_an_answer_that_holds_other_words() {
         let refused = || anyhow!("the connection to the daemon is lost, so nothing was sent");
-        for done_with in ["sent again", "typed and sent", "dismissed"] {
+        for done_with in ["sent again", "typed and sent", "typed and dismissed", "dismissed"] {
             let mut replies = Replies::default();
             replies.type_answer(id(1), QUESTION.into(), "The top one.".into());
             let top = answer(&mut replies, 1, "The top one.");
@@ -504,6 +509,12 @@ mod tests {
                     let again = answer(&mut replies, 1, "The top one.");
                     assert_eq!(replies.beside_answer(id(1)), [], "it stands twice");
                     replies.end(again, Ok(()));
+                }
+                "typed and dismissed" => {
+                    replies.type_answer(id(1), QUESTION.into(), "The top one.".into());
+                    replies.dismiss(KeptApart::Sent(top));
+                    assert_eq!(replies.in_answer(id(1)), "The top one.", "the Answer is emptied with it");
+                    replies.type_answer(id(1), QUESTION.into(), String::new());
                 }
                 _ => replies.dismiss(KeptApart::Sent(top)),
             }
