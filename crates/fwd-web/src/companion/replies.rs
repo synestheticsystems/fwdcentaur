@@ -81,6 +81,9 @@ pub struct Reply {
     /// None while it is being sent; then the error it ended with, which says why the daemon has not
     /// confirmed it.
     pub ended: Option<anyhow::Error>,
+    /// Whether a send of it ended unconfirmed, or one of the reply from the same box whose place it took, so
+    /// that the page's own store may hold that one, whatever became of the sends after it.
+    left_unconfirmed: bool,
     /// For one sent from the panel, what empties its box there, which holds the words by itself; the box of a
     /// question's row shows what is kept here.
     empty_box: Option<EmptyBox>,
@@ -117,9 +120,10 @@ impl Replies {
         if self.sent_from_answer(question).is_some_and(Reply::sending) {
             return None;
         }
+        let left_unconfirmed = self.sent_from_answer(question).is_some_and(|before| before.left_unconfirmed);
         self.let_ended_go(question, SentFrom::Row);
         let (named, send) = (NamedBy::Answered(title), message_row::send_followed_reply);
-        let reply = Reply { named, words, send, ended: None, empty_box: None };
+        let reply = Reply { named, words, send, ended: None, left_unconfirmed, empty_box: None };
         Some(self.keep(question, SentFrom::Row, reply))
     }
 
@@ -149,6 +153,7 @@ impl Replies {
             Ok(()) => self.let_go(reply),
             Err(why) => {
                 if let Some(reply) = self.sent.get_mut(&reply) {
+                    reply.left_unconfirmed |= session::left_unconfirmed(&why);
                     reply.ended = Some(why);
                 }
             }
@@ -165,7 +170,8 @@ impl Replies {
             Ok(()) => self.let_ended_go(to, from),
             Err(why) if session::left_unconfirmed(&why) => {
                 let ReplyEnded { words, send, empty_box, .. } = ended;
-                let kept = Reply { named, words, send, ended: Some(why), empty_box: Some(empty_box) };
+                let kept =
+                    Reply { named, words, send, ended: Some(why), left_unconfirmed: true, empty_box: Some(empty_box) };
                 self.let_ended_go(to, from);
                 self.keep(to, from, kept);
             }
@@ -202,12 +208,13 @@ impl Replies {
         self.sent.get(&reply)
     }
 
-    /// Whether a reply to `thing`, or to a message in its thread in the panel, ended unconfirmed, so that the
-    /// thread may hold this page's own copy of it, which the daemon never had.
-    pub fn unconfirmed_in(&self, thing: EntityId) -> bool {
-        self.sent.iter().any(|(reply, kept)| {
-            (reply.to == thing || reply.opened() == thing) && kept.ended.as_ref().is_some_and(session::left_unconfirmed)
-        })
+    /// Whether a thread may hold this page's own copy of a reply kept here, which the daemon never had: a send
+    /// of it was left unconfirmed, and what it was written under, or what was open then, is in the thread, which
+    /// `in_thread` says of either.
+    pub fn unconfirmed_in(&self, in_thread: impl Fn(EntityId) -> bool) -> bool {
+        self.sent
+            .iter()
+            .any(|(reply, kept)| kept.left_unconfirmed && (in_thread(reply.to) || in_thread(reply.opened())))
     }
 
     /// The replies kept here that were sent from the panel.
@@ -511,7 +518,7 @@ mod tests {
             let kept = replies.get(reply).unwrap();
             assert_eq!((&kept.named, kept.words.as_str()), (&question(), "The bottom one."));
             assert_eq!(replies.in_answer(id(1)), "", "the row's box has the panel's words");
-            assert!(replies.unconfirmed_in(id(1)) && !replies.unconfirmed_in(id(2)));
+            assert!(replies.unconfirmed_in(|at| at == id(1)) && !replies.unconfirmed_in(|at| at == id(2)));
             match done_with {
                 "dismissed" => replies.dismiss(KeptApart::Sent(reply)),
                 _ => replies.ended_in_panel(id(1), question(), ended(None)),
@@ -530,7 +537,7 @@ mod tests {
         let ended = |to, why: ProjectGraphError| ReplyEnded { to: id(to), ..ended(Some(why.into()), Arc::new(|| ())) };
         let mut replies = Replies::default();
         replies.ended_in_panel(id(7), task(), ended(7, ProjectGraphError::NotConnected));
-        assert!(apart(&replies, &[]).is_empty() && !replies.unconfirmed_in(id(7)), "it was refused");
+        assert!(apart(&replies, &[]).is_empty() && !replies.unconfirmed_in(|at| at == id(7)), "it was refused");
 
         for to in [1, 7] {
             replies.ended_in_panel(id(7), task(), ended(to, ProjectGraphError::MayNotHaveReached(None)));
@@ -538,14 +545,14 @@ mod tests {
         assert_eq!(replies.apart(Some(&waiting_on(&[1])), &[id(7)]), [], "shown apart while their boxes are");
         let kept = apart(&replies, &[1]);
         assert_eq!(kept.len(), 2, "{kept:?}");
-        assert!(!replies.unconfirmed_in(id(2)));
+        assert!(!replies.unconfirmed_in(|at| at == id(2)));
         for (kept, to) in kept.into_iter().zip([1, 7]).rev() {
             let KeptApart::Sent(reply) = kept else { panic!("{kept:?} was sent") };
             assert_eq!((reply.to, reply.opened()), (id(to), id(7)));
             assert_eq!(replies.get(reply).map(|reply| &reply.named), Some(&task()));
-            assert!(replies.unconfirmed_in(id(7)));
+            assert!(replies.unconfirmed_in(|at| at == id(7)));
             replies.dismiss(kept);
         }
-        assert!(apart(&replies, &[1]).is_empty() && !replies.unconfirmed_in(id(7)), "kept once dismissed");
+        assert!(apart(&replies, &[1]).is_empty() && !replies.unconfirmed_in(|at| at == id(7)), "kept once dismissed");
     }
 }

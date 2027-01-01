@@ -12,8 +12,10 @@
 //! author names them as [`author`] does.
 
 mod author;
+mod in_thread;
 
 pub use author::{author, author_beside};
+pub use in_thread::is_in_thread_of;
 
 use crate::companion::mark::decorative_mark;
 use crate::followed::Answer;
