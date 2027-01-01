@@ -277,8 +277,8 @@ pub enum Lost {
         "the connection to the daemon on port {port} closed while this command ran, so what it wrote may not have reached the daemon; look (fwd task show, fwd message show) before writing it again"
     )]
     Unconfirmed { port: u16 },
-    /// As [`Lost::Unconfirmed`], for a command whose second run finishes what the first began, a
-    /// task's move to another project, which finds made what it made and makes the rest, so that
+    /// As [`Lost::Unconfirmed`], for a command whose second run finishes what the first began, such
+    /// as a task's move to another project, which finds made what it made and makes the rest, so that
     /// running it again is the way on.
     #[error(
         "the connection to the daemon on port {port} closed while this command ran, so what it wrote may not all have reached the daemon; run the same command again, which finishes what this one began"
@@ -363,7 +363,7 @@ impl Client {
     }
 
     /// Runs `work` as [`Client::while_writing`] does, for a command whose second run finishes what
-    /// the first began (a task's move to another project), which ends with [`Lost::Unfinished`]
+    /// the first began (such as a task's move to another project), which ends with [`Lost::Unfinished`]
     /// where that ends with [`Lost::Unconfirmed`], since running it again is safe.
     pub async fn while_finishing<T>(&self, work: impl Future<Output = Result<T>>) -> Result<T> {
         self.writing(work, Lost::Unfinished { port: self.pf.port }).await

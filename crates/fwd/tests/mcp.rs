@@ -1,15 +1,20 @@
 //! The daemon's MCP endpoint (crates/fwd/src/mcp.rs; task jDv1EY7K), called by a real MCP client,
 //! rmcp's Streamable HTTP client, against a scratch daemon of each test's own: the lead's and an
 //! implementer's work through it, each call attributed to the thread whose metadata it carries, and
-//! the same refusals the CLI gives, which the tests compare with the CLI's own where they can.
+//! the same refusals the CLI gives, which the tests compare with the CLI's own where they can; and the
+//! active hour that a thread's first call opens for its session.
+
+#[path = "common/clock.rs"]
+mod clock;
 
 #[path = "common/environment.rs"]
 mod environment;
 
 use anyhow::{anyhow, Result};
+use clock::early_in_an_hour;
 use fwd_core::anchoring::git;
 use fwd_core::daemon::{self, Autostart};
-use fwd_core::model::AgentRole;
+use fwd_core::model::{ActiveHourView, AgentRole};
 use fwd_core::ops;
 use fwd_core::project::{NamedProject, Paths};
 use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorCode, RequestMetaObject};
@@ -755,5 +760,35 @@ async fn a_web_page_cannot_reach_the_endpoint() -> Result<()> {
     assert!(from_page.starts_with("HTTP/1.1 403"), "{from_page}");
     let from_process = send(None)?;
     assert!(from_process.starts_with("HTTP/1.1 200"), "{from_process}");
+    Ok(())
+}
+
+/// A thread's first tool call of an hour opens the hour for the thread's session, a read that makes no
+/// principal among them, and a call of a thread it spawned, which is of the same session, adds no record.
+/// What the endpoint answers of itself is no command, and opens none.
+#[tokio::test]
+async fn a_threads_first_call_of_an_hour_opens_it_for_its_session() -> Result<()> {
+    early_in_an_hour();
+    let s = Scratch::new()?;
+    let client = s.client().await?;
+    let shown = s.json(&["project", "show"])?;
+    let project = NamedProject { id: serde_json::from_value(shown["id"].clone())?, name: "mcp".into() };
+    let paths = Paths { runtime_dir: s.dir.path().join("run"), data_dir: s.dir.path().join("data") };
+    let joined = daemon::ensure_daemon(&paths, &project, Autostart::Never).await?;
+    let sessions = async || {
+        let hours = joined.graph.all::<ActiveHourView>().await?;
+        Ok::<_, anyhow::Error>(hours.iter().map(|hour| hour.session()).collect::<Result<Vec<_>, _>>()?)
+    };
+
+    let lead = Thread::top("019f2d3a-0000-7000-8000-0000000000c1");
+    ok(&client, &lead, "whoami", json!({})).await?;
+    assert_eq!(sessions().await?, [""; 0]);
+    ok(&client, &lead, "task_list", json!({})).await?;
+    assert!(s.bound_to(&lead.subject())?.is_empty(), "the read made a principal");
+    assert_eq!(sessions().await?, [format!("codex:{}", lead.session)]);
+
+    let spawned = Thread::spawned("019f2d3a-0000-7000-8000-0000000000c2", &lead);
+    ok(&client, &spawned, "task_create", json!({"title": "Retry on disconnect"})).await?;
+    assert_eq!(sessions().await?, [format!("codex:{}", lead.session)]);
     Ok(())
 }

@@ -115,6 +115,7 @@ fn fwds_own_components_find_their_definitions_and_add_only_what_came_to_fwd_afte
             use_once::<Migrated>(&context).await,
             use_once::<FormerId>(&context).await,
             use_once::<SessionConversation>(&context).await,
+            use_once::<ActiveHour>(&context).await,
         ];
         let in_project = components_in_project().into_iter().map(|component| component.label);
         let left_out: Vec<&str> = in_project.filter(|label| !used.contains(label)).collect();
@@ -127,12 +128,19 @@ fn fwds_own_components_find_their_definitions_and_add_only_what_came_to_fwd_afte
             )],
             gone: Vec::new(),
             added: vec![
+                "component activehour, named ActiveHour".into(),
                 "component memory, named Memory".into(),
+                "declaration of hour by activehour, required".into(),
                 "declaration of last_used by relation, optional".into(),
+                "declaration of project by activehour, required".into(),
+                "declaration of session by activehour, required".into(),
+                "property hour of activehour, kept by lww as i64".into(),
                 "property last_used of relation, kept by lww as i64".into(),
+                "property project of activehour, kept by lww as entityid".into(),
+                "property session of activehour, kept by lww as string".into(),
             ],
-            records: 3,
-            events: 4,
+            records: 10,
+            events: 11,
         };
         assert_eq!(
             opened.change_to(&Catalog::of(&copy)),
