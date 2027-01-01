@@ -92,7 +92,7 @@
 
 use crate::messages::MessageParts;
 use crate::model::*;
-use crate::query::with_string;
+use crate::query::{selecting, starting, with_string};
 use crate::routing::ADDRESSED_GIVES;
 use ankurah::ankql::ast::{Parsed, Predicate, Selection};
 use ankurah::component::Component;
@@ -127,8 +127,8 @@ pub use transaction::ProjectTransaction;
 
 use ownership::Owner;
 use selections::{
-    among, answers_to, equals, named_by_start, open_questions_by, open_questions_to, relations_to_any, selecting,
-    starting, touching, unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
+    among, answers_to, equals, named_by_start, open_questions_by, open_questions_to, relations_to_any, touching,
+    unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
 };
 use write_gate::WriteGate;
 

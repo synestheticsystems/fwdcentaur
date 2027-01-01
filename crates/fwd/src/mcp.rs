@@ -16,9 +16,10 @@
 //! A caller acts as one principal in each project. A thread's first call that needs an actor there, a
 //! write or a read of its own inbox or tasks, makes the agent bound to it, once, however many such
 //! calls arrive together ([`Operations::attach`]); a thread that names itself first with
-//! `principal_add` is made as it says. A person's first write makes their own principal, and their
-//! reads make no one. Calls that discover projects (`project_list`) or say who calls (`whoami`) make
-//! no one either.
+//! `principal_add` is made as it says. A person has their own principal from the first in a project made
+//! for them; in one that has none for them, as an older one may, their first write makes it. Their reads
+//! make no one. Calls that discover projects (`project_list`) or say who calls (`whoami`) make no one
+//! either.
 
 pub mod caller;
 mod catalog;
@@ -283,9 +284,10 @@ impl Operations {
                     Command::Principal { command: PrincipalCommand::Add { .. } | PrincipalCommand::Succeed { .. } }
                 );
             // Any other command that writes acts as the caller's principal, made on the first such
-            // call. A thread's is made for a read of its own inbox or tasks too, so that what is sent
-            // to it from then on finds it; a person's is not, so that every read of theirs only reads:
-            // until they write nothing is assigned to them or waits for them there.
+            // call where there is none. A thread's is made for a read of its own inbox or tasks too, so
+            // that what is sent to it from then on finds it; a person's is not, so that every read of
+            // theirs only reads: a project made for them has theirs from the first, and in one that has
+            // none for them nothing is assigned to them or waits for them until they write.
             let needs_actor = match caller {
                 Caller::Thread(_) => (writes && !names_itself) || crate::reads_about_caller(&command),
                 Caller::Person(_) => writes,

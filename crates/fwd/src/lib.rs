@@ -26,7 +26,7 @@ use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
 use fwd_core::question_priority;
 use fwd_core::rules::{self, DecisionMove, Verb};
 use fwd_core::session_key::{self, Key, Origin};
-use fwd_core::subject::{self, AgentIds};
+use fwd_core::subject::{self, AgentIds, Session};
 use fwd_core::task_move;
 use fwd_core::working_set::Holder;
 use serde::{Deserialize, Serialize};
@@ -478,8 +478,9 @@ enum Command {
         /// A budget of characters for the whole output, a guard for when the agent holds more than
         /// can be taken in: past it records are left out, ready tasks first and active tasks last,
         /// and the last line says so, and by how much it is too long when leaving out every record
-        /// is not enough. 10000 with --format hook, the most Claude Code keeps of a SessionStart
-        /// hook's output; none otherwise.
+        /// is not enough. Before any record goes, what the text tells the agent of keeping its lists
+        /// true becomes one short line, which may be enough. 10000 with --format hook, the most Claude
+        /// Code keeps of a SessionStart hook's output; none otherwise.
         #[arg(long)]
         max_chars: Option<usize>,
         /// The sections to print, commas between several: `questions` (those asked of the agent and
@@ -747,7 +748,7 @@ enum PrincipalCommand {
     /// --project-wide the whole project, and is refused where it would serve nothing, and where
     /// another principal that is not retired serves that scope, or the whole project, naming it;
     /// another role frees what a triage agent served. Lead is refused where another that is not
-    /// retired holds it bound to an agent of the same Claude Code session, naming it.
+    /// retired holds it bound to an agent of the same session, naming it.
     Role {
         /// The agent's name, or its id.
         #[arg(allow_hyphen_values = true)]
@@ -1650,9 +1651,9 @@ enum SessionCommand {
     /// which fwd reads as the agent that runs it. For any other command it prints nothing, and the
     /// command runs as it would without the plugin. It needs no project and starts no daemon.
     Stamp,
-    /// The person's view of a Claude Code session, for a pane beside the chat: what the session's
-    /// agents, its own thread and its subagents, hold in every project, as one JSON document on one
-    /// line, each record with its text and what the person can do from it.
+    /// The person's view of a session, for a pane beside the chat: what the session's agents, its own
+    /// thread and its subagents, hold in every project, as one JSON document on one line, each
+    /// record with its text and what the person can do from it.
     ///
     /// Each section stands once, for the whole session, in this order: Active Intentions, those of
     /// the session's own thread; Waiting On You, the questions its agents asked the person that the
@@ -1668,10 +1669,14 @@ enum SessionCommand {
     ///
     /// It reads for the person this machine's identity file names (`fwd init --handle`), or the
     /// person --as or FWD_AS names by a name or a principal's id, from any directory, and writes no
-    /// record of the project's work. No visible text holds an id, and an action acts as the
+    /// record of the project's work. No visible text holds a record's id, and an action acts as the
     /// person's principal it names by its id.
     View {
-        /// The Claude Code session's id.
+        /// The session: its key, or the id of any of its recorded conversations, which a harness may
+        /// show as the session's; or its full id, `<issuer>:<key>`, the part before the slash of the
+        /// `subject` that `fwd principal list --all --format json` gives, in which a conversation's
+        /// id stands in for the key as well. A key that several sessions have names none of them, and
+        /// the view then says each one's full id.
         session: String,
         /// Print the document again whenever it differs from the last one printed, as the daemon's
         /// live queries tell of a change, never on a timer, until the process is stopped; an empty
@@ -1789,10 +1794,10 @@ impl App {
         &self.graph
     }
 
-    /// The key of the Claude Code session the command runs in, where it carries no agent's stamp and
-    /// so may come from any of the session's agents ([`bound_session`]).
-    fn unstamped_session(&self) -> Option<&str> {
-        self.session_key.as_ref().filter(|_| self.subject.is_none()).map(|key| key.id.as_str())
+    /// The session the command runs in, where it carries no agent's stamp and so may come from any of
+    /// the session's agents ([`bound_session`]).
+    fn unstamped_session(&self) -> Option<Session> {
+        self.session_key.as_ref().filter(|_| self.subject.is_none()).map(session_keyed)
     }
 
     /// Whose working set the command reads (`fwd context`, `fwd intention list --active`), and who
@@ -1807,8 +1812,8 @@ impl App {
 
     /// Whom a read that may name a principal (`--for`) is about: the one `named` names, as for any
     /// caller ([`principal_for`]); for `me` or no name the caller, by the principal the command acts
-    /// as. None where it acts as no one, as a signed-in person does until their first write in the
-    /// project: whoever acts as no one holds nothing and is told nothing.
+    /// as. None where it acts as no one, as a signed-in person does in a project that has no principal
+    /// for them, until their first write there: whoever acts as no one holds nothing and is told nothing.
     async fn about(&self, named: Option<&str>) -> Result<Option<EntityId>> {
         match named.filter(|name| *name != "me") {
             Some(name) => principal_for(self, Some(name)).await.map(Some),
@@ -2416,9 +2421,9 @@ pub async fn main() -> Result<()> {
         fail_in_one_line(anyhow!(PANE_ONLY))
     }
     if let Some(deadline) = agent_context::deadline() {
-        agent_context::within(deadline, run_cli()).await
+        agent_context::within(deadline, run_and_explain()).await
     }
-    match run_cli().await {
+    match run_and_explain().await {
         Err(error) if pane => fail_in_one_line(error),
         Err(error) if error.is::<session_view::Ended>() => ended(error),
         // A command whose daemon went away while it ran ends at once, with the exit of a command
@@ -2492,8 +2497,23 @@ fn format_of(cli: &Cli) -> Format {
     cli.format.unwrap_or(if std::io::stdout().is_terminal() { Format::Text } else { Format::Json })
 }
 
-/// Parses the command line and runs the command it names.
-async fn run_cli() -> Result<()> {
+/// Runs the command line ([`run_cli`]) and adds to an error that ends it what is the same whichever
+/// read of the command raised it: first what the agent's harness alone can say of it
+/// (`claude_code::with_its_own_way_out`), which finds the error by its type; then, where the command
+/// was placed, where it ran, and that what it suggests runs there (`runs_in::RanIn::failure`), which
+/// can make a new error of its text.
+async fn run_and_explain() -> Result<()> {
+    let mut ran_in = None;
+    let ran = run_cli(&mut ran_in).await;
+    ran.map_err(claude_code::with_its_own_way_out).map_err(|error| match ran_in {
+        Some(ran_in) => ran_in.failure(error),
+        None => error,
+    })
+}
+
+/// Parses the command line and runs the command it names, saying in `ran_in` where, once it is
+/// placed.
+async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     let matches = Cli::command().try_get_matches().unwrap_or_else(|e| agent_context::old_name::never_offered(e).exit());
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     // The plugin's hook runs before every Bash command of every Claude Code session on the machine,
@@ -2809,8 +2829,8 @@ async fn run_cli() -> Result<()> {
                         }
                         None => match &cli.act_as {
                             Some(handle) => {
-                                let session = session_here(&client).await?.map(|key| key.id);
-                                refuse_unstamped(&client.graph, session.as_deref(), typed_as.as_deref()).await?;
+                                let session = session_here(&client).await?.as_ref().map(session_keyed);
+                                refuse_unstamped(&client.graph, session.as_ref(), typed_as.as_deref()).await?;
                                 Some(act_as(&client.graph, handle).await?)
                             }
                             None => None,
@@ -2911,82 +2931,76 @@ async fn run_cli() -> Result<()> {
         eprintln!("{MOVE_WAITS}")
     });
     let mut placed = client.while_connected(placing).await?;
-    // A failure once the command is placed says where it ran, and what it suggests runs there
-    // (`runs_in::RanIn::failure`).
-    let ran_in = placed.ran_in();
-    let ran = async move {
-        let (resolved, client) = match &placed.project {
-            Whose::Other(there) => {
-                let project = NamedProject { id: there.uuid, name: there.name.clone() };
-                let client = daemon::ensure_daemon(&paths, &project, autostart(&cli)?).await?;
-                (Resolved { project, ..resolved }, client)
-            }
-            Whose::This => (resolved, client),
-        };
-        let calling = Calling { subject, session_key, typed_as, thread_hook, scope_typed };
-        let mut app = connect(&cli, paths, resolved, client, format, calling, placed.typed).await?;
-        app.moving = placed.moving.take();
-        if let Whose::Other(there) = &placed.project {
-            app.place_in(&placed.because, &there.name);
+    *ran_in = Some(placed.ran_in());
+    let (resolved, client) = match &placed.project {
+        Whose::Other(there) => {
+            let project = NamedProject { id: there.uuid, name: there.name.clone() };
+            let client = daemon::ensure_daemon(&paths, &project, autostart(&cli)?).await?;
+            (Resolved { project, ..resolved }, client)
         }
-        // A hook that acts for no one prints nothing, and so does the hook of a retired principal, which
-        // marks nothing read either, so that what a retired agent left unread still reaches whoever comes
-        // after it, as a question a retired triage agent never heard of reaches the next one (task
-        // Wbkkwpyq; docs/design/agents-and-inbox.md, rule 5 of the routing rules).
-        if hook {
-            let active = match app.acting {
-                Some(me) => app.graph().get::<PrincipalView>(me).await?.active()?,
-                None => false,
-            };
-            if !active {
-                return Ok(());
-            }
-        }
-        let words = command_words(&matches).0;
-        let writes = joining || WRITES_TOO.contains(&words.as_str());
-        let stamping = stamps(joining, &words);
-        refuse_by_identity(&app, &cli.command, writes).await?;
-        // The watch takes the connection for itself, to open it again when the daemon restarts; it
-        // writes nothing, so it makes no one belong.
-        if let Command::Watch { for_handle, timeout, count } = cli.command {
-            let who = principal_for(&app, for_handle.as_deref()).await?;
-            if let Some(guidance) = lead_guidance(app.graph(), who, app.scope).await? {
-                eprintln!("{guidance}");
-            }
-            say_unbound(&app).await?;
-            // The watch ends the process itself, after its last line or an error (`watch::run`).
-            match watch::run(app, who, timeout.map(Duration::from_secs), count).await {}
-        }
-        let command = cli.command;
-        if app.format == Format::Pane {
-            return pressed(&app, command, joining, stamping).await;
-        }
-        let body = run_as_caller(&app, command, joining, stamping);
-        // A command whose daemon goes away while it runs ends within a bound and says so, rather than
-        // with Ankurah's words for a read that found no daemon (`Client::while_connected`). One that
-        // writes also ends so whenever its socket closed while it ran, even when it succeeded, since
-        // a commit its node made meanwhile reached no daemon (`Client::while_writing`). `inbox pop`
-        // writes, marking what it prints as read, but runs as a read: a mark that reached no daemon
-        // only brings the same notifications back at the next pop, while Claude Code drops what a
-        // hook printed when the hook exits 7, and the notifications whose mark did reach the daemon
-        // would reach no one.
-        // A move run again finishes what it began, so its loss says to run it again.
-        let client = app.client.as_ref().expect("the CLI connected through its client");
-        let stamped = if words == "task move" {
-            client.while_finishing(body).await
-        } else if writes && words != "inbox pop" {
-            client.while_writing(body).await
-        } else {
-            client.while_connected(body).await
-        }?;
-        // A stamp the daemon never got ended the command above as a lost write does. One that failed
-        // with the socket open failed after the command's work was made, and a bare error would invite
-        // running the command again, which would make the work twice: the error says that the work
-        // is recorded.
-        stamped.context(STAMP_FAILED)
+        Whose::This => (resolved, client),
+    };
+    let calling = Calling { subject, session_key, typed_as, thread_hook, scope_typed };
+    let mut app = connect(&cli, paths, resolved, client, format, calling, placed.typed).await?;
+    app.moving = placed.moving.take();
+    if let Whose::Other(there) = &placed.project {
+        app.place_in(&placed.because, &there.name);
     }
-    .await;
-    ran.map_err(|error| ran_in.failure(error))
+    // A hook that acts for no one prints nothing, and so does the hook of a retired principal, which
+    // marks nothing read either, so that what a retired agent left unread still reaches whoever comes
+    // after it, as a question a retired triage agent never heard of reaches the next one (task
+    // Wbkkwpyq; docs/design/agents-and-inbox.md, rule 5 of the routing rules).
+    if hook {
+        let active = match app.acting {
+            Some(me) => app.graph().get::<PrincipalView>(me).await?.active()?,
+            None => false,
+        };
+        if !active {
+            return Ok(());
+        }
+    }
+    let words = command_words(&matches).0;
+    let writes = joining || WRITES_TOO.contains(&words.as_str());
+    let stamping = stamps(joining, &words);
+    refuse_by_identity(&app, &cli.command, writes).await?;
+    // The watch takes the connection for itself, to open it again when the daemon restarts; it
+    // writes nothing, so it makes no one belong.
+    if let Command::Watch { for_handle, timeout, count } = cli.command {
+        let who = principal_for(&app, for_handle.as_deref()).await?;
+        if let Some(guidance) = lead_guidance(app.graph(), who, app.scope).await? {
+            eprintln!("{guidance}");
+        }
+        say_unbound(&app).await?;
+        // The watch ends the process itself, after its last line or an error (`watch::run`).
+        match watch::run(app, who, timeout.map(Duration::from_secs), count).await {}
+    }
+    let command = cli.command;
+    if app.format == Format::Pane {
+        return pressed(&app, command, joining, stamping).await;
+    }
+    let body = run_as_caller(&app, command, joining, stamping);
+    // A command whose daemon goes away while it runs ends within a bound and says so, rather than
+    // with Ankurah's words for a read that found no daemon (`Client::while_connected`). One that
+    // writes also ends so whenever its socket closed while it ran, even when it succeeded, since
+    // a commit its node made meanwhile reached no daemon (`Client::while_writing`). `inbox pop`
+    // writes, marking what it prints as read, but runs as a read: a mark that reached no daemon
+    // only brings the same notifications back at the next pop, while Claude Code drops what a
+    // hook printed when the hook exits 7, and the notifications whose mark did reach the daemon
+    // would reach no one.
+    // A move run again finishes what it began, so its loss says to run it again.
+    let client = app.client.as_ref().expect("the CLI connected through its client");
+    let stamped = if words == "task move" {
+        client.while_finishing(body).await
+    } else if writes && words != "inbox pop" {
+        client.while_writing(body).await
+    } else {
+        client.while_connected(body).await
+    }?;
+    // A stamp the daemon never got ended the command above as a lost write does. One that failed
+    // with the socket open failed after the command's work was made, and a bare error would invite
+    // running the command again, which would make the work twice: the error says that the work
+    // is recorded.
+    stamped.context(STAMP_FAILED)
 }
 
 /// A command an action of the session view runs ([`pane_runs`]), pressed in a pane (`--format
@@ -3141,10 +3155,16 @@ async fn key_here(client: &Client, conversation: &str, app_session: Option<&str>
     let finding = session_key::find(&client.graph, conversation, app_session, claude_code::app_record_here);
     let found = client.while_connected(finding).await?;
     if let Some(recording) = found.recording {
-        say_left_behind(&client.while_finishing(recording.write(&client.graph)).await?);
+        say_left_behind(&client.while_finishing(recording.write(&client.graph, &claude_code::ISSUER)).await?);
     }
     tracing::debug!("the Claude Code session is keyed by {} ({:?})", found.key.id, found.key.origin);
     Ok(found.key)
+}
+
+/// The session `key` is the key of, as the subjects of its agents name it: Claude Code's, the only
+/// one whose commands carry the ids a key is found from ([`key_here`]).
+fn session_keyed(key: &Key) -> Session {
+    claude_code::ISSUER.session(&key.id)
 }
 
 /// Says, on standard error, each principal a move to its session's key left behind, naming the one
@@ -3315,8 +3335,8 @@ async fn caller(
             // as the person, whose inbox an agent would otherwise read as its own (task JFASz_E2):
             // a read about the graph alone runs, and what it may not do is refused
             // ([`refuse_by_identity`]).
-            let session = calling.session_key.as_ref().map(|key| key.id.as_str());
-            let no_one = cli.act_as.is_none() && bound_session(graph, session).await?.is_some();
+            let session = calling.session_key.as_ref().map(session_keyed);
+            let no_one = cli.act_as.is_none() && bound_session(graph, session.as_ref()).await?.is_some();
             let (me, me_handle) = match cli.act_as.as_deref().filter(|_| !names_itself) {
                 Some(handle) => {
                     let me = act_as(graph, handle).await?;
@@ -3508,7 +3528,7 @@ pub(crate) async fn refuse_by_identity(app: &App, command: &Command, writes: boo
         }
         Some(_) => {}
         None if writes || (app.acting.is_none() && reads_about_caller(command)) => {
-            refuse_unstamped(app.graph(), app.unstamped_session(), app.typed_as.as_deref()).await?
+            refuse_unstamped(app.graph(), app.unstamped_session().as_ref(), app.typed_as.as_deref()).await?
         }
         None => {}
     }
@@ -3531,28 +3551,44 @@ pub(crate) async fn refuse_by_identity(app: &App, command: &Command, writes: boo
 /// any other command the plugin does not stamp. The session's hooks are not refused so: each
 /// carries the agent whose hook fired in the hook's JSON, and a command given `--format hook`
 /// without that JSON is refused as any other, until 2026-09-30 let through because the hooks acted
-/// by FWD_AS. `session` is the key of the session the command runs in ([`App::unstamped_session`]).
-async fn refuse_unstamped(graph: &ProjectGraph, session: Option<&str>, typed_as: Option<&str>) -> Result<()> {
+/// by FWD_AS. `session` is the session the command runs in ([`App::unstamped_session`]).
+async fn refuse_unstamped(graph: &ProjectGraph, session: Option<&Session>, typed_as: Option<&str>) -> Result<()> {
     if typed_as.is_some() {
         return Ok(());
     }
     match bound_session(graph, session).await? {
-        Some((session, bound)) => bail!(subject::unstamped(&session, &bound)),
+        Some((session, bound)) => bail!(subject::unstamped(session.key(), &bound)),
         None => Ok(()),
     }
 }
 
-/// The Claude Code session a command runs in, by its key `session` ([`App::unstamped_session`]), and the name
-/// of a principal of the project bound to one of its agents, when one is: a command there that
-/// carries no agent's stamp may come from any of the session's agents, so neither FWD_AS, which each
-/// of them inherits, nor the person says whom it acts for.
-async fn bound_session(graph: &ProjectGraph, session: Option<&str>) -> Result<Option<(String, String)>> {
+/// `session`, the session a command runs in ([`App::unstamped_session`]), and the name of a
+/// principal of the project bound to one of its agents, when one is: a command there that carries
+/// no agent's stamp may come from any of the session's agents, so neither FWD_AS, which each of them
+/// inherits, nor the person says whom it acts for. The session is asked for whole, its issuer with
+/// its key, so that a principal of another issuer's session under the same key neither refuses a
+/// command nor lets one through; and a principal whose subject cannot be read is an error, never
+/// taken for none of the session's, which would let the command through.
+async fn bound_session<'a>(
+    graph: &ProjectGraph,
+    session: Option<&'a Session>,
+) -> Result<Option<(&'a Session, String)>> {
     let Some(session) = session else { return Ok(None) };
-    let principals = ops::principals(graph).await?;
-    match subject::of_session(&principals, session).first() {
-        Some(bound) => Ok(Some((session.to_string(), bound.handle()?))),
-        None => Ok(None),
+    for principal in ops::principals(graph).await? {
+        if session.binds(&principal).with_context(|| subject_not_read(&principal))? {
+            return Ok(Some((session, principal.handle()?)));
+        }
     }
+    Ok(None)
+}
+
+/// What a command that carries no subject is refused with where the subject of `principal` cannot be
+/// read: whose it is, by its name and short id, or by the id alone where the name cannot be read
+/// either, and what fwd cannot tell for it.
+fn subject_not_read(principal: &PrincipalView) -> String {
+    let id = rules::short_id(&principal.id());
+    let whose = principal.handle().map_or_else(|_| id.clone(), |handle| format!("`@{handle}` ({id})"));
+    format!("the subject of the principal {whose} cannot be read, so fwd cannot tell whether an agent of this session is bound to it")
 }
 
 /// Without `--scope`, the scope a command works in is found from where it runs, whoever runs it
@@ -5470,8 +5506,8 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 Some(_) => principal_json(graph, &graph.get::<PrincipalView>(app.me).await?).await?,
                 None => {
                     if app.subject.is_none() {
-                        if let Some((session, bound)) = bound_session(graph, app.unstamped_session()).await? {
-                            eprintln!("fwd: {}", subject::unstamped(&session, &bound));
+                        if let Some((session, bound)) = bound_session(graph, app.unstamped_session().as_ref()).await? {
+                            eprintln!("fwd: {}", subject::unstamped(session.key(), &bound));
                         }
                     }
                     Value::Null

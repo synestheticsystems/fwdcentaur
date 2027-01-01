@@ -30,8 +30,8 @@ No tool takes an actor, and no argument names whom to act as. The transport supp
 
 ### The principal a person acts as
 
-- **When it is made.** A person acts in each project as the human principal whose `auth_subject` is their person record's id, made on their first write there with their email's local part as its handle, as the web app makes it (`fwd_core::signed_in`). First writes that arrive together at the endpoint make one.
-- **Until then.** A read never makes it. A person who has written nothing in a project acts as no one there: they read the project whole, and what would be theirs is empty: `inbox`, `task_list` with `mine`, and `context`, whose `state` is then `empty`. They are told nothing that a principal would be told. An inbox they name (`inbox` with `for`) is read as anyone reads it.
+- **When it is made.** A person acts in each project as the human principal whose `auth_subject` is their person record's id. A project made for a person has it from the first, written with the project (`ProjectGraph::create_owned`). In a project that has none for them, as an older one may, their first write there makes it, with their email's local part as its handle, as the web app makes it (`fwd_core::signed_in`). First writes that arrive together at the endpoint make one.
+- **Where there is none.** A read never makes it. A person who has no principal in a project acts as no one there until they write: they read the project whole, and what would be theirs is empty: `inbox`, `task_list` with `mine`, and `context`, whose `state` is then `empty`. They are told nothing that a principal would be told. An inbox they name (`inbox` with `for`) is read as anyone reads it.
 
 ### The principal a thread acts as
 
@@ -42,7 +42,7 @@ No tool takes an actor, and no argument names whom to act as. The transport supp
 - **One thread, one principal.** A thread bound under one session that calls under another is refused, naming the principal, rather than made a second principal with its inbox split. Codex 0.159.2 keeps a thread's session across resumes; this guards a build or path that would not. No command moves a principal to another session: a person who retires the old principal lets the thread's next call make it anew under the new session, the old one keeping its work.
 - **Resume.** A resumed thread keeps its ids, so it keeps its principal. A retired principal's writes are refused until `principal_add`, run as that principal, brings it back, as in the CLI.
 - **Leads from before.** A lead that worked by `--as`, from before automatic attachment (lead-codex), is carried over to its thread by the person, in a terminal: `fwd admin bind <name> --subject codex:<session>/<thread>`. The thread's `whoami` gives the subject. Bind it before the thread's first call that writes or reads its own inbox or tasks, even one that is refused, since that call makes the thread a principal of its own. The bind is narrow: it takes only an agent that holds lead, is at work, was not succeeded and is bound to no thread, and only a Codex subject no principal at work is bound to. If the thread has a principal at work, the bind is refused, naming it, and nothing is retired or replaced: the person retires that one first (`fwd principal retire <its id>`) if it is not the thread's, and the bind then unbinds it as it binds the lead, its work staying attributed to it. A thread never takes over another principal itself: `principal_bind` is not a tool, and `fwd admin bind` refuses a command a Claude Code agent runs.
-- **Sessions.** One-lead-per-session (D119) reads Codex sessions as it reads Claude Code sessions, keeping the two harnesses' sessions apart (`subject::same_session`).
+- **Sessions.** One-lead-per-session (D119) reads Codex sessions as it reads Claude Code sessions, keeping the two harnesses' sessions apart (`subject::Session`, whose equality is the issuer's and the key's).
 
 ## Project and scope
 

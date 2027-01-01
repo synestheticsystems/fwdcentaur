@@ -9,7 +9,8 @@ use anyhow::Result;
 use fwd_core::answering::{Answerer, AnswererNotKnown, Answering, PrincipalField};
 use fwd_core::model::{AgentRole, Principal, PrincipalKind, PrincipalView};
 use fwd_core::project_graph::ProjectGraph;
-use fwd_core::{durable, ops, subject};
+use fwd_core::subject::{self, Issuer};
+use fwd_core::{durable, ops};
 
 /// Three projects over one store, and the node's context.
 struct Projects {
@@ -143,21 +144,29 @@ async fn the_last_of_its_successors_answers_for_an_asker_that_was_succeeded() ->
     Ok(())
 }
 
-/// The own thread of its session answers for a subagent that has finished, a Claude Code session's and
-/// a Codex one's alike, and never another session's, though its id is the same in the other harness.
+/// The own thread of its session answers for a subagent that has finished, a Claude Code session's, a
+/// Codex one's and that of an issuer no source holds alike, and never another session's, though its
+/// key is the same under another issuer.
 #[tokio::test]
 async fn the_own_thread_of_its_session_answers_for_a_finished_subagent() -> Result<()> {
     let p = projects().await?;
     let of_claude_code = agent(&p.widgets, "lead-1", Some(&claude("s1", "main")?)).await?;
     let of_codex = agent(&p.widgets, "lead-2", Some(&subject::codex("s1", "s1")?)).await?;
+    let unknown = Issuer::new("zed9").session("s1");
+    let of_an_unknown_issuer = agent(&p.widgets, "lead-4", Some(&format!("{unknown}/main"))).await?;
     agent(&p.widgets, "lead-3", Some(&claude("s2", "main")?)).await?;
     agent(&p.widgets, "impl-c", Some(&claude("s1", "a2")?)).await?;
     let of_a_claude_code_session = agent(&p.widgets, "impl-a", Some(&claude("s1", "a1")?)).await?;
     let of_a_codex_session = agent(&p.widgets, "impl-b", Some(&subject::codex("s1", "t1")?)).await?;
-    for finished in ["impl-a", "impl-b"] {
+    let of_an_unknown_issuers_session = agent(&p.widgets, "impl-d", Some(&format!("{unknown}/a1"))).await?;
+    for finished in ["impl-a", "impl-b", "impl-d"] {
         ops::retire_principal(&p.widgets, finished).await?;
     }
-    for (asker, own_thread) in [(of_a_claude_code_session, of_claude_code), (of_a_codex_session, of_codex)] {
+    for (asker, own_thread) in [
+        (of_a_claude_code_session, of_claude_code),
+        (of_a_codex_session, of_codex),
+        (of_an_unknown_issuers_session, of_an_unknown_issuer),
+    ] {
         let answerer = p.answerer(asker).await?;
         assert_eq!(answerer, Answerer::OwnThread(own_thread));
         assert_eq!(answerer.principal(), Some(own_thread));

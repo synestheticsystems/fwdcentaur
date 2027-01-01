@@ -38,6 +38,26 @@ async fn an_own_thread_is_given_its_own_memories_and_how_many_its_subagents_have
     Ok(())
 }
 
+/// The own thread of a session of an issuer no source holds is told of its own subagents' memories, and
+/// of none of another issuer's session under the same key; and what a principal bound to it by the other
+/// spelling of an own thread, the session's key, has is not taken for a subagent's.
+#[tokio::test]
+async fn an_own_thread_of_any_issuer_is_one_agent_by_either_spelling_when_its_subagents_are_counted() -> Result<()> {
+    let w = world().await?;
+    let (own, by_key, sub) = ("zed9:s1/main", "zed9:s1/s1", "zed9:s1/a1");
+    let lead = agent(&w.widgets, "lead-reef", AgentRole::Lead, own).await?;
+    let lead_by_key = agent(&w.relay, "lead-reef", AgentRole::Lead, by_key).await?;
+    let subagent = agent(&w.widgets, "impl-reef", AgentRole::Implementer, sub).await?;
+    let its = memory(&w.widgets, &w.agent(lead, own).await?, RETRY).await?;
+    memory(&w.widgets, &w.agent(subagent, sub).await?, "The backoff has a cap").await?;
+    let came_by_key = memory(&w.widgets, &w.tide().await?, "The cap is thirty seconds").await?;
+    related_at(&w.widgets, RelationKind::AttachedTo, id(&came_by_key), lead_by_key, 10).await?;
+    memory(&w.widgets, &w.sam().await?, "Another issuer's session has this").await?;
+
+    assert_eq!(given(&w, Holder::Agent(own)).await?, (vec![id(&its)], Some(1), 3));
+    Ok(())
+}
+
 /// A memory attached to the own thread and to a subagent of it is the own thread's, and is one of the
 /// session's once.
 #[tokio::test]
