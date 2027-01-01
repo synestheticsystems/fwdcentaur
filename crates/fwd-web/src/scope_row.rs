@@ -11,6 +11,7 @@
 
 use crate::fmt::CopyId;
 use crate::lozenges::{self, Target};
+use crate::modes::LineParts;
 use crate::route::{self, Route, ScopePanel};
 use crate::thread::{self, Actions, Link, Model, RowAt, ThreadState};
 use crate::{empty, fmt, store};
@@ -37,20 +38,28 @@ pub fn lozenge(id: EntityId) -> AnyView {
 /// open over it) and its status.
 pub fn list_item(id: EntityId) -> AnyView {
     (move || {
-        let Some((s, title)) = store::scope(id) else {
+        let Some(LineParts { name, state }) = line_parts(id) else {
             let absent = format!("{}: {}", fmt::short(id), empty::absent(id, Some(Model::Scope)));
             return view! { <span class="list-item muted">{absent}</span> }.into_any();
         };
-        view! {
-            <span class="list-item scope-item" title=ops::text(s.intention()).unwrap_or_default()>
-                <a class="scope-name" href=move || lozenges::destination(Target::Scope(id)).map(|to| to.hash())>{title.title().unwrap_or_default()}</a>
-                " "
-                {s.status().ok().map(|st| view! { <span class=format!("pill scope-{st}")>{st.to_string()}</span> })}
-            </span>
-        }
-        .into_any()
+        view! { <span class="list-item scope-item" title=intention(id)>{name}" "{state}</span> }.into_any()
     })
     .into_any()
+}
+
+/// The parts of the list item: its name, which says its intention on hover; its status.
+pub fn line_parts(id: EntityId) -> Option<LineParts> {
+    let (s, title) = store::scope(id)?;
+    let href = move || lozenges::destination(Target::Scope(id)).map(|to| to.hash());
+    let name = view! { <a class="scope-name" title=intention(id) href=href>{title.title().unwrap_or_default()}</a> };
+    let status = s.status().ok();
+    let state = status.map(|st| view! { <span class=format!("pill scope-{st}")>{st.to_string()}</span> }.into_any());
+    Some(LineParts { name: name.into_any(), state })
+}
+
+/// What the scope is for, in its own words; nothing while the page does not hold it.
+fn intention(id: EntityId) -> String {
+    store::scope(id).map(|(s, _)| ops::text(s.intention()).unwrap_or_default()).unwrap_or_default()
 }
 
 /// The embedded mode: the scope's row.
@@ -64,8 +73,7 @@ pub fn embedded(state: ThreadState, at: RowAt) -> AnyView {
 /// scope of the page's project has, since the core refuses to change another's, and only on a page of the
 /// app, since a session's page has no form to lead to.
 pub fn heading(id: EntityId) -> AnyView {
-    let intention =
-        move || store::scope(id).map(|(s, _)| ops::text(s.intention()).unwrap_or_default()).unwrap_or_default();
+    let intention = move || intention(id);
     let can_edit = Memo::new(move |_| {
         route::session_page().is_none() && store::scope(id).is_some_and(|(s, _)| store::is_this_projects(&s))
     });

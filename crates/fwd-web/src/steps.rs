@@ -13,8 +13,8 @@
 //! the box, the two facts side by side, since a thread started after its step was checked is open
 //! while the step is checked.
 //!
-//! Each step is drawn by its own kind's list item (`modes.rs`) beside a check box bound to the
-//! edge. A click on the step's line goes where a click on its lozenge would (a highlight to its
+//! Each step's line is its own kind's line in a list, in its parts (`modes::LineParts`): a check box
+//! bound to the edge, what names the step, without its id, and its state at the right. A click on the step's line goes where a click on its lozenge would (a highlight to its
 //! page, or in the VS Code webview to the editor); its expander shows the step's embedded form in
 //! place, the conversation about it beneath. The keys, on a step's line: ArrowUp and ArrowDown
 //! move between the steps, Space checks or unchecks, Enter goes where the click goes, ArrowRight
@@ -36,6 +36,7 @@
 //! are worked out as data first and tested natively.
 
 use crate::lozenges::{self, Target};
+use crate::modes::LineParts;
 use crate::referents::Mode;
 use crate::session::{self, graph};
 use crate::thread::unsent::Apart;
@@ -276,6 +277,15 @@ fn task_of_step(edge: EntityId) -> Option<String> {
     store::task(task).map(|(t, (title, ..))| store::named(title.title().unwrap_or_default(), &t))
 }
 
+/// What a step's line says of what the step is: what names it, on as many lines as it needs, and its own
+/// state at the right, level with the last of them.
+fn words(LineParts { name, state }: LineParts) -> impl IntoView {
+    view! {
+        <span class="step-name list-item">{name}</span>
+        {state.map(|state| view! { <span class="step-state">{state}</span> })}
+    }
+}
+
 /// Goes where a click on the step's lozenge would.
 fn follow(entity: EntityId) {
     lozenges::follow(Target::by_models(entity, &modes::models_of(entity)));
@@ -446,34 +456,36 @@ pub fn Steps(task: EntityId, #[prop(into)] may_change: Signal<bool>) -> impl Int
                                 press(edge, checked.get_untracked());
                             }/>
                     })}
-                    <span class="step-body"
-                        on:click=move |ev| {
-                            // A link or a button inside the line does its own thing.
-                            let inner = ev
-                                .target()
-                                .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-                                .and_then(|t| t.closest("a, button").ok().flatten());
-                            if inner.is_none() {
-                                follow(entity);
-                            }
-                        }>
-                        {move || modes::draw(Mode::Full, Mode::ListItem, entity, &models.get())}
-                    </span>
-                    {move || thread_words(thread.get()).map(|words| view! {
-                        <span class="pill thread-state" class:resolved=move || thread.get() == Some(MessageStatus::Resolved)
-                            title="the state of the first thread on the highlight, which the box resolves and unresolves with the step">
-                            {words}
+                    <span class="step-said">
+                        <span class="step-body"
+                            on:click=move |ev| {
+                                // A link or a button inside the line does its own thing.
+                                let inner = ev
+                                    .target()
+                                    .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+                                    .and_then(|t| t.closest("a, button").ok().flatten());
+                                if inner.is_none() {
+                                    follow(entity);
+                                }
+                            }>
+                            {move || words(modes::line_parts(entity, &models.get()))}
                         </span>
-                    })}
-                    {move || (!may_change.get() && checked.get()).then(|| view! { <span class="pill">"checked"</span> })}
-                    {move || may_remove.get().then(|| view! {
-                        <button class="btn subtle tiny step-remove-open" tabindex="-1"
-                            title="take the step off the checklist, saying why; what it is stays (Delete)"
-                            aria-expanded=move || (removing.get() == Some(edge)).to_string()
-                            on:click=move |_| open_removal((removing.get_untracked() != Some(edge)).then_some(edge))>
-                            "remove"
-                        </button>
-                    })}
+                        {move || thread_words(thread.get()).map(|words| view! {
+                            <span class="pill thread-state" class:resolved=move || thread.get() == Some(MessageStatus::Resolved)
+                                title="the state of the first thread on the highlight, which the box resolves and unresolves with the step">
+                                {words}
+                            </span>
+                        })}
+                        {move || (!may_change.get() && checked.get()).then(|| view! { <span class="pill">"checked"</span> })}
+                        {move || may_remove.get().then(|| view! {
+                            <button class="btn subtle tiny step-remove-open" tabindex="-1"
+                                title="take the step off the checklist, saying why; what it is stays (Delete)"
+                                aria-expanded=move || (removing.get() == Some(edge)).to_string()
+                                on:click=move |_| open_removal((removing.get_untracked() != Some(edge)).then_some(edge))>
+                                "remove"
+                            </button>
+                        })}
+                    </span>
                 </div>
                 {move || (removing.get() == Some(edge)).then(|| {
                     // What retiring the highlight would move, worked out again as its threads and
@@ -602,6 +614,19 @@ mod tests {
         assert_eq!(thread_words(Some(MessageStatus::Resolved)), Some("thread resolved"));
         assert_eq!(thread_words(Some(MessageStatus::Active)), Some("thread open"));
         assert_eq!(thread_words(None), None, "no thread, no word");
+    }
+
+    /// A step that is a task in progress, and one that is a highlight, which has no state of its own: the
+    /// state stands after the name and apart from it, and without one nothing does.
+    #[test]
+    fn a_steps_line_says_its_name_and_then_its_own_state() {
+        let part = |words: &'static str| view! { <b>{words}</b> }.into_any();
+        let task = words(LineParts { name: part("Ask the harbor office"), state: Some(part("in progress")) }).to_html();
+        let at = |words: &str| task.find(words).unwrap_or_else(|| panic!("{words}: {task}"));
+        let order = ["step-name", "Ask the harbor office", "step-state", "in progress"].map(at);
+        assert!(order.is_sorted(), "{task}");
+        let highlight = words(LineParts { name: part("berths.txt:2"), state: None }).to_html();
+        assert!(highlight.contains("berths.txt:2") && !highlight.contains("step-state"), "{highlight}");
     }
 
     #[test]

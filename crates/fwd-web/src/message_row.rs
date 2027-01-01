@@ -18,6 +18,7 @@ pub use author::{author, author_beside};
 use crate::companion::mark::decorative_mark;
 use crate::followed::Answer;
 use crate::lozenges::{self, Target};
+use crate::modes::LineParts;
 use crate::referents::{Child, Listing, Models};
 use crate::session::{self, graph};
 use crate::thread::opens_at::OpensAt;
@@ -104,26 +105,30 @@ pub fn lozenge(id: EntityId) -> AnyView {
 /// words), "resolved" once it is.
 pub fn list_item(id: EntityId) -> AnyView {
     (move || {
-        let Some(m) = store::message(id) else {
+        let Some(LineParts { name, state }) = line_parts(id) else {
             let absent = format!("{}: {}", fmt::short(id), empty::absent(id, Some(Model::Message)));
             return view! { <span class="list-item muted">{absent}</span> }.into_any();
         };
-        let author = author(&m);
-        let (_, (message, _, routing)) = &m;
-        let text = references::plain(&ops::text(message.content()).unwrap_or_default());
-        let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_string();
-        let resolved = routing.status().ok() == Some(MessageStatus::Resolved);
-        view! {
-            <span class="list-item message-item">
-                <span class="author">{author}</span>
-                " "
-                <span class="message-first">{fmt::truncate(&first, 100)}</span>
-                {resolved.then(|| view! { " " <span class="pill">"resolved"</span> })}
-            </span>
-        }
-        .into_any()
+        view! { <span class="list-item message-item">{name}" "{state}</span> }.into_any()
     })
     .into_any()
+}
+
+/// The parts of the list item: its author and its first line; that it is resolved, once it is.
+pub fn line_parts(id: EntityId) -> Option<LineParts> {
+    let m = store::message(id)?;
+    let author = author(&m);
+    let (_, (message, _, routing)) = &m;
+    let text = references::plain(&ops::text(message.content()).unwrap_or_default());
+    let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_string();
+    let name = view! {
+        <span class="author">{author}</span>
+        " "
+        <span class="message-first">{fmt::truncate(&first, 100)}</span>
+    };
+    let resolved = routing.status().ok() == Some(MessageStatus::Resolved);
+    let state = resolved.then(|| view! { <span class="pill">"resolved"</span> }.into_any());
+    Some(LineParts { name: name.into_any(), state })
 }
 
 /// The embedded mode: the message's row, its replies beneath it.

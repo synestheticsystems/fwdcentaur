@@ -12,6 +12,7 @@ pub mod moves;
 
 use crate::fmt::CopyId;
 use crate::lozenges::{self, Target};
+use crate::modes::LineParts;
 use crate::referents::{Child, Listing, Mode, Models};
 use crate::session::{self, graph};
 use crate::thread::{self, Actions, Editor, Link, Model, Query, RowAt, Sending, ThreadState};
@@ -65,22 +66,26 @@ pub fn lozenge(id: EntityId) -> AnyView {
 /// page's line begins.
 pub fn list_item(id: EntityId) -> AnyView {
     (move || {
-        let Some((d, title)) = store::decision(id) else {
+        let Some(LineParts { name, state }) = line_parts(id) else {
             let absent = format!("{}: {}", fmt::short(id), empty::absent(id, Some(Model::Decision)));
             return view! { <span class="list-item muted">{absent}</span> }.into_any();
         };
-        view! {
-            <span class="list-item decision-item">
-                <span class="decision-number">{format!("D{}", d.number().unwrap_or(0))}</span>
-                " "
-                <a href=move || lozenges::href(Target::Decision(id))>{store::named(title.title().unwrap_or_default(), &d)}</a>
-                " "
-                {d.status().ok().map(|s| view! { <span class=format!("pill decision-{s}")>{s.to_string()}</span> })}
-            </span>
-        }
-        .into_any()
+        view! { <span class="list-item decision-item">{name}" "{state}</span> }.into_any()
     })
     .into_any()
+}
+
+/// The parts of the list item: its number and its title; its status.
+pub fn line_parts(id: EntityId) -> Option<LineParts> {
+    let (d, title) = store::decision(id)?;
+    let name = view! {
+        <span class="decision-number">{format!("D{}", d.number().unwrap_or(0))}</span>
+        " "
+        <a href=move || lozenges::href(Target::Decision(id))>{store::named(title.title().unwrap_or_default(), &d)}</a>
+    };
+    let status = d.status().ok();
+    let state = status.map(|s| view! { <span class=format!("pill decision-{s}")>{s.to_string()}</span> }.into_any());
+    Some(LineParts { name: name.into_any(), state })
 }
 
 /// The embedded mode: the decision's row, its comments beneath it.

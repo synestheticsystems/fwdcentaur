@@ -539,8 +539,9 @@ pre.anchor-text.preview-text { padding: 4px 6px; max-height: 7em; }
 .row-line > .anchor-row { flex: 1; min-width: 0; }
 .anchor-page > .detail { max-width: 1000px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; }
 .anchor-page .detail-head h3 { overflow-wrap: anywhere; }
-/* A task's steps (steps.rs): a check box and the step's list item on each line, the expander
-   before them showing the step in place beneath its line. */
+/* A task's steps (steps.rs): on each line a check box, what names the step, on as many lines as it
+   needs, and at the right of the last of them its state and the control that takes it off; the
+   expander before them shows the step in place beneath its line. */
 .steps.empty { display: none; }
 .steps h4 .step-progress { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 4px; }
 ul.step-list { list-style: none; margin: 0; padding: 0; }
@@ -550,11 +551,17 @@ li.step:focus > .step-line { outline: 2px solid var(--accent); outline-offset: 1
 .step-line { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; }
 .step-line .caret { background: none; border: 0; font: inherit; padding: 0; }
 .step-line input[type=checkbox] { flex: none; margin: 0; position: relative; top: 2px; }
-.step-body { flex: 1; min-width: 0; cursor: pointer; }
+.step-said, .step-body { flex: 1; min-width: 0; display: flex; align-items: last baseline; gap: 6px; }
+/* An empty word on the first line, whose baseline the expander and the check box stand on: without it they
+   stand on the last, as what is at the right does. */
+.step-said::before { content: "\200b"; align-self: first baseline; width: 0; margin-right: -6px; }
+.step-body { cursor: pointer; }
+.step-name { flex: 1; min-width: 0; }
+.step-state { flex: none; }
 li.step.checked > .step-line .step-body { opacity: .6; }
 /* The state of a highlight's first thread, beside the box that moves it with the step, and that a step
    is checked where there is no box. */
-.step-line > .pill { flex: none; }
+.step-said > .pill { flex: none; }
 .pill.thread-state.resolved { color: var(--ok); border-color: var(--ok); }
 .step-embedded { margin: 2px 0 8px 36px; padding-left: 10px; border-left: 2px solid var(--line); }
 /* Taking a step off its checklist (steps.rs), for the task's creator and its assignee: the control
