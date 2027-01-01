@@ -603,12 +603,18 @@ impl Contents {
         self.holdings.iter().any(|h| h.sections.iter().any(|s| s.kind == kind))
     }
 
+    /// Whether the answer is a person's, who writes, touches and detaches no memory of their own.
+    fn read_for_a_person(&self) -> bool {
+        self.holdings.iter().all(|h| h.kind == PrincipalKind::Human)
+    }
+
     /// What the agent is told of keeping true what it has just read, in one line after its lists.
     /// The person reads the same lists beside the chat as what is current, so a task the agent
     /// stopped working on, a question since answered or an intention it no longer works by
     /// misleads them from the moment it is so until the agent says it, and an agent that says it
     /// only at the end says it late. So the line names, for the tasks, the questions and the memories
-    /// when they are included and for the intentions always, the commands that say it.
+    /// when they are included and for the intentions always, the commands that say it; those of the
+    /// memories to an agent alone, since each refuses a person.
     fn upkeep(&self) -> String {
         let mut ways = Vec::new();
         if self.includes(SectionKind::Assigned) {
@@ -618,7 +624,7 @@ impl Contents {
             ways.push("`fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one");
         }
         ways.push("`fwd intention unassign <id>` when an intention no longer guides the work");
-        if self.memories.is_some() {
+        if self.memories.is_some() && !self.read_for_a_person() {
             ways.push("`fwd memory create '<one sentence>' --why <why>` for what the next reader would otherwise have to learn again, `fwd memory touch --for <what it bore on> <id>` for one that shaped what you did, and only for that, `fwd memory detach --reason <why> <id>` when one no longer bears on the work");
         }
         format!(
@@ -1283,7 +1289,8 @@ mod tests {
     }
 
     /// Where the memories are included, and there alone, the agent is told with the rest how to write one
-    /// down, when to touch one and when to let one go, whether it has any or not.
+    /// down, when to touch one and when to let one go, whether it has any or not; and a person, whom those
+    /// commands refuse, is not.
     #[test]
     fn the_line_on_keeping_the_lists_true_names_the_memory_commands_where_memories_are_included() {
         let read = |held: Option<Memories>| Contents {
@@ -1297,6 +1304,9 @@ mod tests {
         assert_eq!(read(None).upkeep(), told(""));
         assert_eq!(read(Some(some_memories(0))).upkeep(), told(of_memories));
         assert_eq!(read(Some(some_memories(2))).upkeep(), told(of_memories));
+        let mut for_a_person = read(Some(some_memories(0)));
+        for_a_person.holdings[0].kind = PrincipalKind::Human;
+        assert_eq!(for_a_person.upkeep(), told(""));
     }
 
     /// A record of another project than its principal's names that project on its line and in the
