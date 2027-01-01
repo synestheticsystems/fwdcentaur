@@ -142,7 +142,7 @@ impl Thing {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use fwd_core::model::{DecisionStatus, MessageStatus, RelationKind, ScopeStatus, StoredRelationKind, TaskStatus};
     use fwd_core::project_graph::ProjectRecord;
@@ -152,9 +152,14 @@ mod tests {
         EntityId::from_bytes([n; 32])
     }
 
+    /// A record of the page's own project.
+    pub fn thing_named(kind: Kind, name: &str) -> Thing {
+        Thing { id: id(1), kind, name: name.into(), project: Whose::This }
+    }
+
     /// What the panel draws of a thing that is one line, as a reader sees it.
     fn drawn(kind: Kind, name: &str) -> String {
-        Thing { id: id(1), kind, name: name.into(), project: Whose::This }.view().to_html()
+        thing_named(kind, name).view().to_html()
     }
 
     /// Every kind of record a text may cite: the six the app has a view of in full are drawn by it, and

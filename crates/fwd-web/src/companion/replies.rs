@@ -82,7 +82,8 @@ enum SentFrom {
 pub enum NamedBy {
     /// The message it answers: its title, as the page showed it when the reply was sent.
     Answered(String),
-    /// What was open in the panel over its box, which is no message: its name as a sentence has it.
+    /// What was open in the panel over its box, where that is no message or the reply answers none: its name as a
+    /// sentence has it.
     Opened(String),
 }
 
