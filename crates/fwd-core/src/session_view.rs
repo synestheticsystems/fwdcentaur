@@ -38,6 +38,7 @@ mod text;
 pub use action::{Act, Action, Input};
 pub use freshness::Freshness;
 pub use held_records::HeldRecords;
+pub(crate) use intention::held_by_own_thread;
 pub use person::{Person, Reader};
 pub use sections::{
     status_words, About, AgentWork, Byline, List, ListKind, Prominence, Row, RowAge, RowAgent, RowKind, Tag, Tone,

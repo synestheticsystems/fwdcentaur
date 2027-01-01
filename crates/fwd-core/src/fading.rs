@@ -3,7 +3,8 @@
 //! is counted in the session's active hours (`crate::active_hours`) and never read off the clock
 //! (docs/DECISIONS.md, D288, "A row on the Current Session page shows how fresh it is, by a small age and a
 //! subtle colour, measured in the session's active hours"). The rule is here alone, with each number it goes
-//! by, and reads nothing: whoever asks gives it the hours and the times of the last uses. Nothing is written for what it says, and nothing is closed, ended or taken off a
+//! by, and reads nothing: whoever asks gives it the hours and the times of the last uses
+//! (`crate::last_uses`). Nothing is written for what it says, and nothing is closed, ended or taken off a
 //! session by age.
 
 use crate::calendar::hour_of;
@@ -61,7 +62,7 @@ pub enum UseKind {
     Work,
     /// A touch of a memory, by which an agent says on purpose that it bore on its work.
     Touch,
-    /// The naming of it, in a message or in the words of a touch, among few others.
+    /// The naming of it, in a message or in the words of a touch, among few others ([`is_inventory`]).
     Mention,
 }
 
@@ -134,4 +135,10 @@ impl Fading {
             Fading::Forgotten
         }
     }
+}
+
+/// Whether a message, or the words of a touch, that names so many distinct tasks, questions, intentions and
+/// memories lists them rather than uses any: it then counts as a mention of none.
+pub fn is_inventory(named: usize) -> bool {
+    named > 3
 }

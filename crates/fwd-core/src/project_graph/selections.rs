@@ -65,12 +65,13 @@ pub(super) fn touching(end: &str, id: EntityId, kind: Option<RelationKind>) -> S
     })
 }
 
-/// The relations of `kind` to any of `principals`, whichever project made them; none for no principal:
-/// what [`ProjectGraph::relations_to_any`](super::ProjectGraph::relations_to_any) reads, and its live
-/// form. Every relation has both properties it compares, so neither is guarded.
-pub(super) fn relations_to_any(principals: &BTreeSet<EntityId>, kind: RelationKind) -> Selection<Parsed> {
+/// The relations of `kind` whose `end` (`from_id` or `to_id`) is any of `ids`, whichever project made them;
+/// none for no id: what [`ProjectGraph::relations_to_any`](super::ProjectGraph::relations_to_any) and the
+/// reads beside it select (`by_ids`), and the live form. Every relation has both properties it compares, so
+/// neither is guarded.
+pub(super) fn relations_at_any(end: &str, ids: &BTreeSet<EntityId>, kind: RelationKind) -> Selection<Parsed> {
     let of_kind = equals("kind", Value::String(kind.to_string()));
-    selecting(Predicate::And(Box::new(of_kind), Box::new(among("to_id", principals))))
+    selecting(Predicate::And(Box::new(of_kind), Box::new(among(end, ids))))
 }
 
 /// The tasks assigned to `principal` that are not done, cancelled or rejected, of every project: what

@@ -22,9 +22,11 @@
 
 mod mention;
 pub mod migrated;
+mod replies;
 
 pub(crate) use mention::write_mentions_of_new;
 pub use mention::{mention_ordinal, EDITED_KEY};
+pub(crate) use replies::{replies_to_any, Reply};
 
 use crate::lifecycle;
 use crate::model::*;

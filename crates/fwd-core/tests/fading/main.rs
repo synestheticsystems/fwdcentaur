@@ -1,29 +1,41 @@
 //! How old what a session holds is to it (`fading`): a thing's age is counted in the hours in which the
 //! session's agents ran commands, as the store holds them (`age`); and how far it has faded by that age, by
-//! its kind (`lines`).
+//! its kind (`lines`); and when a session last used each thing it holds (`last_uses`), by work on it of each
+//! kind (`uses`) and by naming it among few others (`mentions`), with what cannot be read said as not known
+//! (`not_known`), on a store too large to read whole too.
 
 mod age;
 mod lines;
+mod mentions;
+mod not_known;
+mod records;
+mod store_too_large;
+mod uses;
 
 // What this suite shares with others of the crate lies beside this folder, not in it.
+#[path = "../common/mod.rs"]
+mod common;
 #[path = "../common/message.rs"]
 mod message;
 
 use ankurah::policy::DEFAULT_CONTEXT;
-use ankurah::property::Json;
+use ankurah::property::{Json, Ref};
 use ankurah::EntityId;
+use ankurah_commons::records::{AcceptanceCriteria, Labels, Priority};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::{Context, Result};
 use fwd_core::active_hours;
 use fwd_core::durable;
 use fwd_core::fading::{self, Age, Fading, HeldKind, LastUses, UseKind};
-use fwd_core::model::{ActiveHour, AgentRole, MessageRouting};
+use fwd_core::last_uses::{self, HeldThing};
+use fwd_core::model::*;
 use fwd_core::ops;
-use fwd_core::project_graph::ProjectGraph;
+use fwd_core::project_graph::{NewRecord, ProjectGraph, IDS_PER_READ};
 use fwd_core::session_view::{self, List, Reader, RowAge};
 use fwd_core::subject::{Agent, Issuer, Session, MAIN};
+use fwd_core::working_set::Known;
 use serde_json::json;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 /// The issuer of the tests' sessions, a word no source holds, so that what is asserted here is so of an
@@ -38,7 +50,7 @@ const FRIDAY: i64 = 1_794_528_000_000;
 const MONDAY: i64 = FRIDAY + 3 * DAY;
 
 /// The moment `hour`:`minute` of `day`.
-fn at(day: i64, hour: i64, minute: i64) -> i64 {
+const fn at(day: i64, hour: i64, minute: i64) -> i64 {
     day + hour * HOUR + minute * MINUTE
 }
 

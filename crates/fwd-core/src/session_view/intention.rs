@@ -19,23 +19,23 @@ use std::collections::HashMap;
 /// An intention assigned to principals of the session's own thread, with every one of them that
 /// holds it, whom its row's "Not for this session" takes it off: read, as the first of them to hold
 /// it reads it, in `there`, the graph of that one's project, `read_in`.
-pub(super) struct HeldIntention {
+pub(crate) struct HeldIntention {
     /// The id `intentions::assigned_to` gives for it: the one its assignment holds, or, for an
     /// assignment that cannot be read, the assignment's own.
     id: EntityId,
     there: ProjectGraph,
     read_in: ProjectRecord,
-    followed: Followed<(PlacementView, IntentionParts)>,
+    pub(crate) followed: Followed<(PlacementView, IntentionParts)>,
     holding: Vec<EntityId>,
     /// When it came to the session, in milliseconds since the epoch: its assignment to a principal
     /// of the session's own thread, the latest where several hold it.
-    assigned: Option<i64>,
+    pub(crate) assigned: Option<i64>,
 }
 
 /// The intentions assigned to the principals of the session's own thread among `holdings`, of any
 /// project, each once, the first principal's first and each principal's in the order they were
 /// assigned (`intentions::assigned_to`), read through `graph`, any project's graph of the node.
-pub(super) async fn held_by_own_thread(graph: &ProjectGraph, holdings: &[Holding]) -> Result<Vec<HeldIntention>> {
+pub(crate) async fn held_by_own_thread(graph: &ProjectGraph, holdings: &[Holding]) -> Result<Vec<HeldIntention>> {
     let mut held: Vec<HeldIntention> = Vec::new();
     for h in holdings.iter().filter(|h| h.is_own_thread()) {
         let there = graph.graph_of_project(&h.project);
@@ -71,7 +71,7 @@ impl HeldIntention {
     /// The id of the record it followed, by which the view listens to it: another than the one its
     /// assignment holds where that is an id the intention had before it was renumbered. For one that
     /// cannot be followed, the only id there is of it, [`HeldIntention::id`].
-    pub(super) fn record(&self) -> EntityId {
+    pub(crate) fn record(&self) -> EntityId {
         match &self.followed {
             Followed::Held { record, .. } => *record,
             Followed::NotHeld => self.id,

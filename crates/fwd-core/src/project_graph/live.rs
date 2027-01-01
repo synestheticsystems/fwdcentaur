@@ -3,7 +3,7 @@
 //! is, is the rule of the reads that answer once ([`ProjectGraph`]).
 
 use super::selections::{
-    among, answers_to_any, equals, open_questions_by, open_questions_to, relations_to_any, touching,
+    among, answers_to_any, equals, open_questions_by, open_questions_to, relations_at_any, touching,
     unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
 };
 use super::{ProjectGraph, RecordViews};
@@ -51,7 +51,7 @@ impl ProjectGraph {
         principals: &BTreeSet<EntityId>,
         kind: RelationKind,
     ) -> Result<LiveQuery<RelationView>, RetrievalError> {
-        self.ctx.query::<Relation>(relations_to_any(principals, kind))
+        self.ctx.query::<Relation>(relations_at_any("to_id", principals, kind))
     }
 }
 

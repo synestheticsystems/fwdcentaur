@@ -1136,6 +1136,7 @@ mod tests {
                         text: None,
                         created: None,
                         changed: None,
+                        edited_by: None,
                         about: None,
                         priority: matches!(kind, AskedOfYou | YouAsked).then_some(MessagePriority::Next),
                         project: project(project_n),

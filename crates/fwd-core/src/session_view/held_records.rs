@@ -5,12 +5,11 @@
 
 use super::person::{Person, Reader};
 use crate::former_ids::FormerIds;
-use crate::model::MigratedView;
+use crate::messages::{self, Reply};
 use crate::project_graph::ProjectGraph;
 use crate::subject::Session;
 use crate::working_set::{self, Extent, Holding, Known, Record, RecordKind, SectionKind, SessionHoldings};
 use ankurah::EntityId;
-use ankurah_commons::messaging::MessageView;
 use anyhow::Result;
 use std::collections::{BTreeSet, HashMap};
 
@@ -70,20 +69,18 @@ impl HeldRecords {
         };
         let mut held = HeldRecords { holdings, left_on_hold, retired, last_replies: HashMap::new(), person };
         let (questions, agents) = (held.questions(), held.principals());
-        for (placement, (said, written, _)) in graph.answers_to_any(&questions).await? {
+        for Reply { to, by, at, of_a_migration } in messages::replies_to_any(graph, &questions).await? {
             // An answer whose author cannot be read is not known to be the person's or an agent's.
-            let Some(author) = written.by().ok().and_then(|by| by.id().ok()) else { continue };
-            let answered = answered_by(&said).filter(|id| questions.contains(id));
+            let Some(author) = by else { continue };
             if held.person.is(author) {
-                held.person.answered.extend(answered);
+                held.person.answered.extend(to);
             } else if agents.contains(&author) {
                 // One that a migration made names a writer it guessed, and so is nobody's reply; nor does
                 // one whose time cannot be read say when the agent replied.
-                let made_by_a_migration = graph.component_of::<MigratedView>(&placement).await?.is_some();
-                let Some(at) = written.created().ok().filter(|_| !made_by_a_migration) else { continue };
-                for question in answered {
-                    let last = held.last_replies.entry(question).or_insert(at.unix_millis());
-                    *last = at.unix_millis().max(*last);
+                let Some(at) = at.filter(|_| !of_a_migration) else { continue };
+                for question in to {
+                    let last = held.last_replies.entry(question).or_insert(at);
+                    *last = at.max(*last);
                 }
             }
         }
@@ -110,9 +107,4 @@ impl HeldRecords {
             _ => r.changed,
         }
     }
-}
-
-/// The messages `said` answers: the one it replies to, and the one that opens its thread.
-fn answered_by(said: &MessageView) -> impl Iterator<Item = EntityId> {
-    [said.reply_to(), said.thread()].into_iter().filter_map(|to| to.ok()??.id().ok())
 }

@@ -42,9 +42,11 @@
 //!   fifth, given several principals' ids, the unfinished tasks assigned to any of them
 //!   ([`ProjectGraph::unfinished_tasks_assigned_to_any`]), which reads those of a session's retired
 //!   principals at once, however many it has. Each has a live form that follows the same rule. The
-//!   relations of one kind to any of several principals are read at once in the same way
+//!   relations of one kind to any of several records are read in the same way
 //!   ([`ProjectGraph::relations_to_any`]), and have a live form too: the memories attached to a
-//!   session (`memories`). No read takes a caller's selection across projects.
+//!   session (`memories`). So are the relations from any of several, and the records several ids name
+//!   (`by_ids`), for when a session last used what it holds (`last_uses`). No read takes a caller's
+//!   selection across projects.
 //! - Which principal session a Claude Code conversation belongs to is read wherever it was recorded
 //!   ([`ProjectGraph::sessions_of_conversation`], `conversations`), since a session's agents act in
 //!   several projects and the record names only the one its command ran in. So are the hours in which
@@ -108,6 +110,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 mod active_hours;
+mod by_ids;
 mod conversations;
 mod held;
 mod in_parts;
@@ -129,17 +132,17 @@ pub use transaction::ProjectTransaction;
 
 use ownership::Owner;
 use selections::{
-    among, answers_to_any, equals, named_by_start, open_questions_by, open_questions_to, relations_to_any, touching,
+    among, answers_to_any, equals, named_by_start, open_questions_by, open_questions_to, touching,
     unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
 };
 use write_gate::WriteGate;
 
-/// The most ids one read of [`ProjectGraph::messages_about_any`] or [`ProjectGraph::answers_to_any`]
-/// selects by. SQLite binds 32,766 values at most in one statement, and Ankurah's engine binds one for each
-/// id a read selects by, each time it names it, and then, in a statement of its own, one for each record
-/// found. This keeps the first far below that, however many ids a
-/// caller names; it bounds nothing that is found, so a read whose ids have more messages between them than
-/// that fails whole, as any read of the engine's that finds so many records does.
+/// The most ids one read of [`ProjectGraph::messages_about_any`], of [`ProjectGraph::answers_to_any`] or of
+/// those in `by_ids` selects by. SQLite binds 32,766 values at most in one statement, and Ankurah's engine
+/// binds one for each id a read selects by, each time it names it, and then, in a statement of its own, one
+/// for each record found. This keeps the first far below that, however many ids a caller names; it bounds
+/// nothing that is found, so a read whose ids have more records between them than that fails whole, as any
+/// read of the engine's that finds so many records does.
 pub const IDS_PER_READ: usize = 100;
 
 /// A component whose records each name their project: seven of fwd's own of a project's work,
@@ -547,19 +550,6 @@ impl ProjectGraph {
         self.ctx.fetch::<Relation>(touching("to_id", to, kind)).await
     }
 
-    /// The relations of `kind` to any of `principals`, whichever project made them, read at once
-    /// however many the principals are; none for no principal.
-    pub async fn relations_to_any(
-        &self,
-        principals: &BTreeSet<EntityId>,
-        kind: RelationKind,
-    ) -> Result<Vec<RelationView>, RetrievalError> {
-        if principals.is_empty() {
-            return Ok(Vec::new());
-        }
-        self.ctx.fetch::<Relation>(relations_to_any(principals, kind)).await
-    }
-
     /// The messages whose `field`, one of the fields that say what a message is about (`task`,
     /// `anchor`, `scope`, `decision`) or which thread it is in (`thread`, `reply_to`), holds the
     /// record `about`, whichever project wrote them: a message about a record is a connection to it,
@@ -582,10 +572,8 @@ impl ProjectGraph {
         field: &str,
         ids: &BTreeSet<EntityId>,
     ) -> Result<Vec<R>, RetrievalError> {
-        let ids: Vec<EntityId> = ids.iter().copied().collect();
         let mut messages = Vec::new();
-        for part in ids.chunks(IDS_PER_READ) {
-            let part = BTreeSet::from_iter(part.iter().copied());
+        for part in by_ids::parts(ids) {
             messages.extend(self.ctx.fetch::<R::Select>(selecting(among(field, &part))).await?);
         }
         Ok(messages)
@@ -896,12 +884,10 @@ impl ProjectGraph {
         &self,
         messages: &BTreeSet<EntityId>,
     ) -> anyhow::Result<Vec<(PlacementView, MessageParts)>> {
-        let messages: Vec<EntityId> = messages.iter().copied().collect();
         // By its id, since one that replies to a message of one part may be of the thread that a
         // message of another opens.
         let mut answers = BTreeMap::new();
-        for part in messages.chunks(IDS_PER_READ) {
-            let part = BTreeSet::from_iter(part.iter().copied());
+        for part in by_ids::parts(messages) {
             answers.extend(self.messages(answers_to_any(&part)?).await?.into_iter().map(|a| (a.0.id(), a)));
         }
         Ok(answers.into_values().collect())

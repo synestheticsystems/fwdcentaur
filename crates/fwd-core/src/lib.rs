@@ -34,6 +34,7 @@ pub mod guidance;
 pub mod hold;
 pub mod intentions;
 pub mod labels;
+pub mod last_uses;
 mod lifecycle;
 pub mod live_read;
 pub mod memories;
