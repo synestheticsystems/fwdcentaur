@@ -3110,13 +3110,13 @@ pub(crate) const STAMP_FAILED: &str = "the command's work is recorded, so do not
 /// the part of a command the CLI and the daemon's MCP endpoint (`mcp`) share, so that a tool
 /// call refuses, writes, makes its principal belong and stamps it as the command does. One that
 /// carries an agent, whether it writes, reads or is refused here, first opens the hour it runs in for
-/// the agent's session ([`active_hours::open`]), unless it names a session ([`names_a_fading_session`]). One
+/// the agent's session ([`active_hours::open`]), unless it names a session ([`names_a_session`]). One
 /// that writes work (`joining`, [`JOINING`]) is refused to an agent with no role, and makes the
 /// principal belong once it has run; one that `stamping` ([`stamps`]) records that it wrote just now.
 /// The outer result is the command's; the inner one the stamp's, which fails after the work was made
 /// and is told apart ([`STAMP_FAILED`]).
 pub(crate) async fn run_as_caller(app: &App, command: Command, joining: bool, stamping: bool) -> Result<Result<()>> {
-    if let Some(subject) = app.subject.as_ref().filter(|_| !names_a_fading_session(&command)) {
+    if let Some(subject) = app.subject.as_ref().filter(|_| !names_a_session(&command)) {
         if let Some(not_opened) = active_hours::open(app.graph(), subject).await {
             app.note(not_opened);
         }
@@ -3549,9 +3549,10 @@ fn reads_about_caller(command: &Command) -> bool {
     }
 }
 
-/// Whether `command` is a `fwd session fading` that names the session it reads of. Such a one is no command of
-/// that session's own, whoever runs it, so it opens no hour, as `fwd context --session` opens none.
-fn names_a_fading_session(command: &Command) -> bool {
+/// Whether `command`, which is run as its caller, names the session it reads of, as `fwd session fading` with
+/// a session does and no other such command yet. It is then no command of that session's own, whoever runs
+/// it, so it opens no hour, as `fwd context --session` opens none.
+fn names_a_session(command: &Command) -> bool {
     matches!(command, Command::Session { command: SessionCommand::Fading { session: Some(_) } })
 }
 
