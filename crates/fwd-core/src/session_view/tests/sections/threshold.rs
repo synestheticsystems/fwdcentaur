@@ -126,7 +126,7 @@ fn a_session_whose_agents_have_all_retired_is_over_and_asks_nothing_of_them() {
 /// The counts of `view`, which must be what its document gives: each the sum of the sections
 /// counted for it, and over exactly where each of those is.
 fn waiting(view: &Held) -> Waiting {
-    let (waiting, document) = (view.records.waiting(), view.document(PAGE));
+    let (waiting, document) = (view.records.waiting(&view.session.found), view.document(PAGE));
     let of = |kinds: &[ListKind]| {
         let lists: Vec<&List> = kinds.iter().filter_map(|kind| document.section(*kind)).collect();
         let over = lists.iter().any(|list| list.over);

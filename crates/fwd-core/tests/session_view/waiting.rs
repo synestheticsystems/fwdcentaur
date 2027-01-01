@@ -125,6 +125,39 @@ mod sparse {
     }
 }
 
+/// A session of another issuer is counted as any, by its key alone and by its full id. Its key alone
+/// names no one session once another issuer's agent is bound under it too: nothing is counted then,
+/// and the counts say that they are not whole, where each session's own, by its full id, are. The
+/// counts of a key nobody is bound under are whole: no session is left out of them.
+#[tokio::test]
+async fn a_key_of_several_sessions_counts_nothing_and_is_not_whole_and_each_full_id_counts_its_own() -> Result<()> {
+    let t = two().await?;
+    let tester = Reader::Identity("tester");
+    let counts = async |name: &str| session_view::waiting(&t.alpha, name, tester).await;
+    let of = |questions, tasks, whole| Waiting { questions, tasks, whole };
+    let holding = async |handle: &str, subject: &str, tasks: usize| {
+        let role = Some(AgentRole::Lead);
+        let lead = ops::add_principal(&t.alpha, handle, role, None, None, None, Some(subject)).await?;
+        ops::post_message(&t.alpha, lead, "Is the retry capped?", MessagePriority::Next, asking(t.tester)).await?;
+        for n in 0..tasks {
+            let spec = CreateTask { title: format!("{handle}'s task {n}"), ..Default::default() };
+            let task = ops::create_task(&t.alpha, t.tester, spec).await?;
+            ops::assign(&t.alpha, t.tester, task, Some(lead)).await?;
+        }
+        Ok::<_, anyhow::Error>(())
+    };
+    assert_eq!(counts("s7").await?, of(0, 0, true));
+    holding("lead-zed", "zed9:s7/main", 2).await?;
+    for name in ["s7", "zed9:s7"] {
+        assert_eq!(counts(name).await?, of(1, 2, true), "{name}");
+    }
+    holding("lead-yak", "yak3:s7/s7", 1).await?;
+    assert_eq!(counts("s7").await?, of(0, 0, false));
+    assert_eq!(counts("zed9:s7").await?, of(1, 2, true));
+    assert_eq!(counts("yak3:s7").await?, of(1, 1, true));
+    Ok(())
+}
+
 /// The counts read what bears on them and not the whole view: where a question cites a record that
 /// does not read, one written by hand since fwd refuses to post it, the view, which names what its
 /// texts cite, fails, and the counts are given, whole.

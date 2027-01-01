@@ -56,6 +56,26 @@ async fn the_sessions_own_thread_takes_a_memory_off_the_whole_session_and_a_suba
     Ok(())
 }
 
+/// An agent of an issuer no source holds is of a session as any other: the principals of its own
+/// thread and its subagents, and none of another issuer's session under the same key; and its own
+/// thread lets go what a finished subagent left.
+#[tokio::test]
+async fn an_agent_of_an_issuer_no_source_holds_has_its_session_and_its_own_thread_lets_go_for_it() -> Result<()> {
+    let w = world().await?;
+    let (own, sub) = ("zed9:s1/main", "zed9:s1/a1");
+    let lead = agent(&w.widgets, "lead-reef", AgentRole::Lead, own).await?;
+    let left = agent(&w.widgets, "impl-reef", AgentRole::Implementer, sub).await?;
+    let (own, sub) = (w.agent(lead, own).await?, w.agent(left, sub).await?);
+    for actor in [&own, &sub] {
+        assert_eq!(actor.session(), Some(&BTreeSet::from([lead, left])));
+    }
+    let subs = memory(&w.widgets, &sub, RETRY).await?;
+    ops::retire_principal(&w.widgets, "impl-reef").await?;
+    let off = memories::detach(&w.widgets, &own, &[subs], &[], "merged").await?;
+    assert_eq!(off[0].from, [left]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_person_takes_a_memory_off_each_principal_from_names_and_an_agent_that_gives_from_is_refused() -> Result<()> {
     let w = world().await?;

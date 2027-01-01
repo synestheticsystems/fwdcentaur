@@ -5,7 +5,7 @@ use super::*;
 /// A session with no active principal says which of two it is. One whose principals have all
 /// retired has had agents: it says that they have retired and nothing of how an agent names
 /// itself, and keeps what one of them left on hold, where one did. One no principal
-/// was ever bound to is the one that is told how its agent names itself.
+/// was ever bound to is the one that is told how one comes to be bound.
 #[test]
 fn a_session_whose_principals_have_all_retired_says_so_and_is_not_told_how_an_agent_names_itself() {
     let mut view = held(Vec::new(), person(&[]));
@@ -22,7 +22,7 @@ fn a_session_whose_principals_have_all_retired_says_so_and_is_not_told_how_an_ag
 
     view.records.retired.clear();
     let never_bound = view.document(PAGE);
-    let told = "Its agent names itself with `fwd principal add <name> --role <role>`.";
+    let told = "Its agent names itself with `fwd principal add <name> --role <role>`, or a principal that exists already is bound to it (`fwd principal bind`).";
     assert!(matches!(&never_bound.lines[..], [line] if line.ends_with(told)), "{:?}", never_bound.lines);
 }
 
