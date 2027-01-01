@@ -267,8 +267,8 @@ mod tests {
     }
 
     /// "The top one." is sent from a row's box and left unconfirmed, and "The bottom one.", written over it there, is
-    /// too, for the same reason. The page is done with the first: the second stays in the box with its reason, and
-    /// both go once the page is done with that as well.
+    /// too, for the same reason; the page keeps both, or neither. The page is done with the first: the second stays in
+    /// the box with its reason, and both go once the page is done with that as well.
     #[test]
     fn a_reply_keeps_its_reason_in_the_box_once_another_sent_from_there_is_done_with() {
         fn lose(_: EntityId, _: EntityId, _: String) -> Sending {
@@ -278,22 +278,24 @@ mod tests {
         let owner = Owner::new();
         owner.set();
         let question = EntityId::from_bytes([1; 32]);
-        let ended = StoredValue::new(Vec::new());
-        let tell = move |reply: ReplyEnded| {
-            ended.update_value(|all| all.push((reply.words, reply.sent_from.empty)));
-            false
-        };
-        let (state, tree, row) =
-            thread(question, ReplyKeeper::new(|_, _| (), tell, |_, _| false, nothing_beside), lose);
-        write_and_send(state, tree, row, "The top one.");
-        write_and_send(state, tree, row, "The bottom one.");
-        let why = ProjectGraphError::MayNotHaveReached(None).to_string();
-        let done_with = |words: &str| {
-            ended.with_value(|all| all.iter().filter(|(sent, _)| sent == words).for_each(|(_, empty)| empty()));
-            said_at(state, row)
-        };
-        assert_eq!(done_with("The top one."), ("The bottom one.".into(), Some(why)));
-        assert_eq!(done_with("The bottom one."), (String::new(), None));
+        for page_keeps_them in [true, false] {
+            let ended = StoredValue::new(Vec::new());
+            let tell = move |reply: ReplyEnded| {
+                ended.update_value(|all| all.push((reply.words, reply.sent_from.empty)));
+                page_keeps_them
+            };
+            let (state, tree, row) =
+                thread(question, ReplyKeeper::new(|_, _| (), tell, |_, _| false, nothing_beside), lose);
+            write_and_send(state, tree, row, "The top one.");
+            write_and_send(state, tree, row, "The bottom one.");
+            let why = ProjectGraphError::MayNotHaveReached(None).to_string();
+            let done_with = |words: &str| {
+                ended.with_value(|all| all.iter().filter(|(sent, _)| sent == words).for_each(|(_, empty)| empty()));
+                said_at(state, row)
+            };
+            assert_eq!(done_with("The top one."), ("The bottom one.".into(), Some(why)), "{page_keeps_them}");
+            assert_eq!(done_with("The bottom one."), (String::new(), None), "{page_keeps_them}");
+        }
     }
 
     /// "The top one." is sent from a row's box and left unconfirmed, and the page keeps it: its box holds the words, and

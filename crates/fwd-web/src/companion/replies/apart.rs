@@ -210,8 +210,10 @@ fn apart_article(named: NamedBy, became: AnyView, words: String, choices: AnyVie
 mod tests {
     use super::*;
     use crate::companion::this_page::tests::{id, page};
-    use crate::session::PageWrites;
+    use crate::session::{counted_as_writing, PageWrites};
     use anyhow::anyhow;
+    use futures::channel::oneshot;
+    use futures::FutureExt;
 
     /// What stands apart as typed says so, with its question, its words, the ways to copy and to dismiss
     /// them, and "open"; it cannot be sent from there.
@@ -315,13 +317,26 @@ mod tests {
         assert!(!html.contains("The top one.") && !html.contains("atlas") && !html.contains(">open<"), "{html}");
     }
 
-    /// What stands apart asks the page's count of its writes, whichever view made one.
+    /// "Send again" reads the message it answers, and then writes: the page is writing from the press until the
+    /// write has ended, the read included, and not before or after. What stands apart asks the page's one count,
+    /// whichever view made the write.
     #[test]
-    fn a_write_of_the_page_is_under_way_until_it_has_ended() {
-        let writes = PageWrites::hold();
+    fn the_page_is_writing_from_the_read_before_a_reply_is_written_until_the_write_has_ended() {
+        let _writes = PageWrites::hold();
         Owner::new().with(|| {
             let writing = is_writing();
-            assert!(writes.during_one(|| writing.get()) && !writing.get());
+            let (read, is_read) = oneshot::channel::<()>();
+            let (write, is_written) = oneshot::channel::<()>();
+            let mut sending = Box::pin(counted_as_writing(async {
+                is_read.await?;
+                counted_as_writing(async { Ok(is_written.await?) }).await
+            }));
+            assert!(!writing.get(), "before");
+            assert!(sending.as_mut().now_or_never().is_none() && writing.get(), "during the read");
+            read.send(()).unwrap();
+            assert!(sending.as_mut().now_or_never().is_none() && writing.get(), "during the write");
+            write.send(()).unwrap();
+            assert!(sending.now_or_never().is_some_and(|ended| ended.is_ok()) && !writing.get(), "after");
         });
     }
 
