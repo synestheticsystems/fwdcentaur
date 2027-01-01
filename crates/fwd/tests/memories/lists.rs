@@ -1,4 +1,8 @@
 use super::*;
+use ankurah::property::Ref;
+use ankurah_commons::records::{Created, Description, Reason, Title};
+use fwd_core::model::{Memory, Placement};
+use fwd_core::project_graph::RECORDS_PER_READ;
 
 /// The lead's own memory, its subagent's and another session's: the lead lists its own alone, with
 /// --session its session's, the last that came first, and with --all every one of the project.
@@ -63,5 +67,33 @@ fn a_list_asked_for_by_a_command_that_acts_as_no_one_is_refused() -> Result<()> 
     }
     let all = list(&["--all", "--format", "text"])?;
     assert!(all.status.success() && String::from_utf8(all.stdout)?.contains(short(&leads)));
+    Ok(())
+}
+
+/// A project of more memories than one read of them finds, which the daemon gives in parts: the list holds
+/// each once, the last written down first.
+#[tokio::test]
+async fn the_list_of_a_project_holds_more_memories_than_one_read_finds() -> Result<()> {
+    let s = Scratch::new()?;
+    let client = s.client().await?;
+    let shown = s.json(&s.widgets, LEAD, &["whoami"])?;
+    let lead = entity(shown["principal"]["id"].as_str().ok_or_else(|| anyhow!("no principal in {shown}"))?)?;
+    let trx = client.graph.begin();
+    let mut made = Vec::new();
+    for at in 0..RECORDS_PER_READ as i64 + 200 {
+        let memory = (
+            Placement { project: client.graph.project() },
+            Memory {},
+            Title { title: format!("lesson {at}") },
+            Reason { reason: WHY.into() },
+            Description { description: String::new() },
+            Created { created: Timestamp::from_unix_millis(at), by: Ref::new(lead) },
+        );
+        made.push(trx.create(&memory).await?.0.id().to_base64());
+    }
+    trx.commit().await?;
+
+    let listed = s.listed(LEAD, &["--all"])?;
+    assert!(listed.iter().eq(made.iter().rev()), "{} of {}, or another order", listed.len(), made.len());
     Ok(())
 }

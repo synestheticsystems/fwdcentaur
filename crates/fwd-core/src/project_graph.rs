@@ -5,7 +5,7 @@
 //! 2026-11-12). This module holds the rule for which reads carry the project, so that no operation
 //! decides it for itself:
 //!
-//! - Every list and every live query is one project's: [`ProjectGraph::fetch`], `all`,
+//! - Every list and every live query is one project's: [`ProjectGraph::fetch`], `all`, `all_in_parts`,
 //!   `relations_of_kind`, `query` and `query_all` add the project to what they select, so a screen or a
 //!   list shows one project's records. A record read by its id ([`ProjectGraph::get`]) is the
 //!   project's, and a transaction ([`ProjectTransaction`]) makes and changes only the project's
@@ -117,7 +117,7 @@ mod selections;
 mod transaction;
 mod write_gate;
 
-pub use in_parts::RELATIONS_PER_READ;
+pub use in_parts::RECORDS_PER_READ;
 pub use live::LiveFollow;
 pub use node::NodeGraph;
 #[cfg(all(test, feature = "native"))]
