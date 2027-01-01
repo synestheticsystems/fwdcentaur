@@ -1,9 +1,10 @@
-//! What a command carries of the Claude Code agent that runs it: the ids of its conversation, of
-//! the agent and, in the Claude desktop app, of its session, which the fwd plugin's stamp puts into
-//! the command's environment and Claude Code into every process of a session; the issuer of the
-//! subject made of them; and the refusal of a command that carries the session's ids alone, where
-//! fwd cannot tell which of its agents runs it (docs/design/agents-and-inbox.md, "An agent's
-//! identity").
+//! What a command carries of the Claude Code agent that runs it. Claude Code gives each command the
+//! id of the session's conversation and, in the Claude desktop app, the app's id for the session,
+//! which are the same whichever of the session's agents runs it. The agent's own id only the fwd
+//! plugin's stamp adds, with a copy of the other two as the stamp saw them. Here are those ids, the
+//! issuer of the subject made of them, and the refusal of a command that carries the session's ids
+//! without a stamp, where fwd cannot tell which of its agents runs it
+//! (docs/design/agents-and-inbox.md, "An agent's identity").
 
 use anyhow::{bail, Result};
 use fwd_core::ops::ROLE_WORDS;

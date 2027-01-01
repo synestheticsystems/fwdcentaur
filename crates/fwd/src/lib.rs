@@ -2534,9 +2534,9 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     agent_context::old_name::say_if_typed(&cli.command);
     let joining = joins(&matches);
     // The `--as` typed on the command line, told apart from FWD_AS, which is not read where the fwd
-    // plugin stamped the command with a Claude Code agent (`fwd_core::subject`), and which does not
-    // let an unstamped command write in a Claude Code session whose agents are bound, where a typed
-    // `--as` does ([`refuse_unstamped`]).
+    // plugin stamped the command with a Claude Code agent (`claude_code::agent_ids`), and which does
+    // not let an unstamped command write in a Claude Code session whose agents are bound, where a
+    // typed `--as` does ([`refuse_unstamped`]).
     let typed_as = cli.act_as.clone().filter(|_| matches.value_source("act_as") == Some(ValueSource::CommandLine));
     // Whether `--scope` was typed on the command line, told apart from FWD_SCOPE and from the scope
     // the checkout finds: a question names the scope it asks only so (`fwd ask --scope`), and a
