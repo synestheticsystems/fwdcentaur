@@ -7,7 +7,7 @@
 use crate::mentions::{MentionList, Mentions};
 use crate::session::{self, graph};
 use crate::thread::unsent::{Apart, Reason};
-use crate::thread::{ReplyEnded, ReplyKeeper, Sender, Sending, SENT_ALREADY};
+use crate::thread::{ReplyBox, ReplyEnded, ReplyKeeper, Sender, Sending, SENT_ALREADY};
 use crate::{decision_row, keys};
 use ankurah::EntityId;
 use fwd_core::model::MessagePriority;
@@ -57,6 +57,8 @@ pub fn CommentBox(about: Subject) -> impl IntoView {
     let mentions = Mentions::new(field);
     let keeper = ReplyKeeper::given();
     let (to, send_comment) = about.sends_to();
+    let box_id = StoredValue::new(format!("comment-on-{}", to.to_base64()));
+    let why_failed = Memo::new(move |_| error.with(|reason| text.with(|held| reason.as_ref()?.said_over(held))));
     // Words that are being sent already stay in the box.
     let sent_already =
         Memo::new(move |_| keeper.is_some_and(|keeper| text.with(|written| keeper.is_sending(to, written))));
@@ -75,14 +77,16 @@ pub fn CommentBox(about: Subject) -> impl IntoView {
                 // One set beside the box has its reason there, and what the box says is of the text it holds.
                 Err(why) => {
                     if let Some(why) = unsent.put_back(Some(text), comment.clone(), why.to_string()) {
-                        error.set(Some(Reason { why, of: Some(comment.clone()) }));
+                        error.set(Some(Reason::of(comment.clone(), why)));
                     }
                 }
             }
             if let Some(keeper) = keeper {
+                let sent_from = reply_box(box_id.get_value(), text, error, unsent, comment.clone());
                 let words = comment.clone();
-                let empty_box = Arc::new(move || unsent.take_out(text, error, &words));
-                keeper.tell(ReplyEnded { to, words: comment, outcome, send: send_comment, empty_box });
+                if keeper.tell(ReplyEnded { to, words, outcome, send: send_comment, sent_from }) {
+                    unsent.leave_to_page(error, &comment);
+                }
             }
         });
     };
@@ -112,11 +116,26 @@ pub fn CommentBox(about: Subject) -> impl IntoView {
                     title=move || sent_already.get().then_some(SENT_ALREADY) on:click=move |_| send()>
                     "Comment"
                 </button>
-                {move || error.get().map(|reason| view! { <span class="error">{reason.why}</span> })}
+                {move || why_failed.get().map(|why| view! { <span class="error">{why}</span> })}
             </div>
             {unsent.view()}
+            {keeper.map(|keeper| keeper.beside(box_id.get_value()))}
         </div>
     }
+}
+
+/// The comment box `id`, which sent `comment`, for the page that keeps it: what it holds is `text`, what it says
+/// of that `error`, and what stands beside it `unsent`.
+fn reply_box(
+    id: String,
+    text: RwSignal<String>,
+    error: RwSignal<Option<Reason>>,
+    unsent: Apart,
+    comment: String,
+) -> ReplyBox {
+    let words = comment.clone();
+    let holds = Arc::new(move || text.try_with(|held| held.trim() == words) == Some(true));
+    ReplyBox { id, holds, empty: Arc::new(move || unsent.take_out(text, error, &comment)) }
 }
 
 #[cfg(test)]
@@ -131,7 +150,12 @@ mod tests {
         for sending in [Some(true), Some(false), None] {
             let html = Owner::new().with(|| {
                 if let Some(sending) = sending {
-                    provide_context(ReplyKeeper::new(|_, _| (), |_| (), move |to, _| to == task && sending));
+                    provide_context(ReplyKeeper::new(
+                        |_, _| (),
+                        |_| false,
+                        move |to, _| to == task && sending,
+                        |_| ().into_any(),
+                    ));
                 }
                 view! { <CommentBox about=Subject::Task(task)/> }.to_html()
             });

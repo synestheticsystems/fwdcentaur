@@ -1,6 +1,7 @@
 //! How a page that keeps the replies sent from its views, as a session's page does, and the boxes they are
-//! sent from tell each other what became of one: the box, as it sends each reply and how that ended; the page,
-//! which replies are being sent, from another box or by itself, which no box may send as well.
+//! sent from tell each other what became of one: the box, as it sends each reply, how that ended, and whether it
+//! holds the reply's words yet; the page, which replies are being sent, from another box or by itself, which no box
+//! may send as well, and what stands beside a box of the replies sent from it.
 
 use super::unsent::take_out;
 use super::{Sender, ThreadState, Tree};
@@ -18,13 +19,22 @@ pub struct ReplyEnded {
     pub outcome: anyhow::Result<()>,
     /// For a page that keeps the reply, to send it again as its box did.
     pub send: Sender,
-    /// For such a page as well, once it is done with the reply.
-    pub empty_box: EmptyBox,
+    /// For such a page as well, while it keeps the reply.
+    pub sent_from: ReplyBox,
 }
 
-/// Empties the box a reply was sent from, where it still holds the reply's words after the write failed, with
-/// why it did. It does nothing once the box is gone.
-pub type EmptyBox = Arc<dyn Fn() + Send + Sync>;
+/// The box a reply was sent from, for the page that keeps the reply.
+#[derive(Clone)]
+pub struct ReplyBox {
+    /// What tells the box from every other on the page.
+    pub id: String,
+    /// Whether the box holds the reply's words, put back there after the write failed; not once the box is gone.
+    /// Read inside a closure, which then runs again when that changes.
+    pub holds: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Empties the box of the reply's words, where it still holds them, and of why the write failed, once the page
+    /// is done with the reply. It does nothing once the box is gone.
+    pub empty: Arc<dyn Fn() + Send + Sync>,
+}
 
 /// A view's way to the page that keeps the replies sent from it, which the page gives its views as context: the
 /// page outlives them, and keeps a reply whose end left it unconfirmed, to be sent again from where it shows that.
@@ -32,8 +42,9 @@ pub type EmptyBox = Arc<dyn Fn() + Send + Sync>;
 #[derive(Clone, Copy)]
 pub struct ReplyKeeper {
     started: Callback<(EntityId, String)>,
-    ended: Callback<ReplyEnded>,
+    ended: Callback<ReplyEnded, bool>,
     is_sending: Callback<(EntityId, String), bool>,
+    beside: Callback<String, AnyView>,
 }
 
 /// What a box says that will not send its words, since they are being sent, from another box or by the page.
@@ -41,16 +52,18 @@ pub const SENT_ALREADY: &str = "This reply is being sent already.";
 
 impl ReplyKeeper {
     /// `started` is told of each reply as its box begins to send it, what it is written under and its words, and
-    /// `ended` how it ended. `is_sending` answers whether the reply that these words under this entity are is being
-    /// sent; it is read inside a closure, which then runs again when that changes.
+    /// `ended` how it ended, which answers whether the page keeps it. `is_sending` answers whether the reply that
+    /// these words under this entity are is being sent; it is read inside a closure, which then runs again when that
+    /// changes. `beside` draws what stands beside the box that an id names of the replies kept from there.
     pub fn new(
         started: impl Fn(EntityId, String) + Send + Sync + 'static,
-        ended: impl Fn(ReplyEnded) + Send + Sync + 'static,
+        ended: impl Fn(ReplyEnded) -> bool + Send + Sync + 'static,
         is_sending: impl Fn(EntityId, &str) -> bool + Send + Sync + 'static,
+        beside: impl Fn(String) -> AnyView + Send + Sync + 'static,
     ) -> ReplyKeeper {
         let is_sending = Callback::new(move |(to, words): (EntityId, String)| is_sending(to, &words));
         let started = Callback::new(move |(to, words)| started(to, words));
-        ReplyKeeper { started, ended: Callback::new(ended), is_sending }
+        ReplyKeeper { started, ended: Callback::new(ended), is_sending, beside: Callback::new(beside) }
     }
 
     /// What the page gave the view that is being drawn; none on a page that keeps no reply.
@@ -63,9 +76,16 @@ impl ReplyKeeper {
         self.started.try_run((to, words));
     }
 
-    /// Tells the page how a reply ended, unless the page is gone.
-    pub fn tell(self, ended: ReplyEnded) {
-        self.ended.try_run(ended);
+    /// Tells the page how a reply ended, unless the page is gone, and answers whether the page keeps it: it then
+    /// shows the reply, with why it was not confirmed, for as long as the box does not hold its words.
+    pub fn tell(self, ended: ReplyEnded) -> bool {
+        self.ended.try_run(ended) == Some(true)
+    }
+
+    /// What the page shows beside the box `id` of the replies it keeps that were sent from there, for the box to
+    /// draw as long as it stands.
+    pub fn beside(self, id: String) -> AnyView {
+        self.beside.run(id)
     }
 
     /// Whether `written`, what a box under `to` holds, is a reply that is being sent.
@@ -75,11 +95,15 @@ impl ReplyKeeper {
 }
 
 impl ThreadState {
-    /// What empties `row`'s reply box of `text`, sent from it, whose write failed: of the words, in the box or beside
-    /// it ([`take_out`]), and of the reason the row says of them. The reason of other words, sent from the box
-    /// since, stays with those.
-    pub(super) fn empty_box(self, row: Appearance, text: String) -> EmptyBox {
-        Arc::new(move || {
+    /// `row`'s reply box, which sent `text`. Emptied of it, the box has the words no more, nor have they a place
+    /// beside it ([`take_out`]), and the row says its reason no more; that of other words, sent from the box since,
+    /// stays with those.
+    pub(super) fn reply_box(self, row: Appearance, text: String) -> ReplyBox {
+        let words = text.clone();
+        let holds = move || {
+            self.drafts.try_with(|drafts| drafts.get(&row).is_some_and(|held| held.trim() == words)) == Some(true)
+        };
+        let empty = move || {
             self.drafts.try_update(|drafts| {
                 self.unsent.try_update(|unsent| take_out(drafts.get_mut(&row), unsent.entry(row).or_default(), &text))
             });
@@ -88,6 +112,28 @@ impl ThreadState {
                     errors.remove(&row);
                 }
             });
+        };
+        ReplyBox { id: self.editor_id(row), holds: Arc::new(holds), empty: Arc::new(empty) }
+    }
+
+    /// The page keeps `text`, which was sent from `row`'s reply box and [put back](Self::put_back), and shows it with
+    /// its reason while the box does not hold it. So the row does neither.
+    pub(super) fn leave_to_page(self, row: Appearance, text: &str) {
+        self.unsent.try_update(|unsent| {
+            unsent.entry(row).and_modify(|apart| take_out(None, apart, text));
+        });
+        self.errors.try_update(|errors| {
+            errors.entry(row).and_modify(|reason| reason.leave_to_page(text));
+        });
+    }
+
+    /// Why what was last done in `row` failed, as the row says it ([`Reason::said_over`]).
+    pub(super) fn why_failed(self, row: Appearance) -> Memo<Option<String>> {
+        Memo::new(move |_| {
+            self.errors.with(|errors| {
+                let reason = errors.get(&row)?;
+                self.drafts.with(|drafts| reason.said_over(drafts.get(&row).map_or("", String::as_str)))
+            })
         })
     }
 
@@ -127,6 +173,11 @@ mod tests {
         (state, tree, row)
     }
 
+    /// A page that shows nothing beside a box.
+    fn nothing_beside(_: String) -> AnyView {
+        ().into_any()
+    }
+
     /// `words` are written over what `row`'s reply box holds, and sent from it.
     fn write_and_send(state: ThreadState, tree: Tree, row: Appearance, words: &str) {
         state.drafts.update(|drafts| {
@@ -138,8 +189,7 @@ mod tests {
 
     /// What `row`'s reply box holds, and why the row says something failed.
     fn said_at(state: ThreadState, row: Appearance) -> (String, Option<String>) {
-        let why = state.errors.with(|errors| Some(errors.get(&row)?.why.clone()));
-        (state.drafts.with(|drafts| drafts.get(&row).cloned().unwrap_or_default()), why)
+        (state.drafts.with(|drafts| drafts.get(&row).cloned().unwrap_or_default()), state.why_failed(row).get())
     }
 
     /// The page is sending "The bottom one.", and a reply box in the thread has those words back: they stay
@@ -157,8 +207,8 @@ mod tests {
         owner.set();
         let question = EntityId::from_bytes([1; 32]);
         let sending = RwSignal::new(Some("The bottom one."));
-        let keeper =
-            ReplyKeeper::new(|_, _| (), |_| (), move |to, words| to == question && sending.get() == Some(words));
+        let is_sending = move |to, words: &str| to == question && sending.get() == Some(words);
+        let keeper = ReplyKeeper::new(|_, _| (), |_| false, is_sending, nothing_beside);
         let (state, tree, row) = thread(question, keeper, send);
         let send_written = |words: &str| {
             write_and_send(state, tree, row, words);
@@ -190,8 +240,12 @@ mod tests {
             let sent = RwSignal::new(Vec::new());
             let keeper = ReplyKeeper::new(
                 move |to, words| sent.update(|sent| sent.push((to, words))),
-                move |ended| sent.update(|sent| sent.retain(|(to, words)| (*to, words) != (ended.to, &ended.words))),
+                move |ended| {
+                    sent.update(|sent| sent.retain(|(to, words)| (*to, words) != (ended.to, &ended.words)));
+                    false
+                },
                 move |to, words| sent.with(|sent| sent.iter().any(|(at, sent)| (*at, sent.as_str()) == (to, words))),
+                nothing_beside,
             );
             let (one, its_tree, its_row) = thread(question, keeper, send);
             let (other, tree, row) = thread(question, keeper, send);
@@ -225,17 +279,64 @@ mod tests {
         owner.set();
         let question = EntityId::from_bytes([1; 32]);
         let ended = StoredValue::new(Vec::new());
-        let tell = move |reply: ReplyEnded| ended.update_value(|all| all.push((reply.words, reply.empty_box)));
-        let (state, tree, row) = thread(question, ReplyKeeper::new(|_, _| (), tell, |_, _| false), lose);
+        let tell = move |reply: ReplyEnded| {
+            ended.update_value(|all| all.push((reply.words, reply.sent_from.empty)));
+            false
+        };
+        let (state, tree, row) =
+            thread(question, ReplyKeeper::new(|_, _| (), tell, |_, _| false, nothing_beside), lose);
         write_and_send(state, tree, row, "The top one.");
         write_and_send(state, tree, row, "The bottom one.");
         let why = ProjectGraphError::MayNotHaveReached(None).to_string();
         let done_with = |words: &str| {
-            ended.with_value(|all| all.iter().filter(|(sent, _)| sent == words).for_each(|(_, empty_box)| empty_box()));
+            ended.with_value(|all| all.iter().filter(|(sent, _)| sent == words).for_each(|(_, empty)| empty()));
             said_at(state, row)
         };
         assert_eq!(done_with("The top one."), ("The bottom one.".into(), Some(why)));
         assert_eq!(done_with("The bottom one."), (String::new(), None));
+    }
+
+    /// "The top one." is sent from a row's box and left unconfirmed, and the page keeps it: its box holds the words, and
+    /// the row says why. "The bottom one." is written over it, which the page is told: the row does not say of those
+    /// words that they were not confirmed. The one the page keeps that failed while the box held other words does not
+    /// stand beside the box, where the page shows it, as one that the page does not keep does.
+    #[test]
+    fn a_reply_that_the_page_keeps_is_the_pages_to_show_once_its_box_does_not_hold_it() {
+        fn lose(_: EntityId, _: EntityId, _: String) -> Sending {
+            Box::pin(async { Err(ProjectGraphError::MayNotHaveReached(None).into()) })
+        }
+        let _ = Executor::init_futures_executor();
+        let owner = Owner::new();
+        owner.set();
+        let question = EntityId::from_bytes([1; 32]);
+        for page_keeps_it in [true, false] {
+            let sent_from = StoredValue::new(None);
+            let tell = move |reply: ReplyEnded| {
+                sent_from.set_value(Some(reply.sent_from));
+                page_keeps_it
+            };
+            let keeper = ReplyKeeper::new(|_, _| (), tell, |_, _| false, nothing_beside);
+            let (state, tree, row) = thread(question, keeper, lose);
+            let write = |words: &str| {
+                state.drafts.update(|drafts| {
+                    drafts.insert(row, words.into());
+                });
+            };
+            let why = state.why_failed(row);
+            let box_holds_it = || sent_from.with_value(|sent_from| (sent_from.as_ref().unwrap().holds)());
+            write_and_send(state, tree, row, "The top one.");
+            assert!(box_holds_it() && why.get().is_some());
+            write("The bottom one.");
+            assert!(!box_holds_it());
+            assert_eq!(why.get().is_none(), page_keeps_it);
+
+            write("The globe.");
+            state.send(tree, row);
+            write("The bottom one.");
+            Executor::poll_local();
+            assert!(!box_holds_it());
+            assert_eq!(state.unsent.with(|unsent| unsent[&row].is_empty()), page_keeps_it);
+        }
     }
 
     /// A reply's write failed, so its words are back in the row's box with the reason under the row, or beside
@@ -257,11 +358,11 @@ mod tests {
                 state.put_back(row, Some(held), "The top one.".into(), "lost".into());
             });
             assert_eq!((held().is_some(), beside() + usize::from(why().is_some())), (true, 1), "it is put back");
-            let empty_box = state.empty_box(row, "The top one.".into());
-            empty_box();
+            let empty = state.reply_box(row, "The top one.".into()).empty;
+            empty();
             assert_eq!((held().as_deref(), beside(), why()), (left, 0, None), "{written:?}");
             state.report(row).run("it was resolved already".into());
-            empty_box();
+            empty();
             assert_eq!(why().as_deref(), Some("it was resolved already"));
         }
     }

@@ -53,7 +53,7 @@ pub mod retold;
 mod shown_beneath;
 pub mod unsent;
 use opens_at::OpensAt;
-pub use reply_keeper::{EmptyBox, ReplyEnded, ReplyKeeper, SENT_ALREADY};
+pub use reply_keeper::{ReplyBox, ReplyEnded, ReplyKeeper, SENT_ALREADY};
 use retold::Retold;
 use unsent::{put_back, Reason, Unsent};
 
@@ -518,7 +518,7 @@ impl ThreadState {
     pub fn report(self, row: Appearance) -> Callback<String> {
         Callback::new(move |why: String| {
             self.errors.update(|errors| {
-                errors.insert(row, Reason { why, of: None });
+                errors.insert(row, Reason::of_no_text(why));
             });
         })
     }
@@ -588,12 +588,11 @@ impl ThreadState {
     /// Puts back `text`, sent from a box of `row` holding `held` now, whose write failed for
     /// `reason` ([`put_back`]), and shows the reason under the row.
     fn put_back(self, row: Appearance, held: Option<&mut String>, text: String, reason: String) {
-        let of = Some(text.clone());
-        let why =
-            self.unsent.try_update(|unsent| put_back(held, unsent.entry(row).or_default(), text, reason)).flatten();
-        if let Some(why) = why {
+        let apart =
+            |unsent: &mut HashMap<_, Vec<_>>| put_back(held, unsent.entry(row).or_default(), text.clone(), reason);
+        if let Some(why) = self.unsent.try_update(apart).flatten() {
             self.errors.try_update(|errors| {
-                errors.insert(row, Reason { why, of });
+                errors.insert(row, Reason::of(text, why));
             });
         }
     }
@@ -831,8 +830,10 @@ impl ThreadState {
                 }
             };
             if let Some(keeper) = reply_keeper {
-                let empty_box = self.empty_box(row, text.clone());
-                keeper.tell(ReplyEnded { to: under, words: text, outcome, send: editor.send, empty_box });
+                let (words, sent_from) = (text.clone(), self.reply_box(row, text.clone()));
+                if keeper.tell(ReplyEnded { to: under, words, outcome, send: editor.send, sent_from }) {
+                    self.leave_to_page(row, &text);
+                }
             }
         });
     }
@@ -1290,8 +1291,8 @@ pub fn frame(state: ThreadState, at: RowAt, line: AnyView, actions: Actions) -> 
             </button>
         })
     };
-    let error =
-        move || Some(view! { <p class="error">{state.errors.with(|errors| Some(errors.get(&row)?.why.clone()))?}</p> });
+    let why_failed = state.why_failed(row);
+    let error = move || why_failed.get().map(|why| view! { <p class="error">{why}</p> });
     let unsent = unsent::shown(
         Memo::new(move |_| state.unsent.with(|unsent| unsent.get(&row).cloned().unwrap_or_default())).into(),
         move |at| {
@@ -1365,6 +1366,7 @@ pub fn frame(state: ThreadState, at: RowAt, line: AnyView, actions: Actions) -> 
         }
         .into_any();
     }
+    let kept = tree.hooks.reply_keeper.map(|keeper| keeper.beside(state.editor_id(row)));
     // `aria-level` is set outside `view!`, which only accepts the ARIA attributes it knows.
     view! {
         <li role="treeitem" class="row" id=state.element_id(row) data-appearance=row.index().to_string()
@@ -1373,6 +1375,7 @@ pub fn frame(state: ThreadState, at: RowAt, line: AnyView, actions: Actions) -> 
             <div class="row-line">{caret}{label}{line}{also}</div>
             {error}
             {unsent}
+            {kept}
             <ul role="group" class="thread-rows" aria-busy=move || level.with(|level| level.state() == State::Loading).to_string()>
                 <For each=move || shown.get() key=|listed| listed.appearance children=child/>
                 {more}

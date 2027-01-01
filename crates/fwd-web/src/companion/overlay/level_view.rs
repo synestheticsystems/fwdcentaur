@@ -5,7 +5,7 @@ use super::failed_read::FailedRead;
 use super::levels::{PanelLevel, Words};
 use super::{thing, Panel};
 use crate::app::ReloadPage;
-use crate::companion::replies::{NamedBy, Replies};
+use crate::companion::replies::{NamedBy, OutOfBox, Replies};
 use crate::companion::Connected;
 use crate::followed::Answer;
 use crate::thread::opened_in_place::OpenedInPlace;
@@ -32,19 +32,23 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
             things.try_update(|things| things.insert(level, thing));
         }
     });
-    // The page keeps a reply that the connection left unconfirmed, for when the panel is closed over its box.
+    // The page keeps a reply that the connection left unconfirmed, for when its box holds other words or is gone,
+    // and for when the panel is closed over it.
     let ended = move |ended: ReplyEnded| {
         let opened = things.try_with_untracked(|things| things.get(&level)?.clone().ok()).flatten();
         let named = match opened.filter(|opened| !opened.is_message()) {
             Some(opened) => NamedBy::Opened(opened.name_in_a_sentence()),
             None => NamedBy::Answered(untrack(|| message_row::title(ended.to))),
         };
-        replies.try_update(|r| r.ended_in_panel(level.thing, named, ended));
+        replies.try_update(|r| r.ended_in_panel(level.thing, named, ended)) == Some(true)
     };
     let started = move |to, words| {
         replies.try_update(|r| r.start_in_panel(to, words));
     };
-    provide_context(ReplyKeeper::new(started, ended, move |to, words| replies.with(|r| r.is_sending(to, words))));
+    let is_sending = move |to, words: &str| replies.with(|r| r.is_sending(to, words));
+    let is_open = Signal::derive(move || panel.open.with(|open| open.contains(&level.thing)));
+    let out_of_box = OutOfBox::in_level(level.thing, is_open);
+    provide_context(ReplyKeeper::new(started, ended, is_sending, move |id| out_of_box.beside(id)));
     let opened_in_place = OpenedInPlace::provide();
     let thing = Memo::new(move |_| things.with(|things| things.get(&level).cloned()));
     let shows = Memo::new(move |_| panel.shown.get() == Some(level.thing));
@@ -114,6 +118,7 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
             <div class="overlay-level-content">
                 {note}
                 {unread}
+                {out_of_box.without_a_box()}
                 {content}
             </div>
         </div>

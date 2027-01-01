@@ -185,6 +185,7 @@ mod tests {
 
     /// What the page draws of the Answer to question 1 while it keeps `replies`.
     fn drawn(replies: Replies) -> String {
+        let _writes = PageWrites::hold();
         Owner::new().with(|| {
             provide_context(RwSignal::new(replies));
             provide_context(Connected(Signal::stored(true)));
