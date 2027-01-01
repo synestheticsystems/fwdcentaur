@@ -163,7 +163,7 @@ impl Contents {
     fn everything(&self) -> Shown {
         Shown {
             sections: self.holdings.iter().map(|h| h.sections.iter().map(|s| s.records.len()).collect()).collect(),
-            memories: self.memories.as_ref().map_or(0, |m| m.listed.len()),
+            memories: self.memories_read().map_or(0, |m| m.listed.len()),
             directions_whole: true,
         }
     }
@@ -275,7 +275,7 @@ impl Contents {
                 });
             }
         }
-        if let Some(m) = self.memories.as_ref().filter(|m| shown.memories < m.listed.len()) {
+        if let Some(m) = self.memories_read().filter(|m| shown.memories < m.listed.len()) {
             (left_out, holds_more) = (true, true);
             let cut = Cut {
                 list: List::Memories,
@@ -497,7 +497,7 @@ mod tests {
     #[test]
     fn the_memories_are_left_out_after_the_notifications_and_before_the_questions() {
         let sections = [(YouAsked, 1, 1), (Assigned, 1, 1), (Unread, 1, 1)];
-        let p = Contents { memories: Some(memories(2)), ..contents(vec![holding(0, &sections)]) };
+        let p = Contents { memories: Some(Ok(memories(2))), ..contents(vec![holding(0, &sections)]) };
         let kept = [([1, 1, 1], 2), ([1, 1, 0], 2), ([1, 1, 0], 1), ([1, 1, 0], 0), ([0, 1, 0], 0), ([0, 0, 0], 0)];
         let shown = |(sections, memories): ([usize; 3], usize)| Shown { memories, ..of_sections([sections.to_vec()]) };
         for (budget, kept) in (0..=5).rev().zip(kept) {
@@ -521,7 +521,7 @@ mod tests {
     /// What an agent holds that has two records of every list, two of them its memories, read for the text.
     fn two_of_each() -> Contents {
         let sections = [(AskedOfYou, 2, 2), (YouAsked, 2, 2), (Assigned, 2, 2), (Unread, 2, 2), (Ready, 2, 2)];
-        Contents { memories: Some(memories(2)), ..contents(vec![holding(0, &sections)]) }
+        Contents { memories: Some(Ok(memories(2))), ..contents(vec![holding(0, &sections)]) }
     }
 
     /// The text `p` prints within `chars` characters, or whole where none are given.
@@ -590,7 +590,7 @@ mod tests {
     #[test]
     fn a_start_over_by_less_than_the_directions_keeps_every_memory() {
         let mut p = Contents { format: Format::Hook, ..two_of_each() };
-        p.memories = Some(memories(9));
+        p.memories = Some(Ok(memories(9)));
         let notices = ["a notice".to_string()];
         let start = |p: &Contents| {
             let Answer::Text(text) = p.answer(None, &notices) else { panic!("text") };
@@ -633,7 +633,7 @@ mod tests {
         let held = ATTACHED_TO_SESSION_THRESHOLD + 1;
         let many = of_a_session_with(2, held);
         let asks = format!("\nThis session has {held} memories attached: ");
-        let p = Contents { memories: Some(many), format: Format::Hook, ..contents(vec![holding(0, &sections)]) };
+        let p = Contents { memories: Some(Ok(many)), format: Format::Hook, ..contents(vec![holding(0, &sections)]) };
         let Answer::Text(text) = p.answer(Some(1), &[]) else { panic!("a text") };
         assert!(!text.contains("Memories (") && text.contains(&asks), "{text}");
         let p = Contents { format: Format::Json, ..p };
