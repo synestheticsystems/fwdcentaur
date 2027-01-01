@@ -48,11 +48,61 @@ fn send_task_comment(me: EntityId, task: EntityId, text: String) -> Sending {
     })
 }
 
+/// What is written in a comment box, and what became of a comment sent from it.
+#[derive(Clone, Copy)]
+struct Written {
+    text: RwSignal<String>,
+    /// Why the write failed of a comment that the box held again as it did.
+    error: RwSignal<Option<Reason>>,
+    unsent: Apart,
+}
+
+impl Written {
+    fn new() -> Written {
+        Written { text: RwSignal::new(String::new()), error: RwSignal::new(None), unsent: Apart::new() }
+    }
+
+    /// The box `id`, which sends `comment`, for the page that keeps it.
+    fn reply_box(self, id: String, comment: String) -> ReplyBox {
+        let Written { text, error, unsent } = self;
+        let words = comment.clone();
+        let holds = Arc::new(move || text.try_with(|held| held.trim() == words) == Some(true));
+        ReplyBox { id, holds, empty: Arc::new(move || unsent.take_out(text, error, &comment)) }
+    }
+
+    /// Sends `comment`, taken out of the box, as `me`'s beneath `to` by `send_comment`, and tells the `page` that
+    /// keeps it, where one does, how it ended, with the box it is sent from. The view may be gone by then, with
+    /// the box and all that was made for it: nothing after the write may ask it for more than it may still have.
+    async fn send(
+        self,
+        me: EntityId,
+        (to, send_comment): (EntityId, Sender),
+        comment: String,
+        page: Option<(ReplyKeeper, ReplyBox)>,
+    ) {
+        let outcome = send_comment(me, to, comment.clone()).await.map(drop);
+        match &outcome {
+            Ok(()) => session::wrote(me),
+            // One set beside the box has its reason there, and what the box says is of the text it holds.
+            Err(why) => {
+                if let Some(why) = self.unsent.put_back(Some(self.text), comment.clone(), why.to_string()) {
+                    self.error.try_set(Some(Reason::of(comment.clone(), why)));
+                }
+            }
+        }
+        if let Some((keeper, sent_from)) = page {
+            let words = comment.clone();
+            if keeper.tell(ReplyEnded { to, words, outcome, send: send_comment, sent_from }) {
+                self.unsent.leave_to_page(self.error, &comment);
+            }
+        }
+    }
+}
+
 #[component]
 pub fn CommentBox(about: Subject) -> impl IntoView {
-    let text = RwSignal::new(String::new());
-    let error = RwSignal::new(None::<Reason>);
-    let unsent = Apart::new();
+    let written = Written::new();
+    let Written { text, error, unsent } = written;
     let field = NodeRef::<leptos::html::Textarea>::new();
     let mentions = Mentions::new(field);
     let keeper = ReplyKeeper::given();
@@ -67,28 +117,11 @@ pub fn CommentBox(about: Subject) -> impl IntoView {
         let Some(me) = session::me().filter(|_| !comment.is_empty() && !sent_already.get_untracked()) else { return };
         text.set(String::new());
         error.set(None);
-        if let Some(keeper) = keeper {
+        let page = keeper.map(|keeper| {
             keeper.starts(to, comment.clone());
-        }
-        spawn_local(async move {
-            let outcome = send_comment(me, to, comment.clone()).await.map(drop);
-            match &outcome {
-                Ok(()) => session::wrote(me),
-                // One set beside the box has its reason there, and what the box says is of the text it holds.
-                Err(why) => {
-                    if let Some(why) = unsent.put_back(Some(text), comment.clone(), why.to_string()) {
-                        error.set(Some(Reason::of(comment.clone(), why)));
-                    }
-                }
-            }
-            if let Some(keeper) = keeper {
-                let sent_from = reply_box(box_id.get_value(), text, error, unsent, comment.clone());
-                let words = comment.clone();
-                if keeper.tell(ReplyEnded { to, words, outcome, send: send_comment, sent_from }) {
-                    unsent.leave_to_page(error, &comment);
-                }
-            }
+            (keeper, written.reply_box(box_id.get_value(), comment.clone()))
         });
+        spawn_local(written.send(me, (to, send_comment), comment, page));
     };
     view! {
         <div class="reply-box">
@@ -124,23 +157,57 @@ pub fn CommentBox(about: Subject) -> impl IntoView {
     }
 }
 
-/// The comment box `id`, which sent `comment`, for the page that keeps it: what it holds is `text`, what it says
-/// of that `error`, and what stands beside it `unsent`.
-fn reply_box(
-    id: String,
-    text: RwSignal<String>,
-    error: RwSignal<Option<Reason>>,
-    unsent: Apart,
-    comment: String,
-) -> ReplyBox {
-    let words = comment.clone();
-    let holds = Arc::new(move || text.try_with(|held| held.trim() == words) == Some(true));
-    ReplyBox { id, holds, empty: Arc::new(move || unsent.take_out(text, error, &comment)) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use anyhow::anyhow;
+    use futures::channel::oneshot;
+    use futures::FutureExt;
+    use std::sync::Mutex;
+
+    /// A comment is on its way as the person leaves the page, and its write fails then: nothing stops, whether the
+    /// view is gone with the page that keeps its replies, or alone. That page is told how it ended, with the box it
+    /// was sent from, which no longer holds it.
+    #[test]
+    fn a_comment_whose_view_is_gone_as_its_write_ends_stops_nothing() {
+        static UNDER_WAY: Mutex<Option<oneshot::Sender<anyhow::Error>>> = Mutex::new(None);
+        fn send_comment(_: EntityId, _: EntityId, _: String) -> Sending {
+            let (end, ended) = oneshot::channel();
+            *UNDER_WAY.lock().unwrap() = Some(end);
+            Box::pin(async { Err(ended.await.unwrap()) })
+        }
+        let task = EntityId::from_bytes([1; 32]);
+        for page_stands in [true, false] {
+            let (page, told) = (Owner::new(), Arc::new(Mutex::new(Vec::new())));
+            let keeper = page.with(|| {
+                let told = told.clone();
+                let tell = move |ended: ReplyEnded| {
+                    let ReplyEnded { words, sent_from, .. } = ended;
+                    told.lock().unwrap().push((words, sent_from.id, (sent_from.holds)()));
+                    true
+                };
+                ReplyKeeper::new(|_, _| (), tell, |_, _| false, |_| ().into_any())
+            });
+            let view = page.with(Owner::new);
+            let sent = view.with(|| {
+                let written = Written::new();
+                let sent_from = written.reply_box("the box".into(), "Ship it.".into());
+                written.send(task, (task, send_comment), "Ship it.".into(), Some((keeper, sent_from)))
+            });
+            let mut sent = Box::pin(sent);
+            assert!(sent.as_mut().now_or_never().is_none(), "it has ended");
+
+            if page_stands {
+                view.cleanup()
+            } else {
+                page.cleanup()
+            }
+            UNDER_WAY.lock().unwrap().take().unwrap().send(anyhow!("lost")).unwrap();
+            assert!(sent.now_or_never().is_some(), "it has not ended");
+            let heard = if page_stands { vec![("Ship it.".into(), "the box".into(), false)] } else { vec![] };
+            assert_eq!(*told.lock().unwrap(), heard);
+        }
+    }
 
     /// What stands in the box beneath a task is being sent from elsewhere on the page: "Comment" is held, and says
     /// why. It is free while no such comment is being sent, and on a page that keeps none.
