@@ -50,6 +50,28 @@ async fn an_agents_context_opens_the_hour_from_any_folder_and_from_a_hook() -> R
     Ok(())
 }
 
+/// A command typed in the shell of a Codex thread opens the hour for the thread's session where it carries
+/// the thread: none while the thread has no principal in the project, when its command runs as one of no
+/// agent, and the hour of its session once it has named itself from its shell.
+#[tokio::test]
+async fn a_command_typed_in_a_codex_threads_shell_opens_the_hour_once_it_carries_the_thread() -> Result<()> {
+    const THREAD: &str = "0000aaaa-0000-7000-8000-00000000000a";
+    early_in_an_hour();
+    let project = Checkout::new("hours")?;
+    let typed = |args: &[&str]| {
+        let mut command = project.command("json", args);
+        command.env("CODEX_SESSION_ID", THREAD).env("CODEX_THREAD_ID", THREAD);
+        succeeded(command)
+    };
+    typed(&["task", "list"])?;
+    assert_eq!(sessions_at_work(&project).await?, [""; 0]);
+
+    typed(&["principal", "add", "impl-ines", "--role", "implementer"])?;
+    typed(&["task", "list"])?;
+    assert_eq!(sessions_at_work(&project).await?, [format!("codex:{THREAD}")]);
+    Ok(())
+}
+
 /// An agent's `fwd session fading` that names no session is its own command, and opens the hour before it
 /// reads, so that the age of each thing counts it: one that came to the session in an earlier hour is one
 /// active hour old at the first command of this one.
