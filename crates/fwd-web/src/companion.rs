@@ -55,10 +55,10 @@ use this_page::ThisPage;
 /// nothing promises that the page will show the session again by itself, as [`OUT_OF_REACH`] does.
 const CONNECTION_LOST: &str = "This page has lost its connection to fwd's daemon; this is what the daemon last said.";
 
-/// What the panel over the page says of a thing whose read failed with the connection lost, while it is:
-/// the read is made again once the connection is back.
-const UNREAD_DISCONNECTED: &str = "This could not be read, because this page has lost its connection to fwd's daemon. \
-     It is read when the connection is back.";
+/// What the panel over the page says of a thing whose read failed with the connection lost, while it is: the
+/// page's note above the panel has said that the daemon is out of reach, and the read is made again once it
+/// answers.
+const UNREAD_DISCONNECTED: &str = "This will show when the daemon answers.";
 
 /// What it says of one that still stands unread with the connection back, as words in the panel that are
 /// not sent hold it.

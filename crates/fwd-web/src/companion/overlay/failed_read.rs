@@ -43,6 +43,7 @@ impl FailedRead {
 mod tests {
     use super::*;
     use crate::companion::CONNECTION_LOST;
+    use fwd_core::session_view::OUT_OF_REACH;
 
     /// A read fails, and stands failed while the connection is up or down as each step says, the first
     /// being when it failed.
@@ -65,10 +66,13 @@ mod tests {
         }
     }
 
-    /// The note under the page's title line and the panel's stand on the page together.
+    /// The note under the page's title line and the panel's stand on the page together: the page's says that
+    /// the daemon is out of reach, and the panel's only what follows for the thing, in the same words.
     #[test]
-    fn the_lost_connection_is_named_in_the_same_words_wherever_the_page_speaks_of_it() {
-        for says in [CONNECTION_LOST, UNREAD_DISCONNECTED, UNREAD_WHILE_DISCONNECTED] {
+    fn the_panel_says_when_a_thing_will_show_in_the_words_of_the_note_above_it() {
+        assert_eq!(UNREAD_DISCONNECTED, "This will show when the daemon answers.");
+        assert!(OUT_OF_REACH.ends_with(" when the daemon answers."), "{OUT_OF_REACH}");
+        for says in [CONNECTION_LOST, UNREAD_WHILE_DISCONNECTED] {
             assert!(says.contains(" lost its connection to fwd's daemon"), "{says}");
         }
     }
