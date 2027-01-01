@@ -1,8 +1,8 @@
 //! Each agent a user of its own (docs/design/agents-and-inbox.md, "An agent's identity";
-//! docs/DECISIONS.md, D112 and D118): a command the fwd plugin stamped names the Claude Code agent
-//! that runs it, its subject, and acts as the principal bound to it; an agent binds its principal
-//! as it names itself, or takes over one from before the plugin, once; a typed `--as` names that
-//! principal or is refused; and an agent that has not named itself is told how to.
+//! docs/DECISIONS.md, D112 and D118): a command that carries an agent's subject acts as the
+//! principal bound to it; an agent binds its principal as it names itself, or takes over one from
+//! before the plugin, once; a typed `--as` names that principal or is refused; and an agent that
+//! has not named itself is told how to.
 
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
 use ankurah_commons::records::EditedView;
@@ -23,9 +23,9 @@ async fn project() -> Result<ProjectGraph> {
     Ok(ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "test").await?)
 }
 
-/// The subject of `agent` in the session `s1`, as the plugin's stamp names it.
+/// The subject of `agent` in the session `s1`.
 fn agent(agent: &str) -> String {
-    subject::claude_code("s1", agent).expect("a subject")
+    Issuer::new("claude-code").agent("s1", agent).expect("a subject").to_string()
 }
 
 /// What an operation refused with, as its sentence.
@@ -144,7 +144,7 @@ async fn bind_takes_over_a_principal_from_before_the_plugin_once_and_on_purpose(
     let once = refusal(ops::bind_principal(&graph, "claude", &main, None).await);
     assert_eq!(
         once,
-        "binding makes this Claude Code agent act as @claude from now on, so it is said twice: `fwd --as claude principal bind claude`"
+        "binding makes this agent act as @claude from now on, so it is said twice: `fwd --as claude principal bind claude`"
     );
     let elsewhere = refusal(ops::bind_principal(&graph, "claude", &main, Some(daniel)).await);
     assert_eq!(elsewhere, once, "`--as` naming someone else is no better");
@@ -156,20 +156,25 @@ async fn bind_takes_over_a_principal_from_before_the_plugin_once_and_on_purpose(
     assert_eq!(again, "this command runs as the agent claude-code:s1/main, which is @claude already, and a subject binds one principal");
     let taken = refusal(ops::bind_principal(&graph, "claude", &agent("a9"), Some(claude)).await);
     assert!(
-        taken.starts_with("`@claude` is bound to another Claude Code agent (claude-code:s1/main)")
+        taken.starts_with("`@claude` is bound to another agent (claude-code:s1/main)")
             && taken.contains("`fwd principal add <name> --succeeds claude`"),
         "{taken}"
     );
     // A person is never bound; a name no principal has is no one to take over.
     let person = refusal(ops::bind_principal(&graph, "dnorman", &agent("a3"), Some(daniel)).await);
-    assert!(person.starts_with("`@dnorman` is a person, and a person acts from their own terminal"), "{person}");
+    assert!(
+        person.starts_with("`@dnorman` is a person, and a person acts from their own terminal, never as an agent: "),
+        "{person}"
+    );
     let nobody = refusal(ops::bind_principal(&graph, "ghost", &agent("a3"), None).await);
     assert!(
         nobody.starts_with("no principal of this project is named `ghost`, so there is none to take over"),
         "{nobody}"
     );
-    // A name another principal has, given to `add` by an agent that has not named itself, says it
-    // may be taken over, when it is an agent no agent is bound to.
+    // A name another principal has, given to `add` by an agent that has not named itself, is that
+    // principal's alone, from the agent bound to it; and the refusal says it may be taken over, when
+    // it is an agent no agent is bound to.
+    let only_its_own = "only that principal, acting as itself (from the agent bound to it), adds itself again";
     let lead2 = ops::add_principal(&graph, "pilot-lead", Some(AgentRole::Implementer), None, None, None, None).await?;
     let taken_name = refusal(
         ops::add_principal(&graph, "pilot-lead", Some(AgentRole::Implementer), None, None, None, Some(&agent("a4")))
@@ -177,10 +182,59 @@ async fn bind_takes_over_a_principal_from_before_the_plugin_once_and_on_purpose(
     );
     assert!(
         taken_name.starts_with("the name `pilot-lead` is taken")
+            && taken_name.contains(only_its_own)
             && taken_name.ends_with("if it is yours from before the fwd plugin, take it over, once: `fwd --as pilot-lead principal bind pilot-lead`"),
         "{taken_name}"
     );
     assert_eq!(subject_of(&graph, lead2).await?, None);
+    let name_of_a_bound_one = refusal(
+        ops::add_principal(&graph, "claude", Some(AgentRole::Implementer), None, None, None, Some(&agent("a4"))).await,
+    );
+    assert!(
+        name_of_a_bound_one.starts_with("the name `claude` is taken")
+            && name_of_a_bound_one.contains(only_its_own)
+            && !name_of_a_bound_one.contains("take it over"),
+        "{name_of_a_bound_one}"
+    );
+    Ok(())
+}
+
+/// The person's bind takes the subject of an agent, whatever its issuer, and no other text, which
+/// leaves the lead bound to nothing: neither one that is no agent's, a person's account elsewhere
+/// among them, nor one in an agent's form with a part no id may be, which no call would carry. An id
+/// is as long as 128 characters and no longer.
+#[tokio::test]
+async fn the_persons_bind_takes_an_agents_subject_and_no_other_text() -> Result<()> {
+    let graph = project().await?;
+    let lead = ops::add_principal(&graph, "lead-streams", Some(AgentRole::Lead), None, None, None, None).await?;
+    for text in ["github:1234", "s1/main", "main", ""] {
+        let refused = refusal(ops::admin_bind(&graph, "lead-streams", text).await);
+        assert!(refused.starts_with(&format!("`{text}` is not an agent's subject")), "{refused}");
+        assert_eq!(subject_of(&graph, lead).await?, None, "{text}");
+    }
+    let (longest, too_long) = ("a".repeat(128), "a".repeat(129));
+    for (text, part, what) in [
+        ("zed 9:s/t", "zed 9", "an issuer"),
+        (":s/t", "", "an issuer"),
+        ("codex:/t", "", "a session's key"),
+        ("codex:bad key/t1", "bad key", "a session's key"),
+        (&format!("codex:{too_long}/t"), &too_long, "a session's key"),
+        ("codex:s/", "", "an agent's id"),
+        ("codex:s/t/u", "t/u", "an agent's id"),
+        ("codex:s/t ", "t ", "an agent's id"),
+        (&format!("codex:s/{too_long}"), &too_long, "an agent's id"),
+    ] {
+        let refused = refusal(ops::admin_bind(&graph, "lead-streams", text).await);
+        let words = format!("`{part}` is not {what}: an id is 1 to 128 letters, digits, `.`, `_` and `-`");
+        assert_eq!(refused, words, "{text}");
+        assert_eq!(subject_of(&graph, lead).await?, None, "{text}");
+    }
+    assert_eq!(ops::admin_bind(&graph, "lead-streams", "zed9:s1/main").await?, lead);
+    assert_eq!(subject_of(&graph, lead).await?.as_deref(), Some("zed9:s1/main"));
+    let long = ops::add_principal(&graph, "lead-long", Some(AgentRole::Lead), None, None, None, None).await?;
+    let subject = format!("zed9:{longest}/{longest}");
+    assert_eq!(ops::admin_bind(&graph, "lead-long", &subject).await?, long);
+    assert_eq!(subject_of(&graph, long).await?, Some(subject));
     Ok(())
 }
 
@@ -221,12 +275,6 @@ async fn a_sessions_bound_agents_are_found_by_the_session() -> Result<()> {
     assert_eq!(found, expected);
     assert!(of_session(ours, "s3").is_empty());
     assert_eq!(of_session(Issuer::new("zed9"), "s1"), [theirs]);
-    let refusal = subject::unstamped("s1", "claude");
-    assert!(
-        refusal.starts_with("this command runs in the Claude Code session s1, whose agents act as themselves (@claude is bound to one of them), but it carries no agent's stamp")
-            && refusal.contains("run fwd on its own"),
-        "{refusal}"
-    );
     let unnamed = subject::unnamed(&agent("a7"));
     assert!(
         unnamed.starts_with("this command runs as the agent claude-code:s1/a7, which has not named itself in this project, and an agent writes, and reads its own inbox and its own tasks, only as itself")

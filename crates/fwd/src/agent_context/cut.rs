@@ -899,7 +899,7 @@ mod tests {
         );
 
         // The one line for an agent no principal is bound to says so too.
-        let agent = Some(ReadFor { subject: "claude-code:s1/main".into(), origin: Origin::Conversation });
+        let agent = Some(ReadFor::Itself { subject: "claude-code:s1/main".into(), origin: Origin::Conversation });
         let unbound = Contents { holdings: Vec::new(), agent, ..contents(Vec::new()) };
         let Answer::Text(text) = unbound.answer(Some(30), &[]) else { panic!("text") };
         let length = text.chars().count() + 1;
