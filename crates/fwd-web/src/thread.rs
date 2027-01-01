@@ -46,6 +46,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use wasm_bindgen::JsCast;
 
+pub mod opened_in_place;
 pub mod opens_at;
 mod reply_keeper;
 pub mod retold;

@@ -8,6 +8,7 @@ use crate::app::ReloadPage;
 use crate::companion::replies::{NamedBy, Replies};
 use crate::companion::Connected;
 use crate::followed::Answer;
+use crate::thread::opened_in_place::OpenedInPlace;
 use crate::thread::unsent::UNSENT;
 use crate::thread::{ReplyEnded, ReplyKeeper};
 use crate::{empty, keys, message_row, session, store};
@@ -41,6 +42,7 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
         replies.try_update(|r| r.ended_in_panel(level.thing, named, ended));
     };
     provide_context(ReplyKeeper::new(ended, move |to, words| replies.with(|r| r.is_sending(to, words))));
+    let opened_in_place = OpenedInPlace::provide();
     let thing = Memo::new(move |_| things.with(|things| things.get(&level).cloned()));
     let shows = Memo::new(move |_| panel.shown.get() == Some(level.thing));
     let drawn = Memo::new(move |was: Option<&bool>| was == Some(&true) || shows.get());
@@ -99,7 +101,10 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
         })
     };
     // The app's store says which thread a message is in, and is open once something is drawn from it.
-    let in_thread = move |id| id == level.thing || (is_store_open() && message_row::is_in_thread_of(id, level.thing));
+    let in_thread = move |id| {
+        let in_that_of = |thing| id == thing || (is_store_open() && message_row::is_in_thread_of(id, thing));
+        in_that_of(level.thing) || opened_in_place.any(in_that_of)
+    };
     view! {
         <div class="overlay-level" id=level.element_id() class:shown=move || shows.get()>
             <UnconfirmedReply in_thread=in_thread/>
