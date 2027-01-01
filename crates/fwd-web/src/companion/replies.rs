@@ -17,16 +17,20 @@
 //!
 //! Each shows in its own box while the page has that. A reply from a question's row stands beside its Answer
 //! where that held other words as its write failed, as a text does beside any box of the page
-//! (`thread/unsent.rs`), or where it was left unconfirmed and the Answer sent others since. Without its box, each stands under the page's title, with its words, what became
+//! (`thread/unsent.rs`), or where it was left unconfirmed and the Answer sent others since. One from the panel
+//! stands in the level it was sent from while its box there does not hold it (`replies/out_of_box.rs`). Without its
+//! box, and once what it was sent in is not open, each stands under the page's title, with its words, what became
 //! of it, and "open", which opens what it was written in over the page, until the person is done with it
 //! (`replies/apart.rs`).
 
 mod apart;
+mod out_of_box;
 
 pub use apart::{BesideAnswer, RepliesApart};
+pub use out_of_box::OutOfBox;
 
 use super::record::answer_of;
-use crate::thread::{EmptyBox, ReplyEnded, Sender, Sending};
+use crate::thread::{ReplyBox, ReplyEnded, Sender, Sending};
 use crate::{message_row, session};
 use ankurah::EntityId;
 use fwd_core::session_view::{Document, List};
@@ -39,6 +43,9 @@ pub struct Replies {
     /// What is typed in the Answer of each question's row, by the question.
     typed: BTreeMap<EntityId, Typed>,
     sent: BTreeMap<SentReply, Reply>,
+    /// The replies that a box in the panel is sending, by what each is written under, with its words. The page keeps
+    /// nothing else of one before it has ended.
+    sent_in_panel: Vec<(EntityId, String)>,
     /// How many sent ones have been kept, which numbers the next.
     count: usize,
 }
@@ -75,7 +82,8 @@ enum SentFrom {
 pub enum NamedBy {
     /// The message it answers: its title, as the page showed it when the reply was sent.
     Answered(String),
-    /// What was open in the panel over its box, which is no message: its name as a sentence has it.
+    /// What was open in the panel over its box, where that is no message or the reply answers none: its name as a
+    /// sentence has it.
     Opened(String),
 }
 
@@ -94,9 +102,9 @@ pub struct Reply {
     /// Whether it stands beside the Answer it was sent from, which held other words as its write failed, or sent
     /// others after it was left unconfirmed.
     beside: bool,
-    /// For one sent from the panel, what empties its box there, which holds the words by itself; the box of a
-    /// question's row shows what is kept here.
-    empty_box: Option<EmptyBox>,
+    /// For one sent from the panel, its box there, which holds the words by itself; the box of a question's row
+    /// shows what is kept here.
+    panel_box: Option<ReplyBox>,
 }
 
 /// Something kept here whose box the page does not have now.
@@ -147,10 +155,15 @@ impl Replies {
         self.reply_in_answer(question).is_some_and(Reply::sending)
     }
 
-    /// Whether `words` under `to` are a reply that is being sent, from its question's row or again from where the
-    /// page shows it.
+    /// Whether `words` under `to` are a reply that is being sent: from its question's row, from a box in the panel,
+    /// or again from where the page shows it.
     pub fn is_sending(&self, to: EntityId, words: &str) -> bool {
-        self.same_as(to, words).any(|(_, kept)| kept.sending())
+        self.is_sent_in_panel(to, words) || self.same_as(to, words).any(|(_, kept)| kept.sending())
+    }
+
+    /// Whether a box in the panel is sending `words` under `to`.
+    fn is_sent_in_panel(&self, to: EntityId, words: &str) -> bool {
+        self.sent_in_panel.iter().any(|(at, sent)| *at == to && sent == words.trim())
     }
 
     /// What is kept of the reply that `words` under `to` are, for each box it was sent from.
@@ -178,7 +191,7 @@ impl Replies {
             true
         });
         let (named, send) = (NamedBy::Answered(title), message_row::send_followed_reply);
-        let reply = Reply { named, words, send, ended: None, left_unconfirmed, beside: false, empty_box: None };
+        let reply = Reply { named, words, send, ended: None, left_unconfirmed, beside: false, panel_box: None };
         Some(self.keep(question, SentFrom::Row, reply))
     }
 
@@ -235,16 +248,25 @@ impl Replies {
         }
     }
 
+    /// A box in the panel begins to send `words` under `to`, which no other box sends until that has ended
+    /// ([`Self::ended_in_panel`]).
+    pub fn start_in_panel(&mut self, to: EntityId, words: String) {
+        self.sent_in_panel.push((to, words));
+    }
+
     /// A reply named by `named` ended, sent from a box in the panel while `opened` was open there. One left
-    /// unconfirmed is kept; one that was refused wrote nothing, and is its box's alone. Once one is confirmed, what
-    /// is kept of the same reply is done with ([`Self::confirmed`]).
-    pub fn ended_in_panel(&mut self, opened: EntityId, named: NamedBy, ended: ReplyEnded) {
+    /// unconfirmed is kept, which this answers; one that was refused wrote nothing, and is its box's alone, unless
+    /// an earlier send of it from there was left unconfirmed: that is kept yet, with the later reason and the box
+    /// that sent it now, which may be another than the first was. Once one is confirmed, what is kept of the same
+    /// reply is done with ([`Self::confirmed`]).
+    pub fn ended_in_panel(&mut self, opened: EntityId, named: NamedBy, ended: ReplyEnded) -> bool {
         let (to, from) = (ended.to, SentFrom::Panel { opened });
+        self.sent_in_panel.retain(|(at, words)| (*at, words) != (to, &ended.words));
         match ended.outcome {
             Ok(()) => self.confirmed(to, &ended.words),
             Err(why) if session::left_unconfirmed(&why) => {
                 log_cause(&why);
-                let ReplyEnded { words, send, empty_box, .. } = ended;
+                let ReplyEnded { words, send, sent_from, .. } = ended;
                 let kept = Reply {
                     named,
                     words,
@@ -252,13 +274,24 @@ impl Replies {
                     ended: Some(why),
                     left_unconfirmed: true,
                     beside: false,
-                    empty_box: Some(empty_box),
+                    panel_box: Some(sent_from),
                 };
                 self.give_place(to, from, &kept.words);
                 self.keep(to, from, kept);
+                return true;
             }
-            Err(_) => {}
+            Err(why) => {
+                let mut kept = self.sent.iter_mut();
+                let kept = kept.find(|(reply, kept)| reply.is_from(to, from) && kept.is_written_in(&ended.words));
+                if let Some((_, kept)) = kept {
+                    log_cause(&why);
+                    kept.ended = Some(why);
+                    kept.panel_box = Some(ended.sent_from);
+                    return true;
+                }
+            }
         }
+        false
     }
 
     /// The person is done with `apart`. A reply beside an Answer goes alone: what that holds was typed there since,
@@ -293,8 +326,8 @@ impl Replies {
         {
             self.typed.remove(&reply.to);
         }
-        if let Some(empty_box) = kept.empty_box {
-            empty_box();
+        if let Some(panel_box) = kept.panel_box {
+            (panel_box.empty)();
         }
     }
 
@@ -321,6 +354,26 @@ impl Replies {
     pub fn keeps_from_panel(&self, opened: EntityId, words: &str) -> bool {
         let from = SentFrom::Panel { opened };
         self.sent.iter().any(|(reply, kept)| reply.from == from && kept.words == words)
+    }
+
+    /// The replies kept here that were sent from the thread of `opened` in the panel and that no box drawn there
+    /// holds, each with the id of its box where that `is_drawn`: one whose box is not is out of it whatever that
+    /// holds, since what is made for a row of a thread outlives the row. Not one that is being sent from a box
+    /// again, which shows it no more than any other text it sends. Read inside a closure, which then runs again as
+    /// the boxes change.
+    pub fn out_of_their_boxes(
+        &self,
+        opened: EntityId,
+        is_drawn: impl Fn(&String) -> bool,
+    ) -> impl Iterator<Item = (SentReply, Option<&String>)> {
+        let from = SentFrom::Panel { opened };
+        self.sent.iter().filter(move |(reply, _)| reply.from == from).filter_map(move |(reply, kept)| {
+            let panel_box = kept.panel_box.as_ref()?;
+            let drawn = Some(&panel_box.id).filter(|id| is_drawn(id));
+            let is_in_sight = drawn.is_some() && (panel_box.holds)();
+            let is_out = !is_in_sight && !self.is_sent_in_panel(reply.to, &kept.words);
+            is_out.then_some((*reply, drawn))
+        })
     }
 
     /// What is kept here whose box the page does not have: that of a question whose Answer `document` does
@@ -397,7 +450,7 @@ mod tests {
     use fwd_core::project_graph::ProjectGraphError;
     use fwd_core::session_view::{Action, Input, ListKind, Prominence, Row, RowKind, TITLE, WAITING_THRESHOLD};
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
@@ -616,11 +669,15 @@ mod tests {
         assert!(replies.reply_in_answer(id(1)).is_some_and(|reply| reply.ended.is_some()));
     }
 
+    /// What empties a box in the panel.
+    type Empty = Arc<dyn Fn() + Send + Sync>;
+
     /// A reply of "The bottom one." to question 1, sent from its thread in the panel, that ended for the reason
     /// `why`, or was confirmed.
-    fn ended(why: Option<anyhow::Error>, empty_box: EmptyBox) -> ReplyEnded {
+    fn ended(why: Option<anyhow::Error>, empty: Empty) -> ReplyEnded {
+        let sent_from = ReplyBox { id: "box".into(), holds: Arc::new(|| true), empty };
         let (words, send) = ("The bottom one.".into(), message_row::send_followed_reply);
-        ReplyEnded { to: id(1), words, outcome: why.map_or(Ok(()), Err), send, empty_box }
+        ReplyEnded { to: id(1), words, outcome: why.map_or(Ok(()), Err), send, sent_from }
     }
 
     fn question() -> NamedBy {
@@ -636,11 +693,11 @@ mod tests {
         let unconfirmed = || ProjectGraphError::MayNotHaveReached(None).into();
         let kept = || {
             let (mut replies, emptied) = (Replies::default(), Arc::new(AtomicBool::new(false)));
-            let empty_box = {
+            let empty = {
                 let emptied = emptied.clone();
                 move || emptied.store(true, Ordering::Relaxed)
             };
-            replies.ended_in_panel(id(1), question(), ended(Some(unconfirmed()), Arc::new(empty_box)));
+            replies.ended_in_panel(id(1), question(), ended(Some(unconfirmed()), Arc::new(empty)));
             let [KeptApart::Sent(reply)] = apart(&replies, &[])[..] else { panic!("it does not stand apart") };
             (replies, reply, move || emptied.load(Ordering::Relaxed))
         };
@@ -662,13 +719,38 @@ mod tests {
         assert!(emptied() && apart(&replies, &[]).is_empty(), "the box sent it, and it was confirmed");
     }
 
+    /// "The bottom one." and "The top one.", from one box in the panel, are both left unconfirmed. The page is done
+    /// with the first, sent again or dismissed: the box is emptied of that, and not of the second, which stays kept.
+    #[test]
+    fn a_box_is_emptied_of_the_reply_that_the_page_is_done_with_and_not_of_another_from_there() {
+        for first_is in ["sent again", "dismissed"] {
+            let (mut replies, emptied_of) = (Replies::default(), Arc::new(Mutex::new(Vec::new())));
+            for words in ["The bottom one.", "The top one."] {
+                let emptied_of = emptied_of.clone();
+                let empty = Arc::new(move || emptied_of.lock().unwrap().push(words));
+                let why = ProjectGraphError::MayNotHaveReached(None).into();
+                let reply = ReplyEnded { words: words.into(), ..ended(Some(why), empty) };
+                replies.ended_in_panel(id(1), question(), reply);
+            }
+            let [first, second] = replies.kept_from_panel()[..] else { panic!("both are kept") };
+            if first_is == "dismissed" {
+                replies.dismiss(KeptApart::Sent(first));
+            } else {
+                assert!(replies.start_again(first));
+                replies.end(first, Ok(()));
+            }
+            assert_eq!(*emptied_of.lock().unwrap(), ["The bottom one."], "{first_is}");
+            assert_eq!(replies.kept_from_panel(), [second], "{first_is}");
+        }
+    }
+
     /// "The bottom one." stands unconfirmed in its box in the panel, where the person then writes "The top one.",
     /// which is confirmed in one case and left unconfirmed in the other: the first is kept, with the note over its
     /// thread, until the daemon confirms it, sent again from the page or from its box.
     #[test]
     fn a_reply_from_the_panel_is_ended_only_by_one_of_the_same_words() {
         let unconfirmed = || ProjectGraphError::MayNotHaveReached(None).into();
-        let nothing: EmptyBox = Arc::new(|| ());
+        let nothing: Empty = Arc::new(|| ());
         for (other, from_its_box) in [(None, true), (Some(unconfirmed()), true), (None, false)] {
             let other_is_kept = other.is_some();
             let mut replies = Replies::default();
@@ -701,11 +783,11 @@ mod tests {
             let from_row = answer(&mut replies, 1, "The bottom one.");
             assert!(replies.is_sending(id(1), "The bottom one."), "its thread's box sends it as well");
             replies.end(from_row, Err(unconfirmed()));
-            let empty_box = {
+            let empty = {
                 let emptied = emptied.clone();
                 move || emptied.store(true, Ordering::Relaxed)
             };
-            replies.ended_in_panel(id(1), question(), ended(Some(unconfirmed()), Arc::new(empty_box)));
+            replies.ended_in_panel(id(1), question(), ended(Some(unconfirmed()), Arc::new(empty)));
             let other = answer(&mut replies, 2, "The bottom one.");
             replies.end(other, Err(unconfirmed()));
             let from_panel = replies.kept_from_panel()[0];
@@ -729,6 +811,65 @@ mod tests {
         }
     }
 
+    /// "The bottom one." is sent for the first time from a box in the panel, beneath question 1: until that has ended,
+    /// neither the question's row nor another box in the panel sends the same words, and both take others, as a box
+    /// beneath question 2 takes the same. The page shows nothing of it meanwhile. Once it was refused or left
+    /// unconfirmed, the others send it.
+    #[test]
+    fn a_reply_that_a_box_in_the_panel_is_sending_is_sent_from_no_other_box_until_it_has_ended() {
+        for why in [ProjectGraphError::NotConnected, ProjectGraphError::MayNotHaveReached(None)] {
+            let mut replies = Replies::default();
+            replies.start_in_panel(id(1), "The bottom one.".into());
+            assert!(
+                replies.is_sending(id(1), " The bottom one.\n") && replies.is_answer_held(id(1), "The bottom one.")
+            );
+            assert_eq!(replies.start(id(1), QUESTION.into(), "The bottom one.".into()), None);
+            assert!(!replies.is_sending(id(1), "The top one.") && !replies.is_sending(id(2), "The bottom one."));
+            assert!(apart(&replies, &[]).is_empty() && !replies.unconfirmed_in(|_| true));
+
+            replies.ended_in_panel(id(1), question(), ended(Some(why.into()), Arc::new(|| ())));
+            assert!(!replies.is_sending(id(1), "The bottom one."));
+            assert!(replies.start(id(1), QUESTION.into(), "The bottom one.".into()).is_some());
+        }
+    }
+
+    /// "The bottom one." was left unconfirmed in its box in the panel, which sends it again and is refused: the page
+    /// keeps the one reply still, since the first may have arrived, with the later reason.
+    #[test]
+    fn a_reply_left_unconfirmed_in_the_panel_is_kept_with_the_later_reason_once_it_is_refused() {
+        let mut replies = Replies::default();
+        let nothing: Empty = Arc::new(|| ());
+        assert!(!replies.ended_in_panel(id(1), question(), ended(Some(anyhow!("refused")), nothing.clone())));
+        let unconfirmed = ProjectGraphError::MayNotHaveReached(None).into();
+        assert!(replies.ended_in_panel(id(1), question(), ended(Some(unconfirmed), nothing.clone())));
+        assert!(replies.ended_in_panel(id(1), question(), ended(Some(anyhow!("refused")), nothing)));
+        let [reply] = replies.kept_from_panel()[..] else { panic!("it is kept once") };
+        assert_eq!(replies.get(reply).and_then(Reply::why_unconfirmed).as_deref(), Some("refused"));
+        assert!(replies.unconfirmed_in(|at| at == id(1)));
+    }
+
+    /// "The bottom one." was left unconfirmed in a box in the panel that is empty now, and is out of it until the box
+    /// sends it again: it is not shown as unconfirmed while it is on its way, and is again once that ends so too.
+    /// In the level of another thing it is not out of a box.
+    #[test]
+    fn a_reply_is_not_out_of_its_box_while_that_sends_it_again() {
+        let unconfirmed = || {
+            let why = ProjectGraphError::MayNotHaveReached(None).into();
+            let sent_from = ReplyBox { id: "box".into(), holds: Arc::new(|| false), empty: Arc::new(|| ()) };
+            ReplyEnded { sent_from, ..ended(Some(why), Arc::new(|| ())) }
+        };
+        let mut replies = Replies::default();
+        let out_of_its_box = |replies: &Replies, opened| -> Vec<String> {
+            replies.out_of_their_boxes(id(opened), |_| true).filter_map(|(_, sent_from)| sent_from.cloned()).collect()
+        };
+        assert!(replies.ended_in_panel(id(1), question(), unconfirmed()), "it is kept");
+        assert_eq!((out_of_its_box(&replies, 1), out_of_its_box(&replies, 2)), (vec!["box".to_string()], vec![]));
+        replies.start_in_panel(id(1), "The bottom one.".into());
+        assert!(out_of_its_box(&replies, 1).is_empty(), "it is on its way");
+        assert!(replies.ended_in_panel(id(1), question(), unconfirmed()));
+        assert_eq!(out_of_its_box(&replies, 1), ["box"]);
+    }
+
     /// "The bottom one." is being sent again from where it stands apart, and the person opens its thread: its box
     /// there, which has the words back, does not send them meanwhile, and takes others, as the box beneath
     /// another message takes the same. "The top one." is sent from the box and ends first, confirmed or not: the
@@ -740,11 +881,11 @@ mod tests {
         for other in [None, Some(unconfirmed())] {
             let other_is_kept = other.is_some();
             let (mut replies, emptied) = (Replies::default(), Arc::new(AtomicBool::new(false)));
-            let empty_box = {
+            let empty = {
                 let emptied = emptied.clone();
                 move || emptied.store(true, Ordering::Relaxed)
             };
-            replies.ended_in_panel(id(1), question(), ended(Some(unconfirmed()), Arc::new(empty_box)));
+            replies.ended_in_panel(id(1), question(), ended(Some(unconfirmed()), Arc::new(empty)));
             let [KeptApart::Sent(first)] = apart(&replies, &[])[..] else { panic!("it does not stand apart") };
             let is_held = |replies: &Replies, to, words| replies.is_sending(id(to), words);
             assert!(!is_held(&replies, 1, "The bottom one."), "held before it is sent again");
@@ -785,7 +926,7 @@ mod tests {
             assert!(replies.unconfirmed_in(|at| at == id(1)) && !replies.unconfirmed_in(|at| at == id(2)));
             match done_with {
                 "dismissed" => replies.dismiss(KeptApart::Sent(reply)),
-                _ => replies.ended_in_panel(id(1), question(), ended(None)),
+                _ => assert!(!replies.ended_in_panel(id(1), question(), ended(None))),
             }
             assert_eq!(apart(&replies, &[]), [], "{done_with}");
         }

@@ -3,14 +3,15 @@
 
 use super::failed_read::FailedRead;
 use super::levels::{PanelLevel, Words};
-use super::{thing, Panel};
+use super::thing::{self, Thing};
+use super::Panel;
 use crate::app::ReloadPage;
-use crate::companion::replies::{NamedBy, Replies};
+use crate::companion::replies::{NamedBy, OutOfBox, Replies};
 use crate::companion::Connected;
 use crate::followed::Answer;
 use crate::thread::opened_in_place::OpenedInPlace;
 use crate::thread::unsent::UNSENT;
-use crate::thread::{ReplyEnded, ReplyKeeper};
+use crate::thread::{Model, ReplyEnded, ReplyKeeper};
 use crate::{empty, keys, message_row, session, store};
 use ankurah::EntityId;
 use leptos::prelude::*;
@@ -32,16 +33,22 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
             things.try_update(|things| things.insert(level, thing));
         }
     });
-    // The page keeps a reply that the connection left unconfirmed, for when the panel is closed over its box.
+    // The page keeps a reply that the connection left unconfirmed, for when its box holds other words or is gone,
+    // and for when the panel is closed over it.
     let ended = move |ended: ReplyEnded| {
         let opened = things.try_with_untracked(|things| things.get(&level)?.clone().ok()).flatten();
-        let named = match opened.filter(|opened| !opened.is_message()) {
-            Some(opened) => NamedBy::Opened(opened.name_in_a_sentence()),
-            None => NamedBy::Answered(untrack(|| message_row::title(ended.to))),
-        };
-        replies.try_update(|r| r.ended_in_panel(level.thing, named, ended));
+        let (answers_a_message, title) =
+            untrack(|| (store::kind_of(ended.to) == Some(Model::Message), message_row::title(ended.to)));
+        let named = named_by(opened, answers_a_message, title);
+        replies.try_update(|r| r.ended_in_panel(level.thing, named, ended)) == Some(true)
     };
-    provide_context(ReplyKeeper::new(ended, move |to, words| replies.with(|r| r.is_sending(to, words))));
+    let started = move |to, words| {
+        replies.try_update(|r| r.start_in_panel(to, words));
+    };
+    let is_sending = move |to, words: &str| replies.with(|r| r.is_sending(to, words));
+    let is_open = Signal::derive(move || panel.open.with(|open| open.contains(&level.thing)));
+    let out_of_box = OutOfBox::in_level(level.thing, is_open);
+    provide_context(ReplyKeeper::new(started, ended, is_sending, move |id| out_of_box.beside(id)));
     let opened_in_place = OpenedInPlace::provide();
     let thing = Memo::new(move |_| things.with(|things| things.get(&level).cloned()));
     let shows = Memo::new(move |_| panel.shown.get() == Some(level.thing));
@@ -111,9 +118,20 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
             <div class="overlay-level-content">
                 {note}
                 {unread}
+                {out_of_box.without_a_box()}
                 {content}
             </div>
         </div>
+    }
+}
+
+/// What a reply is named by that was written with `opened` open, once that is read: by the message it answers,
+/// whose title is `title`, in the thread of one; and by what was open where that is no message, or where the reply
+/// answers none, as one to a highlight opened in place beneath a message, which has no name of its own.
+fn named_by(opened: Option<Thing>, answers_a_message: bool, title: String) -> NamedBy {
+    match opened.filter(|opened| !opened.is_message() || !answers_a_message) {
+        Some(opened) => NamedBy::Opened(opened.name_in_a_sentence()),
+        None => NamedBy::Answered(title),
     }
 }
 
@@ -194,10 +212,12 @@ fn told_apart(typed: impl Iterator<Item = String>, is_kept: impl Fn(&str) -> boo
 
 #[cfg(test)]
 mod tests {
+    use super::super::thing::tests::thing_named;
     use super::*;
     use crate::companion::replies::{KeptApart, SentReply};
     use crate::companion::this_page::tests::id;
     use anyhow::anyhow;
+    use fwd_core::ops::Kind;
     use fwd_core::project_graph::ProjectGraphError;
 
     /// A box holds words of the person's where it holds others than it was opened with: an edit box does not
@@ -229,6 +249,21 @@ mod tests {
         assert_eq!(held(&[" The top one.\n"]), Words::Unconfirmed);
         assert_eq!(held(&["The top one.", "And the globe?"]), Words::Unsent);
         assert_eq!(held(&["And the globe?"]), Words::Unsent);
+    }
+
+    /// A reply is sent beneath a highlight that is opened in place, under a message that names it or as a step of a
+    /// task: it is named by the message, or by the task, and not by the highlight's short id. In the thread of a
+    /// message one is named by the message it answers, another of the thread too; beneath a task, by the task.
+    #[test]
+    fn a_reply_to_a_highlight_opened_in_place_is_named_by_what_was_open() {
+        let question = || Some(thing_named(Kind::Message, "“Which shelf takes the atlas?”"));
+        let task = || Some(thing_named(Kind::Task, "Ship it"));
+        let (highlight, answer) = (|| "96YUQGoV".to_string(), || "The bottom one.".to_string());
+        let opened = |name: &str| NamedBy::Opened(name.into());
+        assert_eq!(named_by(question(), false, highlight()), opened("“Which shelf takes the atlas?”"));
+        assert_eq!(named_by(task(), false, highlight()), opened("“Ship it”"));
+        assert_eq!(named_by(question(), true, answer()), NamedBy::Answered(answer()));
+        assert_eq!(named_by(task(), true, answer()), opened("“Ship it”"));
     }
 
     const ATLAS: &str = "Which shelf takes the atlas?";

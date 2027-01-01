@@ -548,12 +548,13 @@ impl ReasonBox {
     }
 
     /// Opens the box for `mv`, empty, and answers whether it did: open for it already, it keeps what is
-    /// written in it.
-    fn open(self, mv: Move) -> bool {
+    /// written in it. Either way `focus` gives it the keyboard, which the button that was pressed has.
+    fn open(self, mv: Move, focus: impl FnOnce()) -> bool {
         let opens = self.mv.get_untracked() != Some(mv);
         if opens {
             self.start(Some(mv));
         }
+        focus();
         opens
     }
 
@@ -676,17 +677,16 @@ pub fn RequestRow(
         focus_element(reply_id.get_value());
     };
     let choose = move |mv: Move| {
-        let asks = mv.asks("").is_some();
-        if asks && !reason.open(mv) {
+        if mv.asks("").is_some() {
+            if reason.open(mv, || focus_element(reason_id.get_value())) {
+                error.set(None);
+                hold();
+            }
             return;
         }
         error.set(None);
         match mv {
             Move::Reply => open_reply(),
-            _ if asks => {
-                hold();
-                focus_element(reason_id.get_value());
-            }
             mv => made(mv, None),
         }
     };
@@ -1094,6 +1094,7 @@ pub fn RequestRow(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
@@ -1301,26 +1302,33 @@ mod tests {
         assert_eq!(first_line("", 3), "");
     }
 
-    /// A reason is written and the button that opened its box is pressed again: the reason stays. Another
-    /// move's button, or Cancel and the same button, starts from nothing.
+    /// A reason is written and the button that opened its box is pressed again: the reason stays, and the box gets
+    /// the keyboard back. Another move's button, or Cancel and the same button, starts from nothing.
     #[test]
-    fn a_second_press_on_a_rows_move_keeps_the_reason_written_for_it() {
+    fn a_second_press_on_a_rows_move_keeps_the_reason_written_for_it_and_leads_back_to_it() {
         let owner = Owner::new();
         owner.set();
         let reason = ReasonBox::new();
         let held = || (reason.mv.get(), reason.note.get());
+        let focused = Cell::new(0);
+        let open = |mv| {
+            let before = focused.get();
+            let opened = reason.open(mv, || focused.set(before + 1));
+            assert_eq!(focused.get(), before + 1, "the keyboard is not in the box");
+            opened
+        };
         let write = || {
-            assert!(reason.open(Move::AcceptRuling));
+            assert!(open(Move::AcceptRuling));
             reason.note.set("The office agrees.".into());
         };
         write();
-        assert!(!reason.open(Move::AcceptRuling));
+        assert!(!open(Move::AcceptRuling));
         assert_eq!(held(), (Some(Move::AcceptRuling), "The office agrees.".into()));
-        assert!(reason.open(Move::RejectRuling));
+        assert!(open(Move::RejectRuling));
         assert_eq!(held(), (Some(Move::RejectRuling), String::new()));
         write();
         reason.close();
-        assert!(reason.open(Move::AcceptRuling));
+        assert!(open(Move::AcceptRuling));
         assert_eq!(held(), (Some(Move::AcceptRuling), String::new()));
     }
 }

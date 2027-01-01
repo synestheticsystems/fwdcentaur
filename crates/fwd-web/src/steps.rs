@@ -313,14 +313,13 @@ impl RemovalForm {
         }
     }
 
-    /// Opens the form for `step`, from nothing, and answers whether it did: open for it already, it keeps
-    /// what is written in it.
-    fn open(self, step: EntityId) -> bool {
-        let opens = self.step.get_untracked() != Some(step);
-        if opens {
+    /// Opens the form for `step`, from nothing: open for it already, it keeps what is written in it. Either way
+    /// `focus` gives its box the keyboard, which the button that was pressed has, or the step's line.
+    fn open(self, step: EntityId, focus: impl FnOnce()) {
+        if self.step.get_untracked() != Some(step) {
             self.start(Some(step));
         }
-        opens
+        focus();
     }
 
     /// Closes the form, cancelled or the step removed.
@@ -333,6 +332,17 @@ impl RemovalForm {
         self.reason.try_set(String::new());
         self.retire.try_set(false);
         self.refusal.try_set(None);
+    }
+}
+
+/// The button that `opens` the form which takes a step off the checklist. It says nothing of whether that is open,
+/// as a button does that closes again what it opened: this one leaves it open.
+fn remove_button(opens: impl Fn() + 'static) -> impl IntoView {
+    view! {
+        <button class="btn subtle tiny step-remove-open" tabindex="-1"
+            title="take the step off the checklist, saying why; what it is stays (Delete)" on:click=move |_| opens()>
+            "remove"
+        </button>
     }
 }
 
@@ -389,9 +399,7 @@ pub fn Steps(task: EntityId, #[prop(into)] may_change: Signal<bool>) -> impl Int
     let RemovalForm { step: removing, reason, retire, refusal } = removal;
     let unsent = Apart::new();
     let open_removal = move |edge: EntityId| {
-        if removal.open(edge) {
-            request_animation_frame(move || focus_element(&reason_element(edge)));
-        }
+        removal.open(edge, || request_animation_frame(move || focus_element(&reason_element(edge))));
     };
     let cancel_removal = move |edge: EntityId| {
         removal.close();
@@ -513,14 +521,7 @@ pub fn Steps(task: EntityId, #[prop(into)] may_change: Signal<bool>) -> impl Int
                             </span>
                         })}
                         {move || (!may_change.get() && checked.get()).then(|| view! { <span class="pill">"checked"</span> })}
-                        {move || may_remove.get().then(|| view! {
-                            <button class="btn subtle tiny step-remove-open" tabindex="-1"
-                                title="take the step off the checklist, saying why; what it is stays (Delete)"
-                                aria-expanded=move || (removing.get() == Some(edge)).to_string()
-                                on:click=move |_| open_removal(edge)>
-                                "remove"
-                            </button>
-                        })}
+                        {move || may_remove.get().then(|| remove_button(move || open_removal(edge)))}
                     </span>
                 </div>
                 {move || (removing.get() == Some(edge)).then(|| {
@@ -592,6 +593,7 @@ pub fn Steps(task: EntityId, #[prop(into)] may_change: Signal<bool>) -> impl Int
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     use RelationStatus::*;
 
     const TASK: u32 = 100;
@@ -726,29 +728,42 @@ mod tests {
     }
 
     /// A reason is written, the highlight is to be retired and the last try was refused, and "remove" is
-    /// pressed again: all of it stays. Another step's "remove", or Cancel and the same one, starts from
-    /// nothing.
+    /// pressed again: all of it stays, and its box gets the keyboard back. Another step's "remove", or Cancel and
+    /// the same one, starts from nothing.
     #[test]
-    fn a_second_press_on_a_steps_remove_keeps_what_is_in_its_form() {
+    fn a_second_press_on_a_steps_remove_keeps_what_is_in_its_form_and_leads_back_to_it() {
         let owner = Owner::new();
         owner.set();
         let (step, other) = (EntityId::from_bytes([1; 32]), EntityId::from_bytes([2; 32]));
         let form = RemovalForm::new();
         let held = || (form.step.get(), form.reason.get(), form.retire.get(), form.refusal.get());
+        let focused = Cell::new(0);
+        let open = |step| {
+            let before = focused.get();
+            form.open(step, || focused.set(before + 1));
+            assert_eq!(focused.get(), before + 1, "the keyboard is not in the form");
+        };
         let write = || {
-            assert!(form.open(step));
+            open(step);
             form.reason.set("The survey covers it.".into());
             form.retire.set(true);
             form.refusal.set(Some("the daemon is away".into()));
         };
         write();
-        assert!(!form.open(step));
+        open(step);
         assert_eq!(held(), (Some(step), "The survey covers it.".into(), true, Some("the daemon is away".into())));
-        assert!(form.open(other));
+        open(other);
         assert_eq!(held(), (Some(other), String::new(), false, None));
         write();
         form.close();
-        assert!(form.open(step));
+        open(step);
         assert_eq!(held(), (Some(step), String::new(), false, None));
+    }
+
+    /// "remove" opens its form and does not close it, so it does not tell a screen reader that it would.
+    #[test]
+    fn a_steps_remove_does_not_say_that_it_collapses_its_form() {
+        let html = Owner::new().with(|| remove_button(|| ()).to_html());
+        assert!(html.contains(">remove</button>") && !html.contains("aria-expanded"), "{html}");
     }
 }

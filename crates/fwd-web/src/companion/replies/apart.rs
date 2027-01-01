@@ -57,7 +57,7 @@ pub fn BesideAnswer(question: EntityId) -> impl IntoView {
 }
 
 /// Whether a write of the page is under way.
-fn is_writing() -> Signal<bool> {
+pub(super) fn is_writing() -> Signal<bool> {
     Signal::derive(|| session::writes_under_way().get() > 0)
 }
 
@@ -69,10 +69,10 @@ fn ReplyApart(reply: SentReply, writing: Signal<bool>) -> impl IntoView {
     })
 }
 
-/// The reply `reply`, beside the Answer it was sent from ([`kept_reply`]), which names it already and has its
-/// question's "open".
+/// The reply `reply`, beside the box it was sent from ([`kept_reply`]): the Answer of its question, whose row names
+/// that and has its "open", or a box in the panel, where that is open.
 #[component]
-fn ReplyBeside(reply: SentReply, writing: Signal<bool>) -> impl IntoView {
+pub(super) fn ReplyBeside(reply: SentReply, writing: Signal<bool>) -> impl IntoView {
     kept_reply(reply, writing, |_, became, words, choices| {
         view! {
             <article class="reply-apart reply-beside" role="status">
@@ -299,6 +299,7 @@ mod tests {
     /// three choices; the Answer's own line names the question and opens it.
     #[test]
     fn a_reply_beside_an_answer_has_its_reason_its_words_and_the_same_choices() {
+        let _writes = PageWrites::hold();
         let html = Owner::new().with(|| {
             let mut replies = Replies::default();
             let reply = replies.start(id(1), "Which shelf takes the atlas?".into(), "The bottom one.".into()).unwrap();
