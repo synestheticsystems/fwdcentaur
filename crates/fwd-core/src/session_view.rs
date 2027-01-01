@@ -75,8 +75,14 @@ pub const OUT_OF_REACH: &str =
 /// How a principal the view cannot find is named, without its id.
 const NOT_FOUND: &str = "someone fwd cannot find";
 
+/// How a principal comes to be bound to a session that has none, said to whoever reads of the session
+/// and may be none of its agents: here to the person, and by `fwd context --session`, in the same words.
+pub const COMES_TO_BE_BOUND: &str = "Its agent names itself with `fwd principal add <name> --role <role>`, or a principal that exists already is bound to it (`fwd principal bind`).";
+
 /// What the view says of a session no principal was ever bound to, with how one comes to be.
-const NEVER_BOUND: &str = "No fwd principal is bound to this session yet. Its agent names itself with `fwd principal add <name> --role <role>`, or a principal that exists already is bound to it (`fwd principal bind`).";
+fn never_bound() -> String {
+    format!("No fwd principal is bound to this session yet. {COMES_TO_BE_BOUND}")
+}
 
 /// What the view says of a session whose principals have all retired. It has had agents, so
 /// nothing tells it how one names itself.
@@ -312,7 +318,7 @@ impl Held {
         let which = match &self.session.found {
             SessionFound::Several(sessions) => Some(several_have(&self.session.name, sessions)),
             _ if self.has_active_principal() => None,
-            _ if self.records.retired.is_empty() => Some(NEVER_BOUND.into()),
+            _ if self.records.retired.is_empty() => Some(never_bound()),
             _ => Some(ALL_RETIRED.into()),
         };
         if let Some(which) = which {

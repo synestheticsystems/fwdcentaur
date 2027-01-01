@@ -559,13 +559,17 @@ async fn the_person_binds_a_lead_from_before_to_its_thread_and_nothing_else() ->
     assert_eq!(as_lead["record"]["created_by"], three["id"]);
     let bound = s.bound_to(&w.subject())?;
     assert_eq!(bound.len(), 1, "the retired stub was unbound: {bound:?}");
-    // Only a lead is bound so; nor is a Claude Code subject.
+    // Only a lead is bound so; and to a Codex thread alone, not to an agent of Claude Code's or of an
+    // issuer the command line knows no harness by, though its subject is well formed.
     s.run(&["--as", "impl-x", "principal", "add", "impl-x", "--role", "implementer"])?;
     let v = Thread::top("019a3333-0000-7000-8000-00000000000c");
     let not_lead = s.output(&["admin", "bind", "impl-x", "--subject", &v.subject()])?.expect_err("not a lead");
     assert!(not_lead.contains("is not a lead"), "{not_lead}");
-    let claude = s.output(&["admin", "bind", "lead-two", "--subject", "claude-code:s/main"])?.expect_err("not Codex");
-    assert!(claude.contains("is not a Codex thread's subject"), "{claude}");
+    for subject in ["claude-code:s/main", "zed9:s/main"] {
+        let not_codexs = s.output(&["admin", "bind", "lead-two", "--subject", subject])?.expect_err("not Codex");
+        let words = format!("`{subject}` is not a Codex thread's subject, `codex:<session id>/<thread id>`, which `whoami` over the daemon's MCP endpoint gives the thread that calls it; a Claude Code agent takes over a principal from before the plugin itself, with `fwd --as <name> principal bind <name>`");
+        assert!(not_codexs.contains(&words), "{not_codexs}");
+    }
     // An agent cannot run the person's bind: a Claude Code agent that named itself is refused.
     let agent = [("FWD_CLAUDE_SESSION", "s-1"), ("FWD_CLAUDE_AGENT", "main")];
     s.output_with(&["principal", "add", "claude-lead", "--role", "lead"], &agent)?.map_err(|e| anyhow!(e))?;
@@ -611,7 +615,8 @@ async fn a_thread_names_itself_or_succeeds_another_with_no_principal_made_first(
 }
 
 /// A thread bound under one session that calls under another is refused before any principal is
-/// made, rather than becoming a second principal with its inbox and work split.
+/// made, rather than becoming a second principal with its inbox and work split: a subagent, and a
+/// thread bound as the root of its own session tree that calls under another's.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_thread_seen_under_another_session_is_refused_not_split() -> Result<()> {
     let s = Scratch::new()?;
@@ -623,6 +628,35 @@ async fn a_thread_seen_under_another_session_is_refused_not_split() -> Result<()
     let why = refused(&client, Some(moved.meta()), "task_create", json!({"title": "split"})).await?;
     assert!(why.contains("under another session"), "{why}");
     assert!(s.bound_to(&moved.subject())?.is_empty());
+    let top = Thread::top("019a5555-0000-7000-8000-00000000000c");
+    ok(&client, &top, "task_create", json!({"title": "by a root"})).await?;
+    let moved = Thread::spawned("019a5555-0000-7000-8000-00000000000c", &root);
+    let why = refused(&client, Some(moved.meta()), "task_create", json!({"title": "split"})).await?;
+    assert!(why.contains(&format!("as {}, under another session", top.subject())), "{why}");
+    assert!(s.bound_to(&moved.subject())?.is_empty());
+    Ok(())
+}
+
+/// A thread is split by no principal but one at work that Codex's own issuer names: it writes, as a
+/// principal made for it, where an agent of another issuer has its id in another session, and, seen
+/// under another session than before, once the person has retired the principal it had there.
+#[tokio::test(flavor = "multi_thread")]
+async fn neither_another_issuers_agent_nor_a_retired_principal_under_another_session_refuses_a_thread() -> Result<()> {
+    let s = Scratch::new()?;
+    let client = s.client().await?;
+    let thread = Thread::top("019a5555-0000-7000-8000-00000000000d");
+    let same_id = [("FWD_CLAUDE_SESSION", "s-1"), ("FWD_CLAUDE_AGENT", thread.thread.as_str())];
+    s.output_with(&["principal", "add", "claude-impl", "--role", "implementer"], &same_id)?.map_err(|e| anyhow!(e))?;
+    assert_eq!(s.bound_to(&format!("claude-code:s-1/{}", thread.thread))?.len(), 1);
+    ok(&client, &thread, "task_create", json!({"title": "beside another issuer's"})).await?;
+    let before = s.bound_to(&thread.subject())?;
+    assert_eq!(before.len(), 1);
+
+    let moved = Thread { session: "019a5555-0000-7000-8000-0000000000ff".into(), ..thread.clone() };
+    refused(&client, Some(moved.meta()), "task_create", json!({"title": "split"})).await?;
+    s.run(&["principal", "retire", before[0]["id"].as_str().unwrap()])?;
+    ok(&client, &moved, "task_create", json!({"title": "made anew"})).await?;
+    assert_eq!(s.bound_to(&moved.subject())?.len(), 1);
     Ok(())
 }
 

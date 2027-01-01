@@ -159,18 +159,3 @@ pub fn unnamed(subject: &str) -> String {
         how_to_name_itself()
     )
 }
-
-/// The refusal of a command that writes or marks notifications, or that reads the inbox or the
-/// tasks of the principal it acts as, in the Claude Code session `session`, when it carries no
-/// agent's stamp and no `--as` typed on its command line (and for a read, no FWD_AS either), and
-/// `bound` is a principal bound to one of the session's agents: fwd cannot tell which of them runs
-/// it, and FWD_AS cannot tell it either, since every agent of the session inherits it; nor is it the
-/// person's, since any of the session's agents may have run it (task JFASz_E2). The sentence names
-/// both ways out: the plugin's stamp, and a typed `--as`, which no agent inherits
-/// (docs/DECISIONS.md, D120).
-pub fn unstamped(session: &str, bound: &str) -> String {
-    format!(
-        "this command runs in the Claude Code session {session}, whose agents act as themselves (@{bound} is bound to one of them), but it carries no agent's stamp, so fwd cannot tell which agent runs it, and FWD_AS cannot tell it either, since every agent of the session inherits it: run fwd on its own, which the fwd plugin stamps with the agent that runs it (a command made only of fwd, cd and the filters head, tail, grep, wc, jq, sort, uniq and cut reading fwd's output, with no `$` or backtick outside single quotes and no redirection but 2>&1 and /dev/null, in a call that does not ask to run outside the sandbox with dangerouslyDisableSandbox) and which acts as that agent once it has named itself (`fwd principal add <name> --role {}`), or type `--as <name>` on the command, which acts as the principal it names",
-        ops::ROLE_WORDS
-    )
-}
