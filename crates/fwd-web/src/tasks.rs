@@ -310,7 +310,7 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
     let act = move |verb: Verb, note_text: Option<String>| {
         let Some(me) = session::me() else { return };
         spawn_local(async move {
-            match ops::transition(&graph(), me, id, verb, note_text.as_deref()).await {
+            match session::write(ops::transition(&graph(), me, id, verb, note_text.as_deref())).await {
                 Ok(_) => {
                     session::wrote(me);
                     error.set(None);

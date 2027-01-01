@@ -313,7 +313,7 @@ pub fn TaskAssignee(task: EntityId) -> impl IntoView {
     // Assigns the task to the principal given, or to no one, as `me`.
     let assign_as = move |assigning: &Assigning, me: EntityId, chosen: Option<EntityId>| {
         spawn_local(assigning.moves(chosen, move |change| async move {
-            let assigned = ops::change_assignee(&graph(), me, task, change).await;
+            let assigned = session::write(ops::change_assignee(&graph(), me, task, change)).await;
             if assigned.is_ok() {
                 session::wrote(me);
             }

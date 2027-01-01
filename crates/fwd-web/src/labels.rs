@@ -161,7 +161,7 @@ pub fn TaskLabels(task: EntityId) -> impl IntoView {
         let me = session::me();
         spawn_local(async move {
             for label in wanted {
-                if let Err(e) = ops::label_task(&graph(), task, &label).await {
+                if let Err(e) = session::write(ops::label_task(&graph(), task, &label)).await {
                     error.try_set(Some(e.to_string()));
                     return;
                 }
@@ -173,7 +173,7 @@ pub fn TaskLabels(task: EntityId) -> impl IntoView {
     let take_off = move |label: String| {
         let me = session::me();
         spawn_local(async move {
-            match ops::unlabel_task(&graph(), task, &label).await {
+            match session::write(ops::unlabel_task(&graph(), task, &label)).await {
                 Ok(()) => {
                     me.into_iter().for_each(session::wrote);
                     error.try_set(None)

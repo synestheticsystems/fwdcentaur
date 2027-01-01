@@ -298,18 +298,21 @@ fn move_facts(kind: Kind, subject: EntityId) -> MoveFacts {
 async fn make(mv: Move, me: EntityId, subject: EntityId, why: Option<&str>) -> anyhow::Result<()> {
     let graph = graph();
     let reason = why.unwrap_or("");
-    match mv {
-        Move::Resolve => ops::resolve_message(&graph, me, subject).await.map(drop),
-        Move::AcceptRuling => ops::move_decision(&graph, me, subject, DecisionMove::Accept, reason).await.map(drop),
-        Move::RejectRuling => ops::move_decision(&graph, me, subject, DecisionMove::Reject, reason).await.map(drop),
-        Move::AcceptReview => ops::transition(&graph, me, subject, Verb::Accept, None).await.map(drop),
-        Move::Return => ops::transition(&graph, me, subject, Verb::Return, why).await.map(drop),
-        Move::Approve => ops::transition(&graph, me, subject, Verb::Approve, None).await.map(drop),
-        Move::RejectTask => ops::transition(&graph, me, subject, Verb::Reject, why).await.map(drop),
-        Move::Done => ops::transition(&graph, me, subject, Verb::Done, None).await.map(drop),
-        // A reply is sent from the row's box, and Start from its own control (`claim::row_control`).
-        Move::Reply | Move::Start => Ok(()),
-    }
+    session::write(async {
+        match mv {
+            Move::Resolve => ops::resolve_message(&graph, me, subject).await.map(drop),
+            Move::AcceptRuling => ops::move_decision(&graph, me, subject, DecisionMove::Accept, reason).await.map(drop),
+            Move::RejectRuling => ops::move_decision(&graph, me, subject, DecisionMove::Reject, reason).await.map(drop),
+            Move::AcceptReview => ops::transition(&graph, me, subject, Verb::Accept, None).await.map(drop),
+            Move::Return => ops::transition(&graph, me, subject, Verb::Return, why).await.map(drop),
+            Move::Approve => ops::transition(&graph, me, subject, Verb::Approve, None).await.map(drop),
+            Move::RejectTask => ops::transition(&graph, me, subject, Verb::Reject, why).await.map(drop),
+            Move::Done => ops::transition(&graph, me, subject, Verb::Done, None).await.map(drop),
+            // A reply is sent from the row's box, and Start from its own control (`claim::row_control`).
+            Move::Reply | Move::Start => Ok(()),
+        }
+    })
+    .await
 }
 
 /// The first line of `text` that says something, cut at `n` characters.
@@ -613,7 +616,7 @@ pub fn RequestRow(
         spawn_local(async move {
             let done = match make(mv, me, subject, why.as_deref()).await {
                 Ok(()) => match then_done {
-                    Some(task) => ops::transition(&graph(), me, task, Verb::Done, None).await.map(drop),
+                    Some(task) => session::write(ops::transition(&graph(), me, task, Verb::Done, None)).await.map(drop),
                     None => Ok(()),
                 },
                 failed => failed,
@@ -678,7 +681,7 @@ pub fn RequestRow(
                 .and_then(|(_, (_, _, routing))| routing.priority().ok())
                 .unwrap_or(MessagePriority::Next);
             let mc = MessageContext { reply_to: Some(subject), ..Default::default() };
-            match ops::post_message(&graph(), me, &text, priority, mc).await {
+            match session::write(ops::post_message(&graph(), me, &text, priority, mc)).await {
                 Ok(_) => {
                     session::wrote(me);
                     reply.try_update(|written| {

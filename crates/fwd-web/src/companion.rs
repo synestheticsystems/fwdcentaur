@@ -30,7 +30,7 @@ mod record;
 mod replies;
 mod section;
 
-use crate::app::NewerBuild;
+use crate::app::ReloadBar;
 use crate::{empty, session};
 use ankurah::signals::Get as AnkurahGet;
 use ankurah::EntityId;
@@ -96,7 +96,7 @@ pub fn Companion(session: String) -> impl IntoView {
     let first = Signal::derive(move || first.get().flatten());
     view! {
         <div class="companion">
-            <NewerBuild/>
+            <ReloadBar/>
             <header class="companion-header">
                 {move || view! { <Title title=title.get()/> }}
                 {move || any_waits.get().then(|| view! {

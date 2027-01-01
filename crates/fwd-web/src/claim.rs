@@ -170,7 +170,7 @@ pub fn control(
         let (Some(me), Some(scope)) = (session::me(), target.get_untracked()) else { return };
         spawn_local(async move {
             // `ops::start` in that scope, the start `fwd task start --scope <its id>` runs.
-            match ops::claim(&graph(), me, task, scope.id).await {
+            match session::write(ops::claim(&graph(), me, task, scope.id)).await {
                 Ok(_) => {
                     session::wrote(me);
                     error.try_set(None)
@@ -244,7 +244,7 @@ pub fn row_control<Then: FnOnce() + 'static>(
         let (Some(me), Some(scope)) = (session::me(), target.get_untracked()) else { return };
         let then = started();
         spawn_local(async move {
-            match ops::claim(&graph(), me, task, scope.id).await {
+            match session::write(ops::claim(&graph(), me, task, scope.id)).await {
                 Ok(_) => {
                     session::wrote(me);
                     error.try_set(None);
