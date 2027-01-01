@@ -12,7 +12,9 @@ use fwd_core::model::PlacementView;
 /// thread, or a task, a ruling or a highlight that the thread's first message is a comment on. Not while the
 /// page does not hold the messages that say so; read inside a closure, which then runs again once it does.
 pub fn is_in_thread_of(id: EntityId, thing: EntityId) -> bool {
-    // An id of no message is not looked up as one, which would have the daemon asked for it.
+    // The kind first: a task of the project's own is found among what the page holds, where looking it up as a
+    // message would ask the daemon for it. A record of another project is asked for by its id, as wherever the
+    // page names one.
     let message = |id| (store::kind_of(id) == Some(Model::Message)).then(|| store::message(id)).flatten();
     joins(id, thing, message)
 }

@@ -338,7 +338,7 @@ impl Reply {
     }
 
     /// Whether it is being sent.
-    pub fn sending(&self) -> bool {
+    fn sending(&self) -> bool {
         self.ended.is_none()
     }
 }
