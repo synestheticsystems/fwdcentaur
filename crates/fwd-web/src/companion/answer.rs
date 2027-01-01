@@ -8,8 +8,9 @@
 //! (`session::while_writing`), and the question then leaves Waiting On You as the view reads it
 //! again; until then the box keeps its words, and a reply that fails, or that a drop of the
 //! connection left unconfirmed, says so beside them, or stands beneath the box where that holds other
-//! words by then, or has sent others since. The page, not the box, keeps what is typed in it and a reply from the moment it is
-//! sent (`replies.rs`), so that neither goes with the question's row before the daemon has it.
+//! words by then, or, left unconfirmed, where that has sent others since. The page, not the box, keeps what
+//! is typed in it and a reply from the moment it is sent (`replies.rs`), so that neither goes with the
+//! question's row before the daemon has it.
 
 use super::replies::{BesideAnswer, Replies, SentReply};
 use super::this_page::OpenLink;

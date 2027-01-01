@@ -11,12 +11,13 @@
 //!   page's next read takes the reply for the person's answer and drops the question's row.
 //!
 //! The same words under the same thing are the same reply, whichever box sends them: once the daemon has
-//! them, each box they were sent from is done with them, and no other words that are confirmed end a reply
-//! kept here.
+//! them, each box they were sent from is done with them. Other words from its box do not end a reply that was
+//! left unconfirmed. One that was refused wrote nothing: where the person changes it in its question's Answer
+//! and sends that, it gives place to what they sent.
 //!
 //! Each shows in its own box while the page has that. A reply from a question's row stands beside its Answer
-//! where that held other words as its write failed, or sent others since, as a text does beside any box of the
-//! page (`thread/unsent.rs`). Without its box, each stands under the page's title, with its words, what became
+//! where that held other words as its write failed, as a text does beside any box of the page
+//! (`thread/unsent.rs`), or where it was left unconfirmed and the Answer sent others since. Without its box, each stands under the page's title, with its words, what became
 //! of it, and "open", which opens what it was written in over the page, until the person is done with it
 //! (`replies/apart.rs`).
 
@@ -90,8 +91,8 @@ pub struct Reply {
     /// Whether a send of it ended unconfirmed, or one of the reply from the same box whose place it took, so
     /// that the page's own store may hold that one, whatever became of the sends after it.
     left_unconfirmed: bool,
-    /// Whether it stands beside the Answer it was sent from, which held other words as its write failed or sent
-    /// others since.
+    /// Whether it stands beside the Answer it was sent from, which held other words as its write failed, or sent
+    /// others after it was left unconfirmed.
     beside: bool,
     /// For one sent from the panel, what empties its box there, which holds the words by itself; the box of a
     /// question's row shows what is kept here.
@@ -161,16 +162,21 @@ impl Replies {
     }
 
     /// `words` are sent from the Answer of `question`, titled `title`: as which reply, or as none where they are
-    /// held ([`Self::is_answer_held`]). They take the place of the same words sent from there before. Another
-    /// reply that the Answer shows, which has ended, stands beside it from then on.
+    /// held ([`Self::is_answer_held`]). They take the place of the same words sent from there before, and of a
+    /// reply that the Answer shows and that was refused, which the person changed there into these. One that was
+    /// left unconfirmed may have arrived, and stands beside the Answer from then on.
     pub fn start(&mut self, question: EntityId, title: String, words: String) -> Option<SentReply> {
         if self.is_answer_held(question, &words) {
             return None;
         }
         let left_unconfirmed = self.give_place(question, SentFrom::Row, &words);
-        for (_, other) in self.sent.iter_mut().filter(|(reply, _)| reply.is_from(question, SentFrom::Row)) {
-            other.beside = true;
-        }
+        self.sent.retain(|reply, other| {
+            if reply.is_from(question, SentFrom::Row) && !other.beside {
+                other.beside = other.left_unconfirmed;
+                return other.beside;
+            }
+            true
+        });
         let (named, send) = (NamedBy::Answered(title), message_row::send_followed_reply);
         let reply = Reply { named, words, send, ended: None, left_unconfirmed, beside: false, empty_box: None };
         Some(self.keep(question, SentFrom::Row, reply))
@@ -573,6 +579,21 @@ mod tests {
         assert!(replies.start_again(top));
         replies.end(top, Ok(()));
         assert!(replies.sent.is_empty());
+    }
+
+    /// "As [[shelves.md]] has it." was refused, for a file that fwd does not find from the page, and the Answer
+    /// shows it with why. The person corrects it there and sends that: nothing stands beneath the Answer while the
+    /// correction is being sent, and nothing is kept once that is confirmed and the row goes.
+    #[test]
+    fn a_refused_reply_gives_place_to_its_correction_from_the_answer() {
+        let mut replies = Replies::default();
+        let refused = answer(&mut replies, 1, "As [[shelves.md]] has it.");
+        replies.end(refused, Err(anyhow!("no such file")));
+        replies.type_answer(id(1), QUESTION.into(), "As the list of shelves has it.".into());
+        let corrected = answer(&mut replies, 1, "As the list of shelves has it.");
+        assert_eq!((replies.beside_answer(id(1)), apart(&replies, &[])), (vec![], vec![KeptApart::Sent(corrected)]));
+        replies.end(corrected, Ok(()));
+        assert!(replies.sent.is_empty() && apart(&replies, &[]).is_empty(), "the refused one is kept");
     }
 
     /// A reply is sent from the Answer of question 1 and taken out of it meanwhile. Refused, it is in the Answer

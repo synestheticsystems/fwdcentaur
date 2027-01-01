@@ -1065,7 +1065,7 @@ summary.record-head[hidden] { display: none; }
    why, and what the person can do; and a line for a thing closed over words typed there and not sent. */
 .replies-apart { padding: 10px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
 .reply-apart + .reply-apart { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
-/* One beside an Answer that held other words by then, or has sent others since. */
+/* One beside the Answer it was sent from. */
 .reply-beside { margin-top: 14px; }
 .reply-apart p { margin: 0; }
 .reply-apart .error, .reply-apart .muted { margin-top: 4px; font-size: calc(12rem / 14); }
