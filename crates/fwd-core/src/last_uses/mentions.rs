@@ -2,14 +2,12 @@
 //! and when by itself, whether a message names it or the words of a touch do. What names many things lists
 //! them, and mentions none (`fading::is_inventory`).
 
-use super::{id_read, Found, Use, Users};
+use super::{id_read, stands, Found, Use, Users};
 use crate::fading::{is_inventory, UseKind};
 use crate::messages::MessageParts;
-use crate::model::{MemoryView, PlacementView, RelationKind, RelationView, TaskView};
+use crate::model::{MemoryView, PlacementView, RelationKind, TaskView};
 use crate::ops::MessageContext;
 use crate::project_graph::ProjectGraph;
-use crate::rules;
-use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
 use ankurah_commons::cognition::IntentionView;
 use anyhow::Result;
@@ -21,9 +19,10 @@ pub(super) async fn add(graph: &ProjectGraph, users: &Users, found: &mut Found) 
     let mut mentions = Vec::new();
     for r in graph.relations_to_any(&held, RelationKind::Mention).await? {
         let made = users.use_by(id_read(r.created_by().map(|by| by.id())), r.created().ok());
-        let (Some(made), Some(stands)) = (made, standing(&r)) else { continue };
-        let (from, made) = match (r.from_id(), stands) {
-            (Ok(from), Ok(())) => (Some(from), made),
+        let Some(made) = made else { continue };
+        let (from, made) = match (r.from_id(), stands(&r, RelationKind::Mention)) {
+            (_, Some(false)) => continue,
+            (Ok(from), Some(true)) => (Some(from), made),
             (from, _) => (from.ok(), Use::NotRead),
         };
         mentions.push((from, r.to_id()?, made));
@@ -41,15 +40,6 @@ pub(super) async fn add(graph: &ProjectGraph, users: &Users, found: &mut Found) 
     Ok(())
 }
 
-/// Whether the text that the mention `r` was written for names its end still: none where it does not, and an
-/// error where that does not read.
-fn standing(r: &RelationView) -> Option<Result<(), PropertyAccessError>> {
-    match r.status() {
-        Ok(status) => rules::holds(RelationKind::Mention, status).then_some(Ok(())),
-        Err(unread) => Some(Err(unread)),
-    }
-}
-
 /// The distinct things that one message, or the words of one touch, names.
 #[derive(Default)]
 struct Named {
@@ -57,12 +47,14 @@ struct Named {
     counted: BTreeSet<EntityId>,
     /// What may be one of them, where the mention or the thing does not say.
     unsure: BTreeSet<EntityId>,
+    /// How many mentions do not say what they name: each may name another of them, or one of these again.
+    unnamed: usize,
 }
 
 impl Named {
     /// Whether they are an inventory; none where that rests on what is not sure.
     fn is_inventory(&self) -> Option<bool> {
-        let at_most = is_inventory(self.counted.union(&self.unsure).count());
+        let at_most = is_inventory(self.counted.union(&self.unsure).count() + self.unnamed);
         (is_inventory(self.counted.len()) == at_most).then_some(at_most)
     }
 }
@@ -77,10 +69,11 @@ async fn named_by(
     let mut named: BTreeMap<EntityId, Named> = BTreeMap::new();
     for r in graph.relations_from_any(naming, RelationKind::Mention).await? {
         let names = named.entry(r.from_id()?).or_default();
-        match standing(&r) {
-            Some(Ok(())) => drop(names.counted.insert(r.to_id()?)),
-            Some(Err(_)) => drop(names.unsure.insert(r.to_id()?)),
-            None => {}
+        match (stands(&r, RelationKind::Mention), r.to_id()) {
+            (Some(false), _) => {}
+            (Some(true), Ok(to)) => drop(names.counted.insert(to)),
+            (None, Ok(to)) => drop(names.unsure.insert(to)),
+            (_, Err(_)) => names.unnamed += 1,
         }
     }
     named.retain(|_, names| names.is_inventory() != Some(false));

@@ -118,17 +118,23 @@ async fn what_is_held_and_cannot_be_read_is_counted() -> Result<()> {
 }
 
 /// A relation that does not read leaves the thing it is to not known: a step, added or checked, a mention,
-/// and an attachment, whose memory is then named by nothing.
+/// and an attachment, when it was made or last touched, whose memory is then named by nothing.
 #[tokio::test]
 async fn a_thing_whose_relation_cannot_be_read_is_not_known() -> Result<()> {
-    for value in ["a step's making", "a step's check", "a mention's time", "a mention's status", "an attachment's time"]
-    {
+    for value in [
+        "a step's making",
+        "a step's check",
+        "a mention's time",
+        "a mention's status",
+        "an attachment's time",
+        "an attachment's last touch",
+    ] {
         let team = team().await?;
         let task = team.task(team.lead, TaskStatus::InProgress, FRIDAY).await?;
         let memory = team.memory(&[team.sub], FRIDAY).await?;
         let (kind, ends) = match value {
             "a step's making" | "a step's check" => (RelationKind::StepOf, (team.person, task)),
-            "an attachment's time" => (RelationKind::AttachedTo, (memory, team.lead)),
+            "an attachment's time" | "an attachment's last touch" => (RelationKind::AttachedTo, (memory, team.lead)),
             _ => (RelationKind::Mention, (team.says(team.lead, FRIDAY, Saying::default()).await?, task)),
         };
         let trx = team.graph.begin();
@@ -137,6 +143,7 @@ async fn a_thing_whose_relation_cannot_be_read_is_not_known() -> Result<()> {
         match value {
             "a step's check" => mistype(relation.closed()?),
             "a mention's status" => mistype(relation.status()?),
+            "an attachment's last touch" => mistype(relation.last_used()?),
             _ => mistype(relation.created()?),
         }
         trx.commit().await?;
@@ -189,6 +196,37 @@ async fn an_intention_that_cannot_be_read_is_not_known() -> Result<()> {
     Ok(())
 }
 
+/// An intention is not known where what ties a comment of the session's or a person's to it does not say whether
+/// it stands, or which comment it is of. The other intention and the question that the session holds are known
+/// all the same, each with its last use; and so is the one that another session's agent commented on so.
+#[tokio::test]
+async fn an_intention_is_not_known_where_what_ties_a_comment_to_it_does_not_read() -> Result<()> {
+    for (value, theirs) in [("its status", false), ("its comment", false), ("its status", true), ("its comment", true)]
+    {
+        let team = team().await?;
+        let (intention, other) = (team.intention(team.lead, FRIDAY).await?, team.intention(team.lead, FRIDAY).await?);
+        let question = team.says(team.lead, FRIDAY, ASKING).await?;
+        team.responds(team.person, LATER, other).await?;
+        let by = if theirs { team.other } else { team.sub };
+        let comment = team.says(by, LATER, Saying::default()).await?;
+        let trx = team.graph.begin();
+        let concerns = team.relation(RelationKind::Concerns, (comment, intention), by, LATER);
+        let concerns = trx.create(&concerns).await?;
+        match value {
+            "its status" => mistype(concerns.status()?),
+            _ => mistype(concerns.from_id()?),
+        }
+        trx.commit().await?;
+        let uses = |work| Some(LastUses { work, touch: None, mention: None });
+        let expected = [(intention, uses(FRIDAY).filter(|_| theirs)), (other, uses(LATER)), (question, uses(FRIDAY))];
+        let held = team.held(&team.s1).await?;
+        assert_eq!(held.values().map(|thing| (thing.id, thing.uses)).collect::<BTreeMap<_, _>>(), expected.into());
+        let fading = if theirs { Fading::Stands } else { Fading::NotKnown };
+        assert_eq!(held[&intention].fading(), fading, "{value}, theirs: {theirs}");
+    }
+    Ok(())
+}
+
 /// Of a text that names three things and a message that does not say whether it asks anything, it is not known
 /// whether it is an inventory, so neither is how far the three have faded; one that names four and such a
 /// message is an inventory whatever that message is.
@@ -208,6 +246,34 @@ async fn a_thing_is_not_known_where_its_mention_may_be_in_an_inventory() -> Resu
             let expected = known.then_some((named == 2).then_some(LATER));
             assert_eq!(mention, expected, "beside {named}");
         }
+    }
+    Ok(())
+}
+
+/// A mention that does not say what it names may make its text an inventory, so whether the text is a mention of
+/// the three things it names besides is not known; of two it is one whatever the other is, and of four it is
+/// none. What another text names is known all the same.
+#[tokio::test]
+async fn a_thing_is_not_known_where_another_mention_of_its_text_does_not_say_what_it_names() -> Result<()> {
+    for (named, known) in [(2, true), (3, false), (4, true)] {
+        let team = team().await?;
+        let mut ids = Vec::new();
+        for _ in 0..named {
+            ids.push(team.says(team.lead, FRIDAY, ASKING).await?);
+        }
+        let elsewhere = team.memory(&[team.lead], FRIDAY).await?;
+        team.names(team.person, LATER, &[elsewhere]).await?;
+        let naming = team.names(team.lead, LATER, &ids).await?;
+        let trx = team.graph.begin();
+        let mention = team.relation(RelationKind::Mention, (naming, team.person), team.lead, LATER);
+        mistype(trx.create(&mention).await?.to_id()?);
+        trx.commit().await?;
+        let held = team.held(&team.s1).await?;
+        let mentioned = |id: &EntityId| held[id].uses.map(|uses| uses.mention);
+        for id in &ids {
+            assert_eq!(mentioned(id), known.then_some((named == 2).then_some(LATER)), "beside {named}");
+        }
+        assert_eq!(mentioned(&elsewhere), Some(Some(LATER)), "by another text");
     }
     Ok(())
 }

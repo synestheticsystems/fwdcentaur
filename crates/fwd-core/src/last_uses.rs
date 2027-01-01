@@ -11,7 +11,8 @@
 //!
 //! Each kind of act is read at once for all the things it may be on (`ProjectGraph::relations_to_any`,
 //! `ProjectGraph::messages_about_any`, `messages::replies_to_any`), never for each. A read that fails fails
-//! the whole; a record that does not read makes what it is of not known, and nothing else.
+//! the whole; a record that does not read makes what it is of not known, and nothing else. The end of a relation,
+//! and the task of a comment, by which a record was selected reads in each that a read gives.
 
 mod intentions;
 mod mentions;
@@ -20,9 +21,11 @@ use crate::active_hours;
 use crate::fading::{Age, Fading, HeldKind, LastUses, UseKind};
 use crate::memories::{self, Attached};
 use crate::messages::{self, Reply};
-use crate::model::{MessageRoutingView, MigratedView, PlacementView, PrincipalKind, RelationKind, TaskStatus};
+use crate::model::{
+    MessageRoutingView, MigratedView, PlacementView, PrincipalKind, RelationKind, RelationView, TaskStatus,
+};
 use crate::project_graph::{ProjectGraph, ProjectGraphError};
-use crate::rules::ListedAs;
+use crate::rules::{self, ListedAs};
 use crate::subject::Session;
 use crate::working_set::{self, Extent, Holding, Known, SectionKind};
 use ankurah::property::PropertyAccessError;
@@ -146,6 +149,11 @@ impl Users {
 /// reference no id.
 fn id_read<E>(held: Result<Result<EntityId, E>, PropertyAccessError>) -> Option<EntityId> {
     held.ok()?.ok()
+}
+
+/// Whether the relation `r`, which is of `kind`, stands; none where its status does not read, so that it may.
+fn stands(r: &RelationView, kind: RelationKind) -> Option<bool> {
+    r.status().ok().map(|status| rules::holds(kind, status))
 }
 
 /// What has been read of one thing and its uses so far.
@@ -288,6 +296,7 @@ fn not_read_in<'a>(holding: &'a Holding, kinds: &'a [SectionKind]) -> impl Itera
 /// The open memories attached to the session's agents. Work on one is its attachment, which an agent makes
 /// for itself alone; where several stand, the last made counts, and the last touch that any of them keeps.
 async fn add_memories(graph: &ProjectGraph, users: &Users, found: &mut Found) -> Result<()> {
+    // A memory whose title does not read, or the times of one of its attachments, is not among those listed.
     let read = memories::attached_to_any(graph, &users.agents).await?;
     for Attached { memory: (placement, (_, title, ..)), to, .. } in &read.listed {
         let mut thing = Thing::read(HeldKind::Memory, title.title()?);

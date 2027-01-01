@@ -1,13 +1,12 @@
 //! The last work on each of a session's active intentions.
 
-use super::{id_read, Found, Thing, Use, Users};
+use super::{id_read, stands, Found, Thing, Use, Users};
 use crate::fading::{HeldKind, UseKind};
 use crate::intentions::{outcome, Outcome};
 use crate::messages::{self, MessageParts};
 use crate::model::{MigratedView, PlacementView, RelationKind};
 use crate::ops::MessageContext;
 use crate::project_graph::{Followed, ProjectGraph};
-use crate::rules;
 use crate::session_view::held_by_own_thread;
 use crate::working_set::Holding;
 use ankurah::property::{PropertyAccessError, PropertyError};
@@ -77,7 +76,8 @@ fn withdrawal(closed: Option<&ClosedView>) -> Result<Option<Withdrawal>, Propert
 }
 
 /// The comments on each of `intentions` that may be a use in the session, but for those that say whom it was
-/// taken off. An intention in `found` with one that does not read is marked so.
+/// taken off. An intention in `found` is marked as not read where one of them does not read, or what ties it
+/// to the intention.
 async fn comments_on(
     graph: &ProjectGraph,
     users: &Users,
@@ -86,9 +86,14 @@ async fn comments_on(
 ) -> Result<BTreeMap<EntityId, Comments>> {
     let mut on: Vec<(EntityId, EntityId)> = Vec::new();
     for r in graph.relations_to_any(intentions, RelationKind::Concerns).await? {
-        let stands = r.status().map_or(true, |status| rules::holds(RelationKind::Concerns, status));
-        if stands && users.may_use(id_read(r.created_by().map(|by| by.id()))) {
-            on.push((r.from_id()?, r.to_id()?));
+        let stands = stands(&r, RelationKind::Concerns);
+        if stands == Some(false) || !users.may_use(id_read(r.created_by().map(|by| by.id()))) {
+            continue;
+        }
+        let intention = r.to_id()?;
+        match (stands, r.from_id()) {
+            (Some(true), Ok(comment)) => on.push((comment, intention)),
+            _ => may_be_used(found, intention),
         }
     }
     let mut read = BTreeMap::new();
@@ -106,14 +111,17 @@ async fn comments_on(
         match said {
             Some(Said { taking_off: true, .. }) => {}
             Some(Said { by, at, .. }) => drop(comments.entry(intention).or_default().insert(id, (by, at))),
-            None => {
-                if let Some(thing) = found.get_mut(&intention) {
-                    thing.add(UseKind::Work, Some(Use::NotRead));
-                }
-            }
+            None => may_be_used(found, intention),
         }
     }
     Ok(comments)
+}
+
+/// Marks `intention` in `found` as one with a comment that may be a use of it and does not say so.
+fn may_be_used(found: &mut Found, intention: EntityId) {
+    if let Some(thing) = found.get_mut(&intention) {
+        thing.add(UseKind::Work, Some(Use::NotRead));
+    }
 }
 
 /// What a comment says of itself.
