@@ -33,8 +33,8 @@ mod unread;
 
 pub use actor::{Actor, Attachees};
 pub use at_a_start::{at_a_start, AtAStart};
-use attachments::followed;
 pub use attachments::{attach, attached_to_any, detach, Attached, Detached};
+use attachments::{followed, stands_to};
 pub use standing::{of_project, standing, Standing};
 pub(crate) use touches::touch_named;
 pub use touches::{bears_on, touch, touches, NotWork, Occasion, Touch, BEARS_ON_KEY};
@@ -42,7 +42,9 @@ use unread::count;
 pub use unread::{RelationNotRead, Unreadable};
 
 use crate::lifecycle;
-use crate::model::{Memory, MemoryView, Placement, PlacementView, Relation, RelationKind, RelationStatus};
+use crate::model::{
+    Memory, MemoryView, Placement, PlacementView, Relation, RelationKind, RelationStatus, RelationView,
+};
 use crate::project_graph::{ProjectGraph, ProjectTransaction};
 use crate::references::{self, Written};
 use crate::rules::short_id;
@@ -56,7 +58,7 @@ use ankurah_commons::records::{
 };
 use anyhow::{bail, Result};
 use serde_json::json;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 /// The components every memory carries beside its placement, which a read takes it by: `Memory` tells
 /// it from the other kinds of record a placement is on.
@@ -148,9 +150,9 @@ pub struct Made {
 /// Writes down a memory in the graph's project, attached to the principal `actor` acts as, in one
 /// transaction, so that none is ever made attached to no one. One whose title an open memory of the
 /// project has already, but for case and spacing, is refused naming that one, whomever it is attached
-/// to, so that a command run twice makes one memory, and so do two agents that learned the same. A
-/// memory that cannot be compared stops no other from being written down, and is said instead
-/// ([`Made::not_compared`]).
+/// to, so that a command run twice makes one memory, and so do two agents that learned the same; the
+/// refusal offers to attach it where it is not attached to the actor already. A memory that cannot be
+/// compared stops no other from being written down, and is said instead ([`Made::not_compared`]).
 pub async fn create(graph: &ProjectGraph, actor: &Actor, new: NewMemory<'_>) -> Result<Made> {
     actor.refuse_person("a memory is attached to the session of the agent that writes it down, and a person's command is of none, so a person writes none down yet")?;
     let title = checked_title(new.title)?;
@@ -159,8 +161,15 @@ pub async fn create(graph: &ProjectGraph, actor: &Actor, new: NewMemory<'_>) -> 
         bail!("a memory says why it is worth keeping and what it rests on: --why cannot be blank");
     }
     let not_compared = match titled_alike(graph, &title).await? {
-        Alike::Stands(same) => {
-            let same = short_id(&same);
+        Alike::Stands { memory, attachments } => {
+            let same = short_id(&memory);
+            let mut is_the_writers = false;
+            for r in &attachments {
+                is_the_writers |= stands_to(r, actor.principals()).map_err(|unread| RelationNotRead::new(r, unread))?;
+            }
+            if is_the_writers {
+                bail!("refused: the memory {same} says the same and is attached to you already; `fwd memory show {same}` shows it")
+            }
             bail!("refused: the memory {same} of this project says the same; `fwd memory show {same}` shows it, and `fwd memory attach {same}` attaches it to you")
         }
         Alike::NoneRead { not_compared } => not_compared,
@@ -214,8 +223,8 @@ fn checked_title(title: &str) -> Result<String> {
 
 /// Whether a memory of a project says what a new one would.
 enum Alike {
-    /// This one does, and is open.
-    Stands(EntityId),
+    /// This one does, and is open; with every attachment of it there was, whatever became of each.
+    Stands { memory: EntityId, attachments: Vec<RelationView> },
     /// None that could be read does; of these it could not be.
     NoneRead { not_compared: Unreadable },
 }
@@ -227,16 +236,14 @@ enum Alike {
 async fn titled_alike(graph: &ProjectGraph, title: &str) -> Result<Alike> {
     let wanted = title.to_lowercase();
     let mut not_compared = Unreadable::new();
-    let mut memories = BTreeSet::new();
+    let mut memories: BTreeMap<EntityId, Vec<RelationView>> = BTreeMap::new();
     for r in graph.relations_of_kind(RelationKind::AttachedTo).await? {
         match r.from_id() {
-            Ok(memory) => {
-                memories.insert(memory);
-            }
+            Ok(memory) => memories.entry(memory).or_default().push(r),
             Err(unread) => count(&mut not_compared, RelationNotRead::new(&r, unread)),
         }
     }
-    for id in memories {
+    for (id, attachments) in memories {
         // One that is not whole no one could attach in place of the new one.
         let Some((memory, _)) = followed(graph, id).await? else {
             not_compared.insert(id, None);
@@ -249,7 +256,7 @@ async fn titled_alike(graph: &ProjectGraph, title: &str) -> Result<Alike> {
         }
         let closed = graph.component_of::<ClosedView>(placement).await?;
         match outcome_once_read(&memory, closed.as_ref()) {
-            Ok(None) => return Ok(Alike::Stands(placement.id())),
+            Ok(None) => return Ok(Alike::Stands { memory: id, attachments }),
             Ok(Some(_)) => {}
             Err(_) => {
                 not_compared.insert(id, None);
