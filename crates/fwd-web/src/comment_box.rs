@@ -7,7 +7,7 @@
 use crate::mentions::{MentionList, Mentions};
 use crate::session::{self, graph};
 use crate::thread::unsent::{Apart, Reason};
-use crate::thread::{ReplyEnded, ReplyKeeper, Sender, Sending, SENT_BY_PAGE};
+use crate::thread::{ReplyEnded, ReplyKeeper, Sender, Sending, SENT_ALREADY};
 use crate::{decision_row, keys};
 use ankurah::EntityId;
 use fwd_core::model::MessagePriority;
@@ -57,14 +57,17 @@ pub fn CommentBox(about: Subject) -> impl IntoView {
     let mentions = Mentions::new(field);
     let keeper = ReplyKeeper::given();
     let (to, send_comment) = about.sends_to();
-    // Words that the page is sending stay in the box.
-    let sent_by_page =
+    // Words that are being sent already stay in the box.
+    let sent_already =
         Memo::new(move |_| keeper.is_some_and(|keeper| text.with(|written| keeper.is_sending(to, written))));
     let send = move || {
         let comment = text.get_untracked().trim().to_string();
-        let Some(me) = session::me().filter(|_| !comment.is_empty() && !sent_by_page.get_untracked()) else { return };
+        let Some(me) = session::me().filter(|_| !comment.is_empty() && !sent_already.get_untracked()) else { return };
         text.set(String::new());
         error.set(None);
+        if let Some(keeper) = keeper {
+            keeper.starts(to, comment.clone());
+        }
         spawn_local(async move {
             let outcome = send_comment(me, to, comment.clone()).await.map(drop);
             match &outcome {
@@ -105,8 +108,8 @@ pub fn CommentBox(about: Subject) -> impl IntoView {
                 }></textarea>
             <MentionList mentions=mentions text=text.into() write=Callback::new(move |t| text.set(t))/>
             <div class="actions">
-                <button class="btn primary" disabled=move || sent_by_page.get()
-                    title=move || sent_by_page.get().then_some(SENT_BY_PAGE) on:click=move |_| send()>
+                <button class="btn primary" disabled=move || sent_already.get()
+                    title=move || sent_already.get().then_some(SENT_ALREADY) on:click=move |_| send()>
                     "Comment"
                 </button>
                 {move || error.get().map(|reason| view! { <span class="error">{reason.why}</span> })}
@@ -120,21 +123,21 @@ pub fn CommentBox(about: Subject) -> impl IntoView {
 mod tests {
     use super::*;
 
-    /// The page is sending what stands in the box beneath a task, from where it shows that: "Comment" is held,
-    /// and says why. It is free while the page sends no such comment, and on a page that keeps none.
+    /// What stands in the box beneath a task is being sent from elsewhere on the page: "Comment" is held, and says
+    /// why. It is free while no such comment is being sent, and on a page that keeps none.
     #[test]
-    fn a_comment_that_the_page_is_sending_is_not_sent_from_its_box() {
+    fn a_comment_that_is_being_sent_already_is_not_sent_from_its_box() {
         let task = EntityId::from_bytes([1; 32]);
         for sending in [Some(true), Some(false), None] {
             let html = Owner::new().with(|| {
                 if let Some(sending) = sending {
-                    provide_context(ReplyKeeper::new(|_| (), move |to, _| to == task && sending));
+                    provide_context(ReplyKeeper::new(|_, _| (), |_| (), move |to, _| to == task && sending));
                 }
                 view! { <CommentBox about=Subject::Task(task)/> }.to_html()
             });
             let button = html.split("<button").find(|button| button.contains("Comment")).expect("the button");
             let held = sending == Some(true);
-            assert_eq!((button.contains(" disabled"), button.contains(SENT_BY_PAGE)), (held, held), "{button}");
+            assert_eq!((button.contains(" disabled"), button.contains(SENT_ALREADY)), (held, held), "{button}");
         }
     }
 }

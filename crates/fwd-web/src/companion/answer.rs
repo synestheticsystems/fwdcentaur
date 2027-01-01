@@ -18,7 +18,7 @@ use super::Connected;
 use crate::fmt::CopyId;
 use crate::keys;
 use crate::session;
-use crate::thread::SENT_BY_PAGE;
+use crate::thread::SENT_ALREADY;
 use ankurah::EntityId;
 use fwd_core::session_view::Input;
 use leptos::prelude::*;
@@ -48,7 +48,7 @@ pub fn Answer(question: EntityId, title: Signal<String>, label: String, input: I
     let writing = RwSignal::new(writing || words.with_untracked(|words| !words.trim().is_empty()));
     let held = Memo::new(move |_| replies.with(|r| r.is_answer_held(question, r.in_answer(question))));
     // Whether it is held for a reply that is being sent from elsewhere, beneath it or from its thread.
-    let sent_by_page = Memo::new(move |_| held.get() && !replies.with(|r| r.is_answer_being_sent(question)));
+    let sent_from_elsewhere = Memo::new(move |_| held.get() && !replies.with(|r| r.is_answer_being_sent(question)));
     let why = Memo::new(move |_| replies.with(|r| r.reply_in_answer(question)?.why_unconfirmed()));
     // Nothing is sent while the connection to the daemon is lost; the words stay in the box.
     let Connected(connected) = expect_context::<Connected>();
@@ -114,7 +114,7 @@ pub fn Answer(question: EntityId, title: Signal<String>, label: String, input: I
                         {field}
                         <div class="record-footer">
                             <button type="submit" class="btn primary" disabled=move || held.get() || !connected.get()
-                                title=move || sent_by_page.get().then_some(SENT_BY_PAGE)>
+                                title=move || sent_from_elsewhere.get().then_some(SENT_ALREADY)>
                                 {label.clone()}
                             </button>
                             <CopyId id=question/>
@@ -228,7 +228,7 @@ mod tests {
             replies.type_answer(id(1), ATLAS.into(), typed.into());
             let html = drawn(replies);
             let button = html.split("<button").find(|button| button.contains("submit")).expect("the button");
-            (button.contains(" disabled"), button.contains(SENT_BY_PAGE))
+            (button.contains(" disabled"), button.contains(SENT_ALREADY))
         };
         assert_eq!(button("The bottom one.", true), (true, true));
         assert_eq!(button("The top one.", true), (false, false));

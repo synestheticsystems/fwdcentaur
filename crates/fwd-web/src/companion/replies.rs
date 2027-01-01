@@ -39,6 +39,9 @@ pub struct Replies {
     /// What is typed in the Answer of each question's row, by the question.
     typed: BTreeMap<EntityId, Typed>,
     sent: BTreeMap<SentReply, Reply>,
+    /// The replies that a box in the panel is sending, by what each is written under, with its words. The page keeps
+    /// nothing else of one before it has ended.
+    sent_in_panel: Vec<(EntityId, String)>,
     /// How many sent ones have been kept, which numbers the next.
     count: usize,
 }
@@ -147,10 +150,11 @@ impl Replies {
         self.reply_in_answer(question).is_some_and(Reply::sending)
     }
 
-    /// Whether `words` under `to` are a reply that is being sent, from its question's row or again from where the
-    /// page shows it.
+    /// Whether `words` under `to` are a reply that is being sent: from its question's row, from a box in the panel,
+    /// or again from where the page shows it.
     pub fn is_sending(&self, to: EntityId, words: &str) -> bool {
-        self.same_as(to, words).any(|(_, kept)| kept.sending())
+        let is_it = |(at, sent): &(EntityId, String)| *at == to && sent == words.trim();
+        self.sent_in_panel.iter().any(is_it) || self.same_as(to, words).any(|(_, kept)| kept.sending())
     }
 
     /// What is kept of the reply that `words` under `to` are, for each box it was sent from.
@@ -235,11 +239,18 @@ impl Replies {
         }
     }
 
+    /// A box in the panel begins to send `words` under `to`, which no other box sends until that has ended
+    /// ([`Self::ended_in_panel`]).
+    pub fn start_in_panel(&mut self, to: EntityId, words: String) {
+        self.sent_in_panel.push((to, words));
+    }
+
     /// A reply named by `named` ended, sent from a box in the panel while `opened` was open there. One left
     /// unconfirmed is kept; one that was refused wrote nothing, and is its box's alone. Once one is confirmed, what
     /// is kept of the same reply is done with ([`Self::confirmed`]).
     pub fn ended_in_panel(&mut self, opened: EntityId, named: NamedBy, ended: ReplyEnded) {
         let (to, from) = (ended.to, SentFrom::Panel { opened });
+        self.sent_in_panel.retain(|(at, words)| (*at, words) != (to, &ended.words));
         match ended.outcome {
             Ok(()) => self.confirmed(to, &ended.words),
             Err(why) if session::left_unconfirmed(&why) => {
@@ -751,6 +762,28 @@ mod tests {
             assert_eq!(apart(&replies, &[]), [KeptApart::Sent(other)], "{confirmed_from}");
             assert!(emptied.load(Ordering::Relaxed), "{confirmed_from}: it stays at its box as not sent");
             assert_eq!(replies.in_answer(id(1)), "", "{confirmed_from}");
+        }
+    }
+
+    /// "The bottom one." is sent for the first time from a box in the panel, beneath question 1: until that has ended,
+    /// neither the question's row nor another box in the panel sends the same words, and both take others, as a box
+    /// beneath question 2 takes the same. The page shows nothing of it meanwhile. Once it was refused or left
+    /// unconfirmed, the others send it.
+    #[test]
+    fn a_reply_that_a_box_in_the_panel_is_sending_is_sent_from_no_other_box_until_it_has_ended() {
+        for why in [ProjectGraphError::NotConnected, ProjectGraphError::MayNotHaveReached(None)] {
+            let mut replies = Replies::default();
+            replies.start_in_panel(id(1), "The bottom one.".into());
+            assert!(
+                replies.is_sending(id(1), " The bottom one.\n") && replies.is_answer_held(id(1), "The bottom one.")
+            );
+            assert_eq!(replies.start(id(1), QUESTION.into(), "The bottom one.".into()), None);
+            assert!(!replies.is_sending(id(1), "The top one.") && !replies.is_sending(id(2), "The bottom one."));
+            assert!(apart(&replies, &[]).is_empty() && !replies.unconfirmed_in(|_| true));
+
+            replies.ended_in_panel(id(1), question(), ended(Some(why.into()), Arc::new(|| ())));
+            assert!(!replies.is_sending(id(1), "The bottom one."));
+            assert!(replies.start(id(1), QUESTION.into(), "The bottom one.".into()).is_some());
         }
     }
 

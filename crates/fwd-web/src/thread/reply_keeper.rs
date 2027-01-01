@@ -1,6 +1,6 @@
 //! How a page that keeps the replies sent from its views, as a session's page does, and the boxes they are
-//! sent from tell each other what became of one: the box, how each reply ended; the page, which one it is
-//! sending by itself, which no box must send as well.
+//! sent from tell each other what became of one: the box, as it sends each reply and how that ended; the page,
+//! which replies are being sent, from another box or by itself, which no box may send as well.
 
 use super::unsent::take_out;
 use super::{Sender, ThreadState, Tree};
@@ -31,22 +31,26 @@ pub type EmptyBox = Arc<dyn Fn() + Send + Sync>;
 /// A view that draws a thread passes it on ([`Hooks::reply_keeper`](super::Hooks::reply_keeper)).
 #[derive(Clone, Copy)]
 pub struct ReplyKeeper {
+    started: Callback<(EntityId, String)>,
     ended: Callback<ReplyEnded>,
     is_sending: Callback<(EntityId, String), bool>,
 }
 
-/// What a box says that will not send its words, since the page is sending them.
-pub const SENT_BY_PAGE: &str = "This reply is being sent already, from where the page shows it.";
+/// What a box says that will not send its words, since they are being sent, from another box or by the page.
+pub const SENT_ALREADY: &str = "This reply is being sent already.";
 
 impl ReplyKeeper {
-    /// `ended` is told how each reply ended, and `is_sending` answers whether the page is sending the reply that
-    /// these words under this entity are; it is read inside a closure, which then runs again when that changes.
+    /// `started` is told of each reply as its box begins to send it, what it is written under and its words, and
+    /// `ended` how it ended. `is_sending` answers whether the reply that these words under this entity are is being
+    /// sent; it is read inside a closure, which then runs again when that changes.
     pub fn new(
+        started: impl Fn(EntityId, String) + Send + Sync + 'static,
         ended: impl Fn(ReplyEnded) + Send + Sync + 'static,
         is_sending: impl Fn(EntityId, &str) -> bool + Send + Sync + 'static,
     ) -> ReplyKeeper {
         let is_sending = Callback::new(move |(to, words): (EntityId, String)| is_sending(to, &words));
-        ReplyKeeper { ended: Callback::new(ended), is_sending }
+        let started = Callback::new(move |(to, words)| started(to, words));
+        ReplyKeeper { started, ended: Callback::new(ended), is_sending }
     }
 
     /// What the page gave the view that is being drawn; none on a page that keeps no reply.
@@ -54,12 +58,17 @@ impl ReplyKeeper {
         use_context()
     }
 
+    /// Tells the page that a box under `to` begins to send `words`, before it does.
+    pub fn starts(self, to: EntityId, words: String) {
+        self.started.try_run((to, words));
+    }
+
     /// Tells the page how a reply ended, unless the page is gone.
     pub fn tell(self, ended: ReplyEnded) {
         self.ended.try_run(ended);
     }
 
-    /// Whether `written`, what a box under `to` holds, is a reply the page is sending.
+    /// Whether `written`, what a box under `to` holds, is a reply that is being sent.
     pub fn is_sending(self, to: EntityId, written: &str) -> bool {
         self.is_sending.try_run((to, written.trim().to_string())) == Some(true)
     }
@@ -82,8 +91,8 @@ impl ThreadState {
         })
     }
 
-    /// Whether what is written in `row`'s reply box is a reply that the page is sending.
-    pub(super) fn is_sent_by_page(self, tree: Tree, row: Appearance) -> bool {
+    /// Whether what is written in `row`'s reply box is a reply that is being sent already.
+    pub(super) fn is_sent_already(self, tree: Tree, row: Appearance) -> bool {
         tree.hooks.reply_keeper.is_some_and(|keeper| {
             let under = self.entity(row);
             self.drafts.with(|drafts| drafts.get(&row).is_some_and(|written| keeper.is_sending(under, written)))
@@ -97,6 +106,7 @@ mod tests {
     use super::*;
     use any_spawner::Executor;
     use anyhow::anyhow;
+    use futures::channel::oneshot;
     use fwd_core::project_graph::ProjectGraphError;
     use std::sync::Mutex;
 
@@ -147,7 +157,8 @@ mod tests {
         owner.set();
         let question = EntityId::from_bytes([1; 32]);
         let sending = RwSignal::new(Some("The bottom one."));
-        let keeper = ReplyKeeper::new(|_| (), move |to, words| to == question && sending.get() == Some(words));
+        let keeper =
+            ReplyKeeper::new(|_, _| (), |_| (), move |to, words| to == question && sending.get() == Some(words));
         let (state, tree, row) = thread(question, keeper, send);
         let send_written = |words: &str| {
             write_and_send(state, tree, row, words);
@@ -157,6 +168,48 @@ mod tests {
         assert_eq!(send_written("The top one.").0, ["The top one."]);
         sending.set(None);
         assert_eq!(send_written("The bottom one.").0, ["The bottom one."]);
+    }
+
+    /// "The bottom one." is being sent from a box for the first time, and another box under the same question, in
+    /// another thread on the page, has the same words written in it: it is held, and keeps them. Once the first has
+    /// ended without the daemon confirming it, whether or not that may have it, the second sends them.
+    #[test]
+    fn a_box_does_not_send_the_words_that_another_box_is_sending_for_the_first_time() {
+        static UNDER_WAY: Mutex<Vec<oneshot::Sender<anyhow::Error>>> = Mutex::new(Vec::new());
+        fn send(_: EntityId, _: EntityId, _: String) -> Sending {
+            let (end, ended) = oneshot::channel();
+            UNDER_WAY.lock().unwrap().push(end);
+            Box::pin(async { Err(ended.await.unwrap()) })
+        }
+        let under_way = || UNDER_WAY.lock().unwrap().len();
+        let _ = Executor::init_futures_executor();
+        let owner = Owner::new();
+        owner.set();
+        let question = EntityId::from_bytes([1; 32]);
+        for why in [ProjectGraphError::MayNotHaveReached(None), ProjectGraphError::NotConnected] {
+            let sent = RwSignal::new(Vec::new());
+            let keeper = ReplyKeeper::new(
+                move |to, words| sent.update(|sent| sent.push((to, words))),
+                move |ended| sent.update(|sent| sent.retain(|(to, words)| (*to, words) != (ended.to, &ended.words))),
+                move |to, words| sent.with(|sent| sent.iter().any(|(at, sent)| (*at, sent.as_str()) == (to, words))),
+            );
+            let (one, its_tree, its_row) = thread(question, keeper, send);
+            let (other, tree, row) = thread(question, keeper, send);
+            write_and_send(one, its_tree, its_row, "The bottom one.");
+            write_and_send(other, tree, row, "The bottom one.");
+            assert_eq!((under_way(), said_at(other, row)), (1, ("The bottom one.".into(), None)), "{why}");
+            assert!(other.is_sent_already(tree, row) && !one.is_sent_already(its_tree, its_row));
+
+            let end_it = |why| {
+                UNDER_WAY.lock().unwrap().remove(0).send(why).unwrap();
+                Executor::poll_local();
+            };
+            end_it(why.into());
+            assert!(!other.is_sent_already(tree, row));
+            write_and_send(other, tree, row, "The bottom one.");
+            assert_eq!((under_way(), said_at(other, row)), (1, (String::new(), None)));
+            end_it(anyhow!("refused"));
+        }
     }
 
     /// "The top one." is sent from a row's box and left unconfirmed, and "The bottom one.", written over it there, is
@@ -173,7 +226,7 @@ mod tests {
         let question = EntityId::from_bytes([1; 32]);
         let ended = StoredValue::new(Vec::new());
         let tell = move |reply: ReplyEnded| ended.update_value(|all| all.push((reply.words, reply.empty_box)));
-        let (state, tree, row) = thread(question, ReplyKeeper::new(tell, |_, _| false), lose);
+        let (state, tree, row) = thread(question, ReplyKeeper::new(|_, _| (), tell, |_, _| false), lose);
         write_and_send(state, tree, row, "The top one.");
         write_and_send(state, tree, row, "The bottom one.");
         let why = ProjectGraphError::MayNotHaveReached(None).to_string();

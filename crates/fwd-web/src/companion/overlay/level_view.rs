@@ -41,7 +41,10 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
         };
         replies.try_update(|r| r.ended_in_panel(level.thing, named, ended));
     };
-    provide_context(ReplyKeeper::new(ended, move |to, words| replies.with(|r| r.is_sending(to, words))));
+    let started = move |to, words| {
+        replies.try_update(|r| r.start_in_panel(to, words));
+    };
+    provide_context(ReplyKeeper::new(started, ended, move |to, words| replies.with(|r| r.is_sending(to, words))));
     let opened_in_place = OpenedInPlace::provide();
     let thing = Memo::new(move |_| things.with(|things| things.get(&level).cloned()));
     let shows = Memo::new(move |_| panel.shown.get() == Some(level.thing));

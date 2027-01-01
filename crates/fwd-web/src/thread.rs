@@ -53,7 +53,7 @@ pub mod retold;
 mod shown_beneath;
 pub mod unsent;
 use opens_at::OpensAt;
-pub use reply_keeper::{EmptyBox, ReplyEnded, ReplyKeeper, SENT_BY_PAGE};
+pub use reply_keeper::{EmptyBox, ReplyEnded, ReplyKeeper, SENT_ALREADY};
 use retold::Retold;
 use unsent::{put_back, Reason, Unsent};
 
@@ -789,10 +789,10 @@ impl ThreadState {
     /// it, ready for the next reply; any other box closes, its row opens so the reply shows
     /// beneath it, and the reply's row takes the focus when it arrives. A failed send puts the
     /// text back with the reason under the row, where the text shows too when something new was
-    /// written in the box meanwhile. Words that the page is sending stay in the box.
+    /// written in the box meanwhile. Words that are being sent already stay in the box.
     fn send(self, tree: Tree, row: Appearance) {
         let Some(editor) = self.facts.with_value(|facts| facts.get(&row).and_then(|f| f.editor)) else { return };
-        if untrack(|| self.is_sent_by_page(tree, row)) {
+        if untrack(|| self.is_sent_already(tree, row)) {
             return;
         }
         let Some(text) = self.take_written(tree, row) else { return };
@@ -803,6 +803,9 @@ impl ThreadState {
         }
         self.set_open(row, true, true);
         let (me, Hooks { sent, reply_keeper, .. }) = (self.me, tree.hooks);
+        if let Some(keeper) = reply_keeper {
+            keeper.starts(under, text.clone());
+        }
         spawn_local(async move {
             let outcome = match (editor.send)(me, under, text.clone()).await {
                 Ok(reply) => {
@@ -1450,7 +1453,7 @@ fn reply_box(state: ThreadState, tree: Tree, row: Appearance, editor: Editor, ca
             drafts.insert(row, text);
         })
     };
-    let sent_by_page = Memo::new(move |_| state.is_sent_by_page(tree, row));
+    let sent_already = Memo::new(move |_| state.is_sent_already(tree, row));
     let field = NodeRef::<leptos::html::Textarea>::new();
     let mentions = Mentions::new(field);
     // The arrows move between cards, and Shift twice reads aloud, on a page of cards only; a box
@@ -1480,8 +1483,8 @@ fn reply_box(state: ThreadState, tree: Tree, row: Appearance, editor: Editor, ca
                 }></textarea>
             <MentionList mentions=mentions text=draft.into() write=Callback::new(write)/>
             <div class="actions">
-                <button class="btn primary" disabled=move || sent_by_page.get()
-                    title=move || sent_by_page.get().then_some(SENT_BY_PAGE)
+                <button class="btn primary" disabled=move || sent_already.get()
+                    title=move || sent_already.get().then_some(SENT_ALREADY)
                     on:click=move |_| state.send(tree, row)>
                     "Send"
                 </button>
