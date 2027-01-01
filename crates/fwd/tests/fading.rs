@@ -103,9 +103,9 @@ async fn works_on(graph: &ProjectGraph, hours: i64) -> Result<()> {
     Ok(())
 }
 
-/// An agent is given what its whole session holds, each thing once, whichever of the session's agents it is, and the same is
-/// printed for whoever names the session, by its key, its full id or a conversation recorded for it, and for a
-/// person's command that acts as one of its agents.
+/// An agent is given what its whole session holds, each thing once, whichever of the session's agents it is, and
+/// the same is printed for whoever names the session, by its key, its full id or a conversation recorded for it,
+/// and for a person's command that acts as one of its agents.
 #[tokio::test]
 async fn what_a_session_holds_is_the_same_by_any_of_its_agents_and_any_of_its_names() -> Result<()> {
     early_in_an_hour();

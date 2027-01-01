@@ -7,8 +7,8 @@ use serde_json::Value;
 /// What no agent of a session runs as its own command opens no hour: a person's command, one of an agent
 /// that no session is known of, one that carries no agent's stamp, whether or not it runs in a session of
 /// Claude Code and also where `--as` names an agent of a session, and a reading that follows a session or
-/// names it, whether it is the session of the agent that runs it or another. Nor does an agent's watch, which waits, nor a press in a pane,
-/// which is the person's whatever its shell carries.
+/// names it, whether it is the session of the agent that runs it or another. Nor does an agent's watch, which
+/// waits, nor a press in a pane, which is the person's whatever its shell carries.
 #[tokio::test]
 async fn a_person_and_an_agent_of_no_session_open_no_hour() -> Result<()> {
     let project = Checkout::new("hours")?;
