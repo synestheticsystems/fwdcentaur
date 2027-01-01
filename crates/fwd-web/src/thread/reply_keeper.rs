@@ -1,6 +1,6 @@
 //! How a page that keeps the replies sent from its views, as a session's page does, and the boxes they are
 //! sent from tell each other what became of one: the box, how each reply ended; the page, which one it is
-//! sending again by itself, which its box must not send as well.
+//! sending by itself, which no box must send as well.
 
 use super::{Sender, ThreadState, Tree};
 use crate::referents::Appearance;
@@ -25,28 +25,27 @@ pub struct ReplyEnded {
 /// why it did. It does nothing once the box is gone.
 pub type EmptyBox = Arc<dyn Fn() + Send + Sync>;
 
-/// What a page that keeps the replies sent from its views gives them, as context: it outlives them, and
-/// keeps a reply whose end left it unconfirmed, to be sent again from where the page shows it. A view that
-/// draws a thread passes it on ([`Hooks::reply_keeper`](super::Hooks::reply_keeper)).
+/// A view's way to the page that keeps the replies sent from it, which the page gives its views as context: the
+/// page outlives them, and keeps a reply whose end left it unconfirmed, to be sent again from where it shows that.
+/// A view that draws a thread passes it on ([`Hooks::reply_keeper`](super::Hooks::reply_keeper)).
 #[derive(Clone, Copy)]
 pub struct ReplyKeeper {
     ended: Callback<ReplyEnded>,
-    sends_again: Callback<(EntityId, String), bool>,
+    is_sending: Callback<(EntityId, String), bool>,
 }
 
-/// What a box says that will not send its words, since the page is sending them again.
-pub const BEING_SENT_AGAIN: &str = "This reply is being sent again, from where the page shows it.";
+/// What a box says that will not send its words, since the page is sending them.
+pub const SENT_BY_PAGE: &str = "This reply is being sent already, from where the page shows it.";
 
 impl ReplyKeeper {
-    /// `ended` is told how each reply ended, and `sends_again` answers whether the page is sending again the
-    /// reply with these words that was written under this entity; it is read inside a closure, which then runs
-    /// again when that changes.
+    /// `ended` is told how each reply ended, and `is_sending` answers whether the page is sending the reply that
+    /// these words under this entity are; it is read inside a closure, which then runs again when that changes.
     pub fn new(
         ended: impl Fn(ReplyEnded) + Send + Sync + 'static,
-        sends_again: impl Fn(EntityId, &str) -> bool + Send + Sync + 'static,
+        is_sending: impl Fn(EntityId, &str) -> bool + Send + Sync + 'static,
     ) -> ReplyKeeper {
-        let sends_again = Callback::new(move |(to, words): (EntityId, String)| sends_again(to, &words));
-        ReplyKeeper { ended: Callback::new(ended), sends_again }
+        let is_sending = Callback::new(move |(to, words): (EntityId, String)| is_sending(to, &words));
+        ReplyKeeper { ended: Callback::new(ended), is_sending }
     }
 
     /// What the page gave the view that is being drawn; none on a page that keeps no reply.
@@ -59,18 +58,18 @@ impl ReplyKeeper {
         self.ended.try_run(ended);
     }
 
-    /// Whether `written`, what a box under `to` holds, is a reply the page is sending again.
-    pub fn sends_again(self, to: EntityId, written: &str) -> bool {
-        self.sends_again.try_run((to, written.trim().to_string())) == Some(true)
+    /// Whether `written`, what a box under `to` holds, is a reply the page is sending.
+    pub fn is_sending(self, to: EntityId, written: &str) -> bool {
+        self.is_sending.try_run((to, written.trim().to_string())) == Some(true)
     }
 }
 
 impl ThreadState {
-    /// Whether what is written in `row`'s reply box is a reply that the page is sending again.
-    pub(super) fn is_being_sent_again(self, tree: Tree, row: Appearance) -> bool {
+    /// Whether what is written in `row`'s reply box is a reply that the page is sending.
+    pub(super) fn is_sent_by_page(self, tree: Tree, row: Appearance) -> bool {
         tree.hooks.reply_keeper.is_some_and(|keeper| {
             let under = self.entity(row);
-            self.drafts.with(|drafts| drafts.get(&row).is_some_and(|written| keeper.sends_again(under, written)))
+            self.drafts.with(|drafts| drafts.get(&row).is_some_and(|written| keeper.is_sending(under, written)))
         })
     }
 }
@@ -83,11 +82,11 @@ mod tests {
     use anyhow::anyhow;
     use std::sync::Mutex;
 
-    /// The page is sending "The bottom one." again, and a reply box in the thread has those words back: they stay
+    /// The page is sending "The bottom one.", and a reply box in the thread has those words back: they stay
     /// in it, whatever blanks stand around them, and go nowhere. Other words are sent from it meanwhile, and the
     /// same ones once the page is done with them.
     #[test]
-    fn a_box_does_not_send_the_words_that_the_page_is_sending_again() {
+    fn a_box_does_not_send_the_words_that_the_page_is_sending() {
         static SENT: Mutex<Vec<String>> = Mutex::new(Vec::new());
         fn send(_: EntityId, _: EntityId, text: String) -> Sending {
             SENT.lock().unwrap().push(text);
@@ -97,9 +96,8 @@ mod tests {
         let owner = Owner::new();
         owner.set();
         let question = EntityId::from_bytes([1; 32]);
-        let sending_again = RwSignal::new(Some("The bottom one."));
-        let sends_again = move |to, words: &str| to == question && sending_again.get() == Some(words);
-        let keeper = ReplyKeeper::new(|_| (), sends_again);
+        let sending = RwSignal::new(Some("The bottom one."));
+        let keeper = ReplyKeeper::new(|_| (), move |to, words| to == question && sending.get() == Some(words));
 
         let state = ThreadState::new(question);
         let row = state.appearances.try_update_value(|ap| ap.root(question, question)).unwrap();
@@ -127,7 +125,7 @@ mod tests {
         };
         assert_eq!(send_written(" The bottom one.\n"), (vec![], Some(" The bottom one.\n".into())));
         assert_eq!(send_written("The top one.").0, ["The top one."]);
-        sending_again.set(None);
+        sending.set(None);
         assert_eq!(send_written("The bottom one.").0, ["The bottom one."]);
     }
 }

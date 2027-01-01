@@ -40,8 +40,7 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
         };
         replies.try_update(|r| r.ended_in_panel(level.thing, named, ended));
     };
-    let sends_again = move |to, words: &str| replies.with(|r| r.sends_again_from_panel(level.thing, to, words));
-    provide_context(ReplyKeeper::new(ended, sends_again));
+    provide_context(ReplyKeeper::new(ended, move |to, words| replies.with(|r| r.is_sending(to, words))));
     let thing = Memo::new(move |_| things.with(|things| things.get(&level).cloned()));
     let shows = Memo::new(move |_| panel.shown.get() == Some(level.thing));
     let drawn = Memo::new(move |was: Option<&bool>| was == Some(&true) || shows.get());
@@ -278,8 +277,8 @@ mod tests {
     }
 
     /// The answer whose first send was left unconfirmed is sent again, and is refused: the page's own copy of the
-    /// first stands in the thread as before, so the note does, also where the same box sends other words in its
-    /// place. It goes once the reply is confirmed, or dismissed.
+    /// first stands in the thread as before, so the note does, also where the same box sends other words then. It
+    /// goes once the reply is confirmed, or dismissed.
     #[test]
     fn the_note_stands_while_an_unconfirmed_reply_is_sent_again_and_once_that_is_refused() {
         let refused = || ProjectGraphError::NotConnected.into();
@@ -288,7 +287,7 @@ mod tests {
         assert!(has_note(answered(vec![unconfirmed(), refused()], false).0), "refused");
         let (mut replies, _) = answered(vec![unconfirmed()], false);
         replies.start(id(1), ATLAS.into(), "The bottom one.".into()).expect("nothing else is being sent");
-        assert!(has_note(replies), "other words in its place");
+        assert!(has_note(replies), "other words from its box");
 
         let (mut replies, reply) = answered(vec![unconfirmed()], true);
         replies.end(reply, Ok(()));

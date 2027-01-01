@@ -1,8 +1,8 @@
 //! What the person wrote from this page that is out of sight and not with the daemon, under the page's
 //! title: what the page keeps of their answers whose box it does not have ([`Replies::apart`]), and a line
 //! for each thing closed over words that were typed in the panel and not sent, which stay in the panel
-//! ([`Panel::closed_over_words`]). And what stands beside the Answer of a question that holds other words
-//! ([`Replies::beside_answer`]), with the same choices.
+//! ([`Panel::closed_over_words`]). And what stands beside the Answer of a question that held other words by
+//! then, or has sent others since ([`Replies::beside_answer`]), with the same choices.
 
 use super::{KeptApart, NamedBy, Replies, SentReply};
 use crate::companion::answer::send_again;
