@@ -13,7 +13,7 @@
 //! is its type", 2026-09-28). On the right, for the decision a line or the route
 //! (`#/decisions/<id>`, where a lozenge naming a ruling leads) opens, its panel
 //! (`decisions/detail.rs`): the full record,
-//! the scope it governs, as a picker that attaches it to another or to none (`Governs`), the moves it
+//! the scope it governs, with the way to attach it to another or to none (`Governs`), the moves it
 //! takes (`decision_row/moves.rs`), its references as lozenges (`lozenges.rs`: what cites it, what it
 //! cites and where it was decided, what supersedes it or it supersedes), then what came after it, its
 //! moves and its comments, and a box for commenting on it. The panel

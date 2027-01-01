@@ -9,7 +9,7 @@ use crate::fmt::{CopyId, FieldGroup};
 use crate::referents::{Mode, Models};
 use crate::session::graph;
 use crate::thread::{self, Hooks, Model, ThreadState};
-use crate::{fmt, lozenges, modes, references, scope_filter, session, store};
+use crate::{lozenges, modes, references, scope_filter, session, store};
 use ankurah::EntityId;
 use fwd_core::ops;
 use leptos::prelude::*;
@@ -103,125 +103,154 @@ fn Moves(decision: EntityId, me: EntityId) -> impl IntoView {
     }
 }
 
-/// One choice of the panel's picker of the scope a decision governs.
+/// One choice of the panel's picker of what a decision governs.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Reach {
+struct Reach {
     /// The scope; none for the whole project, which detaches the decision from any scope.
-    pub scope: Option<EntityId>,
-    pub label: String,
+    scope: Option<EntityId>,
+    label: String,
 }
 
-/// The choices the panel's picker offers, in order: the whole project first, then each scope as
-/// `ordered` lists them (`scope_filter::ordered_scopes`: its name, active scopes first, then by
-/// name). A scope the decision governs that the page does not hold (yet) is
-/// offered last, by the start of its id, so the picker never shows another scope than the one the
-/// decision governs.
-pub fn reaches(governs: Option<EntityId>, ordered: &[(EntityId, String)]) -> Vec<Reach> {
-    let whole = Reach { scope: None, label: "no scope: the whole project".into() };
-    let unknown = governs.filter(|g| !ordered.iter().any(|(id, _)| id == g)).map(|g| (g, fmt::short(g)));
-    let scopes = ordered.iter().cloned().chain(unknown).map(|(id, label)| Reach { scope: Some(id), label });
-    std::iter::once(whole).chain(scopes).collect()
-}
-
-/// What choosing in the panel's picker does to a decision.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reattach {
-    /// Attach it to this scope, in place of any other (`ops::attach_decision`).
-    Attach(EntityId),
-    /// Detach it from its scope, so that it governs the whole project (`ops::detach_decision`).
-    Detach,
-    /// Nothing: it governs what was chosen already.
-    Keep,
-}
-
-/// What choosing `chosen` (a scope, or none for the whole project) does to a decision that
-/// governs `governs`.
-pub fn reattach(governs: Option<EntityId>, chosen: Option<EntityId>) -> Reattach {
-    if governs == chosen {
-        return Reattach::Keep;
+impl Reach {
+    /// The value of its option. The picker's first option, which chooses nothing, has the empty one.
+    fn value(&self) -> String {
+        self.scope.map_or_else(|| "project".into(), |scope| scope.to_base64())
     }
-    chosen.map_or(Reattach::Detach, Reattach::Attach)
 }
 
-/// The scope a decision governs, as a picker that attaches the decision to a scope or to none, as
-/// `fwd decision attach` and `detach` do: whoever the page acts as may change it, as anyone who may
-/// comment on the decision may, and nobody is told (docs/DECISIONS.md, D93). The picker lists the
-/// whole project first, then every scope, active ones first ([`reaches`]); an operation's refusal
-/// shows beside it. The core refuses to attach a decision of another project, whose scope stands as
-/// its lozenge, or "the whole project".
+/// The choices the panel's picker offers for a decision that governs `governs`, in order: the whole project
+/// first, then each scope as `ordered` lists them (`scope_filter::ordered_scopes`: its name, active scopes
+/// first, then by name), without the one it governs already, which stands beside the picker.
+fn reaches(governs: Option<EntityId>, ordered: &[(EntityId, String)]) -> Vec<Reach> {
+    let whole = Reach { scope: None, label: "no scope: the whole project".into() };
+    let scopes = ordered.iter().cloned().map(|(id, label)| Reach { scope: Some(id), label });
+    std::iter::once(whole).chain(scopes).filter(|reach| reach.scope != governs).collect()
+}
+
+/// What stands after what a decision governs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Beside {
+    /// Nothing: the core refuses to attach a decision of another project from this page.
+    Nothing,
+    /// The button that opens the picker.
+    Change,
+    /// The picker, in the button's place.
+    Picker,
+}
+
+/// What stands after what a decision governs, the page being one that may attach it (`may_attach`) or not,
+/// and the picker being `open` or not.
+fn beside(may_attach: bool, open: bool) -> Beside {
+    match (may_attach, open) {
+        (false, _) => Beside::Nothing,
+        (true, false) => Beside::Change,
+        (true, true) => Beside::Picker,
+    }
+}
+
+/// What a decision governs: its scope, as `lozenge` draws it, or the whole project, in words.
+fn governed(scope: Option<EntityId>, lozenge: impl FnOnce(EntityId) -> AnyView) -> AnyView {
+    match scope {
+        Some(scope) => lozenge(scope),
+        None => view! { <span class="muted">"the whole project"</span> }.into_any(),
+    }
+}
+
+/// The scope a decision governs, as that scope's lozenge, or the whole project, and on a decision of the
+/// page's project "change" after it, which opens a picker in its own place as a task's "+ scope" opens its
+/// box. A choice attaches the decision to a scope or to none, as `fwd decision attach` and `detach` do:
+/// whoever the page acts as may change it, as anyone who may comment on the decision may, and nobody is
+/// told (docs/DECISIONS.md, D93). Escape, and leaving the picker, close it with nothing changed. Why the
+/// core refused a choice stands after them.
 #[component]
 fn Governs(decision: EntityId) -> impl IntoView {
-    let error = RwSignal::new(None::<String>);
+    let refusal = RwSignal::new(None::<String>);
+    let open = RwSignal::new(false);
     // Nothing to say about a decision that has not arrived yet.
     let loaded = Memo::new(move |_| store::decision(decision).is_some());
     let governs = Memo::new(move |_| store::decision(decision).and_then(|(d, _)| ops::governs(&d).ok().flatten()));
     let may_attach = Memo::new(move |_| store::decision(decision).is_some_and(|(d, _)| store::is_this_projects(&d)));
+    let beside = Memo::new(move |_| beside(may_attach.get(), open.get()));
     let offered = Memo::new(move |_| reaches(governs.get(), &scope_filter::ordered_scopes()));
-    let choose = move |ev: leptos::ev::Event| {
-        let chosen = event_target_value(&ev).parse::<EntityId>().ok();
+    let attach = move |scope: Option<EntityId>| {
         let Some(me) = session::me() else { return };
-        let change = reattach(governs.get_untracked(), chosen);
         spawn_local(async move {
-            let done = match change {
-                Reattach::Attach(scope) => {
-                    session::while_writing(ops::attach_decision(&graph(), me, decision, scope)).await
-                }
-                Reattach::Detach => session::while_writing(ops::detach_decision(&graph(), me, decision)).await,
-                Reattach::Keep => Ok(()),
+            let done = match scope {
+                Some(scope) => session::while_writing(ops::attach_decision(&graph(), me, decision, scope)).await,
+                None => session::while_writing(ops::detach_decision(&graph(), me, decision)).await,
             };
-            match done {
-                Ok(()) => {
-                    if !matches!(change, Reattach::Keep) {
-                        session::wrote(me);
-                    }
-                    error.try_set(None)
-                }
-                Err(e) => error.try_set(Some(e.to_string())),
-            };
+            if done.is_ok() {
+                session::wrote(me);
+            }
+            refusal.try_set(done.err().map(|e| e.to_string()));
         });
     };
-    // The picker shows the scope the decision governs, whatever was chosen in it before: set once
-    // its options are drawn, since an option's `selected` attribute stops moving a select once a
-    // person has chosen in it, and the scope also changes from the command line.
-    let select = NodeRef::<leptos::html::Select>::new();
+    // The keyboard's focus goes to the picker as it opens, and back to "change" where the keyboard or a
+    // choice closed it; not where the person left the picker for something else.
+    let (picker, change) = (NodeRef::<leptos::html::Select>::new(), NodeRef::<leptos::html::Button>::new());
+    let gives_focus_back = StoredValue::new(false);
+    let close = move || {
+        gives_focus_back.set_value(true);
+        open.set(false);
+    };
     Effect::new(move |_| {
-        let value = governs.get().map(|s| s.to_base64()).unwrap_or_default();
-        offered.track();
-        if let Some(select) = select.get() {
-            select.set_value(&value);
+        if let Some(picker) = picker.get() {
+            let _ = picker.focus();
         }
     });
-    let options = move || {
-        let current = governs.get();
-        offered
-            .get()
-            .into_iter()
-            .map(|r| {
-                let value = r.scope.map(|s| s.to_base64()).unwrap_or_default();
-                view! { <option value=value selected=r.scope == current>{r.label}</option> }
-            })
-            .collect::<Vec<_>>()
-    };
-    let picker = move || {
-        view! {
-            <span class="field scope-choice">
-                <select node_ref=select on:change=choose aria-label="the scope the ruling governs"
-                    title="attach the ruling to the scope whose work it governs, or to none, so that it governs the whole project">
-                    {options}
-                </select>
-            </span>
+    Effect::new(move |_| {
+        if let Some(change) = change.get().filter(|_| gives_focus_back.get_value()) {
+            gives_focus_back.set_value(false);
+            let _ = change.focus();
         }
-        .into_any()
+    });
+    let choose = move |ev: leptos::ev::Event| {
+        let value = event_target_value(&ev);
+        let chosen = offered.with_untracked(|offered| offered.iter().find(|r| r.value() == value).cloned());
+        if let Some(chosen) = chosen {
+            close();
+            attach(chosen.scope);
+        }
     };
-    let words = move || match governs.get() {
-        Some(scope) => modes::draw(Mode::Full, Mode::Lozenge, scope, &Models::one(Model::Scope)),
-        None => view! { <span class="muted">"the whole project"</span> }.into_any(),
+    let options = move || {
+        let option = |(value, label)| view! { <option value=value>{label}</option> };
+        offered.get().into_iter().map(|reach| option((reach.value(), reach.label))).collect_view()
     };
+    let scope_lozenge = |scope| modes::draw(Mode::Full, Mode::Lozenge, scope, &Models::one(Model::Scope));
     view! {
         <div class="assignment" hidden=move || !loaded.get()>
             <FieldGroup label="governs">
-                {move || if may_attach.get() { picker() } else { words() }}
-                {move || error.get().map(|e| view! { <span class="error">{e}</span> })}
+                {move || governed(governs.get(), scope_lozenge)}
+                {move || match beside.get() {
+                    Beside::Nothing => ().into_any(),
+                    Beside::Change => view! {
+                        <button class="btn subtle tiny" node_ref=change title="Attach the ruling to another scope, or to none"
+                            on:click=move |_| {
+                                refusal.set(None);
+                                open.set(true);
+                            }>"change"</button>
+                    }
+                    .into_any(),
+                    Beside::Picker => view! {
+                        <span class="field scope-choice">
+                            <select node_ref=picker on:change=choose aria-label="what the ruling governs from now on"
+                                title="attach the ruling to the scope whose work it governs, or to none, so that it governs the whole project"
+                                on:keydown=move |ev| {
+                                    if ev.key() == "Escape" {
+                                        // Used here, so the panel leaves the key alone (`keys.rs`).
+                                        ev.prevent_default();
+                                        close();
+                                    }
+                                }
+                                on:blur=move |_| open.set(false)>
+                                <option value="" selected disabled>"choose…"</option>
+                                {options}
+                            </select>
+                        </span>
+                    }
+                    .into_any(),
+                }}
+                {move || refusal.get().map(|e| view! { <span class="error">{e}</span> })}
             </FieldGroup>
         </div>
     }
@@ -255,25 +284,29 @@ mod tests {
         assert!(places.is_sorted(), "{drawn}");
     }
 
+    /// The value after "governs", and what follows it, as a reader sees them.
     #[test]
-    fn the_panel_offers_the_whole_project_first_then_every_scope_and_says_what_a_choice_does() {
+    fn a_ruling_governs_its_scope_or_the_whole_project_in_words_and_only_the_pages_own_offers_a_change() {
+        let lozenge = |scope: EntityId| view! { <a>{format!("the scope {}", scope.to_bytes()[0])}</a> }.into_any();
+        assert!(governed(Some(scope(1)), lozenge).to_html().contains(">the scope 101<"));
+        let whole = governed(None, lozenge).to_html();
+        assert!(whole.contains(">the whole project<") && !whole.contains("the scope"), "{whole}");
+        assert_eq!((beside(true, false), beside(true, true)), (Beside::Change, Beside::Picker));
+        for open in [false, true] {
+            assert_eq!(beside(false, open), Beside::Nothing, "a ruling of another project has the value alone");
+        }
+    }
+
+    #[test]
+    fn the_picker_offers_the_whole_project_first_then_every_scope_without_what_the_ruling_governs() {
         let ordered = vec![(scope(1), "Cloud Hosting".to_string()), (scope(2), "Open Core".into())];
         let offered = |governs| reaches(governs, &ordered).into_iter().map(|r| (r.scope, r.label)).collect::<Vec<_>>();
-        let whole = (None, "no scope: the whole project".to_string());
-        assert_eq!(
-            offered(None),
-            vec![whole.clone(), (Some(scope(1)), "Cloud Hosting".into()), (Some(scope(2)), "Open Core".into())]
-        );
-        // A scope the page does not hold (yet) is still offered, last, by the start of its id.
-        let far = scope(9);
-        assert_eq!(offered(Some(far)).last(), Some(&(Some(far), fmt::short(far))));
-        assert_eq!(offered(Some(scope(1))).len(), 3, "a scope the page holds is offered once");
-        // Choosing another scope attaches the decision there; the whole project detaches it; what
-        // it governs already changes nothing.
-        assert_eq!(reattach(None, Some(scope(1))), Reattach::Attach(scope(1)));
-        assert_eq!(reattach(Some(scope(1)), Some(scope(2))), Reattach::Attach(scope(2)));
-        assert_eq!(reattach(Some(scope(1)), None), Reattach::Detach);
-        assert_eq!(reattach(Some(scope(1)), Some(scope(1))), Reattach::Keep);
-        assert_eq!(reattach(None, None), Reattach::Keep);
+        let whole = || (None, "no scope: the whole project".to_string());
+        let (cloud, core) = ((Some(scope(1)), "Cloud Hosting".to_string()), (Some(scope(2)), "Open Core".to_string()));
+        assert_eq!(offered(None), [cloud, core.clone()], "it governs the whole project already");
+        assert_eq!(offered(Some(scope(1))), [whole(), core]);
+        assert_eq!(offered(Some(scope(9))).len(), 3, "attached to a scope the page does not hold");
+        // The first option of the picker, which chooses nothing, has the empty value.
+        assert!(reaches(Some(scope(1)), &ordered).iter().all(|reach| !reach.value().is_empty()));
     }
 }
