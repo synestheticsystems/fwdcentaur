@@ -3188,13 +3188,13 @@ async fn a_change_of_assignee_is_not_set_over_an_assignee_its_maker_did_not_know
 async fn what_an_assignment_adds_to_a_tasks_context_is_stored_in_its_sorted_place() -> Result<()> {
     let graph = project().await?;
     let c = cast(&graph).await?;
-    let parent = ops::create_task(&graph, c.daniel, task("A")).await?;
-    let nested = ops::create_task(&graph, c.daniel, CreateTask { under: Some(parent), ..task("B") }).await?;
-    ops::assign(&graph, c.daniel, nested, Some(c.implementer)).await?;
+    let parent = ops::create_task(&graph, c.triage, task("A")).await?;
+    let nested = ops::create_task(&graph, c.triage, CreateTask { under: Some(parent), ..task("B") }).await?;
+    ops::assign(&graph, c.triage, nested, Some(c.implementer)).await?;
     let context = graph.get::<TaskView>(nested).await?.context()?;
     assert_eq!(
         String::from_utf8(serde_json::to_vec(&*context)?)?,
-        format!(r#"{{"assigned_by":"{}","parent_id":"{}"}}"#, c.daniel.to_base64(), parent.to_base64())
+        format!(r#"{{"assigned_by":"{}","parent_id":"{}"}}"#, c.triage.to_base64(), parent.to_base64())
     );
     Ok(())
 }
