@@ -54,11 +54,11 @@ mod watch;
 
 /// The build this binary is, as crates/fwd/build.rs names it (`0.0.1-646.g184fd78`), so that one
 /// build can be told from another: `fwd --version` prints it and `fwd capabilities` gives it as
-/// `build`, for an agent or a person to tell which build answers them, and the daemon gives it on
-/// `/health`, for a page the daemon served, which keeps running when the daemon restarts, to tell
-/// that the daemon now runs another build and offer to load that build's page
-/// (docs/design/web-ui.md).
-const BUILD: &str = env!("FWD_BUILD");
+/// `build`, for an agent or a person to tell which build answers them. Whoever serves the page, the
+/// daemon or a hosted server built on this crate, gives it on `/health`, for a page it served,
+/// which keeps running when its host restarts, to tell that the host now runs another build and
+/// offer to load that build's page (docs/design/web-ui.md).
+pub const BUILD: &str = env!("FWD_BUILD");
 
 /// The end of the long help of each command that writes message text (a comment, a reply, a
 /// question, a forward's note, an edit): how the text names a person or anything else, which
