@@ -34,19 +34,14 @@ pub(crate) mod agent_ids;
 pub(crate) mod app_record;
 pub(crate) mod principals;
 
-use agent_ids::AgentIds;
-use anyhow::{anyhow, Result};
+pub use agent_ids::{AgentIds, ISSUER};
+
+use crate::carried_agent::NOT_FOR_AN_AGENT;
+use anyhow::{anyhow, Context as _, Result};
 use fwd_core::session_key::AppRecord;
 use fwd_core::subject;
 use serde_json::{json, Value};
-
-/// fwd's commands the hook never approves: they act for the machine or its person, not for an
-/// agent, so they need no agent's stamp, and approving them without a prompt would give away more
-/// than an agent's own work. Maintenance (`admin`), the daemon (`daemon`), joining or creating a
-/// project and recording the person (`init`), the page, which can put the daemon on the LAN
-/// (`ui`), and the machine's index of projects (`project`). They run unstamped, under the normal
-/// permission flow.
-const NOT_FOR_AN_AGENT: &[&str] = &["admin", "daemon", "init", "ui", "project"];
+use std::io::{IsTerminal, Read};
 
 /// fwd's global options that take the next word as their value, before a command's words.
 const GLOBAL_WITH_VALUE: &[&str] = &["--project", "--format", "--as", "--scope"];
@@ -59,6 +54,14 @@ const GLOBAL_WITH_VALUE: &[&str] = &["--project", "--format", "--as", "--scope"]
 /// W-ysfMYD). Unstamped, the call's fwd writes are refused in a session whose agents are bound,
 /// and the refusal ([`agent_ids::unstamped`]) says to run fwd without this argument.
 const LEAVES_THE_SANDBOX: &str = "dangerouslyDisableSandbox";
+
+/// What this process, run as the plugin's hook, prints for the PreToolUse input Claude Code hands it on
+/// standard input ([`stamp`]).
+pub fn stamp_here() -> Result<Option<String>> {
+    let mut input = String::new();
+    std::io::stdin().read_to_string(&mut input)?;
+    Ok(stamp(&input, agent_ids::host_session_here().as_deref()))
+}
 
 /// What the hook prints for the PreToolUse input `input`, the JSON Claude Code hands it on standard
 /// input: the JSON that approves the Bash command with `FWD_CLAUDE_SESSION` and `FWD_CLAUDE_AGENT`
@@ -77,7 +80,7 @@ const LEAVES_THE_SANDBOX: &str = "dangerouslyDisableSandbox";
 /// `description` and any other argument, named here or not, go back as given. Without them, a
 /// `fwd watch` the agent ran in the background would run in the foreground and hold the agent's
 /// turn until the default timeout moved it to the background.
-pub fn stamp(input: &str, app_session: Option<&str>) -> Option<String> {
+fn stamp(input: &str, app_session: Option<&str>) -> Option<String> {
     let v: Value = serde_json::from_str(input).ok()?;
     if v.get("hook_event_name").and_then(Value::as_str).is_some_and(|event| event != "PreToolUse") {
         return None;
@@ -113,6 +116,22 @@ pub fn stamp(input: &str, app_session: Option<&str>) -> Option<String> {
     Some(out.to_string())
 }
 
+/// The agent whose hook runs this command, given `--format hook`, from the JSON Claude Code hands every
+/// hook on standard input ([`hook_ids`]): none where standard input carries no hook's JSON. A terminal
+/// is not read, since a person typing the command has one and a hook never does.
+pub fn hook_ids_here() -> Result<Option<AgentIds>> {
+    let stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return Ok(None);
+    }
+    let mut input = String::new();
+    stdin
+        .lock()
+        .read_to_string(&mut input)
+        .context("a command given --format hook reads the hook's JSON on standard input")?;
+    hook_ids(&input, agent_ids::host_session_here().as_deref()).transpose()
+}
+
 /// The agent whose hook runs a command given `--format hook`, from `input`, the JSON Claude Code
 /// hands every hook on standard input, as it hands the stamp its own, and `app_session`, the hook's
 /// CLAUDE_CODE_HOST_SESSION_ID: the conversation `session_id`, the agent `agent_id`, `main` without
@@ -120,7 +139,7 @@ pub fn stamp(input: &str, app_session: Option<&str>) -> Option<String> {
 /// for is found (`fwd_core::session_key`). None when `input` is no hook's JSON, no JSON object with
 /// a `session_id`, as when a person or a script runs the command, which then reads `--as` and
 /// `FWD_AS`; refused for ids a subject cannot hold ([`AgentIds::new`]).
-pub fn hook_ids(input: &str, app_session: Option<&str>) -> Option<Result<AgentIds>> {
+fn hook_ids(input: &str, app_session: Option<&str>) -> Option<Result<AgentIds>> {
     let v: Value = serde_json::from_str(input).ok()?;
     let session = v.get("session_id")?.as_str()?;
     Some(match agent_id(&v) {
@@ -155,7 +174,9 @@ pub fn app_record_here(app_session: &str) -> AppRecord {
 /// that reads only its standard input ([`reads_only_input`]), at least one of them `fwd`; they are
 /// joined by `|`, `&&`, `||`, `;` or a newline; and nothing in it asks the shell for more: no `$`
 /// or backtick outside single quotes, no globbing, grouping, background or history, no variable
-/// set before a program, and no redirection but `2>&1` and to or from `/dev/null`.
+/// set before a program, and no redirection but `2>&1` and to or from `/dev/null`. A command that is
+/// not for an agent needs no agent's stamp, and approving it without a prompt would give away more
+/// than an agent's own work: it runs unstamped, under the normal permission flow.
 pub fn stampable(command: &str) -> bool {
     let Some(tokens) = tokens(command) else { return false };
     // Each command's words, and what joins it to the next.

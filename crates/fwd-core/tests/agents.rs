@@ -183,7 +183,8 @@ async fn bind_takes_over_a_principal_from_before_the_plugin_once_and_on_purpose(
     assert!(
         taken_name.starts_with("the name `pilot-lead` is taken")
             && taken_name.contains(only_its_own)
-            && taken_name.ends_with("if it is yours from before the fwd plugin, take it over, once: `fwd --as pilot-lead principal bind pilot-lead`"),
+            && taken_name
+                .ends_with("if it is yours, take it over, once: `fwd --as pilot-lead principal bind pilot-lead`"),
         "{taken_name}"
     );
     assert_eq!(subject_of(&graph, lead2).await?, None);

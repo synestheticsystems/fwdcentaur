@@ -9,6 +9,8 @@
 //! is shown with its project's name, through the CLI and through the MCP tools alike.
 
 mod common;
+#[path = "common/environment.rs"]
+mod environment;
 
 use ankurah::changes::ChangeSet;
 use ankurah::signals::Subscribe;
@@ -81,18 +83,7 @@ impl Daemon {
             .args(args)
             .env("FWD_RUNTIME_DIR", &self.paths.runtime_dir)
             .env("FWD_DATA_DIR", &self.paths.data_dir);
-        for name in [
-            "FWD_PROJECT",
-            "FWD_AS",
-            "FWD_SCOPE",
-            "FWD_DAEMON_BIN",
-            "FWD_HANDLE",
-            "FWD_CLAUDE_SESSION",
-            "FWD_CLAUDE_AGENT",
-            "FWD_CLAUDE_APP_SESSION",
-            "CLAUDE_CODE_SESSION_ID",
-            "CLAUDE_CODE_HOST_SESSION_ID",
-        ] {
+        for name in environment::OF_THE_CALLER {
             command.env_remove(name);
         }
         Ok(command.envs(env.iter().copied()).output()?)
@@ -947,14 +938,10 @@ async fn a_watch_held_open_in_one_project_hears_nothing_written_in_the_other() -
             .args(["--format", "json", "--as", "impl-alice", "watch", "--count", "2"])
             .env("FWD_RUNTIME_DIR", &daemon.paths.runtime_dir)
             .env("FWD_DATA_DIR", &daemon.paths.data_dir)
-            .env_remove("FWD_PROJECT")
-            .env_remove("FWD_AS")
-            .env_remove("FWD_CLAUDE_SESSION")
-            .env_remove("FWD_CLAUDE_AGENT")
-            .env_remove("FWD_CLAUDE_APP_SESSION")
-            .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("CLAUDE_CODE_HOST_SESSION_ID")
             .stdout(std::process::Stdio::piped());
+        for name in environment::OF_THE_CALLER {
+            command.env_remove(name);
+        }
         command
     })
     .kill_on_drop(true)
