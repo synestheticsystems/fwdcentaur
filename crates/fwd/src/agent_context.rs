@@ -16,7 +16,7 @@ mod own_thread;
 #[cfg(test)]
 mod store_too_large;
 
-use crate::claude_code::agent_ids::AgentIds;
+use crate::claude_code;
 use crate::nudges::Nudge;
 use crate::{
     autostart, bound_here, daemon_page, format_of, lead_guidance, project_here, runs_in, scope_for_checkout,
@@ -63,7 +63,7 @@ const SUCCEED: &str = "fwd principal add <name> --succeeds <old name>";
 /// command carries, the stamp's or the hook's; or the own thread's of the session `--session` names,
 /// found as the person's view of the session finds it (`subject::SessionName::find`).
 pub(crate) enum ContextOf {
-    Agent(AgentIds),
+    Agent(claude_code::AgentIds),
     Session(SessionName),
 }
 

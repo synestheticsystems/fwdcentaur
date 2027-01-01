@@ -8,7 +8,6 @@ use anyhow::{anyhow, bail, Context as _, Result};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
-use claude_code::agent_ids::{self, AgentIds};
 use fwd_core::anchor_name::{self, AnchorName};
 use fwd_core::anchoring::Resolution;
 use fwd_core::backup;
@@ -2521,12 +2520,9 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     // The plugin's hook runs before every Bash command of every Claude Code session on the machine,
     // in any directory: it reads its input and prints its answer, and needs no data directory, no
-    // project and no daemon (`claude_code::stamp`).
+    // project and no daemon (`claude_code::stamp_here`).
     if let Command::Session { command: SessionCommand::Stamp } = &cli.command {
-        let mut input = String::new();
-        std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
-        let app_session = std::env::var(agent_ids::CLAUDE_CODE_HOST_SESSION_VAR).ok();
-        if let Some(out) = claude_code::stamp(&input, app_session.as_deref()) {
+        if let Some(out) = claude_code::stamp_here()? {
             println!("{out}");
         }
         return Ok(());
@@ -2825,7 +2821,7 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
                     // ([`refuse_unstamped`]). Retirement is asked first, as `run_cli` asks it before
                     // the role, since a succeeded principal holds no role, its role having moved to
                     // its successor, and the command that selects one would be refused as its write.
-                    let named = match stamped_here()? {
+                    let named = match claude_code::agent_ids::stamped_here()? {
                         Some(ids) => {
                             let (subject, _) = subject_of(&client, &ids).await?;
                             subject::caller(&client.graph, &subject, typed_as.as_deref()).await?
@@ -2891,11 +2887,11 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     // While no principal is bound to that agent, the session's own thread's hook acts for the
     // principal --as or FWD_AS names, and a subagent's, which the session's FWD_AS reaches too, for
     // no one: it prints nothing (docs/design/agents-and-inbox.md, "The hooks").
-    let hooked = if format == Format::Hook { hook_ids_here()? } else { None };
-    let (hook, thread_hook) = (hooked.is_some(), hooked.as_ref().is_some_and(AgentIds::is_own_thread));
+    let hooked = if format == Format::Hook { claude_code::hook_ids_here()? } else { None };
+    let (hook, thread_hook) = (hooked.is_some(), hooked.as_ref().is_some_and(claude_code::AgentIds::is_own_thread));
     let carried = match hooked {
         Some(ids) => Some(ids),
-        None => stamped_here()?,
+        None => claude_code::agent_ids::stamped_here()?,
     };
     // An agent's working set is read in every project, from any directory (`fwd context`).
     if let Command::Context { session, .. } = &cli.command {
@@ -3118,34 +3114,6 @@ fn load_identity(paths: &Paths) -> Result<Identity> {
     }
 }
 
-/// The Claude Code agent the fwd plugin stamped this command with, from FWD_CLAUDE_SESSION,
-/// FWD_CLAUDE_AGENT and FWD_CLAUDE_APP_SESSION (`claude_code::agent_ids`): none without the first
-/// two, refused with one alone.
-fn stamped_here() -> Result<Option<AgentIds>> {
-    let var = |name: &str| std::env::var(name).ok();
-    agent_ids::from_env(
-        var(agent_ids::SESSION_VAR).as_deref(),
-        var(agent_ids::AGENT_VAR).as_deref(),
-        var(agent_ids::APP_SESSION_VAR).as_deref(),
-    )
-}
-
-/// The Claude Code agent whose hook runs a command given `--format hook`, from the JSON Claude Code
-/// hands every hook on standard input and the app's id CLAUDE_CODE_HOST_SESSION_ID gives
-/// (`claude_code::hook_ids`): none where standard input carries no hook's JSON. A terminal is not
-/// read, since a person typing the command has one and a hook never does.
-fn hook_ids_here() -> Result<Option<AgentIds>> {
-    let stdin = std::io::stdin();
-    if stdin.is_terminal() {
-        return Ok(None);
-    }
-    let mut input = String::new();
-    std::io::Read::read_to_string(&mut stdin.lock(), &mut input)
-        .context("a command given --format hook reads the hook's JSON on standard input")?;
-    let app_session = std::env::var(agent_ids::CLAUDE_CODE_HOST_SESSION_VAR).ok();
-    claude_code::hook_ids(&input, app_session.as_deref()).transpose()
-}
-
 /// The key of the Claude Code session a command runs in that carries the conversation
 /// `conversation` and, in the desktop app, the app's id for the session `app_session`, as the daemon
 /// `client` joined finds it: by reads (`session_key::find`), the app's record of the session read on
@@ -3158,7 +3126,7 @@ async fn key_here(client: &Client, conversation: &str, app_session: Option<&str>
     let finding = session_key::find(&client.graph, conversation, app_session, claude_code::app_record_here);
     let found = client.while_connected(finding).await?;
     if let Some(recording) = found.recording {
-        say_left_behind(&client.while_finishing(recording.write(&client.graph, &agent_ids::ISSUER)).await?);
+        say_left_behind(&client.while_finishing(recording.write(&client.graph, &claude_code::ISSUER)).await?);
     }
     tracing::debug!("the Claude Code session is keyed by {} ({:?})", found.key.id, found.key.origin);
     Ok(found.key)
@@ -3167,7 +3135,7 @@ async fn key_here(client: &Client, conversation: &str, app_session: Option<&str>
 /// The session `key` is the key of, as the subjects of its agents name it: Claude Code's, the only
 /// one whose commands carry the ids a key is found from ([`key_here`]).
 fn session_keyed(key: &Key) -> Session {
-    agent_ids::ISSUER.session(&key.id)
+    claude_code::ISSUER.session(&key.id)
 }
 
 /// Says, on standard error, each principal a move to its session's key left behind, naming the one
@@ -3179,20 +3147,16 @@ fn say_left_behind(left: &[session_key::LeftBehind]) {
 }
 
 /// The subject of the Claude Code agent `ids` names, and its session's key ([`key_here`]).
-pub(crate) async fn subject_of(client: &Client, ids: &AgentIds) -> Result<(String, Key)> {
+pub(crate) async fn subject_of(client: &Client, ids: &claude_code::AgentIds) -> Result<(String, Key)> {
     let key = key_here(client, &ids.conversation, ids.app_session.as_deref()).await?;
-    Ok((agent_ids::ISSUER.agent(&key.id, &ids.agent)?.to_string(), key))
+    Ok((claude_code::ISSUER.agent(&key.id, &ids.agent)?.to_string(), key))
 }
 
-/// The key of the Claude Code session a command that carries no agent runs in, from
-/// CLAUDE_CODE_SESSION_ID and CLAUDE_CODE_HOST_SESSION_ID, which Claude Code sets in every command it
-/// runs, stamped or not ([`key_here`]): none outside Claude Code.
+/// The key of the Claude Code session a command that carries no agent runs in, from the ids Claude Code
+/// sets in every command it runs, stamped or not ([`key_here`]): none outside Claude Code.
 async fn session_here(client: &Client) -> Result<Option<Key>> {
-    let Some(conversation) = std::env::var(agent_ids::CLAUDE_CODE_SESSION_VAR).ok().filter(|s| !s.is_empty()) else {
-        return Ok(None);
-    };
-    let app_session = std::env::var(agent_ids::CLAUDE_CODE_HOST_SESSION_VAR).ok();
-    Ok(Some(key_here(client, &conversation, agent_ids::app_session(app_session.as_deref())).await?))
+    let Some(ids) = claude_code::agent_ids::session_ids_here() else { return Ok(None) };
+    Ok(Some(key_here(client, &ids.conversation, ids.app_session.as_deref()).await?))
 }
 
 /// The person a command acts as when nothing names another principal, outside a Claude Code session
@@ -3506,10 +3470,10 @@ fn reads_about_caller(command: &Command) -> bool {
 /// unless `--as` is typed on its command line, and acting as no one there, without `--as` or
 /// FWD_AS ([`caller`]), its reads of its own inbox and tasks ([`refuse_unstamped`]); a hook's
 /// command carries the subject of the agent whose hook fired, in the hook's JSON
-/// ([`hook_ids_here`]). Inside a desktop session fwd knows whose record in the app does not list
-/// the agent's conversation yet, the refusal says what `fwd context` says then, that the session's
-/// own agents wait (`session_key::Origin::awaiting_the_app`). A retired principal writes nothing
-/// but `principal add`, which, run as it, brings it back ([`refuse_retired`]), and reads as before.
+/// (`claude_code::hook_ids_here`). Inside a desktop session fwd knows whose record in the app does
+/// not list the agent's conversation yet, the refusal says what `fwd context` says then, that the
+/// session's own agents wait (`session_key::Origin::awaiting_the_app`). A retired principal writes
+/// nothing but `principal add`, which, run as it, brings it back ([`refuse_retired`]), and reads as before.
 pub(crate) async fn refuse_by_identity(app: &App, command: &Command, writes: bool) -> Result<()> {
     match &app.subject {
         Some(subject) if app.acting.is_none() => {
@@ -3560,7 +3524,7 @@ async fn refuse_unstamped(graph: &ProjectGraph, session: Option<&Session>, typed
         return Ok(());
     }
     match bound_session(graph, session).await? {
-        Some((session, bound)) => bail!(agent_ids::unstamped(session.key(), &bound)),
+        Some((session, bound)) => bail!(claude_code::agent_ids::unstamped(session.key(), &bound)),
         None => Ok(()),
     }
 }
@@ -5510,7 +5474,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 None => {
                     if app.subject.is_none() {
                         if let Some((session, bound)) = bound_session(graph, app.unstamped_session().as_ref()).await? {
-                            eprintln!("fwd: {}", agent_ids::unstamped(session.key(), &bound));
+                            eprintln!("fwd: {}", claude_code::agent_ids::unstamped(session.key(), &bound));
                         }
                     }
                     Value::Null
