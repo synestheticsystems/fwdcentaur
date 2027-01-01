@@ -138,7 +138,12 @@ impl Replies {
     /// Whether `words` are not sent from the Answer of `question` now: the last ones from it are being sent, or
     /// they are a reply that is being sent from elsewhere.
     pub fn is_answer_held(&self, question: EntityId, words: &str) -> bool {
-        self.reply_in_answer(question).is_some_and(Reply::sending) || self.is_sending(question, words)
+        self.is_answer_being_sent(question) || self.is_sending(question, words)
+    }
+
+    /// Whether what was sent last from the Answer of `question` is being sent.
+    pub fn is_answer_being_sent(&self, question: EntityId) -> bool {
+        self.reply_in_answer(question).is_some_and(Reply::sending)
     }
 
     /// Whether `words` under `to` are a reply that is being sent, from its question's row or again from where the
