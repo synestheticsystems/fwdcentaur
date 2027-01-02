@@ -1,7 +1,14 @@
-//! The two modules a test puts in the place of a model and of a vector database.
+//! The two modules a test puts in the place of a model and of a vector database, and what answers a search by
+//! them.
+
+mod shared_index;
+
+pub(crate) use shared_index::SharedIndex;
 
 use crate::keeping::search_index::made_up::{Tested, PROJECT};
+use crate::likeness::nearest_records::{nearest_records, vector_of_query};
 use fwd_core::search_contract::bounds::{Candidate, CandidateBounds, SearchedKind};
+use fwd_core::search_contract::likeness::{LikenessAsk, LikenessOff, NearestRecords};
 use fwd_core::search_contract::modules::embedded_text::TextHash;
 use fwd_core::search_contract::modules::embedder::{EmbedError, Embedder, Fingerprint};
 use fwd_core::search_contract::modules::vector::Vector;
@@ -288,6 +295,24 @@ impl NearestVectors for ComparesAll {
         self.works()?;
         self.holds_those_of(made_by)?;
         Ok(self.rows.borrow().get(record).and_then(|row| row.vector.clone()))
+    }
+}
+
+/// Answers the ask of a search by the two modules, as whoever holds them does who knows that `waiting` records
+/// wait for a vector. It fails the test when the ask passes a limit, so every search of a test is seen to keep
+/// to them.
+pub(crate) fn likeness_by<'a>(
+    embedder: &'a mut dyn Embedder,
+    vector_index: &'a dyn NearestVectors,
+    waiting: Option<usize>,
+) -> impl FnOnce(&LikenessAsk) -> Result<NearestRecords, LikenessOff> + 'a {
+    move |ask: &LikenessAsk| {
+        if let Err(error) = ask.check() {
+            panic!("a search made an ask that passes a limit: {error}");
+        }
+        let found = vector_of_query(&ask.query, embedder, vector_index)
+            .and_then(|query| nearest_records(ask, &query, vector_index));
+        found.map(|found| NearestRecords { waiting, ..found }).map_err(|failure| failure.word())
     }
 }
 
