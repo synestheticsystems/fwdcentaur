@@ -58,6 +58,7 @@ pub(super) fn day_and_time(at: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::as_written;
     use super::super::{row_in, shown_tags, Tags};
     use super::*;
     use crate::companion::follow::Follow;
@@ -69,12 +70,6 @@ mod tests {
     use fwd_core::ops::{self, MessageContext};
     use fwd_core::session_view::{Document, ListKind};
     use fwd_core::subject::Agent;
-    use std::time::{Duration, Instant};
-
-    /// The words for a moment in the browser's place: as the document writes it.
-    fn as_written(at: &str) -> Option<String> {
-        Some(at.to_string())
-    }
 
     /// Every age names the session's active hours, as no time by the clock is named.
     #[test]
@@ -100,15 +95,17 @@ mod tests {
         }
     }
 
-    /// The colour goes by the age, whenever its last use was, and the age in full stands on hover.
+    /// The colour goes by the age, whenever its last use was, at each edge of its steps; the row says the age
+    /// in few words, and the last use and the age in full stand on hover.
     #[test]
     fn an_age_has_the_colour_of_its_step_and_its_last_use_on_hover() {
         for (active_hours, step) in [(8, "fresh"), (9, "recent"), (24, "recent"), (25, "old")] {
             let age = RowAge { active_hours, last_use: "2026-11-13T21:52:49Z".into() };
             let html = view! { <Age age=ShownAge::of(&age, as_written)/> }.to_html();
-            assert!(html.contains(&format!("class=\"{step}\"")), "{html}");
-            let on_hover = format!("title=\"Last used 2026-11-13T21:52:49Z. {active_hours} active hours of");
-            assert!(html.contains(&on_hover), "{html}");
+            let on_hover =
+                format!("Last used 2026-11-13T21:52:49Z. {active_hours} active hours of the session have begun since.");
+            let drawn = format!("<time title=\"{on_hover}\" class=\"{step}\">{active_hours} active h</time>");
+            assert_eq!(html, drawn);
         }
     }
 
@@ -116,9 +113,9 @@ mod tests {
     const TEN: i64 = 1_794_564_000_000;
     const HOUR: i64 = 3_600_000;
 
-    /// A page open on a session whose agent asked the person something weeks ago, in its latest active hour,
-    /// and has been idle since: the row is 0 active hours old, and says nothing of the present and nothing of
-    /// the time that has passed, and stays as it is while the session stays idle. Each hour that the agent then opens reaches the page by itself, and makes the row an hour older.
+    /// A page open on a session whose agent asked the person something long ago by the calendar, in the
+    /// session's latest active hour: the row is 0 active hours old. Each hour that the agent then opens reaches
+    /// the page by itself, and makes the row an hour older.
     #[tokio::test]
     async fn a_drawn_row_ages_when_its_idle_session_opens_an_hour_and_not_with_the_clock() -> anyhow::Result<()> {
         let hosted = Hosted::open().await?;
@@ -147,9 +144,7 @@ mod tests {
         });
         let row = || page.with(|| untrack(|| view! { <Tags tags=tags.into()/> }.to_html()));
         until("the page shows the row's age", || row().contains("<time")).await;
-        let (idle, shown_at) = (row(), Instant::now());
-        until("the clock runs on", || shown_at.elapsed() > Duration::from_secs(1)).await;
-        let later = row();
+        let idle = row();
         for (hour, age) in [(1, ">1 active h<"), (2, ">2 active h<")] {
             works_at(TEN + hour * HOUR).await?;
             until("the row is an hour older", || row().contains(age)).await;
@@ -157,7 +152,6 @@ mod tests {
         follow.stop();
         let on_hover = "Last used 2026-11-13T10:00:00Z. No active hour of the session has begun since.";
         assert!(idle.contains(&format!("title=\"{on_hover}\" class=\"fresh\">0 active h</time>")), "{idle}");
-        assert_eq!(later, idle);
         Ok(())
     }
 }

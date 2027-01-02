@@ -395,7 +395,7 @@ mod tests {
     }
 
     /// The words for a moment in the browser's place: as the document writes it.
-    fn as_written(at: &str) -> Option<String> {
+    pub(super) fn as_written(at: &str) -> Option<String> {
         Some(at.to_string())
     }
 
@@ -560,28 +560,39 @@ mod tests {
     /// Two tags that stand side by side are joined by a dot, and the last tag is joined to nothing.
     #[test]
     fn a_dot_joins_a_tag_to_the_tag_after_it() {
-        let tags = [shown(Some("in lead-mira's words"), false), shown(None, true)];
-        assert!(joined_to_the_next(&tags) && !joined_to_the_next(&tags[1..]));
+        let touched = tag(TOUCHED, None, Some(AT));
+        let memory = row(RowKind::Memory, vec![tag("in beta", None, None), tag("in gamma", None, None), touched]);
+        let html = tags_drawn_in(ListKind::Memories, &memory);
+        let mut between = html.split('·');
+        for words in ["in beta", "in gamma", "6 active h"] {
+            assert!(between.next().is_some_and(|tag| tag.contains(words)), "{html}");
+        }
+        assert_eq!(between.next(), None, "{html}");
     }
 
     /// What a row in `section` draws of its tags, as HTML.
     fn tags_drawn_in(section: ListKind, row: &Row) -> String {
-        let tags = Signal::stored(tags_shown_in(section, row));
-        Owner::new().with(|| view! { <Tags tags=tags/> }.to_html())
+        Owner::new().with(|| {
+            let tags = Signal::stored(tags_shown_in(section, row));
+            view! { <Tags tags=tags/> }.to_html()
+        })
     }
 
     /// A row has one age, whatever moments its tags give: it stands in the place of the last tag that gives
-    /// one, with the moment the age is counted from, and a tag before that keeps its words alone.
+    /// one, though a tag before that gives a later one, with the moment the age is counted from, and the tag
+    /// before keeps its words alone.
     #[test]
     fn a_rows_age_stands_once_in_the_place_of_its_last_dated_tag() {
-        let from = || tag("from lead-sam", None, Some(AT));
-        let twice_dated = row(RowKind::Ask, vec![from(), tag("in beta", None, None), tag(TOUCHED, None, Some(AT))]);
+        let from = tag("from lead-sam", None, Some("2026-11-14T08:00:00Z"));
+        let twice_dated = row(RowKind::Ask, vec![from, tag("in beta", None, None), tag(TOUCHED, None, Some(AT))]);
         let (words, elsewhere) = (shown(Some("from lead-sam"), false), shown(Some("in beta"), false));
         assert_eq!(tags_shown_in(ListKind::ActiveTasks, &twice_dated), [words, elsewhere, shown(None, true)]);
-        let html = tags_drawn_in(ListKind::ActiveTasks, &row(RowKind::Ask, vec![from()]));
+        let html = tags_drawn_in(ListKind::ActiveTasks, &twice_dated);
+        let (before, age) = html.split_once("<time").expect("an age");
+        assert!(before.contains("from lead-sam") && before.contains("in beta"), "{html}");
         let on_hover = "Last used 2026-11-15T09:30:00Z. 6 active hours of the session have begun since.";
-        assert!(html.contains(&format!("title=\"{on_hover}\" class=\"fresh\">6 active h</time>")), "{html}");
-        assert_eq!(html.matches("<time").count(), 1, "{html}");
+        assert!(age.contains(&format!("title=\"{on_hover}\" class=\"fresh\">6 active h</time>")), "{html}");
+        assert!(!age.contains("<time"), "{html}");
     }
 
     /// An age that no tag of its row dates is drawn all the same, once: after the tags the row shows, and by
@@ -619,6 +630,7 @@ mod tests {
         {
             let html = tags_drawn_in(section, row);
             assert!(html.contains(words) && !html.contains('·') && !html.contains("<time"), "{html}");
+            assert!(!["fresh", "recent", "old"].iter().any(|tone| html.contains(tone)), "{html}");
         }
     }
 
