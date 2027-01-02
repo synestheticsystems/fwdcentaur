@@ -2,6 +2,7 @@
 //! fading`: each call acts and reads as the thread that makes it.
 
 use super::*;
+use std::collections::BTreeSet;
 
 const RETRY: &str = "Reads alone are retried";
 const WHY: &str = "a write sent again made two records";
@@ -51,6 +52,48 @@ async fn a_thread_keeps_a_memory_from_one_call_to_the_next() -> Result<()> {
     assert_eq!(ids(&ok(&client, &other, "memory_list", json!({})).await?), [&id], "the other thread keeps it");
     let detached = ok(&client, &t, "memory_show", json!({"id": id})).await?["detached_from"].clone();
     assert_eq!((&detached[0]["id"], &detached[0]["reason"]), (&mine, &json!("The library retries")));
+    Ok(())
+}
+
+/// A session's own thread detaches for its whole session and a thread it spawned for itself alone, and each lists
+/// what is its own, or with `session` what is its session's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sessions_own_thread_detaches_for_the_whole_session_and_a_spawned_one_for_itself() -> Result<()> {
+    let s = Scratch::new()?;
+    let client = s.client().await?;
+    let lead = Thread::top("019f2d3a-0000-7000-8000-0000000000f8");
+    let spawned = Thread::spawned("019f2d3a-0000-7000-8000-0000000000f9", &lead);
+    let leads = made(&ok(&client, &lead, "memory_create", json!({"title": RETRY, "why": WHY})).await?);
+    let args = json!({"title": "The cap is read once, at the start", "why": "it was changed and nothing came of it"});
+    let spawneds = made(&ok(&client, &spawned, "memory_create", args).await?);
+    ok(&client, &spawned, "memory_attach", json!({"ids": [leads]})).await?;
+    let principal = |t: &Thread| {
+        let bound = s.bound_to(&t.subject())?;
+        Ok::<_, anyhow::Error>(bound[0]["id"].as_str().ok_or_else(|| anyhow!("no id in {bound:?}"))?.to_string())
+    };
+    let (lead_id, spawned_id) = (principal(&lead)?, principal(&spawned)?);
+
+    let listed = async |t: &Thread, args: Value| {
+        let list = ok(&client, t, "memory_list", args).await?;
+        Ok::<_, anyhow::Error>(BTreeSet::from_iter(ids(&list).into_iter().map(str::to_string)))
+    };
+    let detached_from = async |t: &Thread, id: &str| {
+        let detached = ok(&client, t, "memory_detach", json!({"reason": "It was fixed", "ids": [id]})).await?;
+        Ok::<_, anyhow::Error>(BTreeSet::from_iter(ids(&detached[0]["detached_from"]).into_iter().map(str::to_string)))
+    };
+    let both = BTreeSet::from([leads.clone(), spawneds.clone()]);
+    let (only_leads, only_spawneds) = (BTreeSet::from([leads.clone()]), BTreeSet::from([spawneds.clone()]));
+    assert_eq!(listed(&lead, json!({})).await?, only_leads);
+    assert_eq!(listed(&lead, json!({"session": true})).await?, both);
+
+    assert_eq!(detached_from(&spawned, &leads).await?, BTreeSet::from([spawned_id.clone()]));
+    assert_eq!(listed(&spawned, json!({})).await?, only_spawneds);
+    assert_eq!(listed(&lead, json!({})).await?, only_leads, "the session's own thread keeps it");
+
+    ok(&client, &spawned, "memory_attach", json!({"ids": [leads]})).await?;
+    assert_eq!(detached_from(&lead, &leads).await?, BTreeSet::from([lead_id, spawned_id.clone()]));
+    assert_eq!(detached_from(&lead, &spawneds).await?, BTreeSet::from([spawned_id]), "one the lead never had");
+    assert_eq!(listed(&spawned, json!({"session": true})).await?, BTreeSet::new());
     Ok(())
 }
 

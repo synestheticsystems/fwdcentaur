@@ -136,8 +136,8 @@ pub(super) enum LeftOutOf {
 /// The arguments no tool takes, by their names in the grammar: of any command, those that read a file
 /// in a checkout, which the daemon has none of; of `inbox pop`, the name of the hook that prints its
 /// answer; of `context`, its deadline, the daemon answering a call itself; and of `memory detach`, whom a
-/// person names to take memories off, since a call takes them off its own caller. Nor does a tool take an
-/// argument the CLI hides from its own help. Every other argument of an offered command is a property
+/// person names to take memories off, since an agent names no one: its session's own thread takes them off
+/// the whole session, and a subagent off itself. Nor does a tool take an argument the CLI hides from its own help. Every other argument of an offered command is a property
 /// of its tool, and a test holds the whole list of what is left out of each.
 pub(super) const LEFT_OUT: &[(LeftOutOf, &str)] = &[
     (LeftOutOf::AnyCommand, "path"),
@@ -528,7 +528,7 @@ mod tests {
             (("inbox pop", "inbox pop"), &["hook_event", "heartbeat"][..]),
             // A call has no process of its own to end.
             (("context", "context"), &["timeout"]),
-            // A person's: a call takes memories off its own caller.
+            // A person's: a session's own thread detaches for the whole session, and a subagent for itself.
             (("memory detach", "memory detach"), &["from"]),
         ]);
         let root = crate::Cli::command();
