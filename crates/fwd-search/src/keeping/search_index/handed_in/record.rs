@@ -178,7 +178,9 @@ pub(super) fn take_out(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keeping::search_index::made_up::{self, Tested};
+    use crate::keeping::search_index::made_up::{self, Tested, PROJECT};
+    use crate::SearchReach;
+    use fwd_core::search_contract::bounds::CandidateBounds;
     use rusqlite::types::ValueRef;
 
     /// Every row the full-text index keeps its words in, which changes whenever words are written.
@@ -220,6 +222,57 @@ mod tests {
         let retitled = VersionedRecord { version: b"3", ..made_up::task("task-a", "Count the lamps on the quay") };
         scratch.hand_in(&retitled)?;
         assert_ne!(word_rows(&scratch)?, words, "a changed title writes the words");
+        Ok(())
+    }
+
+    /// The records of `project` that the word "lanterns" brings forward, by id.
+    fn found_in(scratch: &made_up::Scratch, project: &str) -> Result<Vec<String>, SearchIndexError> {
+        let candidates =
+            scratch.candidates_by_words("lanterns", &[], CandidateBounds::of(SearchReach::of(project)))?.candidates;
+        Ok(candidates.into_iter().map(|candidate| candidate.record).collect())
+    }
+
+    #[test]
+    fn a_record_that_moves_to_another_project_is_found_there_and_not_where_it_was() -> Tested {
+        let mut scratch = made_up::search_index()?;
+        let task = made_up::task("task-a", "Count the lanterns");
+        scratch.hand_in(&task)?;
+        assert_eq!(found_in(&scratch, PROJECT)?, ["task-a"]);
+
+        scratch.hand_in(&VersionedRecord { project: "project-b", version: b"2", ..task })?;
+        assert_eq!(found_in(&scratch, PROJECT)?, [] as [&str; 0]);
+        assert_eq!(found_in(&scratch, "project-b")?, ["task-a"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_question_that_becomes_a_comment_is_found_as_a_comment() -> Tested {
+        let mut scratch = made_up::search_index()?;
+        let comment = made_up::comment("message-a", "Who counts the lanterns?");
+        let question = VersionedRecord { fields: made_up::message(true, "Who counts the lanterns?"), ..comment };
+        scratch.hand_in(&question)?;
+        scratch.hand_in(&VersionedRecord { version: b"2", ..comment })?;
+        for (kind, found) in [(SearchedKind::Question, 0), (SearchedKind::Comment, 1)] {
+            let bounds = CandidateBounds { kinds: &[kind], ..CandidateBounds::of(SearchReach::of(PROJECT)) };
+            assert_eq!(scratch.candidates_by_words("lanterns", &[], bounds)?.candidates.len(), found, "{kind:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_decision_that_gets_another_number_is_looked_up_by_that_one() -> Tested {
+        let mut scratch = made_up::search_index()?;
+        scratch.hand_in(&made_up::decision("decision-a", 7, "Lanterns are counted"))?;
+        scratch.hand_in(&VersionedRecord {
+            version: b"2",
+            ..made_up::decision("decision-a", 8, "Lanterns are counted")
+        })?;
+        let looked_up = |query| -> Result<Vec<String>, SearchIndexError> {
+            let found = scratch.candidates_by_words(query, &[], CandidateBounds::of(SearchReach::of(PROJECT)))?;
+            Ok(found.looked_up.into_iter().map(|up| up.record).collect())
+        };
+        assert_eq!(looked_up("D7")?, [] as [&str; 0]);
+        assert_eq!(looked_up("D8")?, ["decision-a"]);
         Ok(())
     }
 

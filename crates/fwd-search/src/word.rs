@@ -9,7 +9,8 @@
 //!
 //! A message names a thing by its full id, `[[<id>]]`, and an id has `-` and `_` in its alphabet, so
 //! by the rule for words it would fall into pieces that say something else: `D7-...` a decision.
-//! Both readers therefore take a full id for one, and for nothing else.
+//! Both readers therefore take a full id for one, and for nothing else. The start of an id looks like
+//! words, and a query takes one for an id once a record was found by it (`search/candidates/query.rs`).
 
 use fwd_core::rules;
 
