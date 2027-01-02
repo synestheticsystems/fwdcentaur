@@ -11,6 +11,10 @@ use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// How long a search waits at a lock that another process holds on such a file, before it gives up. It is short, since
+/// a search has somebody waiting for it.
+pub const A_SEARCH_WAITS_AT_A_LOCK: Duration = Duration::from_millis(250);
+
 /// By what a file is known for one of its kind, in the two fields of its header that SQLite leaves to an application.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Mark {

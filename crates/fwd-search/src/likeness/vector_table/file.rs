@@ -8,7 +8,7 @@ pub(super) mod row;
 
 use super::error::VectorTableError;
 use super::Opening;
-use crate::keeping::derived_file::{self, Found};
+use crate::keeping::derived_file::{self, Found, A_SEARCH_WAITS_AT_A_LOCK};
 use crate::keeping::only_filler::OnlyFiller;
 use fwd_core::search_contract::modules::embedder::Fingerprint;
 use layout::{Layout, NotCarriedOver, THIS_BUILDS};
@@ -20,11 +20,6 @@ use std::time::Duration;
 /// How long the connection that fills the file waits at a lock another holds before it gives up. It is rusqlite's own
 /// default, set here all the same so that sharing the file does not rest on a default.
 const FILLER_WAITS_AT_A_LOCK: Duration = Duration::from_secs(5);
-
-/// How long the connection by which the table is read waits at one. A search has somebody waiting for it, and every
-/// other search of the table waits behind it meanwhile, since one of them reads at a time. It is as long as a search
-/// waits at a lock on the file of words.
-const READER_WAITS_AT_A_LOCK: Duration = Duration::from_millis(250);
 
 /// The file, open to be filled by this process alone.
 pub(super) struct OpenFile {
@@ -63,9 +58,10 @@ fn open_as(
     Ok((OpenFile { conn, fingerprint, opening, _only_filler: only_filler }, reads))
 }
 
-/// A connection to the file at `path`, which is there already, by which it is only read.
+/// A connection to the file at `path`, which is there already, by which it is only read. It is read for a search, and
+/// every other search of the table waits behind that one at a lock, since one of them reads at a time.
 fn open_to_read(path: &Path) -> Result<Connection, VectorTableError> {
-    Ok(derived_file::open_to_read(path, READER_WAITS_AT_A_LOCK)?)
+    Ok(derived_file::open_to_read(path, A_SEARCH_WAITS_AT_A_LOCK)?)
 }
 
 /// Lays a new file out, or carries an older one over, checks the file, and settles whose vectors it holds.
