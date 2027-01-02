@@ -33,10 +33,8 @@ use fwd_core::task_move;
 use fwd_core::working_set::Holder;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::future::Future;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::time::Duration;
 
 mod active_hours;
@@ -2475,8 +2473,20 @@ fn joins(matches: &ArgMatches) -> bool {
 /// grammar refuses, a deadline (`fwd context --timeout`) and a watch that is over all end it, among
 /// others. A program that links the library to serve commands uses the MCP endpoint's interface
 /// (`mcp`), never this.
-#[tokio::main]
-pub async fn main() -> Result<()> {
+pub fn main() -> Result<()> {
+    let mut runtime = tokio::runtime::Builder::new_multi_thread();
+    runtime.enable_all().thread_stack_size(WORKER_STACK).build()?.block_on(run_process())
+}
+
+/// The stack of each of the runtime's workers: 8 MiB, what a main thread has, and not tokio's 2 MiB.
+/// A command of the command line runs on the main thread, and the daemon runs an MCP call on a worker.
+/// In a debug build the frame of the dispatcher ([`run`]) alone is 1.5 MiB, and it stands on the stack
+/// while any command runs under it: the reads of an intention overflowed what 2 MiB left them, which
+/// ended the daemon.
+const WORKER_STACK: usize = 8 * 1024 * 1024;
+
+/// What the process does, in the runtime [`main`] starts.
+async fn run_process() -> Result<()> {
     let parsed = Cli::try_parse().ok();
     let pane = parsed.as_ref().is_some_and(|cli| cli.format == Some(Format::Pane));
     // A pane runs only the commands the view's actions name, and the others print outside it; so
@@ -3165,7 +3175,10 @@ pub(crate) async fn run_as_caller(app: &App, command: Command, joining: bool, st
     if joining {
         refuse_without_role(app.graph(), app.me).await?;
     }
-    let ran = fwd_core::file_mention::reading_files_in(files_in, run(app, command)).await;
+    // On the heap: the dispatcher's future holds every command's state, which in a debug build
+    // outgrows a tokio worker's default stack of 2 MiB, and a server that mounts the MCP endpoint in
+    // a runtime of its own may give a call no more.
+    let ran = fwd_core::file_mention::reading_files_in(files_in, Box::pin(run(app, command))).await;
     // A triage agent that serves nothing is told so after each of its commands, the command
     // that binds it among them, which is why this reads the graph once the command has run.
     say_unbound(app).await?;
@@ -5446,19 +5459,7 @@ async fn notification_with_message(
     Ok((nj, message))
 }
 
-/// Runs `command`, its state on the heap: the daemon runs an MCP call on a tokio worker's stack of 2 MiB,
-/// which every command's state together outgrows in a debug build. There [`run_any_other`] also takes 1.5 MiB
-/// of stack while any command runs under it, so the intentions' commands, whose reads go deeper than the
-/// rest allows, run beside it.
-fn run<'a>(app: &'a App, command: Command) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
-    match command {
-        Command::Intention { command } => Box::pin(intentions::intention(app, command)),
-        command => Box::pin(run_any_other(app, command)),
-    }
-}
-
-/// Runs every command but those [`run`] runs itself.
-async fn run_any_other(app: &App, command: Command) -> Result<()> {
+async fn run(app: &App, command: Command) -> Result<()> {
     let graph = app.graph();
     match command {
         // An MCP call's alone: the command line answers it before connecting.
@@ -6241,7 +6242,7 @@ async fn run_any_other(app: &App, command: Command) -> Result<()> {
             let posted = ops::post_settling(graph, app.me, &body, routing.priority()?, mc, notification).await?;
             print_reply(app, "forward", posted).await
         }
-        Command::Intention { .. } => unreachable!("run by `run`"),
+        Command::Intention { command } => intentions::intention(app, command).await,
         Command::Memory { command } => memories::memory(app, command).await,
         Command::Cite { entity, decision, note } => {
             let from = app.id(&entity, &[Kind::Task, Kind::Message, Kind::Decision]).await?;

@@ -4,7 +4,7 @@ The endpoint lets an MCP client work in the intention graph without a shell. The
 
 ## Transport
 
-This is the daemon's. A hosted server mounts the same `mcp::Server` on its own listener, behind its own check of each request's token.
+This is the daemon's. A hosted server mounts the same `mcp::Server` on its own listener, behind its own check of each request's token. In a debug build a call needs more stack than the 2 MiB that a worker of a tokio runtime has by default, since the dispatcher of the commands alone takes 1.5 MiB, so a server that mounts the endpoint in a runtime of its own gives its workers 8 MiB (`thread_stack_size`), as the daemon's have (`WORKER_STACK` in `crates/fwd/src/lib.rs`).
 
 - Streamable HTTP at `POST /mcp` on the daemon's own listener (`daemon.md`, "Runtime directory and listeners"), served by rmcp, the official Rust SDK. It is stateless: each POST is answered with JSON, so a daemon restart costs a client only the call in flight.
 - The endpoint answers only a process on this machine that is not a web page, the rule that already covers the daemon's control routes: the peer must be on loopback and the request must carry no `Origin`. A LAN bind therefore does not expose it, and no page, whether the daemon's own, another site's or a DNS-rebinding page, can call it. The daemon's `Host` check applies as it does to every route.
