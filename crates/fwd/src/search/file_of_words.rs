@@ -36,7 +36,7 @@ impl Waits {
     pub(super) const OF_A_SEARCH: Waits = Waits {
         in_all: Duration::from_secs(5),
         between_looks: Duration::from_millis(50),
-        at_a_lock: Duration::from_millis(250),
+        at_a_lock: fwd_search::A_SEARCH_WAITS_AT_A_LOCK,
     };
 }
 

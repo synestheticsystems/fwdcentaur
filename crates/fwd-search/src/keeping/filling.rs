@@ -35,7 +35,8 @@
 //! 3. [`Filling::put`] writes them, but for those of records that were edited or taken out meanwhile.
 //!
 //! While a changed text waits, the vector of the text before it stands: most edits are small, and the record is
-//! found by it meanwhile.
+//! found by it meanwhile. It stands under the project and the kind that the record has now. A search is narrowed by
+//! those two, and would otherwise look for the record where it no longer is, for good in a build that has no model.
 //!
 //! No text keeps another from its vector. One that the model gives no numbers for is refused by itself
 //! ([`MadeVectors::refused`]). Nothing would then put the vector of the text before it right, so that is taken
@@ -141,12 +142,14 @@ impl<V: FillVectorIndex> Filling<V> {
         // Compared even when the search index held this very version: a write may have reached the
         // first index and not the second.
         let held = self.vector_index.held_for(record.id)?;
-        if let Some(held) = held.filter(|held| held.text_hash == wanted.text_hash) {
-            if held != wanted {
+        if let Some(held) = held {
+            if has_moved(&held, &wanted) {
                 self.vector_index.change_facts(record.id, &wanted.project, wanted.kind)?;
                 vectors_written = true;
             }
-            self.waiting.strike_off(record.id);
+            if held.text_hash == wanted.text_hash {
+                self.waiting.strike_off(record.id);
+            }
         }
         Ok((handed, vectors_written))
     }
@@ -267,6 +270,11 @@ fn to_be_held(record: &VersionedRecord<'_>) -> Option<VectorFacts> {
         project: record.project.to_owned(),
         kind: record.fields.kind(),
     })
+}
+
+/// Whether a record whose vector is `held` has another project or another kind by now, whatever became of its text.
+fn has_moved(held: &VectorFacts, wanted: &VectorFacts) -> bool {
+    (&held.project, held.kind) != (&wanted.project, wanted.kind)
 }
 
 #[cfg(test)]

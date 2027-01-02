@@ -40,6 +40,13 @@ pub(crate) struct ByLikeness {
     pub leaning_short_by: u32,
 }
 
+impl ByLikeness {
+    /// Whether it brought no record forward.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.plain.is_empty() && self.leaning.is_empty()
+    }
+}
+
 impl SearchIndex {
     /// Asks `likeness`, once, for the records nearest to `query` and for those nearest to it as it leans toward
     /// the session of `searcher`, and takes of them what the search index holds within reach. A reply that does

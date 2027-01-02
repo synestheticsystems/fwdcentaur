@@ -93,6 +93,45 @@ fn a_record_that_moves_project_keeps_its_vector_and_is_found_in_its_new_project(
 }
 
 #[test]
+fn a_record_that_moves_with_a_new_text_has_left_its_project_at_once_and_waits() -> Tested {
+    for in_a_batch in [false, true] {
+        let indexes = Indexes::new()?;
+        let mut embedder = CountsWords::new("counts");
+        let mut filling = indexes.filling()?;
+        embed(&mut filling, &mut embedder, &[made_up::task("task-a", "Count the lanterns")])?;
+        let edited = changed(made_up::task("task-a", "Trim the lanterns"), b"2");
+        let moved = VersionedRecord { project: "project-b", ..edited };
+        if in_a_batch {
+            filling.batch(&[moved])?;
+        } else {
+            filling.hand_in(&moved)?;
+        }
+        assert_eq!(indexes.near_lanterns(PROJECT)?, NONE, "in a batch: {in_a_batch}");
+        assert_eq!(indexes.near_lanterns("project-b")?, ["task-a"], "by the text before, in a batch: {in_a_batch}");
+        assert_eq!(waits(&mut filling), ["task-a"], "in a batch: {in_a_batch}");
+
+        embed(&mut filling, &mut embedder, &[moved])?;
+        assert_eq!(embedder.records_asked, ["Count the lanterns", "Trim the lanterns"]);
+        assert_eq!(waits(&mut filling), NONE);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_comment_that_begins_to_ask_with_a_new_text_is_a_question_at_once_and_waits() -> Tested {
+    let indexes = Indexes::new()?;
+    let mut embedder = CountsWords::new("counts");
+    let mut filling = indexes.filling()?;
+    let comment = made_up::comment("message-a", "Seven lanterns were dark");
+    embed(&mut filling, &mut embedder, &[comment])?;
+    let fields = made_up::message(true, "Which lanterns were dark");
+    filling.hand_in(&VersionedRecord { fields, ..changed(comment, b"2") })?;
+    let kind = indexes.vectors.rows.borrow()["message-a"].facts.kind;
+    assert_eq!((kind, waits(&mut filling)), (SearchedKind::Question, vec!["message-a".to_owned()]));
+    Ok(())
+}
+
+#[test]
 fn a_message_that_begins_to_ask_keeps_its_vector_and_is_found_as_a_question() -> Tested {
     let indexes = Indexes::new()?;
     let mut embedder = CountsWords::new("counts");

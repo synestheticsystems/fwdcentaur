@@ -61,8 +61,8 @@ pub struct Opening {
 
 impl VectorTable {
     /// Opens the table at `path` to fill it, making the file and the folder it is in on first use, and always
-    /// gives a table: one whose file does not open is closed ([`Self::opening`] says why), and its file is as it
-    /// was. `model` is the one whose vectors this build goes by, whether or not it can make them.
+    /// gives a table: one whose file does not open is closed ([`Self::opening`] says why), and what its file holds
+    /// is as it was. `model` is the one whose vectors this build goes by, whether or not it can make them.
     pub fn open(path: &Path, model: &ModelInOrder, by: OpenedBy) -> VectorTable {
         let (file, asked) = open_both_ways(path, model, by);
         let (path, asks) = (path.to_path_buf(), AsksTheTable::of(asked));
@@ -114,14 +114,13 @@ impl Drop for VectorTable {
     }
 }
 
-/// Opens the file to be filled and to be asked. The table is closed to both when one of the two fails.
+/// Opens the file to be filled and to be asked, or has the table closed to both.
 fn open_both_ways(
     path: &Path,
     model: &ModelInOrder,
     by: OpenedBy,
 ) -> (Result<OpenFile, Arc<VectorTableError>>, FileToAsk) {
-    let opened = file::open(path, model, by).and_then(|file| Ok((file, file::open_to_read(path)?)));
-    match opened {
+    match file::open(path, model, by) {
         Ok((file, conn)) => (Ok(file), FileToAsk::Open { conn, path: path.to_path_buf() }),
         Err(why) => closed(why),
     }

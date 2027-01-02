@@ -1,6 +1,7 @@
 //! The words of a query, and whether a line's record holds one of them.
 
 use super::*;
+use fwd_core::search_contract::likeness::LeaningRecord;
 
 #[test]
 fn a_search_asks_once_how_common_a_word_is_and_counts_the_records_for_a_query_with_a_word_alone() -> Tested {
@@ -31,6 +32,63 @@ fn records_are_asked_for_by_common_words_only_after_the_other_words_found_none()
         assert_eq!(answer.lines.len(), found, "{query}");
         assert!(answer.lines.iter().all(|line| line.holds_a_word), "{query}");
         assert_eq!(run.iter().filter(|statement| statement.contains("bm25")).count(), times, "{query}");
+    }
+    Ok(())
+}
+
+/// Three tasks that count, which is a common word among them, and two that do not. The made-up model knows a word of
+/// those two alone, so likeness can bring no other.
+const MOST_COUNT: [(&str, &str); 5] = [
+    ("count-hinges", "Count hinges"),
+    ("count-hooks", "Count hooks"),
+    ("count-wheels", "Count wheels"),
+    ("light", "Light the lanterns"),
+    ("trim", "Trim the lanterns"),
+];
+
+/// The records of the lines of `answer`, by id.
+fn by_id(answer: &Answer) -> Vec<&str> {
+    let mut records = records(&answer.lines);
+    records.sort();
+    records
+}
+
+#[test]
+fn what_likeness_brings_keeps_the_common_words_of_a_query_from_being_asked_for() -> Tested {
+    let mut indexes = Indexes::with(&MOST_COUNT)?;
+    for query in ["count zebra", "count"] {
+        indexes.embedder.gives_next = Some(Ok(vec![counted("lantern")]));
+        let answer = indexes.search(query, &unbound(&[]), &no_dial())?;
+        assert_eq!(by_id(&answer), ["light", "trim"], "{query}: and nothing that only counts");
+        assert!(answer.lines.iter().all(|line| !line.holds_a_word), "{query}");
+
+        let off = search_by(&indexes.index, query, &unbound(&[]), &no_dial(), |_| Err(LikenessOff::NoEmbedder))?;
+        assert_eq!(by_id(&off), ["count-hinges", "count-hooks", "count-wheels"], "{query}: with likeness off");
+    }
+    Ok(())
+}
+
+#[test]
+fn common_words_are_asked_for_where_likeness_answers_and_neither_of_its_lists_has_a_record_in_reach() -> Tested {
+    let indexes = Indexes::with(&MOST_COUNT)?;
+    let active = [holds("count-hooks")];
+    let all_that_count = ["count-hinges", "count-hooks", "count-wheels"];
+    for (plain, leaning, brought) in
+        [("gone", "gone", &all_that_count[..]), ("trim", "gone", &["trim"]), ("gone", "trim", &["trim"])]
+    {
+        let likeness = |_: &LikenessAsk| {
+            Ok(NearestRecords {
+                plain: vec![plain.to_owned()],
+                leaning: vec![LeaningRecord { record: leaning.to_owned(), nearest_to: None }],
+                leaned_toward: vec!["count-hooks".to_owned()],
+                waiting: Some(0),
+                plain_short_by: 0,
+                leaning_short_by: 0,
+            })
+        };
+        let answer = search_by(&indexes.index, "count zebra", &with_active(&active), &no_dial(), likeness)?;
+        assert_eq!(answer.likeness_off, None);
+        assert_eq!(by_id(&answer), brought, "plain {plain}, leaning {leaning}");
     }
     Ok(())
 }

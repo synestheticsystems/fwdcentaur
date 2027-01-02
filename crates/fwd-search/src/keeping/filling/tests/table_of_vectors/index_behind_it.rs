@@ -47,16 +47,16 @@ fn like_lanterns(
     Ok(found.map_err(|off| format!("likeness is off: {off:?}"))?.plain)
 }
 
-const EVERY_ONE_IS_LEVEL: Levelled = Levelled::Level { put: 0, changed: 0, taken_out: 0 };
+const EVERY_ONE_IS_LEVEL: Levelled = Levelled::Level { put: 0, changed: 0, taken_out: 0, damaged: 0 };
 
 /// What an index that holds nothing lacks of [`records`].
-const EVERY_ONE_IS_PUT: Levelled = Levelled::Level { put: 3, changed: 0, taken_out: 0 };
+const EVERY_ONE_IS_PUT: Levelled = Levelled::Level { put: 3, changed: 0, taken_out: 0, damaged: 0 };
 
 #[test]
 fn an_index_that_failed_is_brought_back_with_no_call_to_the_model_and_the_records_are_found() -> Tested {
     type Work = fn(&mut Filling<VectorTable>, &mut CountsWords) -> Result<(), FillingError>;
-    let one_more_to_put = Levelled::Level { put: 1, changed: 0, taken_out: 0 };
-    let one_to_take_out = Levelled::Level { put: 0, changed: 0, taken_out: 1 };
+    let one_more_to_put = Levelled::Level { put: 1, changed: 0, taken_out: 0, damaged: 0 };
+    let one_to_take_out = Levelled::Level { put: 0, changed: 0, taken_out: 1, damaged: 0 };
     let cases: [(&str, Work, Levelled, &[&str]); 3] = [
         (
             "a put",
@@ -122,7 +122,7 @@ fn what_broke_off_between_the_table_and_the_index_is_whole_after_the_next_openin
     let mut table = kept.vectors.open(&counts);
     let index = index.opened_anew();
     let levelled = bring_back(&mut table, index.clone())?;
-    assert_eq!(levelled, Levelled::Level { put: 1, changed: 1, taken_out: 1 });
+    assert_eq!(levelled, Levelled::Level { put: 1, changed: 1, taken_out: 1, damaged: 0 });
     assert_eq!(index.records(), [("comment-blank".to_owned(), false), held("task-a"), held("task-c")]);
     let asks = table.asks();
     assert_eq!(like_lanterns(&mut embedder, &asks)?, ["task-c"], "the other has left the project");
@@ -130,6 +130,32 @@ fn what_broke_off_between_the_table_and_the_index_is_whole_after_the_next_openin
     sweep(&mut filling, &now)?;
     assert_eq!(filling.waiting(), Some(0));
     assert_eq!(embedder.records_asked.len(), 1, "for the one new text, and for nothing else");
+    Ok(())
+}
+
+#[test]
+fn an_ask_finds_a_record_that_moved_with_a_new_text_no_more_under_the_project_it_left() -> Tested {
+    let moved = VersionedRecord { project: "project-b", ..made_up::task("task-a", "Trim the lanterns") };
+    let moved = changed(moved, b"2");
+    let [_, task_b, blank] = records();
+    for by_a_sweep in [false, true] {
+        let counts = model("counts", 1);
+        let kept = Kept::with_the_vectors_of(&counts)?;
+        let mut table = kept.vectors.open(&counts);
+        assert_eq!(bring_back(&mut table, SharedIndex::new("counts"))?, EVERY_ONE_IS_PUT);
+        let (asks, mut filling) = (table.asks(), kept.filling(table)?);
+        if by_a_sweep {
+            sweep(&mut filling, &[moved, task_b, blank])?;
+        } else {
+            filling.hand_in(&moved)?;
+        }
+        let mut embedder = CountsWords::new("counts");
+        assert_eq!(like_lanterns(&mut embedder, &asks)?, ["task-b"], "by a sweep: {by_a_sweep}");
+        let there = LikenessAsk { project: "project-b".to_owned(), ..an_ask() };
+        let found = likeness_by(&mut embedder, &asks, None)(&there).map_err(|off| format!("{off:?}"))?;
+        assert_eq!(found.plain, ["task-a"], "by a sweep: {by_a_sweep}");
+        assert_eq!(waits(&mut filling), ["task-a"], "by a sweep: {by_a_sweep}");
+    }
     Ok(())
 }
 

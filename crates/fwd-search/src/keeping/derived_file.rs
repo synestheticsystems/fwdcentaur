@@ -11,6 +11,10 @@ use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// How long a search waits at a lock that another process holds on such a file, before it gives up. It is short, since
+/// a search has somebody waiting for it.
+pub const A_SEARCH_WAITS_AT_A_LOCK: Duration = Duration::from_millis(250);
+
 /// By what a file is known for one of its kind, in the two fields of its header that SQLite leaves to an application.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Mark {
@@ -102,7 +106,9 @@ impl Mark {
 /// fill for as long as the [`OnlyFiller`] is held.
 ///
 /// `bring_in_order` is given what the file holds, which is nothing, this layout or an older one. What it writes is
-/// written in one transaction that has the file to itself, and an error of it leaves the file as it was.
+/// written in one transaction that has the file to itself, and an error of it leaves what the file holds as it was.
+/// Nothing that can fail comes after that transaction, so an opening that fails has written nothing of it. That the
+/// file goes over to WAL mode can fail and can be part of no transaction, so it comes before.
 pub(crate) fn open_to_fill<T, E: From<NotOpened>>(
     path: &Path,
     mark: Mark,
@@ -113,14 +119,10 @@ pub(crate) fn open_to_fill<T, E: From<NotOpened>>(
         std::fs::create_dir_all(folder).map_err(|source| NotOpened::Folder { folder: folder.to_path_buf(), source })?;
     }
     let mut conn = connected(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE, wait_at_a_lock)?;
-    let failed = |source| NotOpened::Sqlite { path: path.to_path_buf(), source };
     // Looked at first, so that nothing is made beside a file that is not to be filled.
-    let looking = conn.transaction().map_err(failed)?;
-    look_at(&looking, path, mark)?;
-    drop(looking);
+    refuse_unless_to_be_filled(&mut conn, path, mark)?;
     let only_filler = only_filler(path)?;
     let brought = brought_in_order(&mut conn, path, mark, bring_in_order)?;
-    use_wal_mode(&conn).map_err(failed)?;
     Ok((conn, only_filler, brought))
 }
 
@@ -153,6 +155,12 @@ fn look_at(tx: &Transaction<'_>, path: &Path, mark: Mark) -> Result<Found, NotOp
     }
 }
 
+/// An error for a file that this build does not fill.
+fn refuse_unless_to_be_filled(conn: &mut Connection, path: &Path, mark: Mark) -> Result<(), NotOpened> {
+    let looking = conn.transaction().map_err(|source| NotOpened::Sqlite { path: path.to_path_buf(), source })?;
+    look_at(&looking, path, mark).map(|_| ())
+}
+
 /// The right to fill the file at `path`.
 fn only_filler(path: &Path) -> Result<OnlyFiller, NotOpened> {
     OnlyFiller::of(path).map_err(|refused| match refused {
@@ -161,8 +169,8 @@ fn only_filler(path: &Path) -> Result<OnlyFiller, NotOpened> {
     })
 }
 
-/// Runs `bring_in_order`. The file is looked at again in the transaction that writes it: another process may have laid
-/// it out, and filled it, before this one had the right to fill it.
+/// Has the file go over to WAL mode, and runs `bring_in_order`. Another process may have made the file, or laid it out
+/// and filled it, before this one had the right to fill it. So it is looked at again before each of the two.
 fn brought_in_order<T, E: From<NotOpened>>(
     conn: &mut Connection,
     path: &Path,
@@ -170,6 +178,11 @@ fn brought_in_order<T, E: From<NotOpened>>(
     bring_in_order: impl FnOnce(&Transaction<'_>, Found) -> Result<T, E>,
 ) -> Result<T, E> {
     let failed = |source| NotOpened::Sqlite { path: path.to_path_buf(), source };
+    // A program that does not know of the right to fill it can still make another file there between this look and the
+    // change of mode, which has its mode changed and is then refused. Nothing closes that gap, since SQLite changes the
+    // mode in no transaction.
+    refuse_unless_to_be_filled(conn, path, mark)?;
+    use_wal_mode(conn).map_err(failed)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(failed)?;
     let found = look_at(&tx, path, mark)?;
     let brought = bring_in_order(&tx, found)?;
@@ -192,8 +205,9 @@ mod tests {
 
     const MARK: Mark = Mark { application_id: 7, layout: 2 };
 
-    /// What a file holds that held nothing when it was looked at, once `meanwhile` was done to it by another process.
-    fn found_after(meanwhile: &str) -> Result<Result<Found, NotOpened>, Box<dyn std::error::Error>> {
+    /// What a file holds that held nothing when it was looked at, once `meanwhile` was done to it by another process,
+    /// and whether bringing it in order left every byte of it as it was.
+    fn found_after(meanwhile: &str) -> Result<(Result<Found, NotOpened>, bool), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("made-up.sqlite");
         let mut conn = Connection::open(&path)?;
@@ -201,21 +215,26 @@ mod tests {
         assert!(matches!(look_at(&looking, &path, MARK), Ok(Found::Nothing)));
         drop(looking);
         Connection::open(&path)?.execute_batch(meanwhile)?;
-        Ok(brought_in_order(&mut conn, &path, MARK, |_, found| Ok(found)))
+        let before = std::fs::read(&path)?;
+        let found = brought_in_order(&mut conn, &path, MARK, |_, found| Ok(found));
+        Ok((found, std::fs::read(&path)? == before))
     }
 
     #[test]
     fn what_another_process_made_of_a_file_since_it_was_looked_at_is_not_written_over() -> Tested {
-        let laid_out = found_after("CREATE TABLE made_up (n); PRAGMA application_id = 7; PRAGMA user_version = 2")?;
+        let (laid_out, _) =
+            found_after("CREATE TABLE made_up (n); PRAGMA application_id = 7; PRAGMA user_version = 2")?;
         assert!(matches!(laid_out, Ok(Found::ThisLayout)), "{laid_out:?}");
-        let by_a_newer_build =
+        let (by_a_newer_build, is_as_it_was) =
             found_after("CREATE TABLE made_up (n); PRAGMA application_id = 7; PRAGMA user_version = 3")?;
         assert!(
             matches!(by_a_newer_build, Err(NotOpened::NewerLayout { found: 3, built: 2, .. })),
             "{by_a_newer_build:?}"
         );
-        let for_something_else = found_after("CREATE TABLE made_up (n)")?;
+        assert!(is_as_it_was, "not even its journal mode is changed");
+        let (for_something_else, is_as_it_was) = found_after("CREATE TABLE made_up (n)")?;
         assert!(matches!(for_something_else, Err(NotOpened::AnotherKind { .. })), "{for_something_else:?}");
+        assert!(is_as_it_was, "not even its journal mode is changed");
         Ok(())
     }
 }
