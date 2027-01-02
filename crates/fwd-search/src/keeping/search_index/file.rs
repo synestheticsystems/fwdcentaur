@@ -3,6 +3,8 @@
 
 mod layout;
 
+pub(super) use layout::TOKENIZER;
+
 use super::{SearchIndex, SearchIndexError};
 use crate::keeping::derived_file::{self, Found};
 use rusqlite::Transaction;

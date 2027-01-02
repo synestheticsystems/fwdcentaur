@@ -8,7 +8,8 @@
 //! The steps are: a query's lookups and its candidates by words, its candidates by likeness, plain and
 //! leaning, joining the lists (`candidates/joining.rs`), and ordering what they come to for the searcher
 //! (`order`). [`SearchIndex::search`] takes them in a row. Whoever wants to find by words without a searcher
-//! takes [`SearchIndex::candidates_by_words`] and [`joining::join`] by themselves.
+//! takes [`SearchIndex::candidates_by_words`] and [`joining::join`] by themselves. An answer is printed as
+//! lines (`lines`).
 //!
 //! Everything that is read of the search index is read here. What compares texts is somewhere else, and is
 //! asked once (`candidates/likeness.rs`).
@@ -18,6 +19,7 @@
 
 pub mod answer;
 pub mod candidates;
+pub mod lines;
 #[cfg(test)]
 pub(crate) mod made_up;
 pub mod order;

@@ -2,9 +2,9 @@
 
 use super::order::lift::Share;
 use super::order::placing::replaced::Replaced;
-use super::searcher::HeldBy;
+use super::searcher::{reach_from, HeldBy};
 use crate::search::candidates::NamedBy;
-use crate::SearchedKind;
+use crate::{SearchReach, SearchedKind};
 use fwd_core::search_contract::health::words_state::WordsState;
 use fwd_core::search_contract::likeness::LikenessOff;
 
@@ -77,6 +77,55 @@ pub enum AskedBy {
     SomeAgentOfASession,
     /// No session is known for it, so the search leaned on none.
     NotKnown,
+}
+
+impl AskedBy {
+    /// Whether the search knew what is active for the searcher, in its session or for it alone.
+    pub(crate) fn what_is_active_is_known(&self) -> bool {
+        match self {
+            AskedBy::Agent(_) | AskedBy::Alone(_) | AskedBy::SomeAgentOfASession => true,
+            AskedBy::NotKnown => false,
+        }
+    }
+}
+
+impl Asked {
+    /// Where the search looked.
+    pub(crate) fn reach(&self) -> SearchReach<'_> {
+        reach_from(&self.project, self.every_project)
+    }
+
+    /// Who of the session holds the scope or the active thing `record`, and none for one it waits on the person
+    /// for.
+    pub(crate) fn held_by(&self, record: &str) -> Option<&HeldBy> {
+        self.held.iter().find(|(held, _)| held == record).map(|(_, by)| by)
+    }
+
+    /// Whose the scope `scope` is, as far as the search knows.
+    pub(crate) fn whose_scope(&self, scope: &str) -> WhoseScope {
+        if self.scopes.iter().any(|one| one == scope) {
+            WhoseScope::Searchers
+        } else if self.held_by(scope).is_some() {
+            WhoseScope::Attached
+        } else if self.scopes_of_its_tasks.iter().any(|one| one == scope) {
+            WhoseScope::OfATask
+        } else {
+            WhoseScope::Others
+        }
+    }
+}
+
+/// Whose a scope is that a record holds in, the nearest to the searcher first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum WhoseScope {
+    /// The searcher stands in it.
+    Searchers,
+    /// It is attached to the session, which can have several so, and is the searcher's as well.
+    Attached,
+    /// It is none of those, and a task that the session holds is worked in it.
+    OfATask,
+    /// Nothing the session holds is worked in it.
+    Others,
 }
 
 /// One line of an answer.

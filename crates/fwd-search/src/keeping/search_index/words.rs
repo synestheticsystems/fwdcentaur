@@ -10,6 +10,11 @@
 //! were rewritten or taken out since the last filling, and a sweep, which is handed every record's
 //! text, fills the table again once they pass a share of the records and a least count.
 
+mod excerpt;
+
+pub use excerpt::ExcerptError;
+pub(crate) use excerpt::Excerpts;
+
 use super::handed_in::record::Searched;
 use super::handed_in::sweep::LEAST_DRIFT;
 use rusqlite::{params, Connection, Transaction};
