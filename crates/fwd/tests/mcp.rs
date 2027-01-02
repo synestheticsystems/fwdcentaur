@@ -13,6 +13,9 @@ mod codex_thread;
 #[path = "common/environment.rs"]
 mod environment;
 
+#[path = "mcp/memories.rs"]
+mod memories;
+
 #[path = "common/read_only_tools.rs"]
 mod read_only_tools;
 

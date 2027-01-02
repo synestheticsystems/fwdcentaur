@@ -18,12 +18,11 @@
 //! - of `session`, the hooks' commands (`stop-check`, `stamp`) and the person's view of a session
 //!   (`view`), which a pane reads;
 //! - `principal bind`: taking over a principal that exists already is the thread's own step from its
-//!   shell, or the person's (`fwd admin bind`);
-//! - not offered yet: `memory` and `session fading`.
+//!   shell, or the person's (`fwd admin bind`).
 //!
 //! No tool takes `--as`: the caller is whom the endpoint admits, the thread that calls the daemon's or the
-//! person signed in to a hosted one. `context` takes `session`, which names whose context is read and not
-//! who reads it, at the daemon's endpoint alone (`super::catalog`).
+//! person signed in to a hosted one. `context` and `session fading` take `session`, which names the session
+//! that is read and not who reads it, at the daemon's endpoint alone (`super::catalog`).
 
 use clap::{ArgAction, CommandFactory};
 use serde_json::{json, Map, Value};
@@ -107,11 +106,18 @@ pub const OFFERED: &[&str] = &[
     "intention assign",
     "intention unassign",
     "cite",
+    "memory create",
+    "memory list",
+    "memory show",
+    "memory attach",
+    "memory touch",
+    "memory detach",
     "inbox",
     "inbox pop",
     "read",
     "dismiss",
     "context",
+    "session fading",
     "graph",
     "search",
     "capabilities",
@@ -119,7 +125,7 @@ pub const OFFERED: &[&str] = &[
 
 /// Which commands an argument is left out of ([`LEFT_OUT`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LeftOutOf {
+pub(super) enum LeftOutOf {
     /// Every command that has an argument of this name, for what an argument of that name is.
     AnyCommand,
     /// The command of these words alone: another command's argument of the same name is a property
@@ -129,16 +135,18 @@ enum LeftOutOf {
 
 /// The arguments no tool takes, by their names in the grammar: of any command, those that read a file
 /// in a checkout, which the daemon has none of; of `inbox pop`, the name of the hook that prints its
-/// answer; and of `context`, its deadline, the daemon answering a call itself. Nor does a tool take an
-/// argument the CLI hides from its own help. Every other argument of an offered command is a property
+/// answer; of `context`, its deadline, the daemon answering a call itself; and of `memory detach`, whom a
+/// person names to take memories off, since an agent names no one: its session's own thread takes them off
+/// the whole session, and a subagent off itself. Nor does a tool take an argument the CLI hides from its own help. Every other argument of an offered command is a property
 /// of its tool, and a test holds the whole list of what is left out of each.
-const LEFT_OUT: &[(LeftOutOf, &str)] = &[
+pub(super) const LEFT_OUT: &[(LeftOutOf, &str)] = &[
     (LeftOutOf::AnyCommand, "path"),
     (LeftOutOf::AnyCommand, "lines"),
     (LeftOutOf::AnyCommand, "against"),
     (LeftOutOf::AnyCommand, "side"),
     (LeftOutOf::Command("inbox pop"), "hook_event"),
     (LeftOutOf::Command("context"), "timeout"),
+    (LeftOutOf::Command("memory detach"), "from"),
 ];
 
 /// Whether the tool of the command `words` leaves out its argument `arg`.
@@ -488,6 +496,11 @@ mod tests {
             }
             assert!(properties.contains_key(PROJECT) && properties.contains_key(SCOPE), "{}", spec.name);
         }
+        // Whom `memory detach` takes memories off is a person's to name, where the `from` of `task create`
+        // is the work that a task came out of.
+        for (words, taken) in [("memory detach", false), ("task create", true)] {
+            assert_eq!(tool(words).schema["properties"].as_object().unwrap().contains_key("from"), taken, "{words}");
+        }
     }
 
     /// Whether `spec` has a property of `arg`, an argument that the grammar declares at the tool's word
@@ -515,6 +528,8 @@ mod tests {
             (("inbox pop", "inbox pop"), &["hook_event", "heartbeat"][..]),
             // A call has no process of its own to end.
             (("context", "context"), &["timeout"]),
+            // A person's: a session's own thread detaches for the whole session, and a subagent for itself.
+            (("memory detach", "memory detach"), &["from"]),
         ]);
         let root = crate::Cli::command();
         for spec in specs() {
@@ -625,9 +640,9 @@ mod tests {
         words.split(' ').fold(cli, |command, word| command.find_subcommand(word).expect("a command"))
     }
 
-    /// The first paragraph of the help of the commands on memories and of `session fading`, and of each of
-    /// their arguments, holds for a tool as for a command line: what is true of a command line alone stands
-    /// in a later paragraph. And what a tool says of it ends where a sentence does.
+    /// What the tools of the commands on memories and of `session fading` say of themselves and of each of
+    /// their properties has in it none of four phrases that are of a command line alone, and is the first
+    /// paragraph of the help, whole or up to where a sentence of it ends.
     #[test]
     fn no_argument_speaks_of_standard_input_or_of_a_leading_hyphen() {
         let cli = crate::Cli::command();
@@ -640,18 +655,26 @@ mod tests {
             "memory detach",
             "session fading",
         ] {
-            let command = command(&cli, words);
-            let arguments = command.get_arguments().map(|a| (a.get_id().as_str(), a.get_help(), PROPERTY_CHARS));
-            for (of, help, max) in std::iter::once(("the command", command.get_about(), TOOL_CHARS)).chain(arguments) {
+            let (command, tool) = (command(&cli, words), tool(words));
+            let arguments = tool.properties.iter().map(|property| {
+                let of = |arg: &&clap::Arg| match &property.long {
+                    Some(long) => arg.get_long() == Some(long),
+                    None => arg.get_id() == property.name.as_str(),
+                };
+                let help = command.get_arguments().find(of).expect("a property's argument").get_help();
+                let said = tool.schema["properties"][&property.name]["description"].as_str().unwrap_or_default();
+                (property.name.as_str(), help, said)
+            });
+            let of_the_command = ("the command", command.get_about(), tool.description.as_str());
+            for (of, help, said) in std::iter::once(of_the_command).chain(arguments) {
+                for of_a_command_line in ["standard input", "`-`", "--from", "come last"] {
+                    assert!(!said.contains(of_a_command_line), "{}, {of}: {said}", tool.name);
+                }
                 let help = help.map(|h| h.to_string()).unwrap_or_default();
                 let first = help.split("\n\n").next().unwrap_or_default();
                 let first = first.split_whitespace().collect::<Vec<_>>().join(" ");
-                for of_a_command_line in ["standard input", "`-`", "--from", "come last"] {
-                    assert!(!first.contains(of_a_command_line), "`fwd {words}`, {of}: {first}");
-                }
-                let said = short(help, max);
-                let left_out = first.strip_prefix(&said).expect("the paragraph's start");
-                assert!(["", "."].contains(&left_out) || left_out.starts_with(". "), "`fwd {words}`, {of}: {said}");
+                let left_out = first.strip_prefix(said).expect("the paragraph's start");
+                assert!(["", "."].contains(&left_out) || left_out.starts_with(". "), "{}, {of}: {said}", tool.name);
             }
         }
     }
@@ -713,6 +736,27 @@ mod tests {
                 assert!(full.contains(sentence), "`fwd {words}`, {argument:?}, leaves out {sentence:?}: {full}");
             }
         }
+    }
+
+    /// A tool takes what says which memories or which session's ages its caller reads, as the command does, and
+    /// no principal to take memories off, which a person alone names.
+    #[test]
+    fn memory_list_and_session_fading_take_their_session_and_memory_detach_takes_no_from() {
+        let properties = |words: &str| tool(words).schema["properties"].clone();
+        let listed = properties("memory list");
+        assert_eq!((&listed["session"]["type"], &listed["all"]["type"]), (&json!("boolean"), &json!("boolean")));
+        assert_eq!(properties("session fading")["session"]["type"], "string");
+        let detach = properties("memory detach");
+        let taken: BTreeSet<&str> = detach.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(taken, BTreeSet::from(["reason", "ids", PROJECT, SCOPE]));
+
+        let argv = tool("memory list").argv(&args(json!({"project": "p", "session": true}))).unwrap();
+        assert_eq!(&argv[3..], ["memory", "list", "--session"]);
+        let argv = tool("session fading").argv(&args(json!({"project": "p", "session": "codex:s1"}))).unwrap();
+        assert_eq!(&argv[3..], ["session", "fading", "--", "codex:s1"]);
+        let detach = json!({"project": "p", "reason": "-", "ids": ["-a1"], "from": ["impl-b"]});
+        let refused = tool("memory detach").argv(&args(detach)).unwrap_err();
+        assert!(refused.contains("takes no argument `from`; it takes reason, ids"), "{refused}");
     }
 
     /// Where no hook runs `fwd context`, its tool's description is all that tells an agent to read what it

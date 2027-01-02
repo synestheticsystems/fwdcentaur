@@ -5,9 +5,11 @@
 use ankurah::EntityId;
 use anyhow::Result;
 use fwd_core::intentions;
-use fwd_core::model::{MessagePriority, ScopeStatus};
+use fwd_core::memories::{self, Actor, NewMemory};
+use fwd_core::model::{AgentRole, MessagePriority, PrincipalKind, PrincipalView, ScopeStatus};
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
 use fwd_core::project_graph::ProjectGraph;
+use fwd_core::working_set::Holder;
 use rmcp::model::Tool;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
@@ -31,7 +33,9 @@ pub struct MarkedToolArguments {
     /// Attached to the scope.
     decision: String,
     intention: String,
-    /// The principal that made them.
+    /// Attached to an agent that is none of the callers.
+    memory: String,
+    /// The principal that made the others.
     by: String,
 }
 
@@ -45,10 +49,22 @@ pub struct CallersOwn {
     /// Asked by the caller of that other.
     asked_by_it: EntityId,
     intention: EntityId,
+    /// Attached to the caller, where that is an agent: a person holds none.
+    memory: Option<EntityId>,
 }
 
 /// What an answer that holds one of the things that are a caller's own has in it: the id of the thing, for most.
-type Own = fn(&CallersOwn) -> String;
+/// None where the caller has no such thing.
+type Own = fn(&CallersOwn) -> Option<String>;
+
+/// A memory that the agent `writer` wrote down, which is attached to it. Its sentence names the writer, since a
+/// project takes each sentence once.
+async fn learned(graph: &ProjectGraph, writer: EntityId) -> Result<EntityId> {
+    let title = format!("A reader waited for {}", writer.to_base64());
+    let actor = Actor::read(graph, writer, Holder::Principal(writer)).await?;
+    let new = NewMemory { title: &title, why: "the next one waits too", description: "" };
+    Ok(memories::create(graph, &actor, new).await?.memory.0.id())
+}
 
 /// One call of a marked tool.
 #[derive(Clone)]
@@ -72,7 +88,11 @@ impl CallersOwn {
         let asked_by_it = ops::post_message(graph, principal, "Which reader?", MessagePriority::Next, to(by)).await?;
         let intention = intentions::create(graph, principal, "No reader waits", String::new(), None).await?;
         intentions::assign(graph, principal, &intention, principal).await?;
-        Ok(CallersOwn { principal, task, asked_of_it, asked_by_it, intention: intention.0.id() })
+        let memory = match graph.get::<PrincipalView>(principal).await?.kind()? {
+            PrincipalKind::Agent => Some(learned(graph, principal).await?),
+            PrincipalKind::Human => None,
+        };
+        Ok(CallersOwn { principal, task, asked_of_it, asked_by_it, intention: intention.0.id(), memory })
     }
 }
 
@@ -94,8 +114,8 @@ impl MarkedToolCall {
     /// The arguments for a caller with `own` of its own, or for one that has nothing.
     pub fn arguments(&self, own: Option<&CallersOwn>) -> Map<String, Value> {
         let mut arguments = self.arguments.clone();
-        if let (Some(names), Some(own)) = (self.names_own, own) {
-            arguments.insert("id".into(), json!(names(own)));
+        if let Some(id) = self.names_own.zip(own).and_then(|(names, own)| names(own)) {
+            arguments.insert("id".into(), json!(id));
         }
         arguments
     }
@@ -104,7 +124,7 @@ impl MarkedToolCall {
     /// nothing: a call that returned early on nothing did not come to what it might have written.
     pub fn assert_found(&self, answer: &Value, own: Option<&CallersOwn>) {
         let answer = answer.to_string();
-        let shows_own = own.into_iter().flat_map(|own| self.shows_own.iter().map(|one| one(own)));
+        let shows_own = own.into_iter().flat_map(|own| self.shows_own.iter().filter_map(|one| one(own)));
         for shown in self.shows.iter().cloned().chain(shows_own) {
             assert!(answer.contains(&shown), "{} did not come to {shown}: {answer}", self.tool);
         }
@@ -134,9 +154,12 @@ impl MarkedToolArguments {
         };
         let decision = ops::create_decision(graph, by, decision).await?;
         let (intention, _) = intentions::create(graph, by, "Readers keep their place", String::new(), None).await?;
-        let [task, message, scope, decision, intention, by] =
-            [task, message, scope, decision, intention.id(), by].map(|id| id.to_base64());
-        Ok(MarkedToolArguments { project, task, message, scope, decision, intention, by })
+        let (role, subject) = (Some(AgentRole::Implementer), Some("zed9:s1/main"));
+        let another = ops::add_principal(graph, "impl-zed", role, None, None, None, subject).await?;
+        let memory = learned(graph, another).await?;
+        let [task, message, scope, decision, intention, memory, by] =
+            [task, message, scope, decision, intention.id(), memory, by].map(|id| id.to_base64());
+        Ok(MarkedToolArguments { project, task, message, scope, decision, intention, memory, by })
     }
 
     /// Calls of each of `tools` that is marked read-only, which between them give every argument it offers. A
@@ -170,16 +193,18 @@ impl MarkedToolArguments {
     }
 
     fn calls_of(&self, tool: &str) -> Option<Vec<MarkedToolCall>> {
-        let MarkedToolArguments { project, task, message, scope, decision, intention, by } = self;
-        const PRINCIPAL: Own = |own| own.principal.to_base64();
-        const TASK: Own = |own| own.task.to_base64();
-        const ASKED_OF_IT: Own = |own| own.asked_of_it.to_base64();
-        const ASKED_BY_IT: Own = |own| own.asked_by_it.to_base64();
-        const INTENTION: Own = |own| own.intention.to_base64();
+        let MarkedToolArguments { project, task, message, scope, decision, intention, memory, by } = self;
+        const PRINCIPAL: Own = |own| Some(own.principal.to_base64());
+        const TASK: Own = |own| Some(own.task.to_base64());
+        const ASKED_OF_IT: Own = |own| Some(own.asked_of_it.to_base64());
+        const ASKED_BY_IT: Own = |own| Some(own.asked_by_it.to_base64());
+        const INTENTION: Own = |own| Some(own.intention.to_base64());
+        const MEMORY: Own = |own| own.memory.map(|id| id.to_base64());
+        const ATTACHED: Own = |own| own.memory.map(|_| r#""attached_to_you":true"#.into());
         // A notification, which the context lists by its words.
-        const TOLD: Own = |_| format!("asked you “{QUESTION}”");
+        const TOLD: Own = |_| Some(format!("asked you “{QUESTION}”"));
         // What a search says it goes by of the caller's own: the questions it has and the intention it holds.
-        const ACTIVE: Own = |_| "with 2 questions and 1 intention active in your session".into();
+        const ACTIVE: Own = |_| Some("with 2 questions and 1 intention active in your session".into());
         // Every tool but these two takes the project the call works in.
         let in_project = !["project_list", "help"].contains(&tool);
         let with = |arguments: Value| {
@@ -241,6 +266,18 @@ impl MarkedToolArguments {
                 with(json!({"id": intention})).shows(&[intention]),
                 with(json!({"id": intention})).naming_own(INTENTION),
             ],
+            "memory_list" => vec![
+                with(json!({})).shows_own(&[MEMORY, ATTACHED]),
+                with(json!({"session": true})).shows_own(&[MEMORY, ATTACHED]),
+                with(json!({"all": true})).shows(&[memory]).shows_own(&[MEMORY, ATTACHED]),
+            ],
+            "memory_show" => vec![
+                with(json!({"id": memory})).shows(&[memory, r#""attached_to_you":false"#]),
+                with(json!({"id": memory})).naming_own(MEMORY).shows_own(&[MEMORY, ATTACHED]),
+            ],
+            "session_fading" => {
+                vec![with(json!({})).shows_own(&[TASK, ASKED_OF_IT, ASKED_BY_IT, INTENTION, MEMORY])]
+            }
             "inbox" => vec![
                 with(json!({})).shows_own(&[TASK, ASKED_OF_IT]),
                 with(json!({"for": "me", "unread": true})).shows_own(&[TASK, ASKED_OF_IT]),
@@ -265,7 +302,7 @@ impl MarkedToolArguments {
     }
 
     /// The ids of the records it is of.
-    pub fn ids(&self) -> [&str; 5] {
-        [&self.task, &self.message, &self.scope, &self.decision, &self.intention]
+    pub fn ids(&self) -> [&str; 6] {
+        [&self.task, &self.message, &self.scope, &self.decision, &self.intention, &self.memory]
     }
 }
