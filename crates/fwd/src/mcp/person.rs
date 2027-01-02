@@ -89,7 +89,7 @@ mod tests {
     use ankurah_storage_sqlite::{SqliteConnectionManager, SqliteStorageEngine};
     use fwd_core::model::AgentRole;
     use fwd_core::{ops, routing, signed_in};
-    use serde_json::{json, Value};
+    use serde_json::{json, Map, Value};
     use std::sync::Arc;
 
     const PAGE: &str = "https://web.example.com/";
@@ -238,9 +238,21 @@ mod tests {
         })
     }
 
+    /// Why a tool marked read-only answers a person nothing, by whether they have a principal, where it does so:
+    /// a memory is attached to an agent, and an agent alone has a session.
+    fn refused(tool: &str, arguments: &Map<String, Value>, has_principal: bool) -> Option<&'static str> {
+        match (tool, has_principal) {
+            ("session_fading", true) => Some("no session is known"),
+            ("memory_list", true) if arguments.contains_key("session") => Some("no session is known"),
+            ("session_fading", false) => Some("Entity not found"),
+            ("memory_list" | "memory_show", false) => Some("is no principal of a project the node holds"),
+            _ => None,
+        }
+    }
+
     /// Each tool the hosted endpoint marks read-only is called by a person who has a principal, with something of
     /// their own for the tool to find, whose stamp or whose notification would show, and by one who has none,
-    /// whose principal would: no record of the store is changed, and none is made but a definition of the
+    /// whose principal would: whether it answers or refuses them, no record of the store is changed, and none is made but a definition of the
     /// database's own, an active hour no more than any other, since a person's call is of no agent's session.
     #[test]
     fn a_tool_marked_read_only_writes_nothing_for_a_person() -> Result<()> {
@@ -268,7 +280,11 @@ mod tests {
                 for call in &calls {
                     let (tool, arguments) = (&call.tool, call.arguments(own));
                     let answer = garden.operations.call(&garden.hosting, caller, tool, &arguments).await.result;
-                    call.assert_found(&answer.unwrap_or_else(|why| panic!("{tool} was refused: {why}")), own);
+                    match (refused(tool, &arguments, own.is_some()), answer) {
+                        (None, Ok(answer)) => call.assert_found(&answer, own),
+                        (Some(why), Err(refusal)) => assert!(refusal.contains(why), "{tool}: {refusal}"),
+                        (_, answer) => panic!("{tool} {} answered {answer:?}", json!(arguments)),
+                    }
                     let after = garden.records().await?;
                     let wrote = differing(&before, &after);
                     let what = format!("{tool} {}, marked read-only, wrote these records", json!(arguments));
