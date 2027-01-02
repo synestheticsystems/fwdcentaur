@@ -6,8 +6,9 @@
 //! What a command given no name meets while the thread is no principal at work is in bare.rs, what a
 //! thread's own `fwd context` shows in context.rs, what its command given `--format hook` does in hook.rs,
 //! and what a shell that names but half a thread is refused in half.rs. Each test runs the CLI against a
-//! scratch daemon of its own, which hosts two projects, alpha and beta, that the person `tester` made. The
-//! same threads at the daemon's MCP endpoint are in mcp.rs.
+//! scratch daemon of its own, which hosts two projects, alpha and beta, that the person `tester` made, and
+//! reads what the command itself says on standard error, not its node's log (node_log.rs). The same threads
+//! at the daemon's MCP endpoint are in mcp.rs.
 
 mod bare;
 mod context;
@@ -15,6 +16,7 @@ mod context;
 mod environment;
 mod half;
 mod hook;
+mod node_log;
 mod told;
 
 use anyhow::{anyhow, Result};
@@ -58,11 +60,12 @@ fn subject(session: &str, thread: &str) -> String {
     format!("codex:{session}/{thread}")
 }
 
-/// How a command ended, and all it printed.
+/// How a command ended, and what it printed.
 #[derive(Debug, PartialEq)]
 struct Ended {
     status: Option<i32>,
     out: String,
+    /// What it said on standard error, without the lines of its node's log ([`node_log`]).
     err: String,
 }
 
@@ -76,7 +79,7 @@ impl Ended {
         Ok(Ended {
             status: out.status.code(),
             out: String::from_utf8(out.stdout)?,
-            err: String::from_utf8(out.stderr)?,
+            err: node_log::without_it(&String::from_utf8(out.stderr)?),
         })
     }
 }
