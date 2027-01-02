@@ -2,10 +2,9 @@
 
 use crate::keeping::derived_file::{says_that_the_file_is_damaged, NotOpened};
 use fwd_core::search_contract::modules::embedder::Fingerprint;
-use fwd_core::search_contract::modules::vector_index::VectorIndexError;
+use fwd_core::search_contract::modules::vector_index::{NotGiven, VectorIndexError};
 use rusqlite::{ffi, ErrorCode};
 use std::fmt::Display;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -116,11 +115,9 @@ impl VectorTableError {
     /// What the system did not give, where that is why.
     fn not_given(&self) -> Option<NotGiven> {
         match self {
-            VectorTableError::Folder { source, .. } | VectorTableError::Lock { source, .. } => {
-                NotGiven::by_the_systems_number(source)
-            }
+            VectorTableError::Folder { source, .. } | VectorTableError::Lock { source, .. } => NotGiven::by(source),
             VectorTableError::Open { source, .. } | VectorTableError::Sqlite { source, .. } => {
-                NotGiven::by_sqlites_code(source)
+                not_given_by_sqlites_code(source)
             }
             VectorTableError::FailedWhileOpen { .. }
             | VectorTableError::NotATableOfVectors { .. }
@@ -134,42 +131,22 @@ impl VectorTableError {
     }
 }
 
-/// What the system did not give to the table, for which the contract of a vector index has a case each.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NotGiven {
-    Room,
-    /// A right to a file, one more open file, or a write to a disk that can only be read.
-    SomethingElse,
-}
-
-impl NotGiven {
-    /// SQLite passes no number of the system's on. It sorts what the system says into codes of its own.
-    fn by_sqlites_code(error: &rusqlite::Error) -> Option<NotGiven> {
-        let error = error.sqlite_error()?;
-        match (error.code, error.extended_code) {
-            // Of the two files beside a database in WAL mode, the one that is shared as memory has a code for itself
-            // when it cannot be made longer.
-            (ErrorCode::DiskFull, _) | (_, ffi::SQLITE_IOERR_SHMSIZE) => Some(NotGiven::Room),
-            // The other codes for a file that can only be read are of one that another process has to bring in order,
-            // or that is no longer the one at its path.
-            (ErrorCode::ReadOnly, ffi::SQLITE_READONLY | ffi::SQLITE_READONLY_DIRECTORY)
-            | (ErrorCode::PermissionDenied | ErrorCode::CannotOpen, _) => Some(NotGiven::SomethingElse),
-            _ => None,
-        }
-    }
-
-    fn by_the_systems_number(error: &io::Error) -> Option<NotGiven> {
-        /// More open files than the system gives to all, and than it gives to one process, on Linux and on macOS alike.
-        /// The standard library has no name for either.
-        const TOO_MANY_OPEN_FILES: [i32; 2] = [23, 24];
-        match error.kind() {
-            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Some(NotGiven::Room),
-            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => Some(NotGiven::SomethingElse),
-            _ => {
-                let is_of_open_files = |number| TOO_MANY_OPEN_FILES.contains(&number);
-                error.raw_os_error().is_some_and(is_of_open_files).then_some(NotGiven::SomethingElse)
-            }
-        }
+/// What the system did not give, where SQLite gave this error. SQLite passes no number of the system's on, and sorts what
+/// the system says into codes of its own.
+///
+/// It has one code for a file that may not be opened, whatever the system's reason: a folder that stands at the path, or
+/// a disk with no room for a new file, comes to that one too.
+fn not_given_by_sqlites_code(error: &rusqlite::Error) -> Option<NotGiven> {
+    let error = error.sqlite_error()?;
+    match (error.code, error.extended_code) {
+        // Of the two files beside a database in WAL mode, the one that is shared as memory has a code for itself when it
+        // cannot be made longer.
+        (ErrorCode::DiskFull, _) | (_, ffi::SQLITE_IOERR_SHMSIZE) => Some(NotGiven::Room),
+        // The other codes for a file that can only be read are of one that another process has to bring in order, or that
+        // is no longer the one at its path.
+        (ErrorCode::ReadOnly, ffi::SQLITE_READONLY | ffi::SQLITE_READONLY_DIRECTORY)
+        | (ErrorCode::PermissionDenied | ErrorCode::CannotOpen, _) => Some(NotGiven::SomethingElse),
+        _ => None,
     }
 }
 
@@ -187,11 +164,7 @@ pub(super) fn vector_index_error(why: Arc<VectorTableError>) -> VectorIndexError
         VectorTableError::FailedWhileOpen { path, source: VectorIndexError::RefusedByTheSystem { what, .. } } => {
             VectorIndexError::refused_by_the_system(was_closed(path, what), why.clone())
         }
-        _ => match why.not_given() {
-            Some(NotGiven::Room) => VectorIndexError::no_room(why.to_string(), why),
-            Some(NotGiven::SomethingElse) => VectorIndexError::refused_by_the_system(why.to_string(), why),
-            None => VectorIndexError::failed(why.to_string(), why),
-        },
+        _ => VectorIndexError::of(why.not_given(), why.to_string(), why),
     }
 }
 
@@ -231,8 +204,6 @@ mod tests {
 
     #[test]
     fn what_the_system_did_not_give_is_told_by_sqlites_code_and_by_the_systems_number() {
-        const DISK_IS_FULL: i32 = 28;
-        const QUOTA_IS_USED_UP: i32 = if cfg!(target_os = "macos") { 69 } else { 122 };
         let path = || PathBuf::from("/a/search/vectors.sqlite");
         let of_sqlite = |code| rusqlite::Error::SqliteFailure(ffi::Error::new(code), None);
         for (code, expected) in [
@@ -256,20 +227,13 @@ mod tests {
                 assert_eq!(case(&error), expected, "{code}: {error}");
             }
         }
-        for (numbers, expected) in [
-            (&[DISK_IS_FULL, QUOTA_IS_USED_UP][..], "no room"),
-            // No right to change a file or to open one, a disk that can only be read, too many open files.
-            (&[1, 13, 30, 23, 24], "refused"),
-            // No such file, and a disk that gives an error.
-            (&[2, 5], "failed"),
-        ] {
-            for number in numbers {
-                let source = || io::Error::from_raw_os_error(*number);
-                let folder = VectorTableError::Folder { folder: path(), source: source() };
-                for why in [folder, VectorTableError::Lock { path: path(), source: source() }] {
-                    let error = vector_index_error(Arc::new(why));
-                    assert_eq!(case(&error), expected, "{number}: {error}");
-                }
+        // A disk that is full, a right that is not given, and a file that is gone.
+        for (number, expected) in [(28, "no room"), (13, "refused"), (2, "failed")] {
+            let source = || std::io::Error::from_raw_os_error(number);
+            let folder = VectorTableError::Folder { folder: path(), source: source() };
+            for why in [folder, VectorTableError::Lock { path: path(), source: source() }] {
+                let error = vector_index_error(Arc::new(why));
+                assert_eq!(case(&error), expected, "{number}: {error}");
             }
         }
     }

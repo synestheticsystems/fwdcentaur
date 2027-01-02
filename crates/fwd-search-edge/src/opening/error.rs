@@ -3,9 +3,8 @@
 //! An opening empties its folder and makes a new store in it. So it never meets an error of a store that an earlier run
 //! left, and none of these errors says that the folder is damaged.
 
-use crate::reason::Reason;
 use crate::store::Fault;
-use fwd_core::search_contract::modules::vector_index::VectorIndexError;
+use fwd_core::search_contract::modules::vector_index::{NotGiven, VectorIndexError};
 use std::error::Error;
 use std::path::PathBuf;
 
@@ -76,20 +75,24 @@ impl OpeningError {
         }
     }
 
-    /// The error of an opening that could not do `what`, for this reason.
-    pub(crate) fn of(reason: Reason, what: String, cause: impl Into<Box<dyn Error + Send + Sync>>) -> OpeningError {
+    /// The error of an opening that could not do `what`, by what the system did not give it, if that is why.
+    pub(crate) fn of(
+        not_given: Option<NotGiven>,
+        what: String,
+        cause: impl Into<Box<dyn Error + Send + Sync>>,
+    ) -> OpeningError {
         let cause = cause.into();
-        match reason {
-            Reason::NoRoom => OpeningError::NoRoom { what, cause },
-            Reason::TheSystem => OpeningError::RefusedByTheSystem { what, cause },
-            Reason::Unknown => OpeningError::Failed { what, cause },
+        match not_given {
+            Some(NotGiven::Room) => OpeningError::NoRoom { what, cause },
+            Some(NotGiven::SomethingElse) => OpeningError::RefusedByTheSystem { what, cause },
+            None => OpeningError::Failed { what, cause },
         }
     }
 }
 
 impl From<Fault> for OpeningError {
     fn from(fault: Fault) -> OpeningError {
-        OpeningError::of(fault.reason(), fault.what(), fault)
+        OpeningError::of(fault.not_given(), fault.what(), fault)
     }
 }
 

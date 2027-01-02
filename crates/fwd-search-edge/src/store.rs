@@ -11,13 +11,13 @@
 
 use crate::facts;
 use crate::question::Question;
-use crate::reason::Reason;
+use crate::reason;
 use crate::settings;
 #[cfg(debug_assertions)]
 use crate::staged::{self, Place};
 use fwd_core::search_contract::bounds::SearchedKind;
 use fwd_core::search_contract::modules::vector::Vector;
-use fwd_core::search_contract::modules::vector_index::{VectorFacts, VectorIndexError};
+use fwd_core::search_contract::modules::vector_index::{NotGiven, VectorFacts, VectorIndexError};
 use qdrant_edge::external::serde_json::Value;
 use qdrant_edge::{
     EdgeShard, Payload, PayloadOps, PointId, PointInsertOperations, PointOperations, PointStruct,
@@ -91,22 +91,19 @@ impl Fault {
         format!("the vector index {}", self.during.failed())
     }
 
-    /// What it came from. A panic is never put down to anything, whatever it says, since nobody knows what it broke off.
-    pub fn reason(&self) -> Reason {
+    /// What the system did not give, where it came of that. A panic is never put down to anything, whatever it says, since
+    /// nobody knows what it broke off.
+    pub fn not_given(&self) -> Option<NotGiven> {
         match self.is_panic {
-            true => Reason::Unknown,
-            false => Reason::told_by(&self.said),
+            true => None,
+            false => reason::not_given(&self.said),
         }
     }
 }
 
 impl From<Fault> for VectorIndexError {
     fn from(fault: Fault) -> VectorIndexError {
-        match fault.reason() {
-            Reason::NoRoom => VectorIndexError::no_room(fault.what(), fault),
-            Reason::TheSystem => VectorIndexError::refused_by_the_system(fault.what(), fault),
-            Reason::Unknown => VectorIndexError::failed(fault.what(), fault),
-        }
+        VectorIndexError::of(fault.not_given(), fault.what(), fault)
     }
 }
 
@@ -338,8 +335,8 @@ mod tests {
         }
         // Nobody knows what it broke off, though it may say that the disk is full.
         let said = std::io::Error::from_raw_os_error(28).to_string();
-        for (is_panic, reason) in [(false, Reason::NoRoom), (true, Reason::Unknown)] {
-            assert_eq!(Fault { during: Call::Put, is_panic, said: said.clone() }.reason(), reason);
+        for (is_panic, not_given) in [(false, Some(NotGiven::Room)), (true, None)] {
+            assert_eq!(Fault { during: Call::Put, is_panic, said: said.clone() }.not_given(), not_given);
         }
         // Nothing holds the store back from being closed, and a panic there ends no thread either.
         at_next(folder.path(), Place::Before(Call::Close), Happens::Panics);

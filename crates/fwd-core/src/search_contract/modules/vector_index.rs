@@ -55,6 +55,7 @@ use super::embedder::Fingerprint;
 use super::vector::{NotFinite, Vector};
 use crate::search_contract::bounds::{Candidate, CandidateBounds, SearchedKind};
 use std::error::Error;
+use std::io;
 
 #[cfg(feature = "test-support")]
 pub mod suite;
@@ -269,6 +270,20 @@ pub enum VectorIndexError {
 }
 
 impl VectorIndexError {
+    /// That an index could not do `what`, by the case of what the system did not give it, and as a failure where it
+    /// lacked nothing of the system's.
+    pub fn of(
+        not_given: Option<NotGiven>,
+        what: impl Into<String>,
+        cause: impl Into<Box<dyn Error + Send + Sync>>,
+    ) -> VectorIndexError {
+        match not_given {
+            Some(NotGiven::Room) => VectorIndexError::no_room(what, cause),
+            Some(NotGiven::SomethingElse) => VectorIndexError::refused_by_the_system(what, cause),
+            None => VectorIndexError::failed(what, cause),
+        }
+    }
+
     pub fn no_room(what: impl Into<String>, cause: impl Into<Box<dyn Error + Send + Sync>>) -> VectorIndexError {
         VectorIndexError::NoRoom { what: what.into(), cause: cause.into() }
     }
@@ -285,9 +300,55 @@ impl VectorIndexError {
     }
 }
 
+/// What the system did not give, by the two cases that [`VectorIndexError`] has for it. Every module that keeps vectors
+/// sorts the system's errors by this, so that each means the same by either case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotGiven {
+    /// The disk is full, or what this user may have of it is.
+    Room,
+    /// A right to a file, one more open file, or a write to a disk that can only be read.
+    SomethingElse,
+}
+
+impl NotGiven {
+    /// What was not given where the system gave this error, and nothing where the error is not of that kind. A file that is
+    /// gone, or that the disk does not give back, tells of what an index holds.
+    pub fn by(error: &io::Error) -> Option<NotGiven> {
+        /// More open files than the system gives to all, and than it gives to one process, on Linux and on macOS alike.
+        /// The standard library has no name for either.
+        const TOO_MANY_OPEN_FILES: [i32; 2] = [23, 24];
+        match error.kind() {
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Some(NotGiven::Room),
+            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => Some(NotGiven::SomethingElse),
+            _ => {
+                let is_of_open_files = |number| TOO_MANY_OPEN_FILES.contains(&number);
+                error.raw_os_error().is_some_and(is_of_open_files).then_some(NotGiven::SomethingElse)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_system_did_not_give_is_told_by_its_number() {
+        const DISK_IS_FULL: i32 = 28;
+        const QUOTA_IS_USED_UP: i32 = if cfg!(target_os = "macos") { 69 } else { 122 };
+        for (numbers, expected) in [
+            (&[DISK_IS_FULL, QUOTA_IS_USED_UP][..], Some(NotGiven::Room)),
+            // No right to change a file or to open one, a disk that can only be read, too many open files.
+            (&[1, 13, 30, 23, 24], Some(NotGiven::SomethingElse)),
+            // No such file, a disk that gives an error when it is read, and no memory.
+            (&[2, 5, 12], None),
+        ] {
+            for number in numbers {
+                let error = io::Error::from_raw_os_error(*number);
+                assert_eq!(NotGiven::by(&error), expected, "{number}: {error}");
+            }
+        }
+    }
 
     #[test]
     fn what_was_read_is_given_to_the_last_bit_unless_it_is_no_vector() {

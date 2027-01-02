@@ -5,57 +5,26 @@
 //! is the same whatever the words around it. So an error is told by that number, and by words in the one case in which the
 //! database refuses by itself and asks no system. **No other place in this crate reads what the database says.**
 
+use fwd_core::search_contract::modules::vector_index::NotGiven;
 use std::io;
-
-/// What an error came from, as far as somebody can do something about it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Reason {
-    /// There is no room on the disk, or less than the database asks for before it begins.
-    NoRoom,
-    /// The system refused something else: a right that this process does not have, a file more than it may open, a
-    /// write to a disk that can only be read.
-    TheSystem,
-    /// Nothing that this module knows.
-    Unknown,
-}
 
 /// How the sentence begins with which the database refuses to build its graph where the disk has less room free than twice
 /// what it builds from takes. It works that out by itself before it writes anything (`optimize`), so the system gives no
-/// error and there is no number.
+/// error and there is no number. A test on a small volume has the database say it (`opening/tests/on_a_small_volume.rs`).
 const REFUSES_TO_BUILD: &str = "Not enough space available for optimization";
 
 /// What stands before the number of an error of the system: in its sentence, and in its debug form, which the database's
 /// log of operations passes on.
 const BEFORE_A_NUMBER: [&str; 2] = ["(os error ", "Os { code: "];
 
-/// The system's numbers for more open files than it gives to all and than it gives to one process, on Linux and on macOS
-/// alike. The standard library has no name for either.
-const TOO_MANY_OPEN_FILES: [i32; 2] = [23, 24];
-
-impl Reason {
-    /// What an error of the database came from that says `said`.
-    pub fn told_by(said: &str) -> Reason {
-        if said.contains(REFUSES_TO_BUILD) {
-            return Reason::NoRoom;
-        }
-        let reasons: Vec<Reason> = systems_errors(said).map(|error| Reason::of(&error)).collect();
-        // Where the database says one error within another, want of room is told before the rest.
-        let told = [Reason::NoRoom, Reason::TheSystem].into_iter().find(|reason| reasons.contains(reason));
-        told.unwrap_or(Reason::Unknown)
+/// What the system did not give, where an error of the database says so in `said`.
+pub(crate) fn not_given(said: &str) -> Option<NotGiven> {
+    if said.contains(REFUSES_TO_BUILD) {
+        return Some(NotGiven::Room);
     }
-
-    /// What an error came from that this module met by itself.
-    pub fn of(error: &io::Error) -> Reason {
-        match error.kind() {
-            // The disk is full, or what this user may have of it is.
-            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Reason::NoRoom,
-            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => Reason::TheSystem,
-            _ if error.raw_os_error().is_some_and(|number| TOO_MANY_OPEN_FILES.contains(&number)) => Reason::TheSystem,
-            // A file that is gone, or that the disk does not give back: then something is wrong with what the index
-            // holds.
-            _ => Reason::Unknown,
-        }
-    }
+    let not_given: Vec<NotGiven> = systems_errors(said).filter_map(|error| NotGiven::by(&error)).collect();
+    // Where the database says one error within another, want of room is told before the rest.
+    [NotGiven::Room, NotGiven::SomethingElse].into_iter().find(|one| not_given.contains(one))
 }
 
 /// The errors of the system whose numbers stand in `said`.
@@ -68,14 +37,6 @@ fn systems_errors(said: &str) -> impl Iterator<Item = io::Error> + '_ {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const DISK_IS_FULL: i32 = 28;
-    const QUOTA_IS_USED_UP: i32 = if cfg!(target_os = "macos") { 69 } else { 122 };
-    /// To change a file that is another's, to open one, and to write on a disk that can only be read.
-    const NO_RIGHT: [i32; 3] = [1, 13, 30];
-    const TOO_MANY_FILES_ARE_OPEN: [i32; 2] = [23, 24];
-    /// No such file, and a disk that gives an error when it is read.
-    const NOT_THE_SYSTEMS: [i32; 2] = [2, 5];
 
     /// Each form in which the database passes an error of the system on, around the error of this number. What stands
     /// beside the error is the database's. The error itself is written by the standard library, as it is there.
@@ -102,14 +63,10 @@ mod tests {
 
     #[test]
     fn an_error_of_the_system_is_told_by_its_number_whatever_stands_around_it() {
-        for (numbers, reason) in [
-            (&[DISK_IS_FULL, QUOTA_IS_USED_UP][..], Reason::NoRoom),
-            (&NO_RIGHT, Reason::TheSystem),
-            (&TOO_MANY_FILES_ARE_OPEN, Reason::TheSystem),
-            (&NOT_THE_SYSTEMS, Reason::Unknown),
-        ] {
-            for said in numbers.iter().flat_map(|number| as_the_database_says_it(*number)) {
-                assert_eq!(Reason::told_by(&said), reason, "{said}");
+        // A disk that is full, a right that is not given, and a file that is gone.
+        for (number, expected) in [(28, Some(NotGiven::Room)), (13, Some(NotGiven::SomethingElse)), (2, None)] {
+            for said in as_the_database_says_it(number) {
+                assert_eq!(not_given(&said), expected, "{said}");
             }
         }
     }
@@ -118,7 +75,7 @@ mod tests {
     fn the_databases_own_refusal_of_a_building_is_told_by_its_words() {
         let said =
             "Service runtime error: Not enough space available for optimization, needed: 9.17 MiB, available: 4.93 MiB";
-        assert_eq!(Reason::told_by(said), Reason::NoRoom);
+        assert_eq!(not_given(said), Some(NotGiven::Room));
     }
 
     #[test]
@@ -129,7 +86,7 @@ mod tests {
             "a path with (os error in it",
             "Service runtime error: No version for point 28",
         ] {
-            assert_eq!(Reason::told_by(said), Reason::Unknown, "{said}");
+            assert_eq!(not_given(said), None, "{said}");
         }
     }
 }

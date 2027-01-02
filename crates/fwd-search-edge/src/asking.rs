@@ -1,7 +1,6 @@
 //! Asking the index: the half of the contract that any number of searches share, by one handle.
 
 use crate::question::InReach;
-use crate::reason::Reason;
 use crate::store::{Call, Fault};
 use crate::vector_index::{VectorIndex, CLOSED};
 use fwd_core::search_contract::bounds::{Candidate, CandidateBounds};
@@ -93,9 +92,9 @@ impl NearestVectors for AskedIndex {
                     // The store is of no use any more, and so are the others that stand in it.
                     Err(fault) if fault.is_panic => Err(fault.into()),
                     // The database says so of the one that it was asked for.
-                    Err(fault) => match fault.reason() {
-                        Reason::Unknown => Ok(ReadBack::CannotBeRead(fault.to_string())),
-                        Reason::NoRoom | Reason::TheSystem => Err(fault.into()),
+                    Err(fault) => match fault.not_given() {
+                        None => Ok(ReadBack::CannotBeRead(fault.to_string())),
+                        Some(_) => Err(fault.into()),
                     },
                 }
             };

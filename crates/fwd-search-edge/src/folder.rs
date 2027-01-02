@@ -11,8 +11,8 @@
 //! and two processes would then work on one store.
 
 use crate::opening::OpeningError;
-use crate::reason::Reason;
 use fwd_core::daemon::try_lock;
+use fwd_core::search_contract::modules::vector_index::NotGiven;
 use std::fs::{self, DirEntry, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -102,7 +102,7 @@ impl Folder {
                 match fs::rename(entry.path(), &being_emptied) {
                     // A disk that is quite full has no room even for another name. Whoever empties the folder may want
                     // just that room, and the right to change it has been looked at by then.
-                    Err(error) if Reason::of(&error) == Reason::NoRoom => {
+                    Err(error) if NotGiven::by(&error) == Some(NotGiven::Room) => {
                         fs::remove_dir_all(entry.path())?;
                         continue;
                     }
@@ -138,7 +138,7 @@ fn locked(folder: &Path) -> Result<File, OpeningError> {
 /// The error of an opening that did not get as far as the database.
 fn failed(folder: &Path, could_not: &str, cause: io::Error) -> OpeningError {
     let what = format!("the vector index in {} {could_not}", folder.display());
-    OpeningError::of(Reason::of(&cause), what, cause)
+    OpeningError::of(NotGiven::by(&cause), what, cause)
 }
 
 #[cfg(test)]
