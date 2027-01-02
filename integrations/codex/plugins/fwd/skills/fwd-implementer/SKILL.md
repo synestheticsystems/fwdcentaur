@@ -14,7 +14,7 @@ The fwd plugin's tools are the fwd CLI's commands, served by the fwd daemon on t
 - **Project.** Every project tool takes `project`, the project's name; pass it on every call (`project_list` lists the projects this machine knows). Nothing infers it from your working directory.
 - **Scope.** Pass `scope` (a scope id) on calls that work in one, such as `task next` and `task start`, when your brief or task names it: the tools have no checkout, so a branch cannot select it for you.
 - **You.** Codex tells the daemon which thread is calling, and the daemon acts as the principal bound to that thread. No tool takes a user to act as, and nothing you put in a call's arguments changes who you are.
-- **The CLI in a shell** knows a command as your thread's where `fwd whoami` there shows your thread under `codex_thread`. Where that is null, as in a Codex started from a Claude Code session, type `--as <your name>` on every command. Where it is shown, a command with neither `--as` nor `FWD_AS` acts as your thread's principal in the project it runs in; while that is missing or retired, its writes are refused. So name yourself (below) first. `--as` and `FWD_AS` bind nothing: use `--as` for scratch daemons (below).
+- **The CLI in a shell** knows a command as your thread's where `fwd whoami` there shows your thread under `codex_thread`. Where that is null, as in a Codex started from a Claude Code session, type `--as <your name>` on every command. Where shown, a command with neither `--as` nor `FWD_AS` acts as your thread's principal in the project it runs in; while that is missing or retired, its writes are refused: name yourself (below), or come back, first. `--as` and `FWD_AS` bind nothing: use `--as` for scratch daemons (below).
 
 ## Start
 
