@@ -82,7 +82,7 @@ pub(super) async fn who_searches(app: &App) -> Result<WhoSearches> {
 /// known.
 ///
 /// A command that carries an agent is that agent's search, by the name of the principal bound to it in the project, a
-/// retired one's too, and by none where none is.
+/// retired one's too, and by none where none is, as it is when a thread calls the tool.
 ///
 /// What the person has in hand would bias the search of an agent of theirs. So a command that acts as no one is never
 /// taken for its `me`, which is the person then, or nobody at all. And where the person only stands in for a caller

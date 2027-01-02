@@ -484,6 +484,10 @@ enum Command {
         #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
         count: Option<u64>,
     },
+    /// What you hold, in every project: your intentions, the questions, tasks and notifications that
+    /// wait on you, and your memories. Where no hook runs it for you, call it first, as each chat or
+    /// context starts.
+    ///
     /// What the agent that runs it holds, in one read: for each principal bound to it, in every
     /// project of the node, the questions that wait on it and those it asked, the tasks assigned to
     /// it, its unread notifications and the ready tasks it could start; then the memories attached to
@@ -1739,17 +1743,21 @@ enum SessionCommand {
         follow: bool,
     },
     /// What a session's agents hold, of any project, each thing with its age: how many of the session's
-    /// active hours have begun since the session last used it, and some more where that use is a mention,
-    /// which weighs less than work or a touch and makes no thing stand. With it go the hours of the clock
-    /// since that use, when the thing was last worked on, touched and mentioned, whether by its age it
-    /// stands, fades or is forgotten, and how many things of each kind do each. What could not be read is
-    /// not known, and is counted so. Nothing is hidden or ended for any of it, and no other command and no
-    /// page goes by it. It writes the active hour that an agent's own run of it opens, where it names no
-    /// session, and nothing else.
+    /// active hours have begun since its last use there, and more where that use is a mention; and whether
+    /// by that it stands, fades or is forgotten.
+    ///
+    /// Nothing is hidden or ended for it. The age is some hours more where the last use is a mention, which
+    /// weighs less than work or a touch and makes no thing stand. With it go the hours of the clock since
+    /// that use, when the thing was last worked on, touched and mentioned, and how many things of each kind
+    /// stand, fade and are forgotten. What could not be read is not known, and is counted so. No other
+    /// command and no page goes by any of it. It writes the active hour that an agent's own run of it
+    /// opens, where it names no session, and nothing else.
     #[command(hide = true)]
     Fading {
-        /// The session, as `fwd session view` takes one: its key, the id of any of its recorded
-        /// conversations, or its full id, `<issuer>:<key>`; your own where none is named.
+        /// The session, by its key, its full id `<issuer>:<key>`, or the id of one of its recorded
+        /// conversations; your own where none is named.
+        ///
+        /// It is named as `fwd session view` takes one.
         session: Option<String>,
     },
 }
@@ -1774,6 +1782,9 @@ struct App {
     /// The CLI's connection to the daemon; none where the daemon runs the command itself, which has
     /// no daemon to ask for the checkouts it has seen ([`App::client`]).
     client: Option<Client>,
+    /// The search index of the host that runs the command for an MCP caller; none where that keeps none, and for a
+    /// command of the CLI, which goes by what the daemon it joined says of its own ([`App::client`]).
+    kept_search_index: Option<mcp::KeptSearchIndex>,
     /// The port of the daemon the CLI joined, which `fwd whoami` prints; none where an MCP endpoint
     /// runs the command, which reaches its records through no port.
     daemon_port: Option<u16>,
@@ -2511,6 +2522,13 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 /// while any command runs under it: the reads of an intention overflowed what 2 MiB left them, which
 /// ended the daemon.
 const WORKER_STACK: usize = 8 * 1024 * 1024;
+
+/// Runs `test` on a worker of the process's own runtime ([`runtime`]), as the daemon runs an MCP call: for a test that
+/// calls a tool, which in a debug build may need the stack of such a worker and more than a test's own thread has.
+#[cfg(test)]
+fn on_a_worker(test: impl std::future::Future<Output = Result<()>> + Send + 'static) -> Result<()> {
+    runtime()?.block_on(async { tokio::spawn(test).await? })
+}
 
 /// What the process does, in the runtime [`main`] starts.
 async fn run_process() -> Result<()> {
@@ -3357,6 +3375,7 @@ async fn connect(
         daemon_port: Some(client.port),
         page: daemon_page(client.port),
         client: Some(client),
+        kept_search_index: None,
         out: Output::Stdout,
         me,
         me_handle,

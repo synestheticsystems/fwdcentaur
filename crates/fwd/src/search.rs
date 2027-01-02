@@ -5,8 +5,8 @@
 //! names (`former_ids`).
 //!
 //! The daemon keeps the search index, and a search only reads it (`file_of_words`): where it is the file of the daemon
-//! that the command joined (`words_keeper`), or else the search ends and says why there is no answer (`ended`). One whole
-//! search, from who asks to the printed lines, is `answering`.
+//! that the command joined, or that runs the command for an MCP caller (`words_keeper`), or else the search ends and
+//! says why there is no answer (`ended`). One whole search, from who asks to the printed lines, is `answering`.
 
 mod answering;
 mod ended;
@@ -29,7 +29,7 @@ use serde_json::json;
 /// value too many, and this is what it then shows.
 pub(crate) const USAGE: &str = "fwd search '<words>' [--limit <N>] [--kind <KIND>]... [--all-projects] [--explain]";
 
-/// The command's short help.
+/// The command's short help, which is all that the tool's catalog shows of it.
 pub(crate) const ABOUT: &str =
     "Find records by their words, in any state, a rejected or repealed one too. Use it before \
      you file or ask: it may be there already";
@@ -63,7 +63,8 @@ fn limit_help() -> String {
 
 /// What a search is asked for, which is all that a caller may say: who asks is never an argument.
 ///
-/// The short help of an option is a few words, since its name says what it does, and the long one says the rest.
+/// The short help of each is all that the tool's catalog shows of it. An option's is a few words, since its name says
+/// what it does, and the long one says the rest.
 #[derive(clap::Args, Clone, Debug)]
 pub(crate) struct SearchArgs {
     /// What to look for: words, a phrase between double quotes, a decision's number, or the start of an id.
@@ -102,17 +103,20 @@ fn from_one_up() -> RangedU64ValueParser<usize> {
     RangedU64ValueParser::new().range(1..)
 }
 
-/// A kind by its word, so that the help lists the words.
+/// A kind by its word, so that the help lists the words, and the tool's schema with it.
 fn a_kind() -> impl TypedValueParser<Value = SearchedKind> {
     let kind = |word: String| SearchedKind::of_word(&word).expect("the parser lets through the kinds' own words alone");
     PossibleValuesParser::new(SearchedKind::ALL.map(SearchedKind::word)).map(kind)
 }
 
 /// `fwd search`: prints the answer to what was `asked`. In JSON its lines are the same ones, so that whoever reads that
-/// has each caution the text has.
+/// has each caution the text has. The tool `search` of an MCP endpoint is this command too, and its answer the JSON.
 pub(crate) async fn search(app: &App, asked: &SearchArgs) -> Result<()> {
-    let Some(joined) = &app.client else { bail!("this host keeps no search index, so nothing can be searched here") };
-    let answer = answering::answer(app, joined, asked).await?;
+    let answer = match (&app.client, &app.kept_search_index) {
+        (Some(joined), _) => answering::answer(app, joined, asked).await?,
+        (None, Some(kept)) => answering::answer(app, kept, asked).await?,
+        (None, None) => bail!("this host keeps no search index, so nothing can be searched here"),
+    };
     if app.format == Format::Text {
         print!("{answer}");
         return Ok(());
