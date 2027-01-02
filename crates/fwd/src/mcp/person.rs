@@ -71,8 +71,10 @@ mod tests {
     use crate::mcp::{Endpoint, NoWake, Operations, Outcome};
     use ankurah::policy::DEFAULT_CONTEXT;
     use ankurah_storage_sqlite::SqliteStorageEngine;
+    use fwd_core::model::AgentRole;
     use fwd_core::{ops, signed_in};
     use serde_json::{json, Value};
+    use std::future::Future;
     use std::sync::Arc;
 
     const PAGE: &str = "https://web.example.com/";
@@ -171,6 +173,7 @@ mod tests {
             ("inbox", json!({}), json!([])),
             ("inbox", json!({"for": "me"}), json!([])),
             ("task_list", json!({"mine": true}), json!([])),
+            ("intention_list", json!({"active": true}), json!([])),
         ] {
             let read = garden.call(&ada, tool, args).await;
             assert_eq!(read.result, Ok(expected), "{tool}");
@@ -188,6 +191,37 @@ mod tests {
         Ok(())
     }
 
+    /// Runs `test` on a worker of the process's own runtime, which has the stack that an intention's tool needs
+    /// in a debug build (`crate::WORKER_STACK`) and a test's own thread has not.
+    fn on_a_worker(test: impl Future<Output = Result<()>> + Send + 'static) -> Result<()> {
+        crate::runtime()?.block_on(async { tokio::spawn(test).await? })
+    }
+
+    /// The three tools of the intentions and the build that are marked as only reading answer a person who has
+    /// a principal and one who has none, and make neither of them one.
+    #[test]
+    fn a_person_reads_the_intentions_and_what_the_build_can_do_and_is_made_no_one() -> Result<()> {
+        on_a_worker(async {
+            let garden = Garden::new().await?;
+            let ada = person("ada-record", "ada@example.com", None);
+            let bo = person("bo-record", "bo@example.com", None);
+            let args = json!({"title": "Readers keep their place", "words": "Never lost."});
+            let id = garden.answer(&bo, "intention_create", args).await["record"]["id"].clone();
+            garden.answer(&bo, "intention_assign", json!({"id": id})).await;
+            for (caller, active) in [(&ada, 0), (&bo, 1)] {
+                let shown = garden.answer(caller, "intention_show", json!({"id": id})).await;
+                assert_eq!((&shown["id"], &shown["words"]), (&id, &json!("Never lost.")));
+                assert_eq!(garden.answer(caller, "intention_list", json!({})).await, json!([shown]));
+                let held = garden.answer(caller, "intention_list", json!({"active": true})).await;
+                assert_eq!(held, json!(vec![shown; active]));
+                assert_eq!(garden.answer(caller, "capabilities", json!({})).await, crate::capabilities());
+            }
+            assert!(signed_in::principal(&garden.graph, "ada-record").await?.is_none(), "no read made her one");
+            assert_eq!(ops::principals(&garden.graph).await?.len(), 1, "nor him a second");
+            Ok(())
+        })
+    }
+
     /// An inbox asked for by a principal's name is that principal's, for a person who has none too.
     #[tokio::test]
     async fn a_person_with_no_principal_reads_the_inbox_they_name() -> Result<()> {
@@ -200,6 +234,25 @@ mod tests {
         let nobody = garden.call(&ada, "inbox", json!({"for": "nobody"})).await;
         assert!(nobody.result.is_err_and(|why| why.contains("nobody")));
         assert!(signed_in::principal(&garden.graph, "ada-record").await?.is_none());
+        Ok(())
+    }
+
+    /// Whether or not an agent is bound to the session it names: the refusal says nothing of that.
+    #[tokio::test]
+    async fn a_person_names_no_session_to_context() -> Result<()> {
+        let garden = Garden::new().await?;
+        let (ada, bo) = (person("ada-record", "ada@example.com", None), person("bo-record", "bo@example.com", None));
+        garden.answer(&bo, "task_create", json!({"title": "Plant beans"})).await;
+        let reviewer = Some(AgentRole::Reviewer);
+        ops::add_principal(&garden.graph, "rev-zed", reviewer, None, None, None, Some("zed9:s1/main")).await?;
+        for caller in [&ada, &bo] {
+            for session in ["s1", "zed9:s1", "s2"] {
+                let named = garden.call(caller, "context", json!({"session": session})).await;
+                let refused = "`context` takes no `session` here, where it reads what you hold yourself";
+                assert_eq!(named.result, Err(refused.to_string()), "{session}");
+            }
+        }
+        assert!(signed_in::principal(&garden.graph, "ada-record").await?.is_none(), "what was refused made no one");
         Ok(())
     }
 
