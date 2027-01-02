@@ -6,11 +6,11 @@
 use super::*;
 
 /// What ends each refusal of such a command, for a person who typed it.
-const A_PERSON: &str = "; a person typing in this shell gives `--as <their name>`\n";
-const ROLES: &str = "lead|triage|implementer|reviewer";
+pub(super) const A_PERSON: &str = "; a person typing in this shell gives `--as <their name>`\n";
+pub(super) const ROLES: &str = "lead|triage|implementer|reviewer";
 
 /// Commands an agent that has not named itself is refused, and then those that run for it: every read of
-/// [`READS`] but `context`, other reads of its own and of the graph, and writes.
+/// [`READS`], other reads of its own and of the graph, and writes.
 const REFUSED: &[&[&str]] = &[
     &["inbox"],
     &["inbox", "--unread"],
@@ -36,6 +36,7 @@ const REFUSED: &[&[&str]] = &[
 ];
 const RUN: &[&[&str]] = &[
     &["whoami"],
+    &["context"],
     &["graph"],
     &["inbox", "--for", "tester"],
     &["task", "list"],
@@ -49,13 +50,13 @@ const RUN: &[&[&str]] = &[
 ];
 
 /// `printed`, a command line a thread is told, with `name` and `role` where it leaves them to the thread.
-fn filled(printed: &str, name: &str, role: &str) -> String {
+pub(super) fn filled(printed: &str, name: &str, role: &str) -> String {
     printed.replace("<name>", name).replace(ROLES, role)
 }
 
 impl Scratch {
     /// Types `printed`, which must succeed, in `dir` with `env`.
-    fn types(&self, dir: &Path, env: &[(&str, &str)], printed: &str) -> Result<()> {
+    pub(super) fn types(&self, dir: &Path, env: &[(&str, &str)], printed: &str) -> Result<()> {
         let ended = self.typed(dir, env, printed)?;
         assert_eq!(ended.status, Some(0), "{printed}: {ended:?}");
         Ok(())
@@ -105,13 +106,14 @@ fn a_thread_nobody_is_bound_to_meets_what_an_unnamed_claude_code_agent_does() ->
         if args == &["whoami"] {
             let me: Value = serde_json::from_str(&here.out)?;
             assert_eq!((&me["principal"], &me["subject"]), (&Value::Null, &json!(subject(ROOT, ROOT))));
-            for ended in [&mut here, &mut claudes] {
-                let mut me: Value = serde_json::from_str(&ended.out)?;
-                for its_own in ["subject", "session", "codex_thread"] {
-                    me[its_own].take();
-                }
-                ended.out = me.to_string();
+        }
+        // What each is told of itself, and of how its own harness has it name itself (context.rs).
+        for ended in [&mut here, &mut claudes].into_iter().filter(|_| matches!(args, ["whoami"] | ["context"])) {
+            let mut said: Value = serde_json::from_str(&ended.out)?;
+            for its_own in ["subject", "session", "codex_thread", "fix"] {
+                said[its_own].take();
             }
+            ended.out = said.to_string();
         }
         assert_eq!(here, claudes, "{args:?}");
     }

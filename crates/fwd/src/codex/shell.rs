@@ -11,6 +11,7 @@
 //! and no principal is moved to its subject.
 
 mod bind_hint;
+pub(crate) mod holds_nothing;
 pub(crate) mod principals;
 pub(crate) mod told;
 

@@ -11,16 +11,16 @@
 
 mod cut;
 mod memories;
+pub(crate) mod none_at_work;
 pub(crate) mod old_name;
 mod own_thread;
 #[cfg(test)]
 mod store_too_large;
 
-use crate::claude_code;
 use crate::nudges::Nudge;
 use crate::{
-    active_hours, autostart, bound_here, daemon_page, format_of, lead_guidance, project_here, runs_in,
-    scope_for_checkout, subject_of, thread_hook_stand_in, unbound_notice, App, Cli, Command, Format, Output,
+    active_hours, autostart, bound_here, claude_code, codex, daemon_page, format_of, lead_guidance, project_here,
+    runs_in, scope_for_checkout, subject_of, thread_hook_stand_in, unbound_notice, App, Cli, Command, Format, Output,
 };
 use ankurah::EntityId;
 use ankurah_commons::records::{ClosedView, TitleView};
@@ -37,9 +37,10 @@ use fwd_core::route::page_path;
 use fwd_core::rules::{short_id, ListedAs, ScopeHere};
 use fwd_core::session_key::{NotVouched, Origin};
 use fwd_core::session_view::COMES_TO_BE_BOUND;
-use fwd_core::subject::{self, SessionName};
+use fwd_core::subject::{self, Agent, SessionName};
 use fwd_core::working_set::{self, Addressee, Asking, Extent, Holder, Holding, Known, Record, RecordKind, SectionKind};
 use memories::{Memories, MemoriesNotRead};
+use none_at_work::{InProject, Told};
 use own_thread::OwnThread;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -68,10 +69,12 @@ const COMES_BACK: &str =
     "Its agent comes back with `fwd principal add <its own name>`, run in the project it retired in.";
 
 /// Whose working set `fwd context` reads where no principal is named: a Claude Code agent's, by the
-/// ids its command carries, the stamp's or the hook's; or the own thread's of the session `--session`
-/// names, found as the person's view of the session finds it (`subject::SessionName::find`).
+/// ids its command carries, the stamp's or the hook's; a Codex thread's, whose shell the command is typed
+/// in; or the own thread's of the session `--session` names, found as the person's view of the session
+/// finds it (`subject::SessionName::find`).
 pub(crate) enum ContextOf {
     Agent(claude_code::AgentIds),
+    Thread(Agent),
     Session(SessionName),
 }
 
@@ -84,6 +87,9 @@ enum ReadFor {
     /// The own thread of the session `--session` names, by that name, and whether a principal was
     /// ever bound to it: where one was and none is at work, every one has retired.
     OwnThreadOf { session: SessionName, ever_bound: bool },
+    /// The agent that runs the command, which no principal at work is bound to in any project, where what
+    /// it is told was worded from the principals of each ([`none_at_work`]).
+    NoneAtWork(Told),
 }
 
 /// How an agent no principal is bound to comes to hold work, by what fwd knows of its session.
@@ -112,6 +118,8 @@ enum WayIn {
     /// It is the own thread of a session the command names, and every principal bound to it has
     /// retired: it comes back as one of those ([`COMES_BACK`]).
     ComeBack,
+    /// It is told what was worded for it ([`ReadFor::NoneAtWork`]).
+    AsTold(Told),
 }
 
 /// `fwd context` for the agent `context_of` names. It runs from any directory, joining the daemon
@@ -146,16 +154,18 @@ pub(crate) async fn for_agent(
     // session named its name by its key, which the command that prints the rest names, so that
     // whichever of its ids named it, the same is printed. An agent's own command first moves to its
     // subject a principal of the project it runs in left under a conversation of its session
-    // (`bound_here`); one that names a session only reads.
-    let (agent, key, read_for, session) = match context_of {
+    // (`bound_here`); a Codex thread has no session key, and no principal is moved to one
+    // (`carried_agent`); and one that names a session only reads.
+    let (agent, key, read_for, session) = match &context_of {
         ContextOf::Agent(ids) => {
-            let (subject, key) = subject_of(&client, &ids).await?;
+            let (subject, key) = subject_of(&client, ids).await?;
             if resolved.is_some() {
                 bound_here(&client, &subject, true).await?;
             }
             let read_for = ReadFor::Itself { subject: subject.clone(), origin: key.origin.clone() };
-            (Some(subject), Some(key), read_for, None)
+            (Some(subject), Some(key), Some(read_for), None)
         }
+        ContextOf::Thread(thread) => (Some(thread.to_string()), None, None, None),
         ContextOf::Session(name) => {
             let find = async {
                 let known = Known::read(&client.graph).await?;
@@ -168,14 +178,14 @@ pub(crate) async fn for_agent(
                 OwnThread::NeverBound => (None, false),
             };
             let session = named.name.to_string();
-            (subject, None, ReadFor::OwnThreadOf { session: named.name, ever_bound }, Some(session))
+            (subject, None, Some(ReadFor::OwnThreadOf { session: named.name, ever_bound }), Some(session))
         }
     };
     let read = async {
         let graph = &client.graph;
         // An agent at work opens the hour for its session, in the project this joined the daemon through
         // where it runs in none; a command that names a session is none of that session's.
-        if let ReadFor::Itself { subject, .. } = &read_for {
+        if let (Some(subject), None) = (&agent, &session) {
             if let Some(not_opened) = active_hours::open(graph, subject).await {
                 say(&not_opened);
             }
@@ -193,6 +203,15 @@ pub(crate) async fn for_agent(
                 }
             }
         }
+        let nothing_held = held.holdings.is_empty();
+        if nothing_held && format == Format::Hook && timeout.is_none() {
+            // As every hook of an agent that has not named itself prints nothing.
+            return Ok(None);
+        }
+        let read_for = match &agent {
+            Some(agent) if nothing_held => none_at_work(graph, &context_of, agent, here, directory).await?.or(read_for),
+            _ => read_for,
+        };
         let scope = match (&cli.scope, &resolved) {
             (Some(named), _) => Some(runs_in::scope_named(graph, &[], named).await?),
             (None, Some(resolved)) => match scope_for_checkout(&client, resolved).await? {
@@ -209,15 +228,10 @@ pub(crate) async fn for_agent(
         let project = resolved.as_ref().map(|r| (r.project.id, r.project.name.as_str()));
         let whole = whole_command(project, directory, typed_as, session.as_deref());
         let contents =
-            Contents::new(graph, format, held, Some(&read_for), directory, scope, daemon_page(client.port), whole)
-                .await?;
-        anyhow::Ok((contents, notices))
+            Contents::new(graph, format, held, read_for, directory, scope, daemon_page(client.port), whole).await?;
+        Ok(Some((contents, notices)))
     };
-    let (contents, notices) = client.while_connected(read).await?;
-    if contents.holdings.is_empty() && format == Format::Hook && timeout.is_none() {
-        // As every hook of an agent that has not named itself prints nothing.
-        return Ok(());
-    }
+    let Some((contents, notices)) = client.while_connected(read).await? else { return Ok(()) };
     match contents.answer(*max_chars, &notices.lines()) {
         Answer::Text(text) => write_answer(&text)?,
         Answer::Json(value, cut) => {
@@ -231,9 +245,36 @@ pub(crate) async fn for_agent(
     Ok(())
 }
 
+/// What the agent `subject`, which `context_of` names and no principal at work is bound to, is told where
+/// that turns on the principals of each project: what Codex's recognizer words for a thread, and for an
+/// agent of Claude Code's that its own have retired. None where the rest of what fwd knows of the agent
+/// says what it is told ([`ReadFor`]).
+async fn none_at_work(
+    graph: &ProjectGraph,
+    context_of: &ContextOf,
+    subject: &str,
+    here: Option<EntityId>,
+    directory: Option<Uuid>,
+) -> Result<Option<ReadFor>> {
+    let told = match context_of {
+        ContextOf::Session(_) => None,
+        ContextOf::Thread(thread) => {
+            let projects = InProject::each(graph, subject, here, directory).await?;
+            Some(codex::shell::holds_nothing::told(thread, &projects)?)
+        }
+        ContextOf::Agent(_) => {
+            let projects = InProject::each(graph, subject, here, directory).await?;
+            let come_back: Vec<String> =
+                projects.iter().filter_map(|project| project.comes_back().transpose()).collect::<Result<_>>()?;
+            (!come_back.is_empty()).then(|| Told::of_retired(subject, &come_back))
+        }
+    };
+    Ok(told.map(ReadFor::NoneAtWork))
+}
+
 /// `fwd context` run as the principal `app` acts as: the person, the principal `--as` names, or the
-/// Codex thread an MCP call comes from or a command carries, which is an agent and is read as one. For
-/// a caller that acts as no one ([`App::about`]) it says that nothing is held, and where the page is.
+/// Codex thread an MCP call comes from, which is an agent and is read as one. For a caller that acts as
+/// no one ([`App::about`]) it says that nothing is held, and where the page is.
 pub(crate) async fn for_app(app: &App, max_chars: Option<usize>, include: &[Section]) -> Result<()> {
     let Some(caller) = app.about(None).await? else {
         return app.print(json!({"state": "empty", "page": app.page}));
@@ -410,7 +451,7 @@ impl Contents {
         graph: &ProjectGraph,
         format: Format,
         Held { mut holdings, memories }: Held,
-        agent: Option<&ReadFor>,
+        agent: Option<ReadFor>,
         directory: Option<Uuid>,
         scope: Option<EntityId>,
         page: String,
@@ -432,7 +473,7 @@ impl Contents {
             holdings,
             aside,
             memories,
-            agent: agent.cloned(),
+            agent,
             directory,
             scope,
             page,
@@ -704,6 +745,7 @@ impl Contents {
                 WayIn::AwaitTheApp(words) => words,
                 WayIn::AsItsViewSays => COMES_TO_BE_BOUND.to_string(),
                 WayIn::ComeBack => COMES_BACK.to_string(),
+                WayIn::AsTold(told) => told.fix,
             };
             return json!({"state": "unbound", "page": self.page, "fix": fix});
         }
@@ -756,7 +798,7 @@ impl Contents {
         let whom = match &self.agent {
             Some(ReadFor::Itself { subject, .. }) => subject::words(subject),
             Some(ReadFor::OwnThreadOf { session, .. }) => format!("the own thread of the session {session}"),
-            None => "this agent".to_string(),
+            Some(ReadFor::NoneAtWork(_)) | None => "this agent".to_string(),
         };
         let unbound = format!("fwd: nothing to show: no principal is bound to {whom} in any project");
         match self.way_in() {
@@ -767,6 +809,7 @@ impl Contents {
             WayIn::AwaitTheApp(words) => format!("{unbound}; {words}"),
             WayIn::AsItsViewSays => format!("{unbound}. {COMES_TO_BE_BOUND}"),
             WayIn::ComeBack => format!("{unbound}, except retired ones. {COMES_BACK}"),
+            WayIn::AsTold(told) => format!("fwd: nothing to show: {}", told.line),
         }
     }
 
@@ -778,6 +821,7 @@ impl Contents {
         let origin = match &self.agent {
             Some(ReadFor::OwnThreadOf { ever_bound: true, .. }) => return WayIn::ComeBack,
             Some(ReadFor::OwnThreadOf { ever_bound: false, .. }) => return WayIn::AsItsViewSays,
+            Some(ReadFor::NoneAtWork(told)) => return WayIn::AsTold(told.clone()),
             Some(ReadFor::Itself { origin, .. }) => Some(origin),
             None => None,
         };

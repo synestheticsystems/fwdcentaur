@@ -3,11 +3,12 @@
 //! the two commands by which a thread gets a principal, and the commands that are no thread's. Where a
 //! command is given a name to act as, or is no thread's, it is held to answer, to the byte, as the same
 //! command run from a shell without the variables, but for what the thread is told of itself (told.rs).
-//! What a command given no name meets while the thread is no principal at work is in bare.rs. Each test runs the
-//! CLI against a scratch daemon of its own, which hosts two projects, alpha and beta, that the person
+//! What a command given no name meets while the thread is no principal at work is in bare.rs, and what a
+//! thread's own `fwd context` shows in context.rs. Each test runs the CLI against a scratch daemon of its own, which hosts two projects, alpha and beta, that the person
 //! `tester` made. The same threads at the daemon's MCP endpoint are in mcp.rs.
 
 mod bare;
+mod context;
 #[path = "../common/environment.rs"]
 mod environment;
 mod told;
@@ -632,6 +633,9 @@ async fn a_threads_command_moves_no_principal_to_it() -> Result<()> {
     }
     assert_eq!(s.principals("impl-new")?, Vec::<Value>::new());
     stays("commands that are refused")?;
+    let context = s.ended(&s.alpha, "text", &env, &["context"])?;
+    assert!(context.status == Some(0) && context.out.contains("is bound to @impl-zed as"), "{context:?}");
+    stays("a context")?;
 
     assert_eq!(s.files_as(&shell(conversation, SPAWNED), &[])?, s.principal("impl-zed")?["id"]);
     stays("a command as the principal itself")?;
@@ -648,6 +652,8 @@ async fn a_threads_command_moves_no_principal_to_it() -> Result<()> {
     let client = s.client().await?;
     let principals = ops::principals(&client.graph).await?;
     assert!(session_key::catch_up(&client.graph, &subject(app, SPAWNED), &principals).await?.moves());
+    assert_eq!(s.json(&s.alpha, &env, &["context"])?["state"], "unbound");
+    stays("a context once it has retired")?;
     s.unbound("impl-old", "implementer")?;
     let bound = s.json(&s.alpha, &env, &["--as", "impl-old", "principal", "bind", "impl-old"])?;
     assert_eq!(bound["subject"], subject(app, SPAWNED), "{bound}");
@@ -658,7 +664,7 @@ async fn a_threads_command_moves_no_principal_to_it() -> Result<()> {
 
 /// Whom a thread's command acts as is found in the project the command runs in: as the thread's
 /// principal where one is bound to it, and as no one where none is. Where the directory is no project's it
-/// fails as any shell's does. A command on a record of another project runs there, whichever directory it
+/// fails as any shell's does, but for `fwd context` (context.rs). A command on a record of another project runs there, whichever directory it
 /// is typed in.
 #[test]
 fn a_thread_bound_in_one_project_is_its_principal_there_alone() -> Result<()> {
@@ -666,7 +672,7 @@ fn a_thread_bound_in_one_project_is_its_principal_there_alone() -> Result<()> {
     let env = shell(ROOT, ROOT);
     s.json(&s.alpha, &env, &["principal", "add", "lead-zed", "--role", "lead"])?;
     assert_eq!(s.whoami(&s.beta, &env)?, (Value::Null, json!(subject(ROOT, ROOT))));
-    s.same_from(s.dir.path(), env, &[], &["context"])?;
+    s.same_from(s.dir.path(), env, &[], &["inbox"])?;
     let there = s.json(&s.beta, &env, &["--project", "alpha", "whoami"])?;
     assert_eq!(there["principal"]["handle"], "lead-zed", "{there}");
 

@@ -478,10 +478,10 @@ enum Command {
     /// it, its unread notifications and the ready tasks it could start; then the memories attached to
     /// it.
     ///
-    /// Without an agent (no stamp, no hook's JSON, no Codex thread as its subject, no --session), it
-    /// reads for the principal the command acts as, in its project. The text, and the JSON a panel
-    /// draws, list each record on one line by its id, and end, when they do not give a list whole,
-    /// with a line that says so and names the command that does.
+    /// Without an agent (no stamp, no hook's JSON, no --session, and no Codex thread's shell, or one in
+    /// which --as or FWD_AS is given), it reads for the principal the command acts as, in its project.
+    /// The text, and the JSON a panel draws, list each record on one line by its id, and end, when they
+    /// do not give a list whole, with a line that says so and names the command that does.
     // The name it had before is read as it, and listed nowhere (`agent_context::old_name`).
     #[command(alias = agent_context::old_name::NAME)]
     Context {
@@ -2955,13 +2955,16 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     let (hook, thread_hook) = (hooked.is_some(), hooked.as_ref().is_some_and(claude_code::AgentIds::is_own_thread));
     let words = command_words(&matches).0;
     let carried = CarriedAgent::of_this_command(hooked, &words)?;
-    // A Claude Code agent's working set is read in every project, from any directory (`fwd context`).
-    // A Codex thread is its agent only in a project where a principal at work is bound to it
-    // (`codex::shell::here`), so its command first finds the project it runs in, as every other does.
+    // What an agent holds is read in every project, from any directory (`fwd context`): a Claude Code
+    // agent's, and a Codex thread's where its command names nobody to act as. One that does reads for the
+    // principal it names, in the project it runs in, as every other command does.
     if let Command::Context { session, .. } = &cli.command {
         let agent = match (session, &carried) {
             (Some(named), _) => Some(agent_context::ContextOf::Session(SessionName::parse(named)?)),
             (None, Some(CarriedAgent::ClaudeCode(ids))) => Some(agent_context::ContextOf::Agent(ids.clone())),
+            (None, Some(CarriedAgent::Codex(thread))) if cli.act_as.is_none() => {
+                Some(agent_context::ContextOf::Thread(thread.clone()))
+            }
             (None, Some(CarriedAgent::Codex(_)) | None) => None,
         };
         if let Some(agent) = agent {
@@ -4155,24 +4158,36 @@ async fn refuse_retired(graph: &ProjectGraph, p: &PrincipalView, way_back: WayBa
     if p.active()? {
         return Ok(());
     }
-    let handle = p.handle()?;
+    let (handle, succeeded) = (p.handle()?, succession(graph, p).await?);
+    let WayBack { named, project_flag, harness_adds } = way_back;
+    let as_it = if named { format!("--as {handle} ") } else { String::new() };
+    let command = come_back_command(p, &format!("{as_it}{project_flag}"))?;
+    bail!(
+        "`@{handle}` is retired{succeeded}, and a retired principal writes nothing, since no picker offers it: to write again, bring it back first with {command}, run as it{harness_adds}"
+    )
+}
+
+/// The command by which the retired principal `p` comes back, run as it, with `options` after `fwd`: with
+/// the role it holds, and the roles to choose from where it holds none.
+fn come_back_command(p: &PrincipalView, options: &str) -> Result<String> {
     let role = match p.kind()? {
         PrincipalKind::Human => String::new(),
         PrincipalKind::Agent => {
             format!(" --role {}", ops::role_of(p).map_or_else(|| ops::ROLE_WORDS.to_string(), |r| r.to_string()))
         }
     };
-    let succeeded = match p.succeeded_by()?.map(|r| r.id()).transpose()? {
+    Ok(format!("`fwd {options}principal add {}{role}`", p.handle()?))
+}
+
+/// What is said of the retired principal `p` of `graph`'s project where another succeeded it, after that it
+/// is retired: empty where none did.
+async fn succession(graph: &ProjectGraph, p: &PrincipalView) -> Result<String> {
+    Ok(match p.succeeded_by()?.map(|r| r.id()).transpose()? {
         Some(successor) => {
             format!(", succeeded by @{}, which carries on its job", ops::handle_of(graph, successor).await?)
         }
         None => String::new(),
-    };
-    let WayBack { named, project_flag, harness_adds } = way_back;
-    let as_it = if named { format!("--as {handle} ") } else { String::new() };
-    bail!(
-        "`@{handle}` is retired{succeeded}, and a retired principal writes nothing, since no picker offers it: to write again, bring it back first with `fwd {as_it}{project_flag}principal add {handle}{role}`, run as it{harness_adds}"
-    )
+    })
 }
 
 /// The guidance on creating a triage subagent (`fwd_core::guidance`), when `principal` holds lead

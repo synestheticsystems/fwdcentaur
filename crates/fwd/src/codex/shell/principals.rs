@@ -8,7 +8,7 @@
 //! ([`A_PERSON_HERE`]).
 
 use crate::codex::split_refusal;
-use crate::{App, Command, PrincipalCommand, WayBack};
+use crate::{come_back_command, App, Command, PrincipalCommand, WayBack};
 use anyhow::{bail, Result};
 use fwd_core::model::{AgentRole, PrincipalKind, PrincipalView};
 use fwd_core::project_graph::ProjectGraph;
@@ -16,7 +16,7 @@ use fwd_core::subject::{self, Agent};
 use fwd_core::{naming, ops};
 
 /// What ends the refusal of a command given neither `--as` nor FWD_AS, for whoever is not the thread.
-const A_PERSON_HERE: &str = "; a person typing in this shell gives `--as <their name>`";
+pub(super) const A_PERSON_HERE: &str = "; a person typing in this shell gives `--as <their name>`";
 
 /// What ends a sentence that gives the command by which the principal `p` comes back, where another may
 /// hold its role by then, which refuses that command. A principal that holds no role takes one as it
@@ -31,24 +31,18 @@ pub(super) fn unless_its_role_is_held(p: &PrincipalView) -> &'static str {
 }
 
 /// How a thread nobody is bound to names itself.
-fn names_itself(project_flag: &str) -> String {
+pub(super) fn names_itself(project_flag: &str) -> String {
     format!(
         "`fwd {project_flag}principal add <name> --role {}`, with a name no other principal of this project has",
         ops::ROLE_WORDS
     )
 }
 
-/// The command by which a thread brings `own`, its principal, back.
-fn brings_back(own: &PrincipalView, project_flag: &str) -> Result<String> {
-    let role = ops::role_of(own).map_or_else(|| ops::ROLE_WORDS.to_string(), |role| role.to_string());
-    Ok(format!("`fwd {project_flag}principal add {} --role {role}`", own.handle()?))
-}
-
-/// The refusal of a command that `thread` would run as itself while another principal at work is bound to
-/// its id under another session, and `own`, the one bound to the thread, is none or retired: none where
-/// there is no such other. Once a person has retired that one, the thread names itself, or brings its own
-/// back.
-fn split(
+/// What keeps `thread` from a principal of `principals`, those of a project, while another at work there is
+/// bound to its id under another session, and `own`, the one bound to the thread, is none or retired: none
+/// where there is no such other. Once a person has retired that one, the thread names itself, or brings its
+/// own back.
+pub(super) fn split_steps(
     thread: &Agent,
     principals: &[PrincipalView],
     own: Option<&PrincipalView>,
@@ -58,10 +52,21 @@ fn split(
         None => format!("names itself, {}", names_itself(project_flag)),
         Some(own) => {
             let unless = unless_its_role_is_held(own);
-            format!("brings its own, @{}, back with {}{unless}", own.handle()?, brings_back(own, project_flag)?)
+            format!("brings its own, @{}, back with {}{unless}", own.handle()?, come_back_command(own, project_flag)?)
         }
     };
-    Ok(split_refusal(principals, thread, project_flag, &then)?.map(|why| format!("{why}{A_PERSON_HERE}")))
+    split_refusal(principals, thread, project_flag, &then)
+}
+
+/// The refusal of a command that `thread` would run as itself, where [`split_steps`] gives what keeps it
+/// from a principal.
+fn split(
+    thread: &Agent,
+    principals: &[PrincipalView],
+    own: Option<&PrincipalView>,
+    project_flag: &str,
+) -> Result<Option<String>> {
+    Ok(split_steps(thread, principals, own, project_flag)?.map(|why| format!("{why}{A_PERSON_HERE}")))
 }
 
 /// What `thread`, which no principal of the project is bound to, is told where a command of its own writes,
@@ -143,7 +148,10 @@ pub(super) async fn refuse_add(
     let (handle, mut ways) = (own.handle()?, Vec::new());
     if !at_work {
         let unless = unless_its_role_is_held(own);
-        ways.push(format!("@{handle} is retired, and {} brings it back{unless}", brings_back(own, project_flag)?));
+        ways.push(format!(
+            "@{handle} is retired, and {} brings it back{unless}",
+            come_back_command(own, project_flag)?
+        ));
     } else if let Some(old) = adds.succeeds {
         ways.push(format!("it carries on another's job with `fwd {project_flag}principal succeed {old}`"));
     }
