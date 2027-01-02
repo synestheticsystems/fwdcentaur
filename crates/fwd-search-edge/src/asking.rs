@@ -2,7 +2,7 @@
 
 use crate::question::InReach;
 use crate::reason::Reason;
-use crate::vector_index::{Kept, VectorIndex, LET_GO};
+use crate::vector_index::{VectorIndex, CLOSED};
 use fwd_core::search_contract::bounds::{Candidate, CandidateBounds};
 use fwd_core::search_contract::modules::embedder::Fingerprint;
 use fwd_core::search_contract::modules::vector::Vector;
@@ -17,8 +17,8 @@ mod tests;
 /// The handle by which a vector index is asked. It stays open for as long as this lives, though the handle that fills
 /// it be gone.
 ///
-/// After a fault that made its database useless the ask that met it is an error, and every one after it is told that
-/// the index is not ready, until the index was dropped with all its handles and opened anew.
+/// Once a fault has closed the index every ask is told that it is not ready, until the index was dropped with all its
+/// handles and opened anew. An error of its database in an ask closes it only if it is a panic.
 pub struct AskedIndex {
     index: Arc<VectorIndex>,
 }
@@ -31,9 +31,9 @@ impl AskedIndex {
 
 impl NearestVectors for AskedIndex {
     fn state(&self) -> Result<VectorIndexState, VectorIndexError> {
-        let not_ready = match &*self.index.read()? {
-            Kept::Open { held, .. } => held.not_ready(),
-            Kept::LetGo => Some(LET_GO.to_owned()),
+        let not_ready = match self.index.read()?.open() {
+            Ok((_, held)) => held.not_ready(),
+            Err(_) => Some(CLOSED.to_owned()),
         };
         Ok(VectorIndexState { not_ready, fingerprint: self.index.holds.clone() })
     }

@@ -4,24 +4,31 @@
 //! the list has followed the last, so that no search sees half of a write. A search holds it with other searches from
 //! its count until the database has answered. A building does not hold it, so that searches go on beside one.
 //!
-//! **What follows a fault.** The contract asks that a call do all that it was asked or nothing, and the database does
-//! not keep that. An operation that failed stands in its log all the same, and a removal ends at its first error with a
-//! part of it done. So after an error of a write the list is read from the store again before anyone asks for it, and
-//! what is then held is what is there. That much is true instead. After a panic nobody knows what the store's memory
-//! is worth, so the store is let go, and only a new opening gives one again.
+//! **An index ends at its first error of a write or of a building.** The contract asks that a call do all that it was
+//! asked or nothing, and the database does not keep that. An operation that failed stands in its log all the same, a
+//! removal ends at its first error with a part of it done, and no write helps after that, since the database refuses it.
+//! So the index is closed for good, and whoever fills it makes another. A panic closes it in whichever call it comes,
+//! since nobody knows then what the store's memory is worth. An error of an ask does not: an ask writes nothing.
+//!
+//! **Nothing reads the store after that.** A write has the lock to itself and closes the index before it gives it up. An
+//! ask and a building do not, and others can come before them to the lock that closing takes. So these say first that
+//! the store has ended, which every call looks at once it has the lock. An ask that had begun by then ends on what it
+//! has.
 
 use crate::folder::Folder;
 use crate::held::Held;
+#[cfg(debug_assertions)]
+use crate::staged::{self, Place};
 use crate::store::{Fault, Store};
 use fwd_core::search_contract::modules::embedder::Fingerprint;
 use fwd_core::search_contract::modules::vector_index::VectorIndexError;
 use std::mem;
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-/// What an index whose store was let go says of itself, as words that follow "the vector index".
-pub(crate) const LET_GO: &str = "was closed after a fault in its database, and has to be opened anew";
+/// What an index says of itself once it is closed, as words that follow "the vector index".
+pub(crate) const CLOSED: &str = "was closed after a fault in its database, and has to be opened anew";
 
-/// The open index. Every handle has a share in it, and it is closed with the last.
+/// The index. Every handle has a share in it. It is closed by a fault, or with the last of them.
 pub(crate) struct VectorIndex {
     pub holds: Fingerprint,
     kept: RwLock<Kept>,
@@ -56,29 +63,29 @@ pub(crate) enum Kept {
         store: Arc<Store>,
         held: Held,
     },
-    /// A fault made its store useless.
-    LetGo,
+    /// Nothing any more: a fault ended its store.
+    Closed,
 }
 
 impl Kept {
     /// The store and its list, or the error of a call that needs them.
     pub fn open(&self) -> Result<(&Arc<Store>, &Held), VectorIndexError> {
         match self {
-            Kept::Open { store, held } => Ok((store, held)),
-            Kept::LetGo => Err(let_go()),
+            Kept::Open { store, held } if !store.has_ended() => Ok((store, held)),
+            Kept::Open { .. } | Kept::Closed => Err(refused_since_it_is_closed()),
         }
     }
 
     fn open_to_write(&mut self) -> Result<(&Store, &mut Held), VectorIndexError> {
         match self {
-            Kept::Open { store, held } => Ok((&**store, held)),
-            Kept::LetGo => Err(let_go()),
+            Kept::Open { store, held } if !store.has_ended() => Ok((&**store, held)),
+            Kept::Open { .. } | Kept::Closed => Err(refused_since_it_is_closed()),
         }
     }
 }
 
-fn let_go() -> VectorIndexError {
-    VectorIndexError::Failed { what: format!("the vector index {LET_GO}"), cause: None }
+fn refused_since_it_is_closed() -> VectorIndexError {
+    VectorIndexError::Failed { what: format!("the vector index {CLOSED}"), cause: None }
 }
 
 /// The error of every call after this module itself panicked while it wrote: the list is then worth no more than the
@@ -98,39 +105,33 @@ impl VectorIndex {
         self.kept.read().map_err(half_written)
     }
 
-    /// Runs one write, which calls the store and has the list follow each call that held. `may_add` is the most
-    /// vectors it can add to those that wait: after an error all of them count as waiting.
-    pub fn write(
-        &self,
-        may_add: usize,
-        write: impl FnOnce(&Store, &mut Held) -> Result<(), Fault>,
-    ) -> Result<(), VectorIndexError> {
+    /// Runs one write, which calls the store and has the list follow each call that held. Its first error closes the
+    /// index before anyone sees what stands then.
+    pub fn write(&self, write: impl FnOnce(&Store, &mut Held) -> Result<(), Fault>) -> Result<(), VectorIndexError> {
         let mut kept = self.kept.write().map_err(half_written)?;
         let (store, held) = kept.open_to_write()?;
-        let may_wait = held.may_wait() + may_add;
-        write(store, held).map_err(|fault| self.after(fault, kept, may_wait))
+        write(store, held).map_err(|fault| {
+            self.close(kept, &fault);
+            fault.into()
+        })
     }
 
-    /// Runs one ask, which finds the store and its list on one level until it is answered. An error of the database
-    /// changes nothing, since an ask writes nothing. After a panic the store is let go, as after one in a write, and it
-    /// is closed when the asks beside this one have their answers.
+    /// Runs one ask, which finds the store and its list on one level until it is answered. A panic closes the index,
+    /// once the asks beside this one have their answers.
     pub fn ask<T>(&self, ask: impl FnOnce(&Store, &Held) -> Result<T, Unanswered>) -> Result<T, VectorIndexError> {
-        let answer = match &*self.read()? {
-            Kept::Open { store, held } => ask(store, held),
-            Kept::LetGo => return Err(VectorIndexError::NotReady(LET_GO.to_owned())),
+        let kept = self.read()?;
+        let (store, held) = kept.open().map_err(|_| VectorIndexError::NotReady(CLOSED.to_owned()))?;
+        let fault = match ask(store, held) {
+            Ok(answer) => return Ok(answer),
+            Err(Unanswered::Refused(refusal)) => return Err(refusal),
+            Err(Unanswered::Fault(fault)) => fault,
         };
-        answer.map_err(|unanswered| match unanswered {
-            Unanswered::Refused(refusal) => refusal,
-            Unanswered::Fault(fault) => {
-                if fault.is_panic {
-                    // A lock that a write poisoned makes every call an error already.
-                    if let Ok(kept) = self.kept.write() {
-                        self.let_go(kept, &fault);
-                    }
-                }
-                fault.into()
-            }
-        })
+        if fault.is_panic {
+            store.end();
+            drop(kept);
+            self.close_an_ended_store(&fault);
+        }
+        Err(fault.into())
     }
 
     /// Has the database build, where that is due, and takes note of what came of it.
@@ -143,46 +144,41 @@ impl VectorIndex {
             }
             Arc::clone(store)
         };
-        let building = store.build();
-        let mut kept = self.kept.write().map_err(half_written)?;
-        // A search beside it may have met a panic meanwhile, and the store is let go.
-        let (_, held) = kept.open_to_write()?;
-        match building {
+        match store.build() {
             Ok(building) => {
+                let mut kept = self.kept.write().map_err(half_written)?;
+                // An ask beside it may have met a panic meanwhile, and the index is closed.
+                let (_, held) = kept.open_to_write()?;
                 held.built(building);
                 Ok(())
             }
             Err(fault) => {
-                let may_wait = held.may_wait();
-                Err(self.after(fault, kept, may_wait))
+                store.end();
+                self.close_an_ended_store(&fault);
+                Err(fault.into())
             }
         }
     }
 
-    /// Brings the index into a state that can be told after `fault`, a write's or a building's: its list read again
-    /// from the store, or its store let go. Gives the fault back as the error of the call.
-    fn after(&self, fault: Fault, mut kept: RwLockWriteGuard<'_, Kept>, may_wait: usize) -> VectorIndexError {
-        let folder = self.folder.path().display();
-        if let (false, Kept::Open { store, held }) = (fault.is_panic, &mut *kept) {
-            match store.everything() {
-                Ok(everything) => {
-                    held.read_again(everything, may_wait);
-                    tracing::warn!(%folder, said = %fault, "{}; what it holds was read from it again", fault.what());
-                    return fault.into();
-                }
-                Err(again) => tracing::error!(%folder, said = %again, "{} after an error", again.what()),
-            }
+    /// Closes the index after a fault of a call that had not the lock to itself, and that has said that the store has
+    /// ended.
+    fn close_an_ended_store(&self, fault: &Fault) {
+        // A test may hold the thread here, and stages nothing else.
+        #[cfg(debug_assertions)]
+        let _ = staged::come_by(self.folder.path(), Place::Closing);
+        // A lock that a write poisoned makes every call an error already.
+        if let Ok(kept) = self.kept.write() {
+            self.close(kept, fault);
         }
-        self.let_go(kept, &fault);
-        fault.into()
     }
 
-    /// Lets the store go for good, since after `fault` it is of no use.
-    fn let_go(&self, mut kept: RwLockWriteGuard<'_, Kept>, fault: &Fault) {
-        let store = mem::replace(&mut *kept, Kept::LetGo);
+    /// Lets the store go for good after `fault`, and is the one place that logs it.
+    fn close(&self, mut kept: RwLockWriteGuard<'_, Kept>, fault: &Fault) {
+        let store = mem::replace(&mut *kept, Kept::Closed);
         // Closing it writes to the disk, and whoever asks need not wait for that to hear that it is gone.
         drop(kept);
         drop(store);
-        tracing::error!(folder = %self.folder.path().display(), said = %fault, "the vector index {LET_GO}");
+        let folder = self.folder.path().display();
+        tracing::error!(%folder, said = %fault, "{}, and the index was closed", fault.what());
     }
 }

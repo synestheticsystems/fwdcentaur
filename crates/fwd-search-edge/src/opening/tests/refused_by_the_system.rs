@@ -23,6 +23,13 @@ fn is_refused<T>(came_to: Result<T, impl Into<VectorIndexError>>, number: &str) 
     }
 }
 
+/// An index that is due to be built.
+fn with_three_hundred_tasks(folder: &Path) -> Result<Opened, Box<dyn Error>> {
+    let mut opened = opened_in(folder)?;
+    opened.filled.put(&tasks(0..300))?;
+    Ok(opened)
+}
+
 /// Gives the folders of a store these rights, and leaves its files as they are.
 fn give_the_rights(folder: &Path, mode: u32) -> std::io::Result<()> {
     fs::set_permissions(folder, Permissions::from_mode(mode))?;
@@ -36,15 +43,16 @@ fn give_the_rights(folder: &Path, mode: u32) -> std::io::Result<()> {
 }
 
 #[test]
-fn a_building_without_the_right_to_write_is_refused_and_goes_on_once_it_has_it() -> Result<(), Box<dyn Error>> {
+fn a_building_without_the_right_to_write_is_refused_and_another_index_is_built_once_it_has_it(
+) -> Result<(), Box<dyn Error>> {
     let folder = MadeUpFolder::new()?;
-    let Opened { mut filled, .. } = opened_in(folder.path())?;
-    filled.put(&tasks(0..300))?;
+    let mut filled = with_three_hundred_tasks(folder.path())?.filled;
     give_the_rights(folder.path(), 0o500)?;
     let came_to = filled.prepare();
     give_the_rights(folder.path(), 0o700)?;
     is_refused(came_to, "(os error 13)")?;
-    filled.prepare()?;
+    drop(filled);
+    with_three_hundred_tasks(folder.path())?.filled.prepare()?;
     Ok(())
 }
 
@@ -57,14 +65,13 @@ fn all_open_files() -> Vec<File> {
 #[ignore = "is run by the test beside it, in a process of its own that may open few files"]
 fn finds_too_many_files_open() -> Result<(), Box<dyn Error>> {
     let folder = PathBuf::from(env::var(FOLDER)?);
-    let Opened { mut filled, asked } = opened_in(&folder)?;
-    filled.put(&tasks(0..300))?;
+    let mut opened = with_three_hundred_tasks(&folder)?;
     let all = all_open_files();
     assert!(all.len() < OPEN_FILES, "this process may open more");
-    is_refused(filled.prepare(), "(os error 24)")?;
+    is_refused(opened.filled.prepare(), "(os error 24)")?;
     drop(all);
-    filled.prepare()?;
-    drop((filled, asked));
+    drop(opened);
+    with_three_hundred_tasks(&folder)?.filled.prepare()?;
 
     let before = everything_in(&folder)?;
     let all = all_open_files();

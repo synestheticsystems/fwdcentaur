@@ -19,6 +19,11 @@ fn with_three_tasks(folder: &Path) -> Result<Opened, Box<dyn Error>> {
     Ok(opened)
 }
 
+/// Whether an ask was refused because the index is closed.
+fn is_told_that_it_is_closed<T>(came_to: Result<T, VectorIndexError>) -> bool {
+    matches!(came_to, Err(VectorIndexError::NotReady(why)) if why == CLOSED)
+}
+
 #[test]
 fn after_a_panic_in_an_ask_the_index_is_not_ready_until_it_is_opened_anew() -> Checked {
     for (call, ask) in BOTH_ASKS {
@@ -26,16 +31,112 @@ fn after_a_panic_in_an_ask_the_index_is_not_ready_until_it_is_opened_anew() -> C
         let Opened { mut filled, asked } = with_three_tasks(folder.path())?;
         at_next(folder.path(), Place::Before(call), Happens::Panics);
         assert!(says_the_staged_fault(ask(&asked)), "{call:?}");
-        let why = asked.state()?.not_ready.ok_or("it says it may be asked")?;
-        assert!(why.contains("has to be opened anew"), "{why}");
+        assert_eq!(asked.state()?.not_ready.as_deref(), Some(CLOSED));
         for (_, ask) in BOTH_ASKS {
-            assert!(matches!(ask(&asked), Err(VectorIndexError::NotReady(said)) if said == why), "{call:?}");
+            assert!(is_told_that_it_is_closed(ask(&asked)), "{call:?}");
         }
         assert!(matches!(filled.put(&tasks(3..4)), Err(VectorIndexError::Failed { .. })), "{call:?}");
         drop((filled, asked));
         let again = with_three_tasks(folder.path())?;
         assert_eq!(nearest(&again.asked, bounds(None, EVERY_KIND), &[])?.in_reach, 3);
     }
+    Ok(())
+}
+
+/// Whoever comes to the lock before the one that is about to close the index finds the store still there.
+#[test]
+fn nothing_gets_in_between_a_panic_in_an_ask_and_the_closing() -> Checked {
+    let folder = MadeUpFolder::new()?;
+    let Opened { mut filled, asked } = with_three_tasks(folder.path())?;
+    std::thread::scope(|threads| {
+        at_next(folder.path(), Place::Before(Call::Ask), Happens::Panics);
+        let hold = hold_at_next(folder.path(), Place::Closing);
+        let panics = threads.spawn(|| nearest(&asked, bounds(None, EVERY_KIND), &[]));
+        assert!(hold.is_reached_within(LONG_ENOUGH));
+        assert_eq!(asked.state()?.not_ready.as_deref(), Some(CLOSED));
+        for (call, ask) in BOTH_ASKS {
+            assert!(is_told_that_it_is_closed(ask(&asked)), "{call:?}");
+        }
+        assert!(matches!(filled.put(&tasks(3..4)), Err(VectorIndexError::Failed { cause: None, .. })));
+        assert!(filled.held().is_err());
+        drop(hold);
+        assert!(says_the_staged_fault(panics.join().expect("a panic of the database ends no thread")));
+        Ok(())
+    })
+}
+
+#[test]
+fn an_ask_under_way_as_a_write_begins_that_fails_is_answered_by_what_was_held_before_it() -> Checked {
+    let folder = MadeUpFolder::new()?;
+    let Opened { mut filled, asked } = with_three_tasks(folder.path())?;
+    // The database has taken the record in by then.
+    at_next(folder.path(), Place::Before(Call::Flush), Happens::Fails);
+    std::thread::scope(|threads| {
+        let hold = hold_at_next(folder.path(), Place::Before(Call::Ask));
+        let ask = threads.spawn(|| nearest(&asked, bounds(None, EVERY_KIND), &[]));
+        assert!(hold.is_reached_within(LONG_ENOUGH));
+        let put = threads.spawn(|| filled.put(&tasks(3..4)));
+        drop(hold);
+        let found = ask.join().expect("an ask does not panic")?;
+        assert_eq!((found.candidates.len(), found.in_reach), (3, 3));
+        assert!(says_the_staged_fault(put.join().expect("a put does not panic")));
+        Ok::<(), Box<dyn Error>>(())
+    })?;
+    assert!(is_told_that_it_is_closed(nearest(&asked, bounds(None, EVERY_KIND), &[])));
+    Ok(())
+}
+
+/// A long list goes to the database in parts, and the first of them stands there when the second fails.
+#[test]
+fn an_ask_that_comes_beside_a_write_that_fails_half_way_is_refused_and_sees_nothing_of_it() -> Checked {
+    let folder = MadeUpFolder::new()?;
+    let Opened { mut filled, asked } = with_three_tasks(folder.path())?;
+    let without_a_vector = |row: RecordVector| RecordVector { vector: None, ..row };
+    // So few have a vector that the index could be asked beside any part of them.
+    let rows: Vec<RecordVector> =
+        tasks(3..13).into_iter().chain(tasks(13..1_200).into_iter().map(without_a_vector)).collect();
+    std::thread::scope(|threads| {
+        let hold = hold_at_next(folder.path(), Place::Before(Call::Put));
+        let put = threads.spawn(|| filled.put(&rows));
+        assert!(hold.is_reached_within(LONG_ENOUGH));
+        // The first part stands at the place already, so this is for the second.
+        at_next(folder.path(), Place::Before(Call::Put), Happens::Fails);
+        let ask = threads.spawn(|| nearest(&asked, bounds(None, EVERY_KIND), &[]));
+        drop(hold);
+        let came_to = ask.join().expect("an ask does not panic");
+        assert!(is_told_that_it_is_closed(came_to));
+        assert!(says_the_staged_fault(put.join().expect("a put does not panic")));
+        Ok(())
+    })
+}
+
+/// A building does not hold searches off, so one can be under way when it fails, and others can come before the index
+/// is closed.
+#[test]
+fn an_ask_under_way_as_a_building_fails_is_answered_and_one_that_comes_later_is_refused() -> Checked {
+    let folder = MadeUpFolder::new()?;
+    let Opened { mut filled, asked } = opened_in(folder.path())?;
+    filled.put(&tasks(0..300))?;
+    filled.prepare()?;
+    // Enough that it is due to be built again, and no more than may wait while it is asked.
+    filled.put(&tasks(300..556))?;
+    let ask = || nearest(&asked, bounds(None, EVERY_KIND), &[]);
+    std::thread::scope(|threads| {
+        let hold = hold_at_next(folder.path(), Place::Before(Call::Ask));
+        let under_way = threads.spawn(ask);
+        assert!(hold.is_reached_within(LONG_ENOUGH));
+        at_next(folder.path(), Place::Built, Happens::Fails);
+        let closing = hold_at_next(folder.path(), Place::Closing);
+        let building = threads.spawn(|| filled.prepare());
+        assert!(closing.is_reached_within(LONG_ENOUGH));
+        assert!(is_told_that_it_is_closed(ask()));
+        drop((hold, closing));
+        let found = under_way.join().expect("an ask does not panic")?;
+        assert_eq!((found.candidates.len(), found.in_reach), (50, 556));
+        assert!(says_the_staged_fault(building.join().expect("a building does not panic")));
+        Ok::<(), Box<dyn Error>>(())
+    })?;
+    assert!(is_told_that_it_is_closed(ask()));
     Ok(())
 }
 

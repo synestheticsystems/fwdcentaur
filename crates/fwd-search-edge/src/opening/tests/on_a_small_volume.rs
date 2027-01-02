@@ -6,7 +6,7 @@ use super::*;
 use crate::made_up::a_vector;
 use fwd_core::search_contract::bounds::SearchedKind;
 use fwd_core::search_contract::modules::vector::Vector;
-use fwd_core::search_contract::modules::vector_index::{NearestVectors, RecordVector, VectorIndexError};
+use fwd_core::search_contract::modules::vector_index::{RecordVector, VectorIndexError};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -71,44 +71,49 @@ fn said_for_want_of_room(came_to: Result<(), VectorIndexError>) -> String {
 #[ignore = "needs a small volume of its own, whose folder FWD_TEST_SMALL_VOLUME names"]
 fn each_call_that_finds_the_disk_full_says_that_there_is_no_room() -> Result<(), Box<dyn Error>> {
     let volume = PathBuf::from(std::env::var(SMALL_VOLUME)?);
-    let holds = Fingerprint::of_model("made-up", "1", MANY_NUMBERS);
+    let (folder, holds) = (volume.join("index"), Fingerprint::of_model("made-up", "1", MANY_NUMBERS));
+    let filled_with = |records: usize| -> Result<FilledIndex, Box<dyn Error>> {
+        let mut filled = open_anew(&folder, &holds)?.filled;
+        filled.put(&many_numbers(0..records))?;
+        Ok(filled)
+    };
     let ballast = Ballast::all_but(&volume, 0)?;
-    let refused = open_anew(&volume.join("index"), &holds).err().ok_or("a store was made without room")?;
+    let refused = open_anew(&folder, &holds).err().ok_or("a store was made without room")?;
     println!("an opening: {}", said_for_want_of_room(Err(refused.into())));
     drop(ballast);
 
-    let Opened { mut filled, asked } = open_anew(&volume.join("index"), &holds)?;
-    filled.put(&many_numbers(0..1_000))?;
-
+    let mut filled = filled_with(1_000)?;
     let ballast = Ballast::all_but(&volume, 2)?;
-    let said = said_for_want_of_room(filled.prepare());
-    assert!(said.contains("Not enough space available for optimization"), "{said}");
+    let building = said_for_want_of_room(filled.prepare());
+    assert!(building.contains("Not enough space available for optimization"), "{building}");
     drop(ballast);
-    filled.prepare()?;
-    assert_eq!(asked.state()?.not_ready, None);
-    drop((filled, asked));
+    assert!(matches!(filled.prepare(), Err(VectorIndexError::Failed { cause: None, .. })), "it is closed");
+    drop(filled);
 
-    let Opened { mut filled, .. } = open_anew(&volume.join("index"), &holds)?;
-    filled.put(&many_numbers(0..700))?;
+    // Made anew, it is built once there is room.
+    let mut filled = filled_with(700)?;
     filled.prepare()?;
+    let ballast = Ballast::all_but(&volume, 0)?;
+    // The first change brings a vector out of the graph into a file that the store does not have yet.
+    let mut changes =
+        (0..50).map(|record| filled.change_facts(&format!("task-{record:04}"), "project-b", SearchedKind::Task));
+    let change = said_for_want_of_room(changes.find(Result::is_err).ok_or("every change found room")?);
+    drop(changes);
+    drop(filled);
+    drop(ballast);
+
+    let mut filled = filled_with(64)?;
     let _ballast = Ballast::all_but(&volume, 0)?;
-    // The first change brings a vector out of the graph into a file that the store does not have yet. After its error
-    // the database refuses every other.
-    let change = |record| filled.change_facts(&format!("task-{record:04}"), "project-b", SearchedKind::Task);
-    let changes: Vec<String> = (0..50).map(change).filter(Result::is_err).map(said_for_want_of_room).collect();
-    let refused = changes.iter().find(|said| said.contains("Not recovered from previous error"));
-    let refused = refused.ok_or_else(|| format!("none was refused for an earlier error: {changes:?}"))?;
-
     // The disk takes some of the first, in room that the store had set aside.
     let mut puts = (0..200).map(|round| filled.put(&many_numbers(1_000 + round * 64..1_064 + round * 64)));
     let put = said_for_want_of_room(puts.find(Result::is_err).ok_or("every put found room")?);
     assert!(put.contains("(os error 28)"), "{put}");
-    println!("a building: {said}\na change: {}\na later change: {refused}\na put: {put}", changes[0]);
+    println!("a building: {building}\na change: {change}\na put: {put}");
 
     // To empty the folder takes no room, and gives back what the store had.
     drop(puts);
     drop(filled);
-    empty_folder(&volume.join("index"))?;
+    empty_folder(&folder)?;
     fs::write(volume.join("a file"), vec![1; 4 * MEGABYTE])?;
     Ok(())
 }

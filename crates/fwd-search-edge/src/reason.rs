@@ -34,9 +34,6 @@ const TOO_MANY_OPEN_FILES: [i32; 2] = [23, 24];
 
 impl Reason {
     /// What an error of the database came from that says `said`.
-    ///
-    /// After an error of a write the database refuses each later change of what it holds, and says the first error again
-    /// with its number. So those are told as the first is.
     pub fn told_by(said: &str) -> Reason {
         if said.contains(REFUSES_TO_BUILD) {
             return Reason::NoRoom;
@@ -82,7 +79,7 @@ mod tests {
 
     /// Each form in which the database passes an error of the system on, around the error of this number. What stands
     /// beside the error is the database's. The error itself is written by the standard library, as it is there.
-    fn as_the_database_says_it(number: i32) -> [String; 4] {
+    fn as_the_database_says_it(number: i32) -> [String; 3] {
         let error = || io::Error::from_raw_os_error(number);
         [
             // Of a write, and of a file that is opened to be written.
@@ -98,12 +95,6 @@ mod tests {
             // Of the log of operations, when it is cut after a flush.
             format!(
                 "Service runtime error: WAL ack failed: Can't truncate WAL: failed to write first-index file: {:?}",
-                error()
-            ),
-            // Of each change of what it holds after an error of a write.
-            format!(
-                "Service runtime error: Not recovered from previous error: Service runtime error: IO Error: failed to \
-                 open file `a/file`: {}",
                 error()
             ),
         ]

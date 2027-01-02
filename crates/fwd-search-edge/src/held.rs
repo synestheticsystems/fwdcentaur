@@ -94,6 +94,7 @@ impl Held {
         self.with_a_vector.within(bounds)
     }
 
+    #[cfg(test)]
     pub fn may_wait(&self) -> usize {
         self.may_wait
     }
@@ -134,13 +135,6 @@ impl Held {
                 self.with_a_vector.uncount(&gone);
             }
         }
-    }
-
-    /// The database holds just `everything`, by its own word, and no more than `may_wait` of it wait.
-    pub fn read_again(&mut self, everything: Vec<Stored>, may_wait: usize) {
-        let Held { next_number, a_graph_stands, .. } = *self;
-        *self = Held { next_number, a_graph_stands, may_wait, ..Held::default() };
-        everything.into_iter().for_each(|record| self.hold(record));
     }
 
     fn hold(&mut self, record: Stored) {
@@ -243,9 +237,6 @@ mod tests {
         assert_eq!(counts(&held), (2, [0, 1, 0, 1]));
         held.take_out(&["1", "2", "not held"]);
         assert_eq!(counts(&held), (1, [0, 1, 0, 0]));
-        let everything = held.records.values().cloned().collect();
-        held.read_again(everything, 5);
-        assert_eq!((counts(&held), held.may_wait()), ((1, [0, 1, 0, 0]), 5));
     }
 
     #[test]
@@ -262,11 +253,8 @@ mod tests {
         assert_eq!(held.of_number(highest), Some("4"));
         held.take_out(&["4"]);
         assert_eq!((held.of_number(highest), held.of_number(of_the_second)), (None, Some("2")));
-        let everything = held.records.values().cloned().collect();
-        held.read_again(everything, 0);
         put(&mut held, &[task("5")]);
         assert!(held.get("5").ok_or("it is held")?.number > highest, "not that of one that was taken out");
-        assert_eq!(held.of_number(of_the_second), Some("2"), "after what is held was read again too");
         Ok(())
     }
 

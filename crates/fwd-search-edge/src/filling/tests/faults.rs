@@ -1,4 +1,4 @@
-//! What stands after a fault of the database, which a test stages.
+//! What a fault of the database does to a write and to a building, which a test stages.
 
 use super::*;
 use crate::made_up::{
@@ -6,82 +6,83 @@ use crate::made_up::{
     NUMBERS,
 };
 use crate::staged::{at_next, hold_at_next, Call, Happens, Place};
+use crate::vector_index::CLOSED;
 use crate::OpeningError;
 use fwd_core::search_contract::modules::vector_index::NearestVectors;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tracing::dispatcher::{self, Dispatch};
 
-fn may_wait(filled: &FilledIndex) -> Result<usize, VectorIndexError> {
-    Ok(filled.index.read()?.open()?.1.may_wait())
-}
-
-/// The ids of what the index says it holds, which have to be those that stand in the database.
-fn held(filled: &FilledIndex) -> Result<Vec<String>, Box<dyn Error>> {
-    let mut held: Vec<VectorFacts> = filled.held()?;
-    let mut in_the_database: Vec<VectorFacts> =
-        filled.index.read()?.open()?.0.everything()?.into_iter().map(|stored| stored.facts).collect();
-    for list in [&mut held, &mut in_the_database] {
-        list.sort_by(|a, b| a.record.cmp(&b.record));
+/// That every call says that the index is closed.
+fn is_closed(Opened { filled, asked }: &mut Opened) -> Checked {
+    assert_eq!(asked.state()?.not_ready.as_deref(), Some(CLOSED));
+    assert!(filled.held().is_err() && filled.held_for("task-0000").is_err());
+    for write in [
+        filled.put(&tasks(0..1)),
+        filled.put(&[]),
+        filled.change_facts("task-0000", "project-b", SearchedKind::Task),
+        filled.take_out(&["task-0000"]),
+        filled.prepare(),
+    ] {
+        let Err(VectorIndexError::Failed { what, cause: None }) = write else {
+            return Err(format!("a write came to {write:?}").into());
+        };
+        assert_eq!(what, format!("the vector index {CLOSED}"));
     }
-    assert!(held == in_the_database, "the list says what the database holds");
-    Ok(held.into_iter().map(|facts| facts.record).collect())
+    Ok(())
+}
+
+type Write = fn(&mut FilledIndex) -> Result<(), VectorIndexError>;
+
+/// Every place where a write or a building calls the database, or has just called it, with a call that comes by there
+/// where so many tasks are held.
+const EVERY_PLACE: [(Place, usize, Write); 8] = [
+    (Place::Before(Call::Put), 2, |filled| filled.put(&tasks(2..3))),
+    (Place::Before(Call::Flush), 2, |filled| filled.put(&tasks(2..3))),
+    (Place::Before(Call::ChangeFacts), 2, |filled| filled.change_facts("task-0000", "project-b", SearchedKind::Task)),
+    (Place::Before(Call::TakeOut), 2, |filled| filled.take_out(&["task-0001"])),
+    (Place::Before(Call::Build), 256, |filled| filled.prepare()),
+    (Place::Built, 256, |filled| filled.prepare()),
+    (Place::Before(Call::Flush), 256, |filled| filled.prepare()),
+    // How many stand in the graph is read after it was built.
+    (Place::Before(Call::Read), 256, |filled| filled.prepare()),
+];
+
+#[test]
+fn the_first_fault_of_a_write_or_a_building_is_told_by_its_kind_and_closes_the_index() -> Checked {
+    type Says = fn(Result<(), VectorIndexError>) -> bool;
+    let kinds: [(Happens, Says); 4] = [
+        (Happens::Fails, says_the_staged_fault),
+        (Happens::FindsNoRoom, says_the_staged_want_of_room),
+        (Happens::HasNoRight, says_the_staged_refusal),
+        (Happens::Panics, says_the_staged_fault),
+    ];
+    for (place, held, write) in EVERY_PLACE {
+        for (happens, is_told) in kinds {
+            let folder = MadeUpFolder::new()?;
+            let mut opened = opened_in(folder.path())?;
+            opened.filled.put(&tasks(0..held))?;
+            at_next(folder.path(), place, happens);
+            assert!(is_told(write(&mut opened.filled)), "{happens:?} at {place:?}");
+            is_closed(&mut opened).map_err(|error| format!("{happens:?} at {place:?}: {error}"))?;
+        }
+    }
+    Ok(())
 }
 
 #[test]
-fn a_put_that_fails_before_the_database_wrote_is_not_held_and_one_that_fails_after_it_is() -> Checked {
+fn a_closed_index_is_opened_anew_once_both_handles_are_gone_and_not_before() -> Checked {
     let folder = MadeUpFolder::new()?;
-    let Opened { mut filled, .. } = opened_in(folder.path())?;
-    filled.put(&tasks(0..1))?;
+    let Opened { mut filled, asked } = opened_in(folder.path())?;
     at_next(folder.path(), Place::Before(Call::Put), Happens::Fails);
-    assert!(says_the_staged_fault(filled.put(&tasks(1..2))));
-    assert_eq!(held(&filled)?, ["task-0000"]);
-    at_next(folder.path(), Place::Before(Call::Flush), Happens::Fails);
-    assert!(says_the_staged_fault(filled.put(&tasks(2..3))));
-    assert_eq!(held(&filled)?, ["task-0000", "task-0002"]);
-    assert_eq!(may_wait(&filled)?, 3, "each that was tried counts as waiting");
-    filled.put(&tasks(1..2))?;
-    assert_eq!(held(&filled)?.len(), 3, "and the index goes on");
-    Ok(())
-}
-
-#[test]
-fn of_a_long_list_that_fails_in_the_middle_what_went_in_is_held() -> Checked {
-    let folder = MadeUpFolder::new()?;
-    let Opened { mut filled, .. } = opened_in(folder.path())?;
-    let rows = tasks(0..PUT_AT_ONCE + 500);
-    let came_to = std::thread::scope(|threads| {
-        let hold = hold_at_next(folder.path(), Place::Before(Call::Put));
-        let put = threads.spawn(|| filled.put(&rows));
-        assert!(hold.is_reached_within(LONG_ENOUGH));
-        // The first part stands at the place already, so this is for the second.
-        at_next(folder.path(), Place::Before(Call::Put), Happens::Fails);
-        drop(hold);
-        put.join().expect("a put does not panic")
-    });
-    assert!(says_the_staged_fault(came_to));
-    assert_eq!(held(&filled)?.len(), PUT_AT_ONCE);
-    assert_eq!(may_wait(&filled)?, rows.len(), "all of it is taken to wait, though a part did not go in");
-    Ok(())
-}
-
-/// An operation of the database can write a part of what it was to write, or all of it, and give an error all the same.
-/// The list has then not followed it.
-#[test]
-fn what_the_database_wrote_before_its_error_is_held_though_the_list_had_not_followed() -> Checked {
-    let folder = MadeUpFolder::new()?;
-    let Opened { mut filled, .. } = opened_in(folder.path())?;
-    filled.put(&tasks(0..2))?;
-    let new = tasks(2..3);
-    at_next(folder.path(), Place::Before(Call::Flush), Happens::Fails);
-    assert!(says_the_staged_fault(filled.index.write(1, |store, held| {
-        store.put(&held.as_points(&[&new[0]]))?;
-        store.flush()
-    })));
-    assert_eq!(held(&filled)?, ["task-0000", "task-0001", "task-0002"]);
-    at_next(folder.path(), Place::Before(Call::Flush), Happens::Fails);
-    assert!(says_the_staged_fault(filled.index.write(0, |store, held| {
-        store.take_out(&held.get("task-0000").map(|record| record.number).into_iter().collect::<Vec<_>>())?;
-        store.flush()
-    })));
-    assert_eq!(held(&filled)?, ["task-0001", "task-0002"]);
+    assert!(says_the_staged_fault(filled.put(&tasks(0..1))));
+    let is_refused = || matches!(opened_in(folder.path()), Err(OpeningError::OpenElsewhere(_)));
+    assert!(is_refused());
+    drop(filled);
+    assert!(is_refused(), "a handle is left");
+    drop(asked);
+    let mut again = opened_in(folder.path())?;
+    again.filled.put(&tasks(0..3))?;
+    assert_eq!(again.filled.held()?.len(), 3);
     Ok(())
 }
 
@@ -103,28 +104,6 @@ fn the_index_answers_while_it_is_built() -> Checked {
         building.join().expect("a building does not panic")
     })?;
     assert_eq!(asked.state()?.not_ready, None);
-    Ok(())
-}
-
-#[test]
-fn a_change_of_facts_and_a_removal_that_fail_are_held_as_the_database_has_them() -> Checked {
-    let folder = MadeUpFolder::new()?;
-    let Opened { mut filled, .. } = opened_in(folder.path())?;
-    filled.put(&tasks(0..2))?;
-    let of_the_first = |filled: &FilledIndex| filled.held_for("task-0000");
-    for (place, is_changed) in [(Call::ChangeFacts, false), (Call::Flush, true)] {
-        at_next(folder.path(), Place::Before(place), Happens::Fails);
-        assert!(says_the_staged_fault(filled.change_facts("task-0000", "project-b", SearchedKind::Task)));
-        let project = of_the_first(&filled)?.ok_or("it is held")?.project;
-        assert_eq!(project == "project-b", is_changed, "{place:?}");
-        held(&filled)?;
-    }
-    for (place, is_held) in [(Call::TakeOut, true), (Call::Flush, false)] {
-        at_next(folder.path(), Place::Before(place), Happens::Fails);
-        assert!(says_the_staged_fault(filled.take_out(&["task-0000"])));
-        assert_eq!(of_the_first(&filled)?.is_some(), is_held, "{place:?}");
-        held(&filled)?;
-    }
     Ok(())
 }
 
@@ -154,16 +133,20 @@ fn a_change_of_facts_is_one_operation() -> Checked {
 #[test]
 fn the_database_is_not_called_for_a_vector_of_another_length_nor_to_take_out_nothing() -> Checked {
     let folder = MadeUpFolder::new()?;
-    let Opened { mut filled, .. } = opened_in(folder.path())?;
+    let Opened { mut filled, asked } = opened_in(folder.path())?;
+    filled.put(&tasks(2..3))?;
     let mut rows = tasks(0..2);
     rows[1].vector = a_vector(NUMBERS + 1, 1);
     at_next(folder.path(), Place::Before(Call::Put), Happens::Fails);
     let refused = filled.put(&rows).err().ok_or("it was taken")?;
     let says = refused.to_string();
     assert!(says.contains("task-0001 has 9 numbers") && says.contains(&made_by().to_string()), "{says}");
-    assert_eq!(held(&filled)?, [""; 0], "and the record beside it is not held either");
+    assert_eq!(filled.held_for("task-0000")?, None, "and the record beside it is not held either");
+    assert_eq!(asked.state()?.not_ready, None, "a refusal closes nothing");
     assert!(says_the_staged_fault(filled.put(&tasks(0..2))), "nothing had met the staged fault until now");
+    drop((filled, asked));
 
+    let Opened { mut filled, .. } = opened_in(folder.path())?;
     filled.put(&tasks(0..2))?;
     at_next(folder.path(), Place::Before(Call::TakeOut), Happens::Fails);
     filled.take_out(&[])?;
@@ -172,103 +155,48 @@ fn the_database_is_not_called_for_a_vector_of_another_length_nor_to_take_out_not
     Ok(())
 }
 
-/// Everything says that the index is closed, and its folder opens again once both handles are gone and not before.
-fn is_let_go_until_it_is_opened_anew(folder: &std::path::Path, opened: Opened) -> Checked {
-    let Opened { mut filled, asked } = opened;
-    let why = asked.state()?.not_ready.ok_or("it says it may be asked")?;
-    assert!(why.contains("has to be opened anew"), "{why}");
-    assert!(filled.held().is_err() && filled.held_for("task-0000").is_err());
-    for write in [
-        filled.put(&tasks(0..1)),
-        filled.put(&[]),
-        filled.change_facts("task-0000", "project-b", SearchedKind::Task),
-        filled.take_out(&["task-0000"]),
-        filled.prepare(),
-    ] {
-        let Err(VectorIndexError::Failed { what, .. }) = write else { return Err("a write went on".into()) };
-        assert_eq!(what, format!("the vector index {why}"));
+/// Counts what this crate logs on the threads that it is the default of.
+#[derive(Clone, Default)]
+struct CountsLogs(Arc<AtomicUsize>);
+
+impl tracing::Subscriber for CountsLogs {
+    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+        metadata.target().starts_with(env!("CARGO_CRATE_NAME"))
     }
-    let is_refused = || matches!(opened_in(folder), Err(OpeningError::OpenElsewhere(_)));
-    assert!(is_refused());
-    drop(filled);
-    assert!(is_refused(), "a handle is left");
-    drop(asked);
-    let mut again = opened_in(folder)?;
-    again.filled.put(&tasks(0..3))?;
-    assert_eq!(held(&again.filled)?.len(), 3);
-    Ok(())
-}
 
-#[test]
-fn after_a_panic_in_a_write_or_a_building_the_index_is_closed_until_it_is_opened_anew() -> Checked {
-    let places = [Place::Before(Call::Put), Place::Before(Call::Flush), Place::Before(Call::Build), Place::Built];
-    for place in places {
-        let folder = MadeUpFolder::new()?;
-        let mut opened = opened_in(folder.path())?;
-        let is_of_the_put = matches!(place, Place::Before(Call::Put | Call::Flush));
-        if !is_of_the_put {
-            opened.filled.put(&tasks(0..256))?;
-        }
-        at_next(folder.path(), place, Happens::Panics);
-        let came_to = if is_of_the_put { opened.filled.put(&tasks(0..1)) } else { opened.filled.prepare() };
-        assert!(says_the_staged_fault(came_to), "{place:?}");
-        is_let_go_until_it_is_opened_anew(folder.path(), opened)?;
+    fn event(&self, _: &tracing::Event<'_>) {
+        self.0.fetch_add(1, Ordering::SeqCst);
     }
-    Ok(())
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
 }
 
 #[test]
-fn an_error_after_which_the_database_cannot_be_read_closes_the_index_too() -> Checked {
-    let folder = MadeUpFolder::new()?;
-    let mut opened = opened_in(folder.path())?;
-    at_next(folder.path(), Place::Before(Call::Put), Happens::Fails);
-    at_next(folder.path(), Place::Before(Call::Read), Happens::Fails);
-    assert!(says_the_staged_fault(opened.filled.put(&tasks(0..1))));
-    is_let_go_until_it_is_opened_anew(folder.path(), opened)
-}
-
-#[test]
-fn a_building_that_fails_leaves_what_is_held_and_the_next_one_makes_it_ready() -> Checked {
-    for place in [Place::Before(Call::Build), Place::Built, Place::Before(Call::Flush)] {
+fn a_panic_is_logged_once_whichever_call_meets_it() -> Checked {
+    type Meets = fn(&mut Opened) -> Result<(), VectorIndexError>;
+    let calls: [(Call, Meets); 3] = [
+        (Call::Put, |opened| opened.filled.put(&tasks(300..301))),
+        (Call::Build, |opened| opened.filled.prepare()),
+        (Call::Read, |opened| opened.asked.vector_of("task-0000", &made_by()).map(drop)),
+    ];
+    let logged = CountsLogs::default();
+    // While there is but one, a thread of another test that logs something first has it taken for what nobody listens to.
+    let (log, _another) = (Dispatch::new(logged.clone()), Dispatch::new(CountsLogs::default()));
+    for (call, meets) in calls {
         let folder = MadeUpFolder::new()?;
         let mut opened = opened_in(folder.path())?;
         opened.filled.put(&tasks(0..300))?;
-        at_next(folder.path(), place, Happens::Fails);
-        assert!(says_the_staged_fault(opened.filled.prepare()), "{place:?}");
-        assert_eq!(held(&opened.filled)?.len(), 300);
-        assert_eq!(opened.asked.state()?.not_ready.as_deref(), Some("is being made"), "{place:?}");
-        opened.filled.prepare()?;
-        assert_eq!(opened.asked.state()?.not_ready, None, "{place:?}");
+        at_next(folder.path(), Place::Before(call), Happens::Panics);
+        let came_to = dispatcher::with_default(&log, || meets(&mut opened));
+        assert!(says_the_staged_fault(came_to), "{call:?}");
+        assert_eq!(logged.0.swap(0, Ordering::SeqCst), 1, "{call:?}");
     }
-    Ok(())
-}
-
-#[test]
-fn a_write_and_a_building_that_find_no_room_or_are_refused_by_the_system_say_which_and_the_index_goes_on() -> Checked {
-    type Write = fn(&mut FilledIndex) -> Result<(), VectorIndexError>;
-    let writes: [(Place, Write); 8] = [
-        (Place::Before(Call::Put), |filled| filled.put(&tasks(300..301))),
-        (Place::Before(Call::Flush), |filled| filled.put(&tasks(300..301))),
-        (Place::Before(Call::ChangeFacts), |filled| filled.change_facts("task-0000", "project-b", SearchedKind::Task)),
-        (Place::Before(Call::TakeOut), |filled| filled.take_out(&["task-0001"])),
-        (Place::Before(Call::Build), |filled| filled.prepare()),
-        (Place::Built, |filled| filled.prepare()),
-        (Place::Before(Call::Flush), |filled| filled.prepare()),
-        // What stands in the graph is read after it was built.
-        (Place::Before(Call::Read), |filled| filled.prepare()),
-    ];
-    let folder = MadeUpFolder::new()?;
-    let Opened { mut filled, asked } = opened_in(folder.path())?;
-    filled.put(&tasks(0..300))?;
-    for (at, (place, write)) in writes.into_iter().enumerate() {
-        at_next(folder.path(), place, Happens::FindsNoRoom);
-        assert!(says_the_staged_want_of_room(write(&mut filled)), "write {at}, {place:?}");
-        held(&filled)?;
-        at_next(folder.path(), place, Happens::HasNoRight);
-        assert!(says_the_staged_refusal(write(&mut filled)), "write {at}, {place:?}");
-        held(&filled)?;
-    }
-    filled.prepare()?;
-    assert_eq!(asked.state()?.not_ready, None);
     Ok(())
 }

@@ -15,9 +15,9 @@ const PUT_AT_ONCE: usize = 1_000;
 
 /// The handle by which a vector index is filled. There is one for each opening.
 ///
-/// After an error of a write, [`FillVectorIndex::held`] says what the index holds: the write may have done a part of
-/// what it was asked. After a fault that made its database useless every call is an error, until the index was dropped
-/// with all its handles and opened anew.
+/// The first error of its database in a write or in a building closes the index, and so does a panic there in any call,
+/// an ask's among them. Every call is an error from then on, until the index was dropped with all its handles and opened
+/// anew.
 pub struct FilledIndex {
     index: Arc<VectorIndex>,
 }
@@ -48,8 +48,7 @@ impl FillVectorIndex for FilledIndex {
     fn put(&mut self, made: &[RecordVector]) -> Result<(), VectorIndexError> {
         self.refuse_vectors_of_another_length(made)?;
         let made = last_of_each_record(made);
-        let vectors = made.iter().filter(|made| made.vector.is_some()).count();
-        self.index.write(vectors, |store, held| {
+        self.index.write(|store, held| {
             if made.is_empty() {
                 return Ok(());
             }
@@ -63,7 +62,7 @@ impl FillVectorIndex for FilledIndex {
     }
 
     fn change_facts(&mut self, record: &str, project: &str, kind: SearchedKind) -> Result<(), VectorIndexError> {
-        self.index.write(1, |store, held| {
+        self.index.write(|store, held| {
             let is_another = |facts: &VectorFacts| facts.project != project || facts.kind != kind;
             let Some(number) = held.get(record).filter(|held| is_another(&held.facts)).map(|held| held.number) else {
                 return Ok(());
@@ -75,7 +74,7 @@ impl FillVectorIndex for FilledIndex {
     }
 
     fn take_out(&mut self, records: &[&str]) -> Result<(), VectorIndexError> {
-        self.index.write(0, |store, held| {
+        self.index.write(|store, held| {
             let numbers: Vec<u64> = records.iter().filter_map(|record| Some(held.get(record)?.number)).collect();
             if numbers.is_empty() {
                 return Ok(());

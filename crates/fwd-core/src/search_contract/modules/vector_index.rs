@@ -29,6 +29,14 @@
 //! while it is being made is told that it is being made. What has to be locked for that depends on where
 //! the index is kept, so each module says it of itself.
 //!
+//! **An error of a write or of [`FillVectorIndex::prepare`] ends the index,** whichever case of [`VectorIndexError`] it
+//! is. Nobody knows then how much of the call its database has done, and to call again helps nothing. Whoever fills the
+//! index lets go of every handle and makes it anew: once there is room, where it was want of room, and once the system
+//! gives what it refused, where it was that. No search sees what the call left half done, since an index that cannot undo
+//! it refuses every later call. An ask that was under way beside the call that failed is answered by what the index held
+//! before it, or is refused as the later ones are. A table that undoes what failed keeps its vectors, and is only opened
+//! again.
+//!
 //! No query is compared with every vector of a large index, since each search would then cost the more the
 //! more records there are. A set in reach of fewer than [`COMPARED_WHOLE_BELOW`] vectors may be compared
 //! whole, whatever made it: a project, a kind of record, or a kind within a project. Comparing a query with so
@@ -214,8 +222,8 @@ pub enum VectorIndexError {
     #[error("the vector index holds the vectors of {held}, which cannot be compared with those of {asked}")]
     AnotherModels { held: Box<Fingerprint>, asked: Box<Fingerprint> },
 
-    /// What it was to write, or to build, found no room on the disk. It is a failure like any other, and nothing is
-    /// wrong with the index but that. Trying again helps once there is room, and not before.
+    /// What it was to do found no room on the disk. After a write or a building the index is made anew, as after every
+    /// error of one. That helps once there is room, and not before.
     #[error("{what}, since there is no room for it on the disk")]
     NoRoom {
         what: String,
@@ -225,7 +233,8 @@ pub enum VectorIndexError {
     },
 
     /// The system refused something else that it needed: a right to a file, one more open file, a write to a disk that
-    /// can only be read. Nothing is wrong with the index here either. Trying again helps once the system gives it.
+    /// can only be read. After a write or a building the index is made anew here too, which helps once the system gives
+    /// it.
     #[error("{what}, since the system refused it")]
     RefusedByTheSystem {
         what: String,

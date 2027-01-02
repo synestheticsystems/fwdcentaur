@@ -18,6 +18,9 @@ pub enum Place {
     Before(Call),
     /// After what waited was built into the graph, and before that is written to the disk.
     Built,
+    /// After a fault of an ask or of a building ended the store, and before the index is closed. A thread can be held
+    /// there, and nothing else that is staged there has an effect.
+    Closing,
 }
 
 /// What happens there.

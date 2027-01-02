@@ -20,7 +20,7 @@
 //!   layout nor of another model's vectors;
 //! - that one process fills it;
 //! - what stays after it is closed;
-//! - that a call which fails did nothing;
+//! - that no search sees what a call which failed left half done;
 //! - that a vector which cannot be read is told from one that is not held;
 //! - how many vectors a search compared;
 //! - how many of the true nearest a walk finds in a set of 256 or more.

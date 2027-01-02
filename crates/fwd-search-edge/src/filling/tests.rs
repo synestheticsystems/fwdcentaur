@@ -24,12 +24,13 @@ mod suite {
     fwd_core::vector_index_suite!(filling: filled);
 }
 
-/// The project, the kind and the joined fact that stand beside a record in the database itself.
+/// The project, the kind and the joined fact that stand beside a record in the database itself, where nothing else may.
 fn in_the_database(filled: &FilledIndex, record: &str) -> Result<[String; 3], Box<dyn Error>> {
     let kept = filled.index.read()?;
     let (store, held) = kept.open()?;
     let number = held.get(record).ok_or("the record is not held")?.number;
     let beside = store.beside(number)?.ok_or("nothing stands beside the record")?;
+    assert_eq!(beside.0.len(), 3, "{beside:?}");
     let fact = |name: &str| beside.0.get(name).and_then(Value::as_str).unwrap_or("missing").to_owned();
     Ok([fact(PROJECT), fact(KIND), fact(PROJECT_AND_KIND)])
 }
@@ -77,6 +78,7 @@ fn a_record_that_stands_in_a_list_twice_is_held_as_its_last() -> Checked {
     assert_eq!(filled.held()?.len(), 2);
     assert_eq!(filled.held_for("twice")?, Some(last.facts));
     assert_eq!(in_the_database(&filled, "twice")?, as_it_should_be("project-b", SearchedKind::Decision));
-    assert_eq!(filled.index.read()?.open()?.0.everything()?.len(), 2, "and the database has each once");
+    // The first two numbers are those of the two, so a third would be that of a record which was put twice.
+    assert!(filled.index.read()?.open()?.0.beside(2)?.is_none(), "and the database has each once");
     Ok(())
 }

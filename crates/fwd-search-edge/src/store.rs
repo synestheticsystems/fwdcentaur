@@ -6,14 +6,10 @@
 //! what was said and not the database's own error: that one's debug form holds a whole backtrace, and its type is
 //! nobody's business outside this crate. What an error came from is read out of what was said (`reason.rs`).
 //!
-//! What a fault leaves behind is told apart here and dealt with by whoever holds the store:
-//!
-//! - after a panic nobody knows what the store's memory is worth, so it is no longer used;
-//! - after an error the store can be used, but the call may have done a part of what it was to do. The database
-//!   writes an operation to its log before it applies it, and takes points out in parts that end at the first
-//!   error. So what it then holds is read from it again.
+//! What a fault leaves behind is dealt with by whoever holds the store (`vector_index.rs`), which says to the store when
+//! it has ended.
 
-use crate::facts::{self, Damaged};
+use crate::facts;
 use crate::question::Question;
 use crate::reason::Reason;
 use crate::settings;
@@ -24,19 +20,16 @@ use fwd_core::search_contract::modules::vector::Vector;
 use fwd_core::search_contract::modules::vector_index::{VectorFacts, VectorIndexError};
 use qdrant_edge::external::serde_json::Value;
 use qdrant_edge::{
-    EdgeShard, Payload, PayloadOps, PointId, PointInsertOperations, PointOperations, PointStruct, Record,
-    RetrieveRequestBuilder, ScrollRequestBuilder, SetPayloadOp, UpdateOperation, VectorStructInternal, Vectors,
-    WithPayloadInterface, WithVector,
+    EdgeShard, Payload, PayloadOps, PointId, PointInsertOperations, PointOperations, PointStruct,
+    RetrieveRequestBuilder, SetPayloadOp, UpdateOperation, VectorStructInternal, Vectors, WithVector,
 };
 use std::fmt::Display;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(test)]
 mod damaged;
-
-/// How many points one reading of the whole store takes at a time.
-const READ_AT_ONCE: usize = 1_000;
 
 /// What the database is called for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +95,11 @@ impl Fault {
     }
 }
 
+/// What the database gave back of a record is not there, or is none of what this module put there.
+#[derive(Debug, Clone, Copy, thiserror::Error)]
+#[error("a record is held whose {0} is missing or damaged")]
+struct Damaged(&'static str);
+
 impl From<Damaged> for Fault {
     fn from(damaged: Damaged) -> Fault {
         Fault { during: Call::Read, is_panic: false, said: damaged.to_string() }
@@ -120,7 +118,7 @@ impl From<Fault> for VectorIndexError {
 
 /// Calls the database for `call`, and turns an error and a panic into a [`Fault`].
 ///
-/// That it may go on after a panic is asserted, and not known: whoever gets a fault that is a panic lets the store go.
+/// That it may go on after a panic is asserted, and not known: whoever gets a fault that is a panic closes the store.
 fn guarded<T, E: Display>(folder: &Path, call: Call, calls: impl FnOnce() -> Result<T, E>) -> Result<T, Fault> {
     let calls = || {
         #[cfg(debug_assertions)]
@@ -133,7 +131,6 @@ fn guarded<T, E: Display>(folder: &Path, call: Call, calls: impl FnOnce() -> Res
             let said = panic.downcast_ref::<&str>().map(|said| (*said).to_owned());
             let said = said.or_else(|| panic.downcast_ref::<String>().cloned());
             let said = format!("a panic in the database: {}", said.as_deref().unwrap_or("it says nothing of itself"));
-            tracing::error!(folder = %folder.display(), ?call, said, "a panic in its database was caught");
             Err(Fault { during: call, is_panic: true, said })
         }
     }
@@ -145,6 +142,8 @@ pub(crate) struct Store {
     shard: Option<EdgeShard>,
     /// The folder of the index, as its caller named it: for what is logged, and for a test that stages a fault.
     folder: PathBuf,
+    /// Whether a fault ended it. It stands for a while after that, and is not to be used.
+    has_ended: AtomicBool,
 }
 
 /// A record as it is put.
@@ -177,9 +176,18 @@ impl Store {
     /// Makes a new store in `at`, a folder beneath `folder` that is not there yet, for vectors of `numbers` numbers.
     pub fn make(folder: &Path, at: &Path, numbers: usize) -> Result<Store, Fault> {
         let shard = guarded(folder, Call::Make, || EdgeShard::new(at, settings::of_a_store(numbers)))?;
-        let store = Store { shard: Some(shard), folder: folder.to_owned() };
+        let store = Store { shard: Some(shard), folder: folder.to_owned(), has_ended: AtomicBool::new(false) };
         store.call(Call::Make, settings::index_facts)?;
         Ok(store)
+    }
+
+    /// Says that a fault ended it, to every call that comes after.
+    pub fn end(&self) {
+        self.has_ended.store(true, Ordering::Release);
+    }
+
+    pub fn has_ended(&self) -> bool {
+        self.has_ended.load(Ordering::Acquire)
     }
 
     fn call<T, E: Display>(&self, call: Call, calls: impl FnOnce(&EdgeShard) -> Result<T, E>) -> Result<T, Fault> {
@@ -196,7 +204,7 @@ impl Store {
                 Some(vector) => Vectors::from(vector.numbers().to_vec()),
                 None => Vectors::from(Vec::<(String, qdrant_edge::Vector)>::new()),
             };
-            let facts = Value::Object(facts::beside(point.facts, point.vector.is_some()));
+            let facts = Value::Object(facts::narrowed_by(&point.facts.project, point.facts.kind));
             PointStruct::new(point.number, vectors, facts).into()
         };
         let points = PointInsertOperations::PointsList(points.iter().map(as_the_database_takes_it).collect());
@@ -272,31 +280,9 @@ impl Store {
     /// What stands beside the vector of a point, as the database gives it back and unread.
     #[cfg(test)]
     pub fn beside(&self, number: u64) -> Result<Option<Payload>, Fault> {
-        let point = RetrieveRequestBuilder::new(vec![PointId::NumId(number)])
-            .with_payload(WithPayloadInterface::Bool(true))
-            .build();
+        let with_payload = qdrant_edge::WithPayloadInterface::Bool(true);
+        let point = RetrieveRequestBuilder::new(vec![PointId::NumId(number)]).with_payload(with_payload).build();
         Ok(self.call(Call::Read, |shard| shard.retrieve(point))?.pop().and_then(|point| point.payload))
-    }
-
-    /// Every record that stands in the store, read from the store itself.
-    pub fn everything(&self) -> Result<Vec<Stored>, Fault> {
-        let mut all = Vec::new();
-        let mut from = None;
-        loop {
-            let mut page =
-                ScrollRequestBuilder::new().limit(READ_AT_ONCE).with_payload(WithPayloadInterface::Bool(true));
-            if let Some(from) = from {
-                page = page.offset(from);
-            }
-            let (points, next) = self.call(Call::Read, |shard| shard.scroll(page.build()))?;
-            for point in points {
-                all.push(stored(point)?);
-            }
-            match next {
-                Some(next) => from = Some(next),
-                None => return Ok(all),
-            }
-        }
     }
 }
 
@@ -313,11 +299,6 @@ impl Drop for Store {
     }
 }
 
-fn stored(point: Record) -> Result<Stored, Damaged> {
-    let (facts, has_vector) = facts::read(&point.payload.unwrap_or_default())?;
-    Ok(Stored { number: number(point.id)?, facts, has_vector })
-}
-
 /// The number that this module gave a point.
 fn number(id: PointId) -> Result<u64, Damaged> {
     match id {
@@ -329,40 +310,10 @@ fn number(id: PointId) -> Result<u64, Damaged> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fwd_core::search_contract::modules::embedded_text::TextHash;
     use std::error::Error;
-
-    fn a_record(number: u64) -> VectorFacts {
-        VectorFacts {
-            record: format!("record-{number:04}"),
-            text_hash: TextHash([7; 32]),
-            project: "project-a".to_owned(),
-            kind: SearchedKind::Task,
-        }
-    }
 
     fn made_in(folder: &Path) -> Result<Store, Fault> {
         Store::make(folder, &folder.join("store"), 2)
-    }
-
-    #[test]
-    fn everything_that_was_put_is_read_back_though_it_takes_more_than_one_reading() -> Result<(), Box<dyn Error>> {
-        let folder = tempfile::tempdir()?;
-        let store = made_in(folder.path())?;
-        let vector = Vector::of(vec![3.0, 4.0])?;
-        let records: Vec<VectorFacts> = (0..READ_AT_ONCE as u64 + 1).map(a_record).collect();
-        // Every other one has a vector.
-        let points: Vec<Point<'_>> = (0..)
-            .zip(&records)
-            .map(|(number, facts)| Point { number, facts, vector: vector.as_ref().filter(|_| number % 2 == 0) })
-            .collect();
-        store.put(&points)?;
-        let mut held = store.everything()?;
-        held.sort_by_key(|stored| stored.number);
-        let put: Vec<Stored> =
-            (0..).zip(records).map(|(number, facts)| Stored { number, facts, has_vector: number % 2 == 0 }).collect();
-        assert!(held == put, "each record once, with its facts and whether it has a vector");
-        Ok(())
     }
 
     #[test]
