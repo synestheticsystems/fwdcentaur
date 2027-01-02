@@ -71,7 +71,7 @@ Only read-only tools carry an annotation, `readOnlyHint: true`: the reads about 
 
 What a tool leaves out of its command is written as a list (`LEFT_OUT` in `tools.rs`) that says of each argument whether it is left out of every command, as those that read a file in a checkout are, or of one command alone, as `--timeout` is of `context` and `--hook-event` of `inbox pop`; an argument the CLI hides from its own help is left out too. Another command's argument of the same name is a property of its tool, and a test holds the whole table of what each tool leaves out, so that a new argument cannot go missing unsaid. A call that gives an argument its tool does not take is refused, naming those it takes.
 
-`context` with `session` reads for the own thread of the session it names, of whichever agent, as `fwd context --session` does (`cli.md`, "Sessions"). It only reads: it makes the calling thread no principal, whoever the session is.
+`context` with `session` reads for the own thread of the session it names, of whichever agent, as `fwd context --session` does (`cli.md`, "Sessions"). It only reads: it makes the calling thread no principal, whosever the session is. And it tells the thread nothing that the session's agent is to do, such as a lead's triage guidance: the command line says that with `--session` too, since a session runs the command for itself, while a call that names one comes from another caller.
 
 Where a text may be `-` on the command line for standard input, a call gives the text itself, and `-` is a text like another.
 

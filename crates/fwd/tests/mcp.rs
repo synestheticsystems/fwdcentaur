@@ -333,6 +333,32 @@ async fn a_thread_reads_another_sessions_context_and_is_made_no_one() -> Result<
     Ok(())
 }
 
+/// What a lead and a triage agent are told to do is among the notes of their own `context`, and no note of a
+/// call in which another thread names their session.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_that_names_a_session_is_told_nothing_its_agent_is_to_do() -> Result<()> {
+    let s = Scratch::new()?;
+    let client = s.client().await?;
+    let notes = async |t: &Thread, args: Value| {
+        let answer = call(&client, Some(t.meta()), "context", args).await?.structured_content.unwrap_or_default();
+        assert_eq!(answer["result"]["state"], "bound", "{answer}");
+        Ok::<_, anyhow::Error>(answer["notes"].clone())
+    };
+    let reader = Thread::top("019f2d3a-0000-7000-8000-0000000000d5");
+    ok(&client, &reader, "principal_add", json!({"handle": "impl-hal", "role": "implementer"})).await?;
+    for (id, name, role, told) in [
+        ("019f2d3a-0000-7000-8000-0000000000d6", "lead-ida", "lead", "no triage agent answers"),
+        ("019f2d3a-0000-7000-8000-0000000000d7", "triage-jo", "triage", "holds triage and serves no scope"),
+    ] {
+        let agent = Thread::top(id);
+        ok(&client, &agent, "principal_add", json!({"handle": name, "role": role})).await?;
+        let own = notes(&agent, json!({})).await?;
+        assert!(own.to_string().contains(told), "{name} is told: {own}");
+        assert_eq!(notes(&reader, json!({"session": agent.session})).await?, json!([]), "{name}'s session");
+    }
+    Ok(())
+}
+
 /// The tools that only read the intentions and the build make the thread that calls them no principal, which
 /// is why they are marked as only reading, and answer what the commands print.
 #[tokio::test(flavor = "multi_thread")]
