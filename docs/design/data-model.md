@@ -1,6 +1,6 @@
 # Data model
 
-Draft for discussion, 2026-09-24; revised the same day after Daniel's answers to Q1 and Q2. A record is one entity of Ankurah 0.10.2 and carries one or more components, each a struct that derives `Component`: fwd's own (`crates/fwd-core/src/model.rs`), and those of the Ankurah Commons (`ankurah-commons`), which other applications share. The message, notification and task shapes follow the simplikeys models Daniel pointed at (`~/sk/simplikeys/model/src/{message,notification,task}.rs`): durable, UI-visible messages and tasks each with one status field; thin per-recipient notifications with Json `target` and `originator` refs; Json `context` maps for relationship context. What a message is about is in typed fields and not in its map (`../DECISIONS.md`, D58, "Message subjects as typed reference fields"; "Json fields", below).
+Draft for discussion, 2026-09-24; revised the same day after Daniel's answers to Q1 and Q2. A record is one entity of Ankurah 0.10.3 and carries one or more components, each a struct that derives `Component`: fwd's own (`crates/fwd-core/src/model.rs`), and those of the Ankurah Commons (`ankurah-commons`), which other applications share. The message, notification and task shapes follow the simplikeys models Daniel pointed at (`~/sk/simplikeys/model/src/{message,notification,task}.rs`): durable, UI-visible messages and tasks each with one status field; thin per-recipient notifications with Json `target` and `originator` refs; Json `context` maps for relationship context. What a message is about is in typed fields and not in its map (`../DECISIONS.md`, D58, "Message subjects as typed reference fields"; "Json fields", below).
 
 ## Conventions
 
@@ -571,7 +571,7 @@ Of time, one date on a task is modelled (Task, `not_before`); due dates, estimat
 
 ## Implementation notes
 
-fwd's own components live in `crates/fwd-core/src/model.rs`, and `crates/fwd-core/tests/roundtrip.rs` writes a store of records, opens it again and reads them back. fwd builds against the published Ankurah 0.10.2, since its move there, with the Commons from git at one commit (`Cargo.toml`), on stable Rust; no nightly toolchain is needed. Until that move `fwd admin migrate` carried a graph that an older build wrote over in place.
+fwd's own components live in `crates/fwd-core/src/model.rs`, and `crates/fwd-core/tests/roundtrip.rs` writes a store of records, opens it again and reads them back. fwd builds against the published Ankurah (0.10.3), since its move to 0.10.2, with the Commons from git at one commit (`Cargo.toml`), on stable Rust; no nightly toolchain is needed. Until that move `fwd admin migrate` carried a graph that an older build wrote over in place.
 
 What the design above depends on, each seen in Ankurah 0.10.2 unless it says otherwise:
 
