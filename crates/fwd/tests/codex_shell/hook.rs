@@ -25,7 +25,7 @@ fn a_hooks_command_of_a_thread_that_is_no_principal_at_work_prints_nothing_as_cl
     assert!(before.iter().all(|inbox| inbox.as_array().is_some_and(|unread| unread.len() == 1)), "{before:?}");
 
     let nothing = Ended { status: Some(0), out: String::new(), err: String::new() };
-    for command in fwd::RUN_BY_HOOKS {
+    for command in fwd::RUN_BY_HOOKS.iter().chain(&["context"]) {
         let args = &command.split(' ').collect::<Vec<_>>()[..];
         for (session, thread) in [(OTHER, OTHER), (ROOT, ROOT), (OTHER, SPAWNED)] {
             assert_eq!(s.ended(&s.alpha, "hook", &shell(session, thread), args)?, nothing, "{thread}: {args:?}");

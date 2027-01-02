@@ -3572,9 +3572,10 @@ const WRITES_TOO: &[&str] = &[
 ];
 
 /// The commands a harness's hooks run, by their words: given `--format hook` and no hook's JSON, one typed
-/// in the shell of a Codex thread that is no principal at work prints nothing (`run_cli`). Public for the
-/// test that runs each.
-pub const RUN_BY_HOOKS: &[&str] = &["inbox pop", "context", "session stop-check"];
+/// in the shell of a Codex thread that is no principal at work prints nothing (`run_cli`). The third such
+/// command, `context`, runs before a caller is found, so its silence is decided where it runs
+/// ([`agent_context::for_agent`]); given `--timeout`, it prints its line. Public for the test that runs each.
+pub const RUN_BY_HOOKS: &[&str] = &["inbox pop", "session stop-check"];
 
 /// The commands that write whose second run finishes what a first one began, so that one cut off from
 /// its daemon says to run it again (`Client::while_finishing`).
