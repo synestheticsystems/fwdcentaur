@@ -103,7 +103,7 @@ impl SearchIndexError {
     /// SQLite's error, with the file at `path`, which it met it in.
     pub(super) fn of_sqlite(path: &Path, source: rusqlite::Error) -> SearchIndexError {
         let path = path.to_path_buf();
-        // A filler was killed as it first laid the file out, and left a journal that a connection which only reads
+        // A filler was killed as it first made the file, and left a journal that a connection which only reads
         // cannot roll back. The next that fills the file does. Once the file is in WAL mode there is no such journal.
         if source.sqlite_error().is_some_and(|error| error.extended_code == ffi::SQLITE_READONLY_ROLLBACK) {
             return SearchIndexError::BeingMade { path };

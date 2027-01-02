@@ -30,22 +30,36 @@ pub(super) struct OpenFile {
     _only_filler: OnlyFiller,
 }
 
-/// Opens the file at `path` as this build lays it out.
-pub(super) fn open(path: &Path, model: &ModelInOrder, by: OpenedBy) -> Result<OpenFile, VectorTableError> {
+/// Opens the file at `path` as this build lays it out, to be filled, and gives with it a connection of its own by
+/// which the file is only read.
+pub(super) fn open(
+    path: &Path,
+    model: &ModelInOrder,
+    by: OpenedBy,
+) -> Result<(OpenFile, Connection), VectorTableError> {
     open_as(path, model, by, &THIS_BUILDS)
 }
 
-/// Opens the file at `path` as one of `layout`. Whatever is written to it is written in one transaction, so an
-/// error leaves the file as it was.
-fn open_as(path: &Path, model: &ModelInOrder, by: OpenedBy, layout: &Layout) -> Result<OpenFile, VectorTableError> {
-    let bring_in_order = |tx: &Transaction<'_>, found| bring_in_order(tx, path, found, model, by, layout);
-    let (conn, only_filler, (fingerprint, opening)) =
+/// Opens the file at `path` as one of `layout`. Its journal mode is set first, which can be part of no transaction.
+/// Whatever else is written to it is written in one transaction, which is the last that can fail. So an error leaves
+/// every vector where it was, and what an opening emptied or dropped is always told.
+fn open_as(
+    path: &Path,
+    model: &ModelInOrder,
+    by: OpenedBy,
+    layout: &Layout,
+) -> Result<(OpenFile, Connection), VectorTableError> {
+    let bring_in_order = |tx: &Transaction<'_>, found| {
+        let reads = open_to_read(path)?;
+        Ok::<_, VectorTableError>((reads, bring_in_order(tx, path, found, model, by, layout)?))
+    };
+    let (conn, only_filler, (reads, (fingerprint, opening))) =
         derived_file::open_to_fill(path, layout.mark(), WAIT_AT_A_LOCK, bring_in_order)?;
-    Ok(OpenFile { conn, fingerprint, opening, _only_filler: only_filler })
+    Ok((OpenFile { conn, fingerprint, opening, _only_filler: only_filler }, reads))
 }
 
-/// A connection of its own to the file at `path`, which is open to be filled, by which it is only read.
-pub(super) fn open_to_read(path: &Path) -> Result<Connection, VectorTableError> {
+/// A connection to the file at `path`, which is there already, by which it is only read.
+fn open_to_read(path: &Path) -> Result<Connection, VectorTableError> {
     Ok(derived_file::open_to_read(path, WAIT_AT_A_LOCK)?)
 }
 

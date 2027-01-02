@@ -158,7 +158,7 @@ mod tests {
     /// What opening `scratch` as `layout` comes to, and nothing else of the open file.
     fn opened_as(scratch: &ScratchTable, layout: &Layout) -> Result<Opening, VectorTableError> {
         let opened = open_as(&scratch.path, &model("counts", 1), OpenedBy::ABuildWithTheModel, layout);
-        opened.map(|file| file.opening)
+        opened.map(|(file, _)| file.opening)
     }
 
     #[test]
@@ -194,6 +194,25 @@ mod tests {
             }
             assert!((scratch.bytes()?, scratch.in_the_file()?) == before, "no byte of the file is changed: {because}");
         }
+        Ok(())
+    }
+
+    /// Takes the file from its path, as somebody may who tidies the folder. SQLite has it open and goes on.
+    fn is_moved_away_meanwhile(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+        let path = tx.path().expect("a file has a path");
+        std::fs::rename(path, format!("{path}.moved")).expect("the file is there to be moved");
+        adds_a_column(tx)
+    }
+
+    /// The connection by which the table is read opens the file by its path too.
+    #[test]
+    fn once_a_table_was_emptied_its_opening_does_not_fail_and_says_so() -> Tested {
+        let scratch = laid_out_by_this_build()?;
+        let layout = next(&[is_moved_away_meanwhile]);
+        let opened = open_as(&scratch.path, &model("later", 2), OpenedBy::ABuildWithTheModel, &layout);
+        let opening = opened.map(|(file, _)| file.opening)?;
+        let emptied_of = Some(model("counts", 1).fingerprint);
+        assert_eq!(opening, Opening { emptied_of, rows_dropped: 0 });
         Ok(())
     }
 

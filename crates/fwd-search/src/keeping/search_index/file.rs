@@ -207,10 +207,42 @@ mod tests {
         Ok(())
     }
 
-    /// A copy of the two files as they are while whoever lays the file out writes them is what a kill at that moment
-    /// leaves.
+    /// A copy of the files as they are while the tables are written and not committed is what a kill at that moment
+    /// leaves. The file is in WAL mode by then.
     #[test]
     fn a_search_of_a_file_whose_making_was_cut_off_is_told_that_it_is_being_made() -> Tested {
+        let (making, left) = (tempfile::tempdir()?, tempfile::tempdir()?);
+        let copied = || -> std::io::Result<()> {
+            for file in std::fs::read_dir(making.path())? {
+                let file = file?;
+                std::fs::copy(file.path(), left.path().join(file.file_name()))?;
+            }
+            Ok(())
+        };
+        let made = making.path().join("search.sqlite");
+        let (_, _, copied) = derived_file::open_to_fill(&made, layout::MARK, WAIT_AT_A_LOCK, |tx, found| {
+            let laid_out = layout::lay_out(tx, found).and_then(|()| tx.cache_flush());
+            laid_out.map_err(|source| SearchIndexError::of_sqlite(&made, source))?;
+            Ok::<_, SearchIndexError>(copied())
+        })?;
+        copied?;
+        let mut files: Vec<_> =
+            std::fs::read_dir(left.path())?.map(|file| Ok(file?.file_name())).collect::<std::io::Result<_>>()?;
+        files.sort();
+        assert_eq!(files, ["search.sqlite", "search.sqlite-shm", "search.sqlite-wal", "search.sqlite.lock"]);
+
+        let path = left.path().join("search.sqlite");
+        let refused = opened_to_search(&path).map(|_| ());
+        assert!(matches!(refused, Err(SearchIndexError::BeingMade { .. })), "{refused:?}");
+        SearchIndex::open(&path)?;
+        assert!(opened_to_search(&path).is_ok());
+        Ok(())
+    }
+
+    /// An older build laid the tables out before it had the file go over to WAL mode. So what a kill left of its making
+    /// is a file with a rollback journal.
+    #[test]
+    fn a_search_of_a_file_that_an_older_build_was_cut_off_making_is_told_that_it_is_being_made() -> Tested {
         let folder = tempfile::tempdir()?;
         let (made, path) = (folder.path().join("made.sqlite"), folder.path().join("search.sqlite"));
         let mut conn = Connection::open(&made)?;
@@ -224,6 +256,30 @@ mod tests {
         assert!(matches!(refused, Err(SearchIndexError::BeingMade { .. })), "{refused:?}");
         SearchIndex::open(&path)?;
         assert!(opened_to_search(&path).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn an_opening_that_fails_has_not_emptied_a_file_of_an_older_layout() -> Tested {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("search.sqlite");
+        SearchIndex::open(&path)?.hand_in(&made_up::task("task-a", "Count the lanterns"))?;
+        let conn = Connection::open(&path)?;
+        conn.pragma_update(None, "user_version", layout::LAYOUT - 1)?;
+        let mode: String = conn.pragma_update_and_check(None, "journal_mode", "DELETE", |row| row.get(0))?;
+        assert_eq!(mode, "delete");
+        drop(conn);
+        // A folder where SQLite makes the file that WAL mode needs.
+        let in_the_way = folder.path().join("search.sqlite-shm");
+        std::fs::create_dir(&in_the_way)?;
+        let failed = SearchIndex::open(&path).map(|_| ());
+        std::fs::remove_dir(in_the_way)?;
+
+        let conn = Connection::open(&path)?;
+        let records: i64 = conn.query_row("SELECT count(*) FROM record", [], |row| row.get(0))?;
+        let layout: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        assert_eq!((records, layout), (1, layout::LAYOUT - 1), "{failed:?}");
+        assert!(matches!(failed, Err(SearchIndexError::Sqlite { .. })), "{failed:?}");
         Ok(())
     }
 
