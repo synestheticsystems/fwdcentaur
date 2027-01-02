@@ -34,17 +34,17 @@ fwd-core = { path = "../fwd-core", default-features = false, features = ["wasm"]
 # `stream`, Ankurah's default, is not asked for, as the root workspace asks for none of it; the page is
 # built with it all the same, since Ankurah's wasm socket client below turns it on whatever this line
 # asks.
-ankurah = { version = "0.10.2", default-features = false, features = ["core", "derive", "wasm"] }
+ankurah = { version = "0.10.3", default-features = false, features = ["core", "derive", "wasm"] }
 # The shared components the page names a record's views by (`TitleView`); `messaging` holds what a
 # message says and what it answers.
 ankurah-commons = { git = "https://github.com/ankurah/commons", rev = "0af4df6df043e6662bb06644abcd71ce98a82d40", default-features = false, features = ["cognition", "git", "identity", "messaging", "records", "text", "no-ffi"] }
 # Leptos reads Ankurah signals through the reactive_graph bridge (ReactiveGraphObserver), not
 # the React bindings: never turn on `ankurah/react` here.
-ankurah-signals = { version = "0.10.2", features = ["reactive-graph"] }
-ankurah-websocket-client-wasm = "0.10.2"
-ankurah-storage-indexeddb-wasm = "0.10.2"
+ankurah-signals = { version = "0.10.3", features = ["reactive-graph"] }
+ankurah-websocket-client-wasm = "0.10.3"
+ankurah-storage-indexeddb-wasm = "0.10.3"
 # The policy agent of the feature `cloud`'s node.
-ankurah-jwt-auth = { version = "0.10.2", optional = true }
+ankurah-jwt-auth = { version = "0.10.3", optional = true }
 # A sign-in's PKCE verifier, state and nonce: the browser's random bytes as base64url, and the
 # verifier's SHA-256 challenge. getrandom 0.2 draws on the browser only when told to.
 base64 = { version = "0.22", optional = true }
@@ -102,7 +102,7 @@ any_spawner = { version = "0.3", features = ["futures-executor"] }
 # A test of the page's writes gives the page a graph, on a node over a store in memory, which the
 # browser's own store cannot be outside a browser (src/session/writing.rs).
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-ankurah-storage-sqlite = "0.10.2"
+ankurah-storage-sqlite = "0.10.3"
 tokio = { version = "1", features = ["macros", "rt"] }
 
 [profile.release]

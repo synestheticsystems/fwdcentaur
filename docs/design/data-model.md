@@ -1,6 +1,6 @@
 # Data model
 
-Draft for discussion, 2026-09-24; revised the same day after Daniel's answers to Q1 and Q2. A record is one entity of Ankurah 0.10.2 and carries one or more components, each a struct that derives `Component`: fwd's own (`crates/fwd-core/src/model.rs`), and those of the Ankurah Commons (`ankurah-commons`), which other applications share. The message, notification and task shapes follow the simplikeys models Daniel pointed at (`~/sk/simplikeys/model/src/{message,notification,task}.rs`): durable, UI-visible messages and tasks each with one status field; thin per-recipient notifications with Json `target` and `originator` refs; Json `context` maps for relationship context. What a message is about is in typed fields and not in its map (`../DECISIONS.md`, D58, "Message subjects as typed reference fields"; "Json fields", below).
+Draft for discussion, 2026-09-24; revised the same day after Daniel's answers to Q1 and Q2. A record is one entity of Ankurah 0.10.3 and carries one or more components, each a struct that derives `Component`: fwd's own (`crates/fwd-core/src/model.rs`), and those of the Ankurah Commons (`ankurah-commons`), which other applications share. The message, notification and task shapes follow the simplikeys models Daniel pointed at (`~/sk/simplikeys/model/src/{message,notification,task}.rs`): durable, UI-visible messages and tasks each with one status field; thin per-recipient notifications with Json `target` and `originator` refs; Json `context` maps for relationship context. What a message is about is in typed fields and not in its map (`../DECISIONS.md`, D58, "Message subjects as typed reference fields"; "Json fields", below).
 
 ## Conventions
 
@@ -571,7 +571,7 @@ Of time, one date on a task is modelled (Task, `not_before`); due dates, estimat
 
 ## Implementation notes
 
-fwd's own components live in `crates/fwd-core/src/model.rs`, and `crates/fwd-core/tests/roundtrip.rs` writes a store of records, opens it again and reads them back. fwd builds against the published Ankurah 0.10.2, since its move there, with the Commons from git at one commit (`Cargo.toml`), on stable Rust; no nightly toolchain is needed. Until that move `fwd admin migrate` carried a graph that an older build wrote over in place.
+fwd's own components live in `crates/fwd-core/src/model.rs`, and `crates/fwd-core/tests/roundtrip.rs` writes a store of records, opens it again and reads them back. fwd builds against the published Ankurah (0.10.3), since its move to 0.10.2, with the Commons from git at one commit (`Cargo.toml`), on stable Rust; no nightly toolchain is needed. Until that move `fwd admin migrate` carried a graph that an older build wrote over in place.
 
 What the design above depends on, each seen in Ankurah 0.10.2 unless it says otherwise:
 
@@ -583,7 +583,7 @@ What the design above depends on, each seen in Ankurah 0.10.2 unless it says oth
 - **A client that is the first to use a minted component waits** for the daemon to learn it, so the daemon binds each at its start (Intention, above).
 - **A component of a record other than the one that names its project is bound before it is edited**, so that edit waits, where one of the component that names the project does not (`ProjectTransaction::edit_part`).
 - **An empty collaborative text reads as `PropertyError::Missing`** on a record made with it, and as an empty string once a text was emptied; both go through one function, which gives `""` for either (`project_graph::text`).
-- **A fresh entity appears in a change set as both `added` and `appeared`**; the routing service consumes `added` only and keeps a bounded set of handled ids (`crates/fwd/src/services.rs`). A component given to a record later makes a live query that names it report the record as added too, so of `added` only what the change made is taken.
+- **A fresh entity appears in a change set as both `added` and `appeared`**; the routing service consumes `added` only and keeps a bounded set of handled ids (`crates/fwd/src/services/routing.rs`). A component given to a record later makes a live query that names it report the record as added too, so of `added` only what the change made is taken.
 - **An optional field added later reads as none on what was written before it**, so records written before `Task.assignee`, `Relation.position`, `Notification.updated` or `Principal.member` existed load unchanged. A kind that is renamed is another matter, since an enum reads a stored name it does not know as an error.
 - Ankurah's `#[derive(Property)]` stores a custom type as its serde JSON encoding, so a unit enum would be stored as `"\"open\""` and predicates would have to match that. fwd-core instead implements `Property` for each enum by hand through a small macro that stores the strum `snake_case` name, so `status = 'in_progress'` works as written in this document.
 - Relation endpoints, which may point at any entity, are plain `EntityId` fields: `EntityId` stores the same `Value::Ref` a `Ref<T>` does, and a `Ref` needs one component `T`.

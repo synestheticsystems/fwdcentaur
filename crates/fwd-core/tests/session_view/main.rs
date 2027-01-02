@@ -14,9 +14,11 @@
 //! memories attached to the session, followed as one is attached, touched or detached, on such a
 //! store too, and the counts held against the threshold, read without the view
 //! (`session_view::waiting`), and the view of a session of any harness, by its full id or its key
-//! alone. How a read becomes a document is tested beside it (src/session_view/tests.rs).
+//! alone; and that what the view shows of the session's work is what is given as active for it. How a
+//! read becomes a document is tested beside it (src/session_view/tests.rs).
 
 mod active_intentions;
+mod active_work;
 mod ages;
 mod answers;
 mod any_harness;

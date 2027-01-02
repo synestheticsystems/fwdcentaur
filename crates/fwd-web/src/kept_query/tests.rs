@@ -8,11 +8,11 @@ use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::proto::{NodeMessage, NodeRequestBody, NodeResponse, NodeResponseBody};
 use ankurah::signals::Peek;
 use ankurah::{EntityId, Node, PermissiveAgent};
-use ankurah_commons::records::TitleView;
+use ankurah_commons::records::{Title, TitleView};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use any_spawner::Executor;
 use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
-use futures::StreamExt;
+use futures::{FutureExt, StreamExt};
 use fwd_core::model::{PrincipalKind, ScopeView};
 use fwd_core::ops;
 use fwd_core::project_graph::ProjectGraph;
@@ -134,8 +134,14 @@ impl Hosted {
         let _ = Executor::init_futures_executor();
         let server = Node::new_durable(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
         server.wait_ready().await?;
+        let on_server = server.context_async(DEFAULT_CONTEXT).await?;
+        // A server of fwd's has the Commons' components before any page joins it (`durable` in fwd-core,
+        // which the page's build of fwd-core leaves out); these pages read `Title` alone of them. Were a
+        // scope made later the first use of it on the server, its definition would reach the page while the
+        // page installs its own, and Ankurah gives a query up when that installation meets the other.
+        on_server.resolve_model_id::<Title>().await?;
         let id = uuid::Uuid::new_v4();
-        let project = ProjectGraph::ensure(server.context_async(DEFAULT_CONTEXT).await?, id, "alpha").await?;
+        let project = ProjectGraph::ensure(on_server, id, "alpha").await?;
         let person = ops::ensure_principal(&project, "person", "Person", PrincipalKind::Human, None).await?;
         let page = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
         let askings = Arc::new(Mutex::new(Askings::Answered));
@@ -214,6 +220,17 @@ fn titles(scopes: &KeptQuery<(ScopeView, TitleView)>) -> BTreeSet<String> {
     scopes.peek().iter().map(|(_, title)| title.title().expect("a title")).collect()
 }
 
+/// Runs the page until the server's first answer to the list is taken in whole, and holds that the list is
+/// then `title` alone. The row shows before that: Ankurah ends a query's opening after it, and clears the
+/// query's error as it does, so that a refusal told in between would be forgotten.
+async fn loaded_with(scopes: &KeptQuery<(ScopeView, TitleView)>, title: &str) -> anyhow::Result<()> {
+    until("the list loads", || scopes.wait_durable_answered().now_or_never().is_some()).await;
+    // Over already, and says why where the query was given up.
+    scopes.wait_durable_answered().await?;
+    assert_eq!(titles(scopes), [title.to_string()].into());
+    Ok(())
+}
+
 /// The bar of a page that holds nothing unsaved and has seen no newer build.
 fn bar() -> String {
     Owner::new().with(|| reload_bar(ArcRwSignal::new(false), given_up(), ArcRwSignal::new(None)).to_html())
@@ -241,7 +258,7 @@ async fn a_list_the_server_refused_at_a_return_is_asked_for_again_and_follows() 
     let mut hosted = Hosted::open().await?;
     hosted.write("Before").await?;
     let scopes = KeptQuery::new(hosted.graph.query_all::<(ScopeView, TitleView)>()?);
-    until("the list loads", || titles(&scopes) == ["Before".to_string()].into()).await;
+    loaded_with(&scopes, "Before").await?;
     assert_eq!(given_up().get_untracked(), GivenUp::default());
 
     hosted.come_back("While away", Askings::Refused).await?;
@@ -302,7 +319,7 @@ async fn a_daemons_page_asks_for_nothing_again() -> anyhow::Result<()> {
     let mut hosted = Hosted::open().await?;
     hosted.write("Before").await?;
     let scopes = KeptQuery::new(hosted.graph.query_all::<(ScopeView, TitleView)>()?);
-    until("the list loads", || titles(&scopes) == ["Before".to_string()].into()).await;
+    loaded_with(&scopes, "Before").await?;
 
     hosted.come_back("While away", Askings::Refused).await?;
     until("Ankurah gives the list up", || scopes.error().peek().is_some()).await;

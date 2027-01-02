@@ -20,6 +20,7 @@ use fwd_core::project_graph::{ProjectGraph, ProjectGraphError, Whose};
 use fwd_core::rules::{NotReadyReason, Readiness, Verb};
 use highlight::whole_file;
 use serde_json::json;
+use std::collections::BTreeSet;
 
 /// alpha and beta, each with the person and an implementer of the same handles, over one store,
 /// and the node's context, through which a test adds a third project.
@@ -437,5 +438,33 @@ async fn a_highlight_of_another_project_named_at_a_version_in_a_text_is_mentione
     assert_eq!(ops::render_references(&t.alpha, &stored).await?, "see [src/net/ws.rs on disk in beta]");
     let mentioned = ops::relations_from(&t.alpha, posted, Some(RelationKind::Mention)).await?;
     assert_eq!(mentioned.iter().map(|r| r.to_id()).collect::<Result<Vec<_>, _>>()?, vec![highlight]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_relations_of_several_kinds_from_several_records_are_read_at_once_whichever_project_made_them() -> Result<()>
+{
+    let t = two().await?;
+    let (retry, cap) = (task(&t.alpha, t.alice, "Retry").await?, task(&t.beta, t.their_alice, "Cap").await?);
+    let other = task(&t.alpha, t.alice, "Log").await?;
+    let dependency = depends_on(&t.alpha, t.alice, retry, other).await?;
+    let their_dependency = depends_on(&t.beta, t.their_alice, cap, retry).await?;
+    let near = ops::link(&t.alpha, t.alice, RelationKind::RelatesTo, cap, other, None, false, json!({})).await?;
+    // From another record, and of another kind.
+    depends_on(&t.alpha, t.alice, task(&t.alpha, t.alice, "Count").await?, other).await?;
+    ops::link(&t.alpha, t.alice, RelationKind::SubtaskOf, retry, cap, None, false, json!({})).await?;
+
+    let from = BTreeSet::from([retry, cap]);
+    let read = |kinds: &'static [RelationKind]| {
+        let (from, beta) = (from.clone(), t.beta.clone());
+        async move {
+            let relations = beta.relations_of_kinds_from_any(&from, kinds).await?;
+            anyhow::Ok(relations.iter().map(|r| r.id()).collect::<BTreeSet<_>>())
+        }
+    };
+    let both = read(&[RelationKind::DependsOn, RelationKind::RelatesTo]).await?;
+    assert_eq!(both, BTreeSet::from([dependency, their_dependency, near]));
+    assert_eq!(read(&[RelationKind::DependsOn]).await?, BTreeSet::from([dependency, their_dependency]));
+    assert!(t.alpha.relations_of_kinds_from_any(&BTreeSet::new(), &[RelationKind::DependsOn]).await?.is_empty());
     Ok(())
 }

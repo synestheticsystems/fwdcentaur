@@ -3,12 +3,33 @@
 
 use anyhow::{bail, Result};
 use fwd_core::ops::and_list;
+use fwd_core::project_graph::ProjectGraph;
 use fwd_core::rules::short_id;
-use fwd_core::subject::{Agent, NamedSession, Session, SessionFound};
+use fwd_core::subject::{Agent, NamedSession, Session, SessionFound, SessionName};
 use fwd_core::working_set::Known;
 use std::collections::BTreeMap;
 
+/// The own thread of a session that a command names.
+#[derive(Debug, Clone)]
+pub(super) struct NamedOwnThread {
+    /// The session, by the name that names it again whichever of its ids it was named by
+    /// (`NamedSession::name`).
+    pub(super) session: SessionName,
+    pub(super) own_thread: OwnThread,
+}
+
+impl NamedOwnThread {
+    /// The own thread of the session `name` names, found in every project `graph` reaches, and refused as
+    /// [`OwnThread::find`] refuses it.
+    pub(super) async fn find(graph: &ProjectGraph, name: &SessionName) -> Result<NamedOwnThread> {
+        let known = Known::read(graph).await?;
+        let named = name.find(graph, &known).await?;
+        Ok(NamedOwnThread { own_thread: OwnThread::find(&named, &known)?, session: named.name })
+    }
+}
+
 /// A session's own thread, by the principals of every project that are bound to it.
+#[derive(Debug, Clone)]
 pub(super) enum OwnThread {
     /// Principals at work are bound to it, by this subject.
     AtWork(String),
@@ -24,7 +45,7 @@ impl OwnThread {
     /// reads for one agent; and for an own thread that principals at work are bound to by both the
     /// spellings its subject can have, which are one agent's (`Agent::is_same`), since the command
     /// reads the principals of one subject: each is named by its id, which retires it.
-    pub(super) fn find(named: &NamedSession, known: &Known) -> Result<OwnThread> {
+    fn find(named: &NamedSession, known: &Known) -> Result<OwnThread> {
         let session = match &named.found {
             SessionFound::One(session) => session,
             SessionFound::NoOne => return Ok(OwnThread::NeverBound),

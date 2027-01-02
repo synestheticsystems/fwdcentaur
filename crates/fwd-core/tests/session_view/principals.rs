@@ -5,6 +5,8 @@
 //! start of either.
 
 use super::*;
+use fwd_core::subject::Issuer;
+use fwd_core::working_set::{self, Extent, Known};
 
 /// A session whose own thread has a principal in alpha and one in beta, and whose subagent has one
 /// in alpha, each with a question to the person and a task yet to start, has one of each section,
@@ -291,6 +293,39 @@ async fn the_start_of_a_present_id_names_its_person_on_a_store_too_large_to_read
     let by_start = view(&t.alpha, Reader::Named(&t.tester.to_base64()[..8])).await?;
     assert_eq!(rows(&by_start, "waits_on_you").len(), 1, "{by_start}");
     assert_eq!(by_start, view(&t.alpha, Reader::Named(&t.tester.to_base64())).await?, "as by the whole id");
+    Ok(())
+}
+
+/// The subagent retires, or names itself again, once the reading of the session has begun and waits for the
+/// store. It stands where it stood as the reading began, and in no case in both lists or in neither.
+#[tokio::test]
+async fn a_principal_that_retires_or_comes_back_while_its_session_is_read_stands_in_one_list() -> Result<()> {
+    for retires in [true, false] {
+        // A store in memory has one connection, which the reading holds while it waits.
+        let folder = tempfile::tempdir()?;
+        let t = two_over(SqliteStorageEngine::open(&folder.path().join("store.sqlite")).await?).await?;
+        // The reading waits for what the retired left on hold, before it reads those at work.
+        ops::retire_principal(&t.beta, "lead-sam").await?;
+        if !retires {
+            ops::retire_principal(&t.alpha, "impl-sam").await?;
+        }
+        let (known, session) = (Known::read(&t.alpha).await?, Issuer::new("claude-code").session("s1"));
+        let extent = Extent { sections: vec![], ready_in: None, ready: 0, unread: 0, hold_reasons: false };
+        let reading = working_set::read_session(&t.alpha, &known, &session, &extent);
+        tokio::pin!(reading);
+        tokio::select! {
+            biased;
+            _ = &mut reading => panic!("the reading ended without waiting for the store"),
+            () = std::future::ready(()) => {}
+        }
+        match retires {
+            true => drop(ops::retire_principal(&t.alpha, "impl-sam").await?),
+            false => drop(ops::add_principal(&t.alpha, "impl-sam", None, None, None, Some(t.subagent), None).await?),
+        }
+        let held = reading.await?;
+        let at_work = held.active.iter().any(|h| h.principal == t.subagent);
+        assert_eq!((at_work, held.retired.contains(&t.subagent)), (retires, !retires), "{held:?}");
+    }
     Ok(())
 }
 
