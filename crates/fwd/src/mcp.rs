@@ -36,11 +36,11 @@ use caller::Caller;
 use catalog::{catalog, left_out_at, HELP, PROJECT_LIST, WHOAMI};
 use clap::{CommandFactory, FromArgMatches};
 use fwd_core::model::PrincipalView;
-use fwd_core::ops;
 use fwd_core::project::{NamedProject, Paths};
 use fwd_core::project_graph::{ProjectGraph, Whose};
 use fwd_core::search_contract::health::search_health::SearchHealth;
 use fwd_core::subject;
+use fwd_core::{naming, ops};
 use rmcp::model::Tool;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -411,11 +411,15 @@ async fn principal_of(graph: &ProjectGraph, caller: &Caller) -> Result<Option<Pr
     subject::principal_of(graph, &caller.subject()).await.map_err(with_its_own_way_out)
 }
 
-/// The first of `caller`'s names no principal of the project has, or is named by.
+/// The first of `caller`'s names no principal of the project has, or is named by. A name that several have is
+/// taken, and one that cannot be looked up is not known to be free, so the call fails.
 async fn free_handle(graph: &ProjectGraph, caller: &Caller) -> Result<String> {
     for handle in caller.handles() {
-        if fwd_core::naming::principal_named(graph, &handle, None).await.ok().flatten().is_none() {
-            return Ok(handle);
+        match naming::principal_named(graph, &handle, None).await {
+            Ok(None) => return Ok(handle),
+            Ok(Some(_)) => {}
+            Err(why) if why.is::<naming::Refused>() => {}
+            Err(why) => return Err(why),
         }
     }
     bail!("every name fwd gives {} is taken in this project", subject::words(&caller.subject()))

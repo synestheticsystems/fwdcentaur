@@ -1,9 +1,10 @@
 //! The principal an assistant acts as: an agent's, made once by its first write.
 
 use super::{assistant, Hosted};
+use crate::mcp::free_handle;
 use crate::on_a_worker;
 use anyhow::Result;
-use fwd_core::model::{AgentRole, PrincipalKind, TaskView};
+use fwd_core::model::{AgentRole, Principal, PrincipalKind, TaskView};
 use fwd_core::{ops, signed_in};
 use serde_json::json;
 use std::sync::Arc;
@@ -87,6 +88,55 @@ fn the_persons_own_principal_is_never_the_assistants() -> Result<()> {
         assert_ne!(as_adas, ada.id());
         let beans: TaskView = hosted.garden.get(beans["id"].as_str().expect("an id").parse()?).await?;
         assert_eq!(beans.created_by()?.id()?, as_adas);
+        Ok(())
+    })
+}
+
+/// Nothing forbids two principals one name, and a lookup of it is refused since it names neither.
+#[test]
+fn a_name_that_two_principals_share_is_taken_and_the_next_is_given() -> Result<()> {
+    on_a_worker(async {
+        let hosted = Hosted::new().await?;
+        let adas = assistant("ada-0123456789ab");
+        let shared = Principal {
+            project: hosted.garden.project(),
+            kind: PrincipalKind::Agent,
+            handle: "chatgpt-456789ab".into(),
+            display_name: "chatgpt-456789ab".into(),
+            auth_subject: None,
+            agent_role: Some(AgentRole::Reviewer),
+            active: true,
+            member: Some(true),
+            subject: None,
+            succeeded_by: None,
+            serves: None,
+            last_active: None,
+        };
+        let trx = hosted.garden.begin();
+        trx.create(&shared).await?;
+        trx.create(&shared).await?;
+        trx.commit().await?;
+
+        let foretold = hosted.answer(&adas, "whoami", json!({})).await["first_write_makes"]["handle"].clone();
+        assert_eq!(foretold, "chatgpt-0123456789ab");
+        hosted.answer(&adas, "task_create", json!({"title": "Plant beans"})).await;
+        let as_adas = hosted.principal_of(&adas).await?.expect("made under the next name");
+        assert_eq!(as_adas.handle()?, "chatgpt-0123456789ab");
+        Ok(())
+    })
+}
+
+#[test]
+fn a_name_that_cannot_be_looked_up_is_not_given() -> Result<()> {
+    on_a_worker(async {
+        let hosted = Hosted::new().await?;
+        let adas = assistant("ada-1");
+        hosted.answer(&assistant("bo-1"), "task_create", json!({"title": "Water"})).await;
+        let moved = r#"ALTER TABLE "principal" RENAME TO "principal of before""#;
+        hosted.store.get().await?.with_connection(move |store| Ok(store.execute_batch(moved)?)).await?;
+        let lookup = ops::principals(&hosted.garden).await.expect_err("nothing can be read").to_string();
+        let refused = free_handle(&hosted.garden, &adas).await.expect_err("no name is known to be free");
+        assert_eq!(refused.to_string(), lookup, "in the words of what failed");
         Ok(())
     })
 }
