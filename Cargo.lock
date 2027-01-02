@@ -2176,10 +2176,15 @@ dependencies = [
 name = "fwd-search-edge"
 version = "0.0.1"
 dependencies = [
+ "ankurah",
+ "ankurah-commons",
+ "ankurah-storage-sqlite",
  "fwd-core",
  "qdrant-edge",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
 ]
 
