@@ -1,5 +1,5 @@
-//! A file of derived data, as the search index is one: how it is opened, what of a file that stands at the path is
-//! refused, and when a file is damaged.
+//! A file of derived data, as the search index is one and the table of vectors another: how it is opened, what of a
+//! file that stands at the path is refused, and when a file is damaged.
 //!
 //! This is one rule for every kind of such a file. Each kind says for itself what its tables are, how a file of an
 //! older layout is brought to this build's, how long it waits at a lock, and by which sentence its reader is told what

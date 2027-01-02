@@ -6,6 +6,7 @@ mod one_change;
 mod prepared;
 mod refused;
 mod sweeps;
+mod table_of_vectors;
 
 use super::*;
 use crate::keeping::search_index::handed_in::record::RecordFields;

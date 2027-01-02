@@ -19,8 +19,13 @@
 //! run in any, asks for it once and gets ids. One piece of logic keeps the two indexes level with the store
 //! (`keeping::filling`).
 //!
+//! Making the vectors is dear, and what finds the nearest among them can be lost. So the crate has a plain table
+//! that keeps every vector (`likeness::vector_table`) and says which records have one. What finds the nearest
+//! stands behind that table, and is filled from it again when it fails.
+//!
 //! fwd's index is this machine's list of projects (`fwd_core::project::Index`), so the one here is the
-//! search index and the other the vector index, in full, wherever one of them is named.
+//! search index and the other the vector index, in full, wherever one of them is named. The table that keeps the
+//! vectors is the table of vectors.
 //!
 //! The crate takes from `fwd-core` those contracts and the rules by which fwd reads a decision's number and
 //! the start of an id. Where a rule there takes a typed value that is only a text here, the crate has the

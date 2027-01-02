@@ -14,7 +14,9 @@
 //! a vector of an older text, of a record that is gone or under a project the record has left, and the
 //! next sweep mends each of them. What waits is brought level with the search index before the vector
 //! index is asked for anything. So when the vector index fails, or a sweep is dropped, a record whose text
-//! changed waits, and no batch that is on its way writes the vector of a text that is no longer there.
+//! changed waits, and no batch that is on its way writes the vector of a text that is no longer there. A table of
+//! vectors in the place of the vector index fails only where the table itself does. A failure of the index behind
+//! it is no error here, and has no record wait.
 //!
 //! A sweep is as whole as what was read for it. fwd hears of changes by Ankurah's live queries, and a live
 //! query that is being opened reads its rows from the store first and is registered for changes after. What is
@@ -99,8 +101,8 @@ impl<V: FillVectorIndex> Filling<V> {
     }
 
     /// The vector index, for whoever keeps the two. Through it the index is prepared after a round of changes
-    /// that were handed in one by one, and reached for what it can do outside the contract.
-    /// Nothing is put, changed or taken out through it: what waits is worked out from what
+    /// that were handed in one by one, and reached for what it can do outside the contract, as a table of vectors
+    /// can be opened again. Nothing is put, changed or taken out through it: what waits is worked out from what
     /// goes through the filling, which would not know of such a write until a sweep has ended.
     pub fn vector_index_mut(&mut self) -> &mut V {
         &mut self.vector_index
