@@ -4,12 +4,14 @@
 //! principal has retired, which one and the command that brings it back. What a Codex thread is told is
 //! worded by its recognizer (`codex::shell::none_at_work::told`).
 
+use super::{ContextOf, NAME_YOURSELF, SUCCEED};
 use crate::retired::{come_back_command, succession, unless_its_role_is_held};
-use crate::runs_in;
+use crate::{codex, runs_in};
 use ankurah::EntityId;
 use anyhow::Result;
 use fwd_core::model::PrincipalView;
 use fwd_core::project_graph::ProjectGraph;
+use fwd_core::session_key::{NotVouched, Origin};
 use fwd_core::subject;
 use fwd_core::working_set::Known;
 use uuid::Uuid;
@@ -129,4 +131,101 @@ impl NothingToShow {
         };
         NothingToShow { line, fix }
     }
+}
+
+/// How an agent that runs `fwd context` and is no principal comes to hold work, by what fwd knows of its
+/// session.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ItsOwnWayIn {
+    /// It names itself. Its session is keyed by the desktop app's id, so a rewind or a `/clear` kept
+    /// the session's principals and an agent bound to none is new to fwd; or it carries an app id
+    /// whose record lists other conversations, as an engine started from inside a session does.
+    /// Never succession, which the design ends where fwd knows the session (docs/DECISIONS.md,
+    /// D277 and D278).
+    NameItself,
+    /// It names itself, or succeeds the agent whose work it carries on: keyed by its conversation, as
+    /// in a terminal, it may be one relaunched, and fwd cannot tell.
+    NameOrSucceed,
+    /// It names nothing yet: it runs inside a desktop session fwd knows, whose record in the app does
+    /// not list its conversation, as in the moments after a rewind or a `/clear` before the app writes
+    /// the new conversation down, or as for an engine started from inside the session, which is an
+    /// agent of its own; with what it is told then (`session_key::Origin::awaiting_the_app`), which a
+    /// refused write tells it too.
+    AwaitTheApp(String),
+}
+
+impl ItsOwnWayIn {
+    /// The way of an agent whose session's key comes from `origin`: never by succession where the command
+    /// carries an app id whose record lists anything, and never by naming itself inside a desktop session
+    /// fwd knows.
+    pub(super) fn of(origin: Option<&Origin>) -> ItsOwnWayIn {
+        if let Some(words) = origin.and_then(Origin::awaiting_the_app) {
+            return ItsOwnWayIn::AwaitTheApp(words);
+        }
+        match origin {
+            Some(Origin::App) => ItsOwnWayIn::NameItself,
+            Some(Origin::NotVouched { why: NotVouched::NotListed, known: false, .. }) => ItsOwnWayIn::NameItself,
+            Some(Origin::NotVouched { .. } | Origin::Conversation) | None => ItsOwnWayIn::NameOrSucceed,
+        }
+    }
+
+    /// The way as a sentence says it, where a command that names the agent needs `project_flag`.
+    pub(super) fn words(&self, project_flag: &str) -> String {
+        let names = format!("name yourself with `fwd {project_flag}{NAME_YOURSELF}`");
+        match self {
+            ItsOwnWayIn::NameItself => names,
+            ItsOwnWayIn::NameOrSucceed => {
+                format!("{names}, or `fwd {project_flag}{SUCCEED}` when this session carries on another's work")
+            }
+            ItsOwnWayIn::AwaitTheApp(words) => words.clone(),
+        }
+    }
+
+    /// The way in a project where the agent has no principal: the one of `projects` its command runs in, or
+    /// where it runs in none, one the command that names it leaves to the agent.
+    fn in_a_project_with_none(&self, projects: &[InProject]) -> String {
+        match (self, projects.iter().find(|project| project.here)) {
+            (_, Some(here)) => self.words(&here.project_flag),
+            (ItsOwnWayIn::AwaitTheApp(words), None) => words.clone(),
+            (_, None) => format!("in a project where you have none, {}", self.words("--project <project> ")),
+        }
+    }
+}
+
+/// What the agent `subject`, which `context_of` names and no principal at work is bound to, is told where
+/// that turns on the principals of each project, which `known` holds: what Codex's recognizer words for a
+/// thread, and for an agent of Claude Code's that its own have retired, and how it names itself elsewhere, by
+/// the `origin` of its session's key. None where the rest of what fwd knows of the agent says what it is told
+/// ([`ItsOwnWayIn`]).
+pub(super) async fn word_nothing_to_show(
+    graph: &ProjectGraph,
+    known: Known,
+    context_of: &ContextOf,
+    subject: &str,
+    here: Option<EntityId>,
+    directory: Option<Uuid>,
+    origin: Option<&Origin>,
+) -> Result<Option<NothingToShow>> {
+    Ok(match context_of {
+        ContextOf::Session(_) => None,
+        ContextOf::Thread(thread) => {
+            let projects = InProject::each(graph, known, subject, here, directory).await?;
+            Some(codex::shell::none_at_work::told(thread, &projects)?)
+        }
+        ContextOf::Agent(_) => {
+            let projects = InProject::each(graph, known, subject, here, directory).await?;
+            let mut held = Vec::new();
+            for project in &projects {
+                held.extend(project.comes_back()?.map(|words| HeldBack {
+                    here: project.here,
+                    words,
+                    names_the_agent: false,
+                }));
+            }
+            (!held.is_empty()).then(|| {
+                let itself = ItsOwnWayIn::of(origin).in_a_project_with_none(&projects);
+                NothingToShow::where_held_back(subject, &projects, &held, itself)
+            })
+        }
+    })
 }
