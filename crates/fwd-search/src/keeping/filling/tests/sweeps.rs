@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::keeping::search_index::handed_in::sweep::LEAST_DRIFT;
+use crate::made_up_modules::Written;
 
 #[test]
 fn every_record_waits_again_when_the_vector_index_comes_back_empty() -> Tested {
@@ -96,6 +97,25 @@ fn a_filling_cut_off_between_the_two_indexes_is_mended_by_the_next_sweep() -> Te
     assert_eq!(indexes.near_lanterns("project-b")?, ["task-moved"]);
     embed(&mut filling, &mut embedder, &[edited])?;
     assert_eq!(embedder.records_asked.last().map(String::as_str), Some("Mend the sails"));
+    Ok(())
+}
+
+#[test]
+fn a_sweep_has_a_record_that_moved_with_a_new_text_leave_its_project_and_wait() -> Tested {
+    let indexes = Indexes::new()?;
+    let mut embedder = CountsWords::new("counts");
+    embed(&mut indexes.filling()?, &mut embedder, &[made_up::task("task-a", "Count the lanterns")])?;
+    let moved = VersionedRecord { project: "project-b", ..made_up::task("task-a", "Trim the lanterns") };
+    let moved = changed(moved, b"2");
+    let mut filling = indexes.filling()?;
+    for swept in ["once", "again"] {
+        sweep(&mut filling, &[moved])?;
+        assert_eq!(indexes.near_lanterns(PROJECT)?, NONE, "swept {swept}");
+        assert_eq!(indexes.near_lanterns("project-b")?, ["task-a"], "by the text before, swept {swept}");
+        assert_eq!(waits(&mut filling), ["task-a"], "swept {swept}");
+    }
+    let changes = indexes.vectors.written.borrow().iter().filter(|w| matches!(w, Written::ChangedFacts(_))).count();
+    assert_eq!(changes, 1, "its facts are level after the first");
     Ok(())
 }
 

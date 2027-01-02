@@ -46,4 +46,5 @@ pub mod search;
 mod word;
 
 pub use fwd_core::search_contract::bounds::{SearchReach, SearchedKind};
+pub use keeping::derived_file::A_SEARCH_WAITS_AT_A_LOCK;
 pub use keeping::search_index::{Keeper, SearchIndex, SearchIndexError};

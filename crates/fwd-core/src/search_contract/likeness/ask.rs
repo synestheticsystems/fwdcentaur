@@ -3,6 +3,7 @@
 use crate::search_contract::bounds::{CandidateBounds, SearchReach, SearchedKind, MOST_CANDIDATES};
 use crate::search_contract::modules::embedded_text::MOST_CHARACTERS;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// How many ids [`LikenessAsk::left_out`] may hold.
 pub const MOST_LEFT_OUT: usize = 100;
@@ -28,7 +29,7 @@ pub struct LikenessAsk {
     pub project: String,
     /// Whether the records of every project are in reach, and not those of `project` alone.
     pub every_project: bool,
-    /// The kinds of record that may come back, one at the least.
+    /// The kinds of record that may come back, one at the least and each once.
     pub kinds: Vec<SearchedKind>,
     /// How long each of the two lists may be, from 1 to [`MOST_CANDIDATES`].
     pub at_most: u32,
@@ -59,6 +60,9 @@ pub enum AskError {
     #[error("`kinds` names no kind of record, and must name one")]
     NoKinds,
 
+    #[error("`kinds` names a kind of record twice, and may name each once")]
+    KindNamedTwice,
+
     #[error("`at_most` is {at_most}, and must be from 1 to {most}", most = MOST_CANDIDATES)]
     AtMostOutOfRange { at_most: u32 },
 
@@ -67,6 +71,15 @@ pub enum AskError {
 
     #[error("`{field}` holds {holds} ids, and may hold {most}")]
     TooManyIds { field: &'static str, holds: usize, most: usize },
+
+    #[error("`lean_toward` names a record twice, and may name each once")]
+    LeanTowardNamedTwice,
+
+    #[error("`lean` is 0, and `lean_toward` must be empty then")]
+    LeanTowardWithoutALean,
+
+    #[error("`lean_toward` is empty, and `left_out_of_the_leaning` must be empty then")]
+    LeftOutOfNoLeaning,
 }
 
 impl LikenessAsk {
@@ -79,6 +92,11 @@ impl LikenessAsk {
         }
         if self.kinds.is_empty() {
             return Err(AskError::NoKinds);
+        }
+        // The first repeat stands no further than one place past the number of kinds there are, so a long list is not
+        // read to its end.
+        if self.kinds.iter().enumerate().any(|(nth, kind)| self.kinds[..nth].contains(kind)) {
+            return Err(AskError::KindNamedTwice);
         }
         if !(1..=MOST_CANDIDATES).contains(&self.at_most) {
             return Err(AskError::AtMostOutOfRange { at_most: self.at_most });
@@ -96,6 +114,16 @@ impl LikenessAsk {
                 return Err(AskError::TooManyIds { field, holds: ids.len(), most });
             }
         }
+        if self.lean == 0.0 && !self.lean_toward.is_empty() {
+            return Err(AskError::LeanTowardWithoutALean);
+        }
+        let mut named = HashSet::new();
+        if !self.lean_toward.iter().all(|record| named.insert(record)) {
+            return Err(AskError::LeanTowardNamedTwice);
+        }
+        if self.lean_toward.is_empty() && !self.left_out_of_the_leaning.is_empty() {
+            return Err(AskError::LeftOutOfNoLeaning);
+        }
         Ok(())
     }
 
@@ -111,9 +139,21 @@ impl LikenessAsk {
 mod tests {
     use super::super::tests::{an_ask, id};
     use super::*;
+    use ankurah::EntityId;
 
     fn asked(query: String) -> LikenessAsk {
         LikenessAsk { query, ..an_ask() }
+    }
+
+    /// An id, another for each `n`, of which there are more than [`id`] has.
+    fn another_id(n: usize) -> String {
+        let mut bytes = [0; EntityId::BYTE_LEN];
+        bytes[..8].copy_from_slice(&(n as u64).to_le_bytes());
+        EntityId::from_bytes(bytes).to_base64()
+    }
+
+    fn does_not_lean() -> LikenessAsk {
+        LikenessAsk { lean: 0.0, lean_toward: Vec::new(), left_out_of_the_leaning: Vec::new(), ..an_ask() }
     }
 
     #[test]
@@ -137,7 +177,7 @@ mod tests {
     #[test]
     fn a_query_leans_by_a_number_from_0_to_1() {
         let lean = |lean| LikenessAsk { lean, ..an_ask() }.check();
-        assert_eq!([lean(0.0), lean(1.0)], [Ok(()), Ok(())]);
+        assert_eq!([does_not_lean().check(), lean(1.0)], [Ok(()), Ok(())]);
         for out_of_range in [-0.001, 1.001, f32::INFINITY, f32::NEG_INFINITY] {
             assert_eq!(lean(out_of_range), Err(AskError::LeanOutOfRange { lean: out_of_range }));
         }
@@ -149,6 +189,19 @@ mod tests {
         let kinds = |kinds: &[SearchedKind]| LikenessAsk { kinds: kinds.to_vec(), ..an_ask() }.check();
         assert_eq!(kinds(&[SearchedKind::Scope]), Ok(()));
         assert_eq!(kinds(&[]), Err(AskError::NoKinds));
+    }
+
+    #[test]
+    fn an_ask_names_each_kind_once_so_no_more_than_there_are() {
+        let kinds = |kinds: Vec<SearchedKind>| LikenessAsk { kinds, ..an_ask() }.check();
+        assert_eq!(kinds(SearchedKind::ALL.to_vec()), Ok(()));
+        let one_twice = vec![SearchedKind::Task, SearchedKind::Scope, SearchedKind::Task];
+        let one_too_many = [&SearchedKind::ALL[..], &[SearchedKind::Decision]].concat();
+        for repeated in [one_twice, one_too_many, vec![SearchedKind::Comment; 100_000]] {
+            let refused = kinds(repeated).unwrap_err();
+            assert_eq!(refused, AskError::KindNamedTwice);
+            assert_eq!(refused.to_string(), "`kinds` names a kind of record twice, and may name each once");
+        }
     }
 
     #[test]
@@ -164,6 +217,30 @@ mod tests {
     }
 
     #[test]
+    fn an_ask_names_each_record_that_it_leans_toward_once() {
+        let twice = LikenessAsk { lean_toward: vec![id(3), id(4), id(3)], ..an_ask() };
+        let refused = twice.check().unwrap_err();
+        assert_eq!(refused, AskError::LeanTowardNamedTwice);
+        assert_eq!(refused.to_string(), "`lean_toward` names a record twice, and may name each once");
+    }
+
+    #[test]
+    fn an_ask_that_does_not_lean_names_nothing_to_lean_toward_and_nothing_to_leave_out_of_the_leaning() {
+        let with_a_record = LikenessAsk { lean_toward: vec![id(3)], ..does_not_lean() };
+        let refused = with_a_record.check().unwrap_err();
+        assert_eq!(refused, AskError::LeanTowardWithoutALean);
+        assert_eq!(refused.to_string(), "`lean` is 0, and `lean_toward` must be empty then");
+        for lean in [0.0, 0.5] {
+            let of_no_leaning = LikenessAsk { lean, left_out_of_the_leaning: vec![id(3), id(5)], ..does_not_lean() };
+            let refused = of_no_leaning.check().unwrap_err();
+            assert_eq!(refused, AskError::LeftOutOfNoLeaning, "a lean of {lean}");
+            let sentence = "`lean_toward` is empty, and `left_out_of_the_leaning` must be empty then";
+            assert_eq!(refused.to_string(), sentence);
+        }
+        assert_eq!(LikenessAsk { lean: 0.5, ..does_not_lean() }.check(), Ok(()), "nothing is active to lean toward");
+    }
+
+    #[test]
     fn each_list_of_ids_has_its_own_most_and_the_error_names_it() {
         type List = fn(&mut LikenessAsk) -> &mut Vec<String>;
         let lists: [(&'static str, List, usize); 3] = [
@@ -173,9 +250,9 @@ mod tests {
         ];
         for (field, list, most) in lists {
             let mut ask = an_ask();
-            *list(&mut ask) = vec![id(1); most];
+            *list(&mut ask) = (0..most).map(another_id).collect();
             assert_eq!(ask.check(), Ok(()), "{field}");
-            list(&mut ask).push(id(1));
+            list(&mut ask).push(another_id(most));
             let too_many = ask.check().unwrap_err();
             assert_eq!(too_many, AskError::TooManyIds { field, holds: most + 1, most });
             assert!(too_many.to_string().contains(field), "{too_many}");

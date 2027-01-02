@@ -19,8 +19,11 @@ const PUT_AT_ONCE: usize = 1_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use = "an index that failed is not to be put behind the table"]
 pub enum Levelled {
-    /// It is level: so many were put, given other facts, and taken out.
-    Level { put: usize, changed: usize, taken_out: usize },
+    /// It is level, but for the records that `damaged` counts. So many records were put, and so many `changed`,
+    /// which is given other facts. `taken_out` counts those that the table does not have. `damaged` counts those
+    /// that the index goes without, since it lacked the vectors of their texts and the numbers that the table has of
+    /// them are damaged. An older vector of such a record, where the index had one, went too.
+    Level { put: usize, changed: usize, taken_out: usize, damaged: usize },
     /// It failed, and is not to be put behind the table. The failure waits in [`VectorTable::take_failure`].
     IndexFailed,
 }
@@ -53,6 +56,14 @@ impl Differences {
         // What is left the table does not have.
         Differences { to_put, to_change, to_take_out: in_the_index.into_keys().collect() }
     }
+}
+
+/// What the table has of some records.
+#[derive(Default)]
+struct WithTheirVectors<'a> {
+    sound: Vec<RecordVector>,
+    /// The records whose rows were damaged since the table was opened.
+    of_damaged_rows: Vec<&'a str>,
 }
 
 impl VectorTable {
@@ -98,24 +109,37 @@ impl VectorTable {
         for VectorFacts { record, project, kind, .. } in &to_change {
             index.change_facts(record, project, *kind).map_err(Stopped::ByTheIndex)?;
         }
+        let (mut put, mut damaged) = (0, 0);
         for part in to_put.chunks(put_at_once) {
-            let rows = self.with_their_vectors(part).map_err(Stopped::ByTheTable)?;
-            index.put(&rows).map_err(Stopped::ByTheIndex)?;
+            let WithTheirVectors { sound, of_damaged_rows } =
+                self.with_their_vectors(part).map_err(Stopped::ByTheTable)?;
+            if !sound.is_empty() {
+                index.put(&sound).map_err(Stopped::ByTheIndex)?;
+            }
+            if !of_damaged_rows.is_empty() {
+                // The index may have a vector of an earlier text, under a project that the record has left.
+                index.take_out(&of_damaged_rows).map_err(Stopped::ByTheIndex)?;
+            }
+            (put, damaged) = (put + sound.len(), damaged + of_damaged_rows.len());
         }
-        Ok(Levelled::Level { put: to_put.len(), changed: to_change.len(), taken_out: to_take_out.len() })
+        Ok(Levelled::Level { put, changed: to_change.len(), taken_out: to_take_out.len(), damaged })
     }
 
-    /// The rows of these records. One whose numbers were damaged since the table was opened has no vector here, as
-    /// it has none for a search. Its record gets another once the table was opened anew.
-    fn with_their_vectors(&self, records: &[VectorFacts]) -> Result<Vec<RecordVector>, VectorIndexError> {
+    /// The rows of these records, without those whose numbers were damaged since the table was opened. Such a row is
+    /// not put as one without a vector. Its record gets another vector once the table was opened anew, under the same
+    /// hash, and an index that held that hash already would be taken for level and never get it.
+    fn with_their_vectors<'a>(&self, records: &'a [VectorFacts]) -> Result<WithTheirVectors<'a>, VectorIndexError> {
         let numbers = self.fingerprint().numbers;
         self.reading(|conn| {
             let mut row_of = conn.prepare_cached(row::ROW_OF)?;
-            let with_its_vector = |facts: &VectorFacts| -> rusqlite::Result<RecordVector> {
-                let read = row_of.query_row([&facts.record], |row| row::read(row, numbers))?;
-                Ok(RecordVector { facts: facts.clone(), vector: read.ok().and_then(|row| row.vector) })
-            };
-            records.iter().map(with_its_vector).collect()
+            let mut with = WithTheirVectors::default();
+            for VectorFacts { record, .. } in records {
+                match row_of.query_row([record], |row| row::read(row, numbers))? {
+                    Ok(row) => with.sound.push(row),
+                    Err(row::Damaged) => with.of_damaged_rows.push(record),
+                }
+            }
+            Ok(with)
         })
     }
 }

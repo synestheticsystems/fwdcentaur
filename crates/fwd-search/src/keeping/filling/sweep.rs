@@ -2,7 +2,7 @@
 //! what has no vector of its text waits for one.
 
 use super::waiting::Waiting;
-use super::{to_be_held, Filling, FillingError};
+use super::{has_moved, to_be_held, Filling, FillingError};
 use crate::keeping::search_index::handed_in::record::VersionedRecord;
 use crate::keeping::search_index::handed_in::relation::VersionedRelation;
 use crate::keeping::search_index::handed_in::sweep::{Sweep, Swept};
@@ -98,9 +98,9 @@ impl<V: FillVectorIndex> FillingSweep<'_, V> {
     }
 
     /// Ends the sweep: what it did not meet is taken out of the search index and then out of the vector
-    /// index, a vector whose record has moved is held under its new project, and what is left of what it
-    /// met waits for a vector. The vector index may be asked meanwhile, so it is prepared after each
-    /// [`MOST_BEFORE_PREPARING`] of those that have moved, and at the end.
+    /// index, a vector whose record has moved is held under its new project, and every record it met that has no
+    /// vector of its text waits for one, whether or not it has moved. The vector index may be asked meanwhile, so it
+    /// is prepared after each [`MOST_BEFORE_PREPARING`] of those that have moved, and at the end.
     pub fn end(self) -> Result<Swept, FillingError> {
         let FillingSweep { sweep, vector_index, waiting, mut met, not_read } = self;
         let swept = sweep.end()?;
@@ -113,20 +113,22 @@ impl<V: FillVectorIndex> FillingSweep<'_, V> {
                 Some(wanted) if held == *wanted => {
                     met.remove(&held.record);
                 }
-                Some(wanted) if held.text_hash == wanted.text_hash => moved.push(wanted.clone()),
+                Some(wanted) if has_moved(&held, wanted) => moved.push((held.text_hash, wanted.clone())),
                 Some(_) => {}
             }
         }
         // All of what waits is known now, and stands whichever of the writes below fails. What has moved
-        // waits until its facts are written.
+        // waits until its facts are written, and one with a new text goes on waiting after that, for its vector.
         waiting.set(met, &not_read);
         for (nth, part) in moved.chunks(MOST_BEFORE_PREPARING).enumerate() {
             if nth > 0 {
                 vector_index.prepare()?;
             }
-            for wanted in part {
+            for (of_text, wanted) in part {
                 vector_index.change_facts(&wanted.record, &wanted.project, wanted.kind)?;
-                waiting.strike_off(&wanted.record);
+                if *of_text == wanted.text_hash {
+                    waiting.strike_off(&wanted.record);
+                }
             }
         }
         if !gone.is_empty() {

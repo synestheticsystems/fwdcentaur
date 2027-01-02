@@ -2,15 +2,16 @@
 
 use super::ask::LikenessAsk;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// The records that are nearest to the query of an ask.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NearestRecords {
-    /// The nearest to the query by itself, the best first. A record's place is its rank, counted from 1.
+    /// The nearest to the query by itself, the best first, each once. A record's place is its rank, counted from 1.
     #[serde(with = "super::ids")]
     pub plain: Vec<String>,
-    /// The nearest to the query as it leans, the best first. Empty when nothing moved it.
+    /// The nearest to the query as it leans, the best first, each once. Empty when nothing moved it.
     pub leaning: Vec<LeaningRecord>,
     /// What did lean the query, of [`LikenessAsk::lean_toward`]: the most like it first, and by their ids where
     /// two are as like. One that has no vector, or is not like the query at all, is not here. Empty when
@@ -52,6 +53,12 @@ pub enum ReplyError {
     )]
     MorePlacesThanAsked { list: &'static str, holds: usize, short_by: u32, at_most: u32 },
 
+    #[error("`{list}` names a record twice, and may name each once")]
+    NamedTwice { list: &'static str },
+
+    #[error("`{list}` holds a record that the ask said to leave out of it")]
+    NamedOneToLeaveOut { list: &'static str },
+
     #[error("`leaned_toward` holds an id that the ask did not name as one to lean toward")]
     LeanedTowardAnother,
 
@@ -61,8 +68,8 @@ pub enum ReplyError {
 
 impl NearestRecords {
     /// Refuses a reply that does not fit `ask`: a list that is longer than was asked for, by itself or with
-    /// the places it says stayed empty, one that leaned the query and was not named, and a record that is
-    /// nearest to something that did not lean it.
+    /// the places it says stayed empty, one that names a record twice or holds one that it was to leave out, one
+    /// that leaned the query and was not named, and a record that is nearest to something that did not lean it.
     pub fn check(&self, ask: &LikenessAsk) -> Result<(), ReplyError> {
         let at_most = ask.at_most;
         for (list, holds, short_by) in
@@ -72,10 +79,34 @@ impl NearestRecords {
                 return Err(ReplyError::MorePlacesThanAsked { list, holds, short_by, at_most });
             }
         }
-        if !self.leaned_toward.iter().all(|record| ask.lean_toward.contains(record)) {
-            return Err(ReplyError::LeanedTowardAnother);
+        let plain: Vec<&String> = self.plain.iter().collect();
+        let leaning: Vec<&String> = self.leaning.iter().map(|near| &near.record).collect();
+        let mut left_out: HashSet<&String> = HashSet::new();
+        for (list, records, to_leave_out) in
+            [("plain", plain, &ask.left_out), ("leaning", leaning, &ask.left_out_of_the_leaning)]
+        {
+            // `left_out` is of both lists, and the other of the second alone.
+            left_out.extend(to_leave_out);
+            let mut named = HashSet::new();
+            if !records.iter().all(|record| named.insert(*record)) {
+                return Err(ReplyError::NamedTwice { list });
+            }
+            if !named.is_disjoint(&left_out) {
+                return Err(ReplyError::NamedOneToLeaveOut { list });
+            }
         }
-        if !self.leaning.iter().filter_map(|near| near.nearest_to.as_ref()).all(|to| self.leaned_toward.contains(to)) {
+        // This list has no bound of its own. The first repeat stands no further than one place past what the ask named,
+        // so a long one is not read to its end.
+        let mut leaned_toward = HashSet::new();
+        for record in &self.leaned_toward {
+            if !ask.lean_toward.contains(record) {
+                return Err(ReplyError::LeanedTowardAnother);
+            }
+            if !leaned_toward.insert(record) {
+                return Err(ReplyError::NamedTwice { list: "leaned_toward" });
+            }
+        }
+        if !self.leaning.iter().filter_map(|near| near.nearest_to.as_ref()).all(|to| leaned_toward.contains(to)) {
             return Err(ReplyError::NearestToAnother);
         }
         Ok(())
@@ -84,12 +115,13 @@ impl NearestRecords {
 
 #[cfg(test)]
 mod tests {
+    use super::super::ask::AskError;
     use super::super::tests::{a_reply, an_ask, id};
     use super::*;
 
-    /// A list of `count` records that lean toward nothing.
-    fn leaning(count: usize) -> Vec<LeaningRecord> {
-        vec![LeaningRecord { record: id(1), nearest_to: None }; count]
+    /// The records `of`, none of which is like anything that leaned the query.
+    fn leaning(of: &[String]) -> Vec<LeaningRecord> {
+        of.iter().map(|record| LeaningRecord { record: record.clone(), nearest_to: None }).collect()
     }
 
     #[test]
@@ -102,13 +134,58 @@ mod tests {
         let ask = LikenessAsk { at_most: 4, ..an_ask() };
         for (holds, short_by, fits) in [(4, 0, true), (5, 0, false), (3, 1, true), (3, 2, false), (0, u32::MAX, false)]
         {
-            let plain = NearestRecords { plain: vec![id(1); holds], plain_short_by: short_by, ..a_reply() };
-            let leaning = NearestRecords { leaning: leaning(holds), leaning_short_by: short_by, ..a_reply() };
+            let found: Vec<String> = (10..).map(id).take(holds).collect();
+            let leaning = NearestRecords { leaning: leaning(&found), leaning_short_by: short_by, ..a_reply() };
+            let plain = NearestRecords { plain: found, plain_short_by: short_by, ..a_reply() };
             for (list, reply) in [("plain", plain), ("leaning", leaning)] {
                 let refused = ReplyError::MorePlacesThanAsked { list, holds, short_by, at_most: 4 };
                 assert_eq!(reply.check(&ask), if fits { Ok(()) } else { Err(refused) }, "{list}");
             }
         }
+    }
+
+    #[test]
+    fn no_list_names_a_record_twice_though_both_may_name_the_same() {
+        let (once, twice) = ([id(6), id(7)], [id(6), id(7), id(6)]);
+        let both = NearestRecords { plain: once.to_vec(), leaning: leaning(&once), ..a_reply() };
+        assert_eq!(both.check(&an_ask()), Ok(()));
+        let leaned_toward = vec![id(4), id(3), id(4)];
+        for (list, reply) in [
+            ("plain", NearestRecords { plain: twice.to_vec(), ..a_reply() }),
+            ("leaning", NearestRecords { leaning: leaning(&twice), ..a_reply() }),
+            ("leaned_toward", NearestRecords { leaned_toward, ..a_reply() }),
+        ] {
+            let refused = reply.check(&an_ask()).unwrap_err();
+            assert_eq!(refused, ReplyError::NamedTwice { list });
+            assert_eq!(refused.to_string(), format!("`{list}` names a record twice, and may name each once"));
+        }
+    }
+
+    /// Whoever answers takes what leaned the query from `lean_toward` as it stands, so a repeat there would come back,
+    /// and an honest reply be refused for it.
+    #[test]
+    fn no_reply_is_refused_for_naming_all_that_its_ask_leans_toward_once_the_ask_has_passed_its_check() {
+        let both_checks = |lean_toward: Vec<String>| {
+            let ask = LikenessAsk { lean_toward: lean_toward.clone(), ..an_ask() };
+            let reply = NearestRecords { leaned_toward: lean_toward, leaning: Vec::new(), ..a_reply() };
+            (ask.check(), reply.check(&ask))
+        };
+        assert_eq!(both_checks(vec![id(3), id(4)]), (Ok(()), Ok(())));
+        let repeated = (Err(AskError::LeanTowardNamedTwice), Err(ReplyError::NamedTwice { list: "leaned_toward" }));
+        assert_eq!(both_checks(vec![id(3), id(4), id(3)]), repeated);
+    }
+
+    /// The query is moved toward what is left out of the leaning list alone, and may well be like it by itself.
+    #[test]
+    fn no_list_holds_a_record_that_the_ask_said_to_leave_out_of_it() {
+        let ask = LikenessAsk { left_out: vec![id(2)], left_out_of_the_leaning: vec![id(5)], ..an_ask() };
+        let plain = |record| NearestRecords { plain: vec![id(6), id(record)], ..a_reply() }.check(&ask);
+        let leaning = |record| NearestRecords { leaning: leaning(&[id(6), id(record)]), ..a_reply() }.check(&ask);
+        assert_eq!([plain(7), plain(5), leaning(7)], [Ok(()); 3]);
+        let refused = plain(2).unwrap_err();
+        assert_eq!(refused, ReplyError::NamedOneToLeaveOut { list: "plain" });
+        assert_eq!(refused.to_string(), "`plain` holds a record that the ask said to leave out of it");
+        assert_eq!([leaning(2), leaning(5)], [Err(ReplyError::NamedOneToLeaveOut { list: "leaning" }); 2]);
     }
 
     #[test]

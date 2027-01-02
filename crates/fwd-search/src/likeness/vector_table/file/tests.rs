@@ -18,13 +18,12 @@ fn a_file_is_made_with_its_folder_and_laid_out_for_the_model() -> Tested {
 }
 
 #[test]
-fn the_file_is_filled_and_read_by_two_connections_that_wait_at_locks_and_one_only_reads() -> Tested {
+fn the_file_is_filled_and_read_by_two_connections_each_with_its_own_wait_at_a_lock_and_one_only_reads() -> Tested {
     let scratch = ScratchTable::new()?;
-    let file = open(&scratch.path, &model("counts", 1), OpenedBy::ABuildWithTheModel)?;
-    let reads = open_to_read(&scratch.path)?;
-    for conn in [&file.conn, &reads] {
-        let waits_ms: i64 = conn.pragma_query_value(None, "busy_timeout", |row| row.get(0))?;
-        assert_eq!(waits_ms, 5000);
+    let (file, reads) = open(&scratch.path, &model("counts", 1), OpenedBy::ABuildWithTheModel)?;
+    for (conn, waits_ms, whose) in [(&file.conn, 5000, "the filler's"), (&reads, 250, "a search's")] {
+        let held: i64 = conn.pragma_query_value(None, "busy_timeout", |row| row.get(0))?;
+        assert_eq!(held, waits_ms, "{whose}");
     }
     let synchronous: i64 = file.conn.pragma_query_value(None, "synchronous", |row| row.get(0))?;
     assert_eq!(synchronous, 1, "NORMAL: it syncs at a checkpoint and not at each commit");
@@ -129,6 +128,43 @@ fn a_damaged_row_is_dropped_as_the_file_is_opened_and_counted() -> Tested {
         let opening = table.opening().map_err(|why| why.to_string())?;
         assert_eq!(opening, &Opening { emptied_of: None, rows_dropped: 10 });
         assert_eq!(scratch.records()?, ["sound", "without-a-vector"]);
+    }
+    Ok(())
+}
+
+/// Turns `scratch`, which nothing has open, back to the journal mode that SQLite gives a new file, and has it not be
+/// read once it goes over to WAL mode: a folder stands where SQLite makes the file that WAL mode needs.
+fn cannot_be_read_once_in_wal_mode(scratch: &ScratchTable) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+    let turned_back = scratch.another_connection()?;
+    let mode: String = turned_back.pragma_update_and_check(None, "journal_mode", "DELETE", |row| row.get(0))?;
+    assert_eq!(mode, "delete");
+    let in_the_way = scratch.path.with_extension("sqlite-shm");
+    std::fs::create_dir(&in_the_way)?;
+    Ok(in_the_way)
+}
+
+#[test]
+fn an_opening_that_fails_has_emptied_and_dropped_nothing_and_the_next_one_says_what_it_does() -> Tested {
+    let (earlier, later) = (model("earlier", 1), model("later", 2));
+    let emptied_of = Some(earlier.fingerprint.clone());
+    let cases = [
+        (&later, Opening { emptied_of, rows_dropped: 0 }, vec![]),
+        (&earlier, Opening { emptied_of: None, rows_dropped: 1 }, vec!["sound".to_owned()]),
+    ];
+    for (opened_for, done, left) in cases {
+        let scratch = ScratchTable::new()?;
+        drop(scratch.open(&earlier));
+        scratch.write_row("sound", Some(&SOUND))?;
+        scratch.write_row("too-short", Some(&SOUND[..7]))?;
+        let before = scratch.in_the_file()?;
+        let in_the_way = cannot_be_read_once_in_wal_mode(&scratch)?;
+        let failed = scratch.open(opened_for).opening().cloned().map_err(|why| why.to_string());
+        std::fs::remove_dir(in_the_way)?;
+        assert_eq!(scratch.in_the_file()?, before, "{failed:?}");
+        let sentence = format!("the table of vectors {} could not be read or written", scratch.path.display());
+        assert!(failed.as_ref().is_err_and(|error| error.starts_with(&sentence)), "{failed:?}");
+        assert_eq!(scratch.open(opened_for).opening().map_err(|why| why.to_string())?, &done);
+        assert_eq!(scratch.records()?, left);
     }
     Ok(())
 }

@@ -6,9 +6,9 @@ use fwd_core::search_contract::modules::vector_index::VectorIndexError;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Why the table of vectors at a path is closed, as a sentence its reader can act on. None of these changed the
-/// file. Every vector can be made again, but each costs a call to a model, so the crate deletes no file and says
-/// which one its reader may.
+/// Why the table of vectors at a path is closed, as a sentence its reader can act on. None of these emptied the file
+/// or dropped a row of it. Every vector can be made again, but each costs a call to a model, so the crate deletes no
+/// file and says which one its reader may.
 #[derive(Debug, thiserror::Error)]
 pub enum VectorTableError {
     #[error("the folder {} for the table of vectors could not be made: {source}", folder.display())]
