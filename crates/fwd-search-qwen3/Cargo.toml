@@ -1,0 +1,34 @@
+[package]
+name = "fwd-search-qwen3"
+description = "fwdcentaur: the embedding model Qwen3-Embedding-0.6B, run on a Mac's graphics processor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+# What runs the model, and with it all of this crate. It is off by default, so that a build, a test or a
+# lint of the whole workspace compiles none of the nearly two hundred crates it brings. `sha2/asm` hashes
+# by the processor's own instructions, since the 1.2 GB of weights are checked at each start.
+#
+# With it the crate builds on Apple's systems alone. The workspace asks for candle's and fastembed's
+# `metal` wherever it is built, and this crate for `candle-metal-kernels` itself. Each brings `objc2`,
+# which refuses to compile for any other system.
+model = ["dep:candle-core", "dep:candle-metal-kernels", "dep:candle-nn", "dep:fastembed", "dep:memmap2", "dep:tokenizers", "sha2/asm"]
+
+[dependencies]
+candle-core = { workspace = true, optional = true }
+candle-metal-kernels = { workspace = true, optional = true }
+candle-nn = { workspace = true, optional = true }
+fastembed = { workspace = true, optional = true }
+# `native` brings the contract that a model keeps (`fwd_core::search_contract`).
+fwd-core = { path = "../fwd-core", features = ["native"] }
+memmap2 = { workspace = true, optional = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokenizers = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

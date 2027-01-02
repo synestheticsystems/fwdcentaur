@@ -15,8 +15,8 @@ use crate::thread::{Model, ReplyEnded, ReplyKeeper};
 use crate::{empty, keys, message_row, session, store};
 use ankurah::EntityId;
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
-use wasm_bindgen_futures::spawn_local;
 use web_sys::{Element, HtmlInputElement, HtmlTextAreaElement};
 
 /// One thing open in the panel: read as it is mounted, for its name and its present id, and drawn once it
@@ -36,10 +36,13 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
     // The page keeps a reply that the connection left unconfirmed, for when its box holds other words or is gone,
     // and for when the panel is closed over it.
     let ended = move |ended: ReplyEnded| {
-        let opened = things.try_with_untracked(|things| things.get(&level)?.clone().ok()).flatten();
-        let (answers_a_message, title) =
-            untrack(|| (store::kind_of(ended.to) == Some(Model::Message), message_row::title(ended.to)));
-        let named = named_by(opened, answers_a_message, title);
+        let to = ended.to;
+        let named = || {
+            let opened = things.try_with_untracked(|things| things.get(&level)?.clone().ok()).flatten();
+            let (answers_a_message, title) =
+                untrack(|| (store::kind_of(to) == Some(Model::Message), message_row::title(to)));
+            named_by(opened, answers_a_message, title)
+        };
         replies.try_update(|r| r.ended_in_panel(level.thing, named, ended)) == Some(true)
     };
     let started = move |to, words| {
@@ -48,7 +51,7 @@ pub fn LevelView(panel: Panel, level: PanelLevel) -> impl IntoView {
     let is_sending = move |to, words: &str| replies.with(|r| r.is_sending(to, words));
     let is_open = Signal::derive(move || panel.open.with(|open| open.contains(&level.thing)));
     let out_of_box = OutOfBox::in_level(level.thing, is_open);
-    provide_context(ReplyKeeper::new(started, ended, is_sending, move |id| out_of_box.beside(id)));
+    provide_context(ReplyKeeper::new(started, ended, is_sending, move |id| out_of_box.beside_box(id)));
     let opened_in_place = OpenedInPlace::provide();
     let thing = Memo::new(move |_| things.with(|things| things.get(&level).cloned()));
     let shows = Memo::new(move |_| panel.shown.get() == Some(level.thing));
@@ -212,13 +215,17 @@ fn told_apart(typed: impl Iterator<Item = String>, is_kept: impl Fn(&str) -> boo
 
 #[cfg(test)]
 mod tests {
+    use super::super::app_store::AppStore;
+    use super::super::levels::PanelLevels;
     use super::super::thing::tests::thing_named;
     use super::*;
     use crate::companion::replies::{KeptApart, SentReply};
     use crate::companion::this_page::tests::id;
+    use any_spawner::Executor;
     use anyhow::anyhow;
     use fwd_core::ops::Kind;
     use fwd_core::project_graph::ProjectGraphError;
+    use std::collections::HashMap;
 
     /// A box holds words of the person's where it holds others than it was opened with: an edit box does not
     /// while it is as it was opened, whatever blanks stand around the text and however the lines of it end, and no
@@ -264,6 +271,26 @@ mod tests {
         assert_eq!(named_by(task(), false, highlight()), opened("“Ship it”"));
         assert_eq!(named_by(question(), true, answer()), NamedBy::Answered(answer()));
         assert_eq!(named_by(task(), true, answer()), opened("“Ship it”"));
+    }
+
+    /// A thing of each kind that has a box to write in is open, and two replies are sent from there: an answer to a
+    /// message in its thread, and one to something that is no message. Where a message is open, the first is named by
+    /// what it answers; every other is named by what was open. Until that is read, the title alone names a reply.
+    #[test]
+    fn a_reply_is_named_by_what_was_open_for_each_kind_and_by_what_it_answers_in_a_thread_of_messages() {
+        let (title, answered) = (|| "The bottom one.".to_string(), || NamedBy::Answered("The bottom one.".into()));
+        for (kind, name, in_a_sentence) in [
+            (Kind::Task, "Ship it", "“Ship it”"),
+            (Kind::Decision, "D7 (One page)", "“D7 (One page)”"),
+            (Kind::Anchor, "src/ws.rs:4-8", "“src/ws.rs:4-8”"),
+            (Kind::Message, "“Which door?”", "“Which door?”"),
+        ] {
+            let opened = NamedBy::Opened(in_a_sentence.into());
+            let to_a_message = if kind == Kind::Message { answered() } else { opened.clone() };
+            assert_eq!(named_by(Some(thing_named(kind, name)), true, title()), to_a_message, "{kind:?}");
+            assert_eq!(named_by(Some(thing_named(kind, name)), false, title()), opened, "{kind:?}");
+        }
+        assert_eq!(named_by(None, true, title()), answered());
     }
 
     const ATLAS: &str = "Which shelf takes the atlas?";
@@ -318,6 +345,43 @@ mod tests {
             let none = note(replies, true, in_thread);
             assert!(!none.contains("reading-note"), "{what}: {none}");
         }
+    }
+
+    /// The panel with question 1 open, which the daemon has yet to answer for, on a page that keeps `replies`.
+    fn level_of_question_1(replies: Replies) -> String {
+        let _ = Executor::init_futures_executor();
+        let owner = Owner::new();
+        owner.set();
+        let replies = RwSignal::new(replies);
+        provide_context(replies);
+        provide_context(Connected(Signal::stored(true)));
+        let mut levels = PanelLevels::default();
+        levels.follow(&[id(1)], false, |_| Words::None);
+        let level = levels.of(id(1)).expect("it has a level");
+        let panel = Panel {
+            open: Memo::new(|_| vec![id(1)]),
+            levels: RwSignal::new(levels),
+            things: RwSignal::new(HashMap::new()),
+            failed_reads: Memo::new(|_| HashMap::new()),
+            shown: Memo::new(|_| Some(id(1))),
+            replies,
+            app_store: AppStore::new(),
+        };
+        view! { <LevelView panel=panel level=level/> }.to_html()
+    }
+
+    /// A reply to question 1 is unconfirmed, and question 1 is open: the note stands in the question's own level,
+    /// which hides it with the rest of the thread while another thing shows, and above what scrolls in it. It is not
+    /// there while every reply is confirmed.
+    #[test]
+    fn the_note_stands_in_the_level_of_its_thread_above_what_scrolls_there() {
+        let drawn = level_of_question_1(answered(vec![unconfirmed()], false).0);
+        let note = drawn.find("reading-note").unwrap_or_else(|| panic!("no note: {drawn}"));
+        let level = drawn.find("class=\"overlay-level shown\"").expect("the level");
+        let content = drawn.find("class=\"overlay-level-content\"").expect("its content");
+        assert!(level < note && note < content, "{drawn}");
+        assert!(drawn.ends_with("</div></div>") && drawn.starts_with("<div"), "it is beside the level: {drawn}");
+        assert!(!level_of_question_1(Replies::default()).contains("reading-note"));
     }
 
     /// The answer whose first send was left unconfirmed is sent again, and is refused: the page's own copy of the

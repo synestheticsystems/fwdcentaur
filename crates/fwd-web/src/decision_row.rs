@@ -245,9 +245,14 @@ const COMMENT: Editor = Editor { placeholder: "comment on this decision", send: 
 /// Posts `text` as `me`'s comment on `decision`, once the daemon has it.
 pub fn send_comment(me: EntityId, decision: EntityId, text: String) -> Sending {
     Box::pin(async move {
-        let mc = MessageContext { decision_id: Some(decision), ..Default::default() };
+        let mc = comment_on(decision);
         session::while_writing(ops::post_message(&graph(), me, &text, MessagePriority::Next, mc)).await
     })
+}
+
+/// What a comment on `decision` is on, as its message says it.
+pub fn comment_on(decision: EntityId) -> MessageContext {
+    MessageContext { decision_id: Some(decision), ..Default::default() }
 }
 
 /// Opens the decision wherever it is: on its own project's page for a decision of another project.

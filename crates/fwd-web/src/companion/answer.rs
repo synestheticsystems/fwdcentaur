@@ -8,11 +8,11 @@
 //! (`session::while_writing`), and the question then leaves Waiting On You as the view reads it
 //! again; until then the box keeps its words, and a reply that fails, or that a drop of the
 //! connection left unconfirmed, says so beside them, or stands beneath the box where that holds other
-//! words by then, or, left unconfirmed, where that has sent others since. The page, not the box, keeps what
-//! is typed in it and a reply from the moment it is sent (`replies.rs`), so that neither goes with the
-//! question's row before the daemon has it.
+//! words by then, or, left unconfirmed, where that has sent others since. The page, not the box, keeps
+//! what is typed in it and a reply from the moment it is sent (`replies.rs`), so that neither goes with
+//! the question's row before the daemon has it.
 
-use super::replies::{BesideAnswer, Replies, SentReply};
+use super::replies::{Replies, RepliesBesideAnswer, SentReply};
 use super::this_page::OpenLink;
 use super::Connected;
 use crate::fmt::CopyId;
@@ -22,9 +22,9 @@ use crate::thread::SENT_ALREADY;
 use ankurah::EntityId;
 use fwd_core::session_view::Input;
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 use std::fmt;
 use wasm_bindgen::JsCast;
-use wasm_bindgen_futures::spawn_local;
 
 /// Why a reply is not sent again now: a write of the page is under way, which may be the same reply, sent from
 /// the box that still has its words, and the page hears that it arrived only as the write ends.
@@ -125,7 +125,7 @@ pub fn Answer(question: EntityId, title: Signal<String>, label: String, input: I
                 }
                 .into_any()
             }}
-            <BesideAnswer question=question/>
+            <RepliesBesideAnswer question=question/>
         </div>
     }
 }
@@ -140,8 +140,8 @@ fn send(replies: RwSignal<Replies>, question: EntityId, title: String, words: St
     }
 }
 
-/// Sends the reply `sent`, which `replies` keeps as unconfirmed, again, as [`send`] sends one; refused while a
-/// write of the page is under way.
+/// Sends the reply `sent`, which `replies` keeps as unconfirmed, again, as [`send`] sends one, and as that sends
+/// nothing from a page that acts as no one; refused while a write of the page is under way.
 pub(super) fn send_again(replies: RwSignal<Replies>, sent: SentReply) -> Result<(), StillSending> {
     if session::write_under_way() {
         return Err(StillSending);
@@ -177,9 +177,14 @@ fn focus(id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::companion::replies::NamedBy;
     use crate::companion::this_page::tests::{id, page};
     use crate::session::PageWrites;
+    use crate::thread::{ReplyBox, ReplyEnded, Sending};
+    use any_spawner::Executor;
     use anyhow::anyhow;
+    use fwd_core::project_graph::ProjectGraphError;
+    use std::sync::{Arc, Mutex};
 
     const ATLAS: &str = "Which shelf takes the atlas?";
 
@@ -211,6 +216,30 @@ mod tests {
             assert!(replies.with(|r| r.get(reply)?.why_unconfirmed()).is_some(), "it is being sent");
             assert_eq!(send_again(replies, reply), Ok(()));
         });
+    }
+
+    /// Question 1 is open in the panel, and the person answers message 2 of its thread there, which was left
+    /// unconfirmed: sent again from the page, it goes to message 2, and not to the question.
+    #[test]
+    fn a_reply_to_another_message_than_the_one_opened_is_sent_again_to_the_one_it_was_written_beneath() {
+        static SENT: Mutex<Vec<(EntityId, EntityId, String)>> = Mutex::new(Vec::new());
+        fn send(me: EntityId, to: EntityId, words: String) -> Sending {
+            SENT.lock().unwrap().push((me, to, words));
+            Box::pin(async { Err(anyhow!("refused")) })
+        }
+        let _ = Executor::init_futures_executor();
+        let owner = Owner::new();
+        owner.set();
+        let mut replies = Replies::default();
+        let sent_from = ReplyBox { id: "box".into(), holds: Arc::new(|| true), empty: Arc::new(|| ()) };
+        let outcome = Err(ProjectGraphError::MayNotHaveReached(None).into());
+        let ended = ReplyEnded { to: id(2), words: "The bottom one.".into(), outcome, send, sent_from };
+        assert!(replies.ended_in_panel(id(1), || NamedBy::Answered("The top one?".into()), ended), "it is kept");
+        let [reply] = replies.kept_from_panel()[..] else { panic!("it is kept once") };
+        assert!(replies.start_again(reply));
+        post(RwSignal::new(replies), id(5), reply);
+        Executor::poll_local();
+        assert_eq!(*SENT.lock().unwrap(), [(id(5), id(2), "The bottom one.".to_string())]);
     }
 
     /// "The bottom one." stands beneath the Answer, which holds the same words again: while it is sent again from

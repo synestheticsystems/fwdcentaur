@@ -47,7 +47,6 @@ use overlay::{Overlay, Panel};
 use replies::{Replies, RepliesApart};
 use section::{show_waiting_on_you, Expanded, Lines, Section};
 use send_wrapper::SendWrapper;
-use std::time::Duration;
 use this_page::ThisPage;
 
 /// What the page says while its connection is lost and the bar over it offers the page of the
@@ -68,10 +67,6 @@ const UNREAD_WHILE_DISCONNECTED: &str =
 /// Whether the page's connection to the daemon is up, for the parts that write.
 #[derive(Clone, Copy)]
 pub struct Connected(pub Signal<bool>);
-
-/// What makes the ages on the page read the clock again, once a minute ([`keep_ages`]).
-#[derive(Clone)]
-pub struct Minute(pub ArcTrigger);
 
 /// The companion view of the Claude Code session `session`.
 #[component]
@@ -104,7 +99,6 @@ pub fn Companion(session: String) -> impl IntoView {
     provide_context(RwSignal::new(intention::Removals::default()));
     provide_context(RwSignal::new(Expanded::default()));
     let panel = Panel::new();
-    keep_ages();
     let title = Memo::new(move |_| doc.with(|d| d.as_ref().map_or_else(|| TITLE.to_string(), |d| d.title.clone())));
     // The tab says what the page shows, and the app's name again once the page shows the app.
     Effect::new(move |_| set_tab_title(&title.get()));
@@ -207,16 +201,6 @@ fn first_waiting(document: &Document) -> Option<EntityId> {
 /// How many questions of `document` wait on the person.
 fn how_many_wait(document: &Document) -> usize {
     document.section(ListKind::WaitsOnYou).map_or(0, |waiting| waiting.of)
-}
-
-/// Keeps the ages the page shows current, reading the clock again once a minute, for as long as the
-/// page: how long ago something happened is no record's to say.
-fn keep_ages() {
-    let minute = ArcTrigger::new();
-    provide_context(Minute(minute.clone()));
-    if let Ok(every) = set_interval_with_handle(move || minute.notify(), Duration::from_secs(60)) {
-        on_cleanup(move || every.clear());
-    }
 }
 
 /// Puts `title` on the browser's tab.

@@ -63,12 +63,12 @@ pub struct Row {
     /// What the row is tagged with, one of them, the only one with an `at`, saying when it was last
     /// touched, where that could be read: a question's is the tag that says when it was asked,
     /// while it stands as it was asked; a task's, an intention's and a memory's, and that of a
-    /// question whose text was edited since, is [`TOUCHED`], the last of its tags. How fresh that
-    /// makes the row is `Freshness::since`'s to say, to whoever draws it.
+    /// question whose text was edited since, is [`TOUCHED`], the last of its tags.
     pub tags: Vec<Tag>,
     /// How old it is to the session, in the session's active hours, with the moment that is counted from:
     /// the one its dated tag gives, and for a question the last reply to it by an agent of the session
-    /// where that is later. None where no such moment could be read.
+    /// where that is later. None where no such moment could be read. How fresh the age makes the row is
+    /// `Freshness::of_age`'s to say, to whoever draws it.
     pub age: Option<RowAge>,
     /// The record's own text as one Markdown block, cut where it is long, its references named,
     /// which for a question titled by its first line is the rest of its text; none for a task with

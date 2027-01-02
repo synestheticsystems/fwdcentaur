@@ -2,6 +2,7 @@
 
 use crate::store::Group;
 use ankurah::EntityId;
+use fwd_core::decision_log::date_at;
 use fwd_core::model::{MessagePriority, TaskStatus};
 use leptos::prelude::*;
 use wasm_bindgen_futures::{spawn_local, JsFuture};
@@ -53,21 +54,37 @@ pub fn ago(ms: i64) -> String {
 /// 16:40"): the time of day in the reader's time zone, with the day before it when that day is
 /// not today ("2026-09-27 16:40").
 pub fn clock(ms: i64) -> String {
-    let offset_ms =
-        -(js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms as f64)).get_timezone_offset() as i64) * 60_000;
-    clock_at(ms, js_sys::Date::now() as i64, offset_ms)
+    clock_at(ms, js_sys::Date::now() as i64, offset_ms(ms))
 }
 
 /// [`clock`] read at `now_ms`, in a time zone `offset_ms` east of UTC.
 pub fn clock_at(ms: i64, now_ms: i64, offset_ms: i64) -> String {
-    let minutes = (ms + offset_ms).div_euclid(60_000).rem_euclid(24 * 60);
-    let time = format!("{:02}:{:02}", minutes / 60, minutes % 60);
-    let day = fwd_core::decision_log::date_at(ms, offset_ms);
-    if day == fwd_core::decision_log::date_at(now_ms, offset_ms) {
-        time
+    if date_at(ms, offset_ms) == date_at(now_ms, offset_ms) {
+        time_of_day(ms, offset_ms)
     } else {
-        format!("{day} {time}")
+        day_and_time_at(ms, offset_ms)
     }
+}
+
+/// When something happened, in the reader's time zone and always with its day ("2026-09-27 16:40"),
+/// one of today too: for words that stay as they are on a page left open into another day.
+pub fn day_and_time(ms: i64) -> String {
+    day_and_time_at(ms, offset_ms(ms))
+}
+
+/// [`day_and_time`] in a time zone `offset_ms` east of UTC.
+fn day_and_time_at(ms: i64, offset_ms: i64) -> String {
+    format!("{} {}", date_at(ms, offset_ms), time_of_day(ms, offset_ms))
+}
+
+fn time_of_day(ms: i64, offset_ms: i64) -> String {
+    let minutes = (ms + offset_ms).div_euclid(60_000).rem_euclid(24 * 60);
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+/// How far east of UTC the reader's time zone is at `ms`.
+fn offset_ms(ms: i64) -> i64 {
+    -(js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms as f64)).get_timezone_offset() as i64) * 60_000
 }
 
 pub fn short(id: EntityId) -> String {
@@ -246,5 +263,15 @@ mod tests {
         assert_eq!(clock_at(EDITED, EDITED + HOUR, -7 * HOUR), "09:40");
         // Nine hours east it was already the next day, which is today there.
         assert_eq!(clock_at(EDITED, EDITED + HOUR, 9 * HOUR), "01:40");
+    }
+
+    /// A moment of today is said with its day, as one of any other day is.
+    #[test]
+    fn a_moment_said_with_its_day_has_it_on_that_day_too() {
+        let now = fwd_core::now_ms();
+        assert!(day_and_time_at(now, 0).starts_with(&format!("{} ", date_at(now, 0))));
+        assert_eq!(day_and_time_at(EDITED, 0), "2026-09-28 16:40");
+        assert_eq!(day_and_time_at(EDITED, -7 * HOUR), "2026-09-28 09:40", "seven hours west of UTC");
+        assert_eq!(day_and_time_at(EDITED, 9 * HOUR), "2026-09-29 01:40", "nine hours east, the next day there");
     }
 }
