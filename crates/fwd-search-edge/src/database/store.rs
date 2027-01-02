@@ -21,7 +21,8 @@ use fwd_core::search_contract::modules::vector_index::{NotGiven, VectorFacts, Ve
 use qdrant_edge::external::serde_json::Value;
 use qdrant_edge::{
     EdgeShard, Payload, PayloadOps, PointId, PointInsertOperations, PointOperations, PointStruct,
-    RetrieveRequestBuilder, SetPayloadOp, UpdateOperation, VectorStructInternal, Vectors, WithVector,
+    RetrieveRequestBuilder, SetPayloadOp, UpdateOperation, VectorStructInternal, Vectors, WithPayloadInterface,
+    WithVector,
 };
 use std::fmt::Display;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -262,8 +263,11 @@ impl Store {
 
     /// The numbers that stand as the vector of a point, whatever they are, and nothing where none stand there.
     pub fn numbers_of(&self, number: u64) -> Result<Option<Vec<f32>>, Fault> {
-        let point =
-            RetrieveRequestBuilder::new(vec![PointId::NumId(number)]).with_vector(WithVector::Bool(true)).build();
+        // Unasked it gives the facts beside the vector too, which nobody reads here.
+        let point = RetrieveRequestBuilder::new(vec![PointId::NumId(number)])
+            .with_vector(WithVector::Bool(true))
+            .with_payload(WithPayloadInterface::Bool(false))
+            .build();
         match self.call(Call::Read, |shard| shard.retrieve(point))?.pop().and_then(|point| point.vector) {
             Some(VectorStructInternal::Single(numbers)) => Ok(Some(numbers)),
             _ => Ok(None),
