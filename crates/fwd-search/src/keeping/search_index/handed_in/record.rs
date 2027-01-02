@@ -8,7 +8,8 @@ pub(in crate::keeping::search_index) use searched::Searched;
 use super::Handed;
 use crate::keeping::search_index::ties::from_record;
 use crate::keeping::search_index::words;
-use crate::{SearchIndex, SearchIndexError, SearchedKind};
+use crate::{SearchIndex, SearchIndexError, SearchReach, SearchedKind};
+use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 /// A record as its caller read it from the store, at the version it had there.
@@ -98,7 +99,41 @@ impl VersionedRecord<'_> {
     }
 }
 
+/// A record as the search index has it, beside its words and its ties.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct IndexedRecord {
+    pub(crate) kind: SearchedKind,
+    pub(crate) project: String,
+    /// The record a message is on, and none for a record that is on nothing.
+    pub(crate) on_record: Option<String>,
+}
+
 impl SearchIndex {
+    /// `record` as the search index has it, and none for one that it does not have.
+    pub(crate) fn indexed_record(&self, record: &str) -> Result<Option<IndexedRecord>, SearchIndexError> {
+        self.reading(|conn| {
+            conn.prepare_cached("SELECT kind, project, on_record FROM record WHERE id = ?1")?
+                .query_row([record], |row| {
+                    Ok(IndexedRecord {
+                        kind: row.get::<_, IndexedKind>(0)?.0,
+                        project: row.get(1)?,
+                        on_record: row.get(2)?,
+                    })
+                })
+                .optional()
+        })
+    }
+
+    /// How many records are in `reach`.
+    pub(crate) fn records_in(&self, reach: SearchReach<'_>) -> Result<usize, SearchIndexError> {
+        self.reading(|conn| match reach.only_project() {
+            Some(project) => conn
+                .prepare_cached("SELECT count(*) FROM record WHERE project = ?1")?
+                .query_row([project], |row| row.get(0)),
+            None => conn.query_row("SELECT count(*) FROM record", [], |row| row.get(0)),
+        })
+    }
+
     /// Hands `record` in as it stands in the store. With the version the search index holds for it,
     /// nothing is written. With another, one transaction writes its row, its words if the hash
     /// of its title and body changed, and the ties its fields and its text give it. A message
@@ -109,6 +144,17 @@ impl SearchIndex {
             return Ok(Handed::Unchanged);
         }
         self.writing(|tx| hand_in(tx, record))
+    }
+}
+
+/// A kind as the file holds it, by fwd's word for it.
+struct IndexedKind(SearchedKind);
+
+impl FromSql for IndexedKind {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        let word = value.as_str()?;
+        let kind = SearchedKind::of_word(word).map(IndexedKind);
+        kind.ok_or_else(|| FromSqlError::Other(format!("`{word}` is no kind of record this build holds").into()))
     }
 }
 
@@ -179,9 +225,7 @@ pub(super) fn take_out(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<()> {
 mod tests {
     use super::*;
     use crate::keeping::search_index::made_up::{self, Tested, PROJECT};
-    use crate::SearchReach;
     use fwd_core::search_contract::bounds::CandidateBounds;
-    use rusqlite::types::ValueRef;
 
     /// Every row the full-text index keeps its words in, which changes whenever words are written.
     fn word_rows(index: &SearchIndex) -> rusqlite::Result<Vec<(i64, Vec<u8>)>> {
@@ -190,6 +234,17 @@ mod tests {
             .prepare("SELECT id, block FROM words_data ORDER BY id")?
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect()
+    }
+
+    #[test]
+    fn a_record_of_a_kind_that_this_build_does_not_know_is_an_error() -> Tested {
+        let mut scratch = made_up::search_index()?;
+        scratch.hand_in(&made_up::task("task-a", "Count the lanterns"))?;
+        made_up::another_connection(&scratch)?.execute("UPDATE record SET kind = 'ledger'", [])?;
+        let indexed = scratch.indexed_record("task-a");
+        let says_so = |error: &SearchIndexError| error.to_string().contains("`ledger` is no kind of record");
+        assert!(matches!(&indexed, Err(error) if says_so(error)), "{indexed:?}");
+        Ok(())
     }
 
     #[test]

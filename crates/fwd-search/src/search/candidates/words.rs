@@ -5,6 +5,7 @@ use super::query::{Query, WordsToAsk};
 use crate::{SearchIndex, SearchIndexError, SearchedKind};
 use fwd_core::search_contract::bounds::{Candidate, CandidateBounds};
 use rusqlite::{params, Connection};
+use std::collections::HashSet;
 
 /// What the words of a query find. What is looked up stands first, before every candidate, and
 /// is not among them, so that it takes no rank from one.
@@ -97,6 +98,27 @@ impl SearchIndex {
                 (candidates, more_match) = ask(&words_asked)?;
             }
             Ok(FoundByWords { looked_up, candidates, more_match, words_asked })
+        })
+    }
+
+    /// Which of `records` hold one of `words_asked`, however far down the list of candidates they would
+    /// stand.
+    pub(crate) fn which_hold_one_of(
+        &self,
+        words_asked: &str,
+        records: &[&str],
+    ) -> Result<HashSet<String>, SearchIndexError> {
+        self.reading(|conn| {
+            let mut holding = HashSet::new();
+            let mut holds = conn.prepare_cached(
+                "SELECT 1 FROM words WHERE words MATCH ?1 AND rowid = (SELECT n FROM record WHERE id = ?2)",
+            )?;
+            for record in records {
+                if holds.exists([words_asked, record])? {
+                    holding.insert(record.to_string());
+                }
+            }
+            Ok(holding)
         })
     }
 }

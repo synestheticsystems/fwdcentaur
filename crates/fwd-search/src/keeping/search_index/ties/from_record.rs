@@ -85,7 +85,7 @@ fn forget_named(tx: &Transaction<'_>, record: &str) -> rusqlite::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keeping::search_index::made_up::{self, Tested, PROJECT};
+    use crate::keeping::search_index::made_up::{self, About, Tested, PROJECT};
     use crate::keeping::search_index::ties::Tie;
     use crate::SearchReach;
 
@@ -93,6 +93,33 @@ mod tests {
 
     fn tie(thing: &str, kind: TieKind) -> Tie {
         Tie { thing: thing.to_owned(), kind }
+    }
+
+    #[test]
+    fn a_comment_that_moves_from_task_to_task_carries_the_ties_of_the_one_it_is_on() -> Tested {
+        let mut scratch = made_up::search_index()?;
+        scratch.hand_in_relation(&made_up::relation("relation-a", "worked_in", "task-a", "scope-quay"))?;
+        scratch.hand_in_relation(&made_up::relation("relation-b", "worked_in", "task-b", "scope-mole"))?;
+        scratch.hand_in_relation(&made_up::relation("relation-c", "concerns", "comment-a", "intention-a"))?;
+        // Its text is the same throughout, and the tie that a relation gives it stays.
+        let on = |task| made_up::comment_on_task("comment-a", "Seven were dark", task);
+        let concerns = || tie("intention-a", TieKind::Concerns);
+
+        scratch.hand_in(&on("task-a"))?;
+        assert_eq!(
+            made_up::ties_of(&scratch, "comment-a")?,
+            [concerns(), tie("scope-quay", TieKind::WorkedIn), tie("task-a", TieKind::Task)]
+        );
+        scratch.hand_in(&VersionedRecord { version: b"2", ..on("task-b") })?;
+        assert_eq!(made_up::on(&scratch, "comment-a")?.as_deref(), Some("task-b"));
+        assert_eq!(
+            made_up::ties_of(&scratch, "comment-a")?,
+            [concerns(), tie("scope-mole", TieKind::WorkedIn), tie("task-b", TieKind::Task)]
+        );
+        scratch.hand_in(&VersionedRecord { version: b"3", ..made_up::comment("comment-a", "Seven were dark") })?;
+        assert_eq!(made_up::on(&scratch, "comment-a")?, None);
+        assert_eq!(made_up::ties_of(&scratch, "comment-a")?, [concerns()]);
+        Ok(())
     }
 
     #[test]
@@ -105,6 +132,45 @@ mod tests {
             let governs: Vec<Tie> = scope.into_iter().map(|scope| tie(scope, TieKind::Scope)).collect();
             assert_eq!(made_up::ties_of(&scratch, "decision-7")?, governs);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_message_is_on_its_task_else_its_decision_else_the_message_that_opens_its_thread() -> Tested {
+        let mut scratch = made_up::search_index()?;
+        let message = |id, task, decision, scope, thread| {
+            made_up::about(made_up::comment(id, ""), About { task, decision, scope, thread })
+        };
+        scratch.hand_in(&message("question-a", None, None, Some("scope-quay"), None))?;
+        scratch.hand_in(&message("reply-a", None, None, None, Some("question-a")))?;
+        scratch.hand_in(&message("reply-on-a-task", Some("task-a"), Some("decision-7"), None, Some("question-a")))?;
+        scratch.hand_in(&message("reply-on-a-decision", None, Some("decision-7"), None, Some("question-a")))?;
+        scratch.hand_in(&message("opens-its-own", None, None, None, Some("opens-its-own")))?;
+        scratch.hand_in(&message("comment-on-an-intention", None, None, None, None))?;
+        scratch.hand_in_relation(&made_up::relation(
+            "relation-a",
+            "concerns",
+            "comment-on-an-intention",
+            "intention-a",
+        ))?;
+        scratch.hand_in(&made_up::task("task-a", "Count the lanterns"))?;
+
+        assert_eq!(made_up::on(&scratch, "reply-a")?.as_deref(), Some("question-a"));
+        assert_eq!(
+            made_up::ties_of(&scratch, "reply-a")?,
+            [tie("question-a", TieKind::Thread), tie("scope-quay", TieKind::Scope)],
+            "and it carries what the opening message is tied to"
+        );
+        assert_eq!(made_up::on(&scratch, "reply-on-a-task")?.as_deref(), Some("task-a"), "a task comes first");
+        assert_eq!(made_up::on(&scratch, "reply-on-a-decision")?.as_deref(), Some("decision-7"), "then a decision");
+        for on_nothing in ["question-a", "opens-its-own", "task-a", "comment-on-an-intention", "no-such-record"] {
+            assert_eq!(made_up::on(&scratch, on_nothing)?, None, "{on_nothing}");
+        }
+        assert_eq!(
+            made_up::ties_of(&scratch, "comment-on-an-intention")?,
+            [tie("intention-a", TieKind::Concerns)],
+            "a comment that a relation joins to an intention has its tie, and is on nothing"
+        );
         Ok(())
     }
 

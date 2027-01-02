@@ -23,6 +23,8 @@
 //! that keeps every vector (`likeness::vector_table`) and says which records have one. What finds the nearest
 //! stands behind that table, and is filled from it again when it fails.
 //!
+//! A search starts from its searcher's session, in what it brings forward and in what order (`search`).
+//!
 //! fwd's index is this machine's list of projects (`fwd_core::project::Index`), so the one here is the
 //! search index and the other the vector index, in full, wherever one of them is named. The table that keeps the
 //! vectors is the table of vectors.
