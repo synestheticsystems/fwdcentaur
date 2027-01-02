@@ -17,8 +17,9 @@
 //! there makes, once, however many such calls arrive together ([`Operations::attach`]); one that names itself
 //! first with `principal_add` is made as it says. A thread's call needs one to write, and to read its own
 //! inbox or tasks. An assistant's needs one to write alone: a chat app asks its user before every tool that
-//! is not marked read-only, so a read of its own is to stay one, makes no one, and answers that nothing is held
-//! while it has none. Calls that discover projects (`project_list`) or say who calls (`whoami`) make no one
+//! is not marked read-only, so a read of its own is to stay one and makes no one. While it has no principal in a
+//! project it holds nothing there, and such a read says so, or gives what it holds in the projects it has written
+//! in, where the tool reads them all. Calls that discover projects (`project_list`) or say who calls (`whoami`) make no one
 //! either.
 
 pub mod assistant;
@@ -342,8 +343,9 @@ impl Operations {
                 // A call that acts as no principal has no one to attribute anything to. The CLI would
                 // put the person here; the endpoint acts as no one but its caller, so it puts an id no
                 // principal has: nothing is assigned to it, and a command that would read its record
-                // fails loudly. None does: the CLI's refusals keep every write from running
-                // ([`crate::refuse_by_identity`]), and a read about the caller goes by its subject
+                // fails loudly. None does: the CLI's refusals keep every write from running but
+                // `principal add` ([`crate::refuse_by_identity`]), by which the caller names itself and
+                // which attributes nothing to it; and a read about the caller goes by its subject
                 // ([`App::holder`]) or asks whom it is about ([`App::about`]).
                 me: acting.unwrap_or_else(EntityId::random),
                 me_handle,

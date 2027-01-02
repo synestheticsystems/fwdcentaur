@@ -64,7 +64,8 @@ fn all_left_out_hosted() -> impl Iterator<Item = &'static LeftOutHosted> {
     LEFT_OUT_TO_READ_UNASKED.iter().chain(LEFT_OUT_UNTIL_THE_POLICY_ALLOWS)
 }
 
-/// What `endpoint` leaves out of the tool of the command `words`, when it leaves an argument out.
+/// What `endpoint` leaves out of the tool of the command `words`, when it leaves an argument out: one of a command,
+/// and no more.
 pub(super) fn left_out_at(endpoint: Endpoint, words: &str) -> Option<&'static LeftOutHosted> {
     match endpoint {
         Endpoint::Daemon => None,
@@ -94,7 +95,7 @@ pub(super) fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
             "--as, --format, file arguments, context's --timeout, inbox pop's --hook-event and memory detach's --from",
         ),
         Endpoint::Hosted => (
-            "The projects of the person who signed in, by name and id. Every other tool but whoami and help takes one as `project`, and an optional `scope` (a scope's id or its first six characters or more; none without it). Makes no principal.",
+            "The projects the person who signed in may work in, by name and id. Every other tool but whoami and help takes one as `project`, and an optional `scope` (a scope's id or its first six characters or more; none without it). Makes no principal.",
             "Who you are to fwd: an agent of your own, which acts for the person who signed in, in every chat; and given a project the principal you act as there, or the one your first write there would make, an implementer unless principal_add names it first. What you write is yours and not the person's. No tool takes an actor. Makes no principal.",
             "--as, --format, file arguments, context's --timeout, context's --session, session fading's --session, inbox pop's --hook-event, memory detach's --from and task next's --claim",
         ),
@@ -207,7 +208,7 @@ pub(super) mod tests {
         }
         assert!(!to_an_assistant.contains("thread"), "{to_an_assistant}");
         let projects = said(Endpoint::Hosted, PROJECT_LIST);
-        assert!(projects.starts_with("The projects of the person who signed in"), "{projects}");
+        assert!(projects.starts_with("The projects the person who signed in may work in"), "{projects}");
     }
 
     #[test]
@@ -369,6 +370,15 @@ pub(super) mod tests {
                 left_out.extend(all_left_out_hosted().map(|one| flag(one.words, one.argument)));
             }
             assert_eq!(named, left_out, "{endpoint:?}");
+        }
+    }
+
+    /// [`left_out_at`] finds the first of a command's, so a second would be offered, and taken from a call.
+    #[test]
+    fn the_hosted_endpoint_leaves_out_one_argument_of_a_command_and_no_more() {
+        let mut commands = BTreeSet::new();
+        for left_out in all_left_out_hosted() {
+            assert!(commands.insert(left_out.words), "{} is a second of `{}`", left_out.argument, left_out.words);
         }
     }
 

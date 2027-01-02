@@ -58,7 +58,8 @@ impl Caller {
     /// has: the word of its issuer, `codex-` or `chatgpt-`, and the last 8 letters and digits of its id, then
     /// 12, then 16, then all of them. The end of a Codex thread id is its random part (its start is a
     /// timestamp, which threads spawned together share), and an assistant's id, a record's, is as random
-    /// there, so the name is the same for the caller every time and another for each caller.
+    /// there, so the names are the same for the caller every time and two callers seldom have one in common.
+    /// Where they do, or another principal has the name, the next is tried.
     pub fn handles(&self) -> Vec<String> {
         let (issuer, id) = match self {
             Caller::Thread(thread) => (&ISSUER, thread.thread.as_str()),

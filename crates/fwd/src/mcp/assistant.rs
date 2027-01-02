@@ -1,7 +1,7 @@
 //! The caller of a hosted endpoint: an assistant, the agent of a person's chat app, which works in the
-//! projects of the person who signed in with it. It is an agent with a principal of its own in each of them,
-//! as a Codex thread is, so what it writes is its own and not the person's, and what it holds, its memories
-//! among it, is there in its next chat.
+//! projects of the person who signed in with it. It is an agent with a principal of its own, as a Codex thread
+//! is, in each of them that it has written in: its first write there makes it, and no read does. So what it writes
+//! is its own and not the person's, and what it holds, its memories among it, is there in its next chat.
 //!
 //! This is the recognizer that owns the issuers of such clients, as `crate::codex` owns that of Codex's
 //! threads. An assistant comes through no door but the endpoint, so it stands beside the other caller.

@@ -1820,8 +1820,9 @@ struct App {
     /// it with, or whose hook runs it, of a Codex thread, or of an assistant at a hosted MCP endpoint.
     subject: Option<String>,
     /// Whether the agent the command carries is made a principal by its first write and by no read, as an
-    /// assistant at a hosted MCP endpoint is. A read of its own then finds none, and answers that nothing is
-    /// held, where any other agent is told to name itself ([`refuse_by_identity`]).
+    /// assistant at a hosted MCP endpoint is. Until it has one in a project it holds nothing there, and a
+    /// read of its own says so, or gives what it holds in other projects where the command reads those, while
+    /// any other agent is told to name itself ([`refuse_by_identity`]).
     made_by_first_write: bool,
     /// The Codex thread whose shell the command was typed in, whoever it acts as, so also where it is
     /// given a name to act as, runs as one that carries no agent (`codex::shell::here`) and `subject` is
@@ -3642,8 +3643,8 @@ fn stamps(joining: bool, words: &str) -> bool {
 }
 
 /// Whether `command` reads about the principal it acts as, which a command that acts as no one is
-/// refused rather than run for the person (task JFASz_E2), unless it is answered that nothing is held
-/// ([`App::made_by_first_write`]): `inbox` and `watch` for no one else
+/// refused rather than run for the person (task JFASz_E2), unless its agent is one that no read makes a
+/// principal ([`App::made_by_first_write`]): `inbox` and `watch` for no one else
 /// (`--for` naming no one, or `me`), `session stop-check`, `context` and `session fading` that name no
 /// session, `task list --mine`, `task next`, which offers the caller's own tasks first, and `memory
 /// list` but for `--all`. `--for` naming someone says whose inbox it reads, so that read runs.
@@ -3691,10 +3692,10 @@ fn names_a_session(command: &Command) -> bool {
 /// named itself, of Claude Code's or a Codex thread, acts as no one: it writes nothing and reads no inbox
 /// or tasks of its own ([`reads_about_caller`]), but names itself (`principal add`), takes over a principal
 /// no agent is bound to (`principal bind`), lists the principals and reads the rest of the graph; one that its
-/// first write makes a principal ([`App::made_by_first_write`]) is let read its own too, and finds none. A command
-/// that carries no subject is refused its writes in a Claude Code session whose agents are bound,
-/// unless `--as` is typed on its command line, and acting as no one there, without `--as` or
-/// FWD_AS ([`caller`]), its reads of its own inbox and tasks ([`refuse_unstamped`]); a hook's
+/// first write makes a principal ([`App::made_by_first_write`]) is let read its own too, which is nothing in
+/// this project and may be something in others. A command that carries no subject is refused its writes in a
+/// Claude Code session whose agents are bound, unless `--as` is typed on its command line, and acting as no one
+/// there, without `--as` or FWD_AS ([`caller`]), its reads of its own inbox and tasks ([`refuse_unstamped`]); a hook's
 /// command carries the subject of the agent whose hook fired, in the hook's JSON
 /// (`claude_code::hook_ids_here`). Inside a desktop session fwd knows whose record in the app does
 /// not list the agent's conversation yet, the refusal says what `fwd context` says then, that the

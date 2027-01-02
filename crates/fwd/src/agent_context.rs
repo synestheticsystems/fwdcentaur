@@ -262,7 +262,7 @@ pub(crate) async fn for_app(
             (None, held, notices)
         }
     };
-    // An MCP call runs in the daemon, whose directory is no caller's.
+    // An MCP call runs in the server it came to, the daemon or a hosted one, whose directory is no caller's.
     let directory = match app.out {
         Output::Captured(_) => None,
         Output::Stdout => directory_project(&app.paths),
