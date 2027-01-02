@@ -38,7 +38,7 @@ use fwd_core::rules::{short_id, ListedAs, ScopeHere};
 use fwd_core::session_key::{NotVouched, Origin};
 use fwd_core::session_view::COMES_TO_BE_BOUND;
 use fwd_core::subject::{self, Agent, SessionName};
-use fwd_core::working_set::{self, Addressee, Asking, Extent, Holder, Holding, Record, RecordKind, SectionKind};
+use fwd_core::working_set::{self, Addressee, Asking, Extent, Holder, Holding, Known, Record, RecordKind, SectionKind};
 use memories::{Memories, MemoriesNotRead};
 use none_at_work::{HeldBack, InProject, NothingToShow};
 use own_thread::{NamedOwnThread, OwnThread};
@@ -197,7 +197,8 @@ pub(crate) async fn for_agent(
                 if let Some(not_opened) = active_hours::open(graph, subject).await {
                     say(&not_opened);
                 }
-                let mut held = Held::read(graph, Holder::Agent(subject), include, here).await?;
+                let known = Known::read(graph).await?;
+                let mut held = Held::of_agent(graph, &known, subject, include, here).await?;
                 if held.holdings.is_empty() && here.is_some() {
                     let stand_in = thread_hook_stand_in(cli, graph, subject, key.as_ref(), thread_hook).await?;
                     if let Some(Some(stand_in)) = stand_in {
@@ -210,7 +211,7 @@ pub(crate) async fn for_agent(
                 if held.holdings.is_empty() && !silent_where_unbound {
                     let origin = origin.as_ref();
                     held.nothing_to_show =
-                        word_nothing_to_show(graph, &context_of, subject, here, directory, origin).await?;
+                        word_nothing_to_show(graph, known, &context_of, subject, here, directory, origin).await?;
                 }
                 held
             }
@@ -253,12 +254,13 @@ pub(crate) async fn for_agent(
 }
 
 /// What the agent `subject`, which `context_of` names and no principal at work is bound to, is told where
-/// that turns on the principals of each project: what Codex's recognizer words for a thread, and for an
-/// agent of Claude Code's that its own have retired, and how it names itself elsewhere, by the `origin` of
-/// its session's key. None where the rest of what fwd knows of the agent says what it is told
+/// that turns on the principals of each project, which `known` holds: what Codex's recognizer words for a
+/// thread, and for an agent of Claude Code's that its own have retired, and how it names itself elsewhere, by
+/// the `origin` of its session's key. None where the rest of what fwd knows of the agent says what it is told
 /// ([`ItsOwnWayIn`]).
 async fn word_nothing_to_show(
     graph: &ProjectGraph,
+    known: Known,
     context_of: &ContextOf,
     subject: &str,
     here: Option<EntityId>,
@@ -268,11 +270,11 @@ async fn word_nothing_to_show(
     Ok(match context_of {
         ContextOf::Session(_) => None,
         ContextOf::Thread(thread) => {
-            let projects = InProject::each(graph, subject, here, directory).await?;
+            let projects = InProject::each(graph, known, subject, here, directory).await?;
             Some(codex::shell::none_at_work::told(thread, &projects)?)
         }
         ContextOf::Agent(_) => {
-            let projects = InProject::each(graph, subject, here, directory).await?;
+            let projects = InProject::each(graph, known, subject, here, directory).await?;
             let mut held = Vec::new();
             for project in &projects {
                 held.extend(project.comes_back()?.map(|words| HeldBack {
@@ -370,6 +372,29 @@ impl Held {
         here: Option<EntityId>,
     ) -> Result<Held> {
         let holdings = working_set::read(graph, holder, &extent(include, here)).await?;
+        Held::with_memories(graph, holder, holdings, include).await
+    }
+
+    /// What the agent whose subject is `agent` holds, as [`Held::read`] gives it, in the projects `known`
+    /// holds.
+    async fn of_agent(
+        graph: &ProjectGraph,
+        known: &Known,
+        agent: &str,
+        include: &[Section],
+        here: Option<EntityId>,
+    ) -> Result<Held> {
+        let holdings = working_set::read_agent(graph, known, agent, &extent(include, here)).await?;
+        Held::with_memories(graph, Holder::Agent(agent), holdings, include).await
+    }
+
+    /// `holdings`, which are `holder`'s, with its memories where `include` selects them.
+    async fn with_memories(
+        graph: &ProjectGraph,
+        holder: Holder<'_>,
+        holdings: Vec<Holding>,
+        include: &[Section],
+    ) -> Result<Held> {
         let included = include.is_empty() || include.contains(&Section::Memories);
         // An agent no principal is bound to is given one line alone, so no memory is read for it.
         let memories = match included && !holdings.is_empty() {

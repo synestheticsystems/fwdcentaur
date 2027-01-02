@@ -44,16 +44,17 @@ pub(crate) struct Retired {
 }
 
 impl InProject {
-    /// Each project of the node for the agent `subject`, the one the command runs in (`here`, by its
-    /// record) first, then by name. `directory` is the project the directory finds.
+    /// Each project of `known`, those of the node, for the agent `subject`, the one the command runs in
+    /// (`here`, by its record) first, then by name. `directory` is the project the directory finds.
     pub(super) async fn each(
         graph: &ProjectGraph,
+        known: Known,
         subject: &str,
         here: Option<EntityId>,
         directory: Option<Uuid>,
     ) -> Result<Vec<InProject>> {
         let mut each = Vec::new();
-        for (project, principals) in Known::read(graph).await?.projects {
+        for (project, principals) in known.projects {
             let retired = match subject::principal_among(&principals, subject)? {
                 Some(principal) if !principal.active()? => {
                     let succession = succession(&graph.graph_of_project(&project), &principal).await?;

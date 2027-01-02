@@ -314,32 +314,39 @@ pub enum Addressee {
 }
 
 /// The working set of `holder`, read through `graph`, as `extent` says: one [`Holding`] per
-/// principal, the graph's own project first and the others by name, then by id, since two may
-/// share a name; none for an agent no active principal is bound to.
+/// principal, an agent's as [`read_agent`] gives them.
 pub async fn read(graph: &ProjectGraph, holder: Holder<'_>, extent: &Extent) -> Result<Vec<Holding>> {
-    let mut projects = graph.projects().await?;
-    projects.sort_by_key(|p| (p.record != graph.record(), p.name.clone(), p.uuid));
-    let mut read = Read { projects: &projects, extent, handles: HashMap::new() };
-    let mut held = Vec::new();
     match holder {
-        Holder::Agent(agent) => {
-            for project in &projects {
-                let there = graph.graph_of_project(project);
-                let principals = ops::principals(&there).await?;
-                // A retired principal acts for no agent, so what it holds is no agent's to take up.
-                match subject::principal_among(&principals, agent)? {
-                    Some(p) if p.active()? => held.push(read.holding(&there, project, &p, &principals).await?),
-                    _ => {}
-                }
-            }
-        }
+        Holder::Agent(agent) => read_agent(graph, &Known::read(graph).await?, agent, extent).await,
         Holder::Principal(id) => {
+            let projects = graph.projects().await?;
+            let mut read = Read { projects: &projects, extent, handles: HashMap::new() };
             let project = projects
                 .iter()
                 .find(|p| p.record == graph.record())
                 .ok_or_else(|| anyhow!("the node holds no record of this graph's project"))?;
             let p: PrincipalView = graph.get(id).await?;
-            held.push(read.holding(graph, project, &p, &ops::principals(graph).await?).await?);
+            Ok(vec![read.holding(graph, project, &p, &ops::principals(graph).await?).await?])
+        }
+    }
+}
+
+/// The working set of the agent whose subject is `agent`, in the projects `known` holds, for a reader that
+/// needs those for more: one [`Holding`] per principal at work bound to it, that of the graph's own project
+/// first and the others by name, then by id, since two may share a name; none where none is.
+pub async fn read_agent(graph: &ProjectGraph, known: &Known, agent: &str, extent: &Extent) -> Result<Vec<Holding>> {
+    let projects: Vec<ProjectRecord> = known.projects.iter().map(|(project, _)| project.clone()).collect();
+    let mut read = Read { projects: &projects, extent, handles: HashMap::new() };
+    let mut own_first: Vec<_> = known.projects.iter().collect();
+    own_first.sort_by_key(|(project, _)| project.record != graph.record());
+    let mut held = Vec::new();
+    for (project, principals) in own_first {
+        // A retired principal acts for no agent, so what it holds is no agent's to take up.
+        match subject::principal_among(principals, agent)? {
+            Some(p) if p.active()? => {
+                held.push(read.holding(&graph.graph_of_project(project), project, &p, principals).await?)
+            }
+            _ => {}
         }
     }
     Ok(held)
