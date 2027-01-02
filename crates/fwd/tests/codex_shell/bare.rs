@@ -33,6 +33,7 @@ const REFUSED: &[&[&str]] = &[
     &["principal", "retire", "impl-old"],
     &["principal", "role", "impl-old", "reviewer"],
     &["principal", "succeed", "impl-old"],
+    &["intention", "create", "Readers keep their place", "--words", "it jumps"],
 ];
 const RUN: &[&[&str]] = &[
     &["whoami"],
@@ -47,6 +48,7 @@ const RUN: &[&[&str]] = &[
     &["intention", "list", "--active"],
     &["decision", "list"],
     &["scope", "list"],
+    &["capabilities"],
 ];
 
 /// `printed`, a command line a thread is told, with `name` and `role` where it leaves them to the thread.
@@ -145,6 +147,35 @@ fn a_thread_nobody_is_bound_to_is_told_the_command_that_names_it() -> Result<()>
     let here = s.refusal(&other, &["inbox"])?;
     s.types(&s.alpha, &other, &filled(printed(&here, "principal add")?, "impl-two", "implementer"))?;
     assert_eq!(s.json(&s.alpha, &other, &["inbox"])?, json!([]));
+    Ok(())
+}
+
+/// A thread nobody is bound to holds no intention, and its list of its own is empty, as an unnamed Claude
+/// Code agent's is, though the person who types there holds one. An intention it would record is refused
+/// with the command that names the thread, and none is written until the thread has named itself by it.
+#[test]
+fn a_thread_nobody_is_bound_to_holds_no_intention_and_records_none() -> Result<()> {
+    let s = Scratch::new()?;
+    let (env, stamp) = (shell(ROOT, ROOT), [("FWD_CLAUDE_SESSION", "c-1"), ("FWD_CLAUDE_AGENT", "main")]);
+    let held = s.json(&s.alpha, &[], &["intention", "create", "Builds stay quick", "--words", "a minute"])?;
+    let held = held["record"]["id"].as_str().ok_or_else(|| anyhow!("no id in {held}"))?.to_string();
+    s.json(&s.alpha, &[], &["intention", "assign", &held])?;
+    let active = ["intention", "list", "--active"];
+    let of_the_person = s.json(&s.alpha, &env, &[&["--as", "tester"][..], &active].concat())?;
+    assert_eq!(of_the_person[0]["id"], held, "{of_the_person}");
+    for agent in [env, stamp] {
+        assert_eq!(s.json(&s.alpha, &agent, &active)?, json!([]), "{agent:?}");
+    }
+
+    let create = ["intention", "create", "Readers keep their place", "--words", "it jumps"];
+    let recorded = || s.json(&s.alpha, &[], &["intention", "list"]);
+    let before = recorded()?;
+    let refused = s.refusal(&env, &create)?;
+    assert!(refused.contains("which has not named itself in this project"), "{refused}");
+    assert_eq!(recorded()?, before);
+    s.types(&s.alpha, &env, &filled(printed(&refused, "principal add")?, "impl-zed", "implementer"))?;
+    s.json(&s.alpha, &env, &create)?;
+    assert_eq!(recorded()?.as_array().map(Vec::len), Some(2));
     Ok(())
 }
 

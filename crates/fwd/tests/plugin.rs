@@ -389,12 +389,12 @@ fn a_stamped_command_acts_as_the_agent_that_named_itself_and_an_unstamped_write_
 
 /// A command the plugin did not stamp, in a session one of whose agents is bound, with neither a
 /// typed --as nor FWD_AS, acts as no one rather than as the person, whose inbox an agent would
-/// otherwise read as its own (task JFASz_E2): its reads of the caller's own inbox and tasks are
-/// refused with the sentence a write gets, naming the two ways out; the reads about the graph alone
+/// otherwise read as its own (task JFASz_E2): its reads of the caller's own inbox, tasks and active
+/// intentions are refused with the sentence a write gets, naming the two ways out; the reads about the graph alone
 /// run and say nothing; and whoami prints no principal, saying why on standard error. FWD_AS and a
 /// typed --as still name whom such a read is for, and the person is the way in outside Claude Code
 /// sessions and in a session none of whose agents is bound. A stamped agent that has not named
-/// itself acts as no one the same way.
+/// itself acts as no one the same way, but is told that it has no active intention, which fwd knows of it.
 #[test]
 fn an_unstamped_command_in_a_session_whose_agents_are_bound_acts_as_no_one() -> Result<()> {
     let scratch = Scratch::new()?;
@@ -431,6 +431,7 @@ fn an_unstamped_command_in_a_session_whose_agents_are_bound_acts_as_no_one() -> 
         "fwd session stop-check",
         "fwd task list --mine",
         "fwd task next",
+        "fwd intention list --active",
     ] {
         let refused = scratch.shell(line, &[]).expect_err(line);
         for part in [
@@ -486,6 +487,9 @@ fn an_unstamped_command_in_a_session_whose_agents_are_bound_acts_as_no_one() -> 
         let refused = scratch.shell(&stamped(line, Some("a2")), &[]).expect_err(line);
         assert!(refused.contains("which has not named itself in this project"), "{line}: {refused}");
     }
+    // fwd knows which agent asks, and that no principal is bound to it, so that it holds no intention.
+    let held = scratch.shell(&stamped("fwd intention list --active", Some("a2")), &[]).map_err(|e| anyhow!(e))?;
+    assert_eq!(held, json!([]));
     let ready = scratch.shell(&stamped("fwd task list --ready", Some("a2")), &[]).map_err(|e| anyhow!(e))?;
     let ready: Vec<&str> = ready.as_array().expect("a list").iter().filter_map(|t| t["id"].as_str()).collect();
     assert_eq!(ready, [nobodys.as_str()]);

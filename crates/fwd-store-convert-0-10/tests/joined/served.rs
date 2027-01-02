@@ -91,13 +91,13 @@ async fn the_daemon_hosts_each_project_of_a_converted_folder_with_its_records() 
     let mut served = Served::start();
     let running = served.running().await;
     let mut hosted = BTreeMap::new();
-    for project in running.projects {
+    for project in &running.projects {
         assert_eq!(project.error, None, "{}", project.name);
         let named = NamedProject { id: project.id, name: project.name.clone() };
-        let client = daemon::connect(&served.paths, &running.pf, &named, ANSWER_LIMIT).await.unwrap();
+        let client = daemon::connect(&served.paths, &running, &named, ANSWER_LIMIT).await.unwrap();
         let tasks = client.graph.all::<TaskView>().await.unwrap().len();
         let messages = client.graph.all::<(PlacementView, MessageRoutingView)>().await.unwrap().len();
-        hosted.insert(project.name, (tasks, messages));
+        hosted.insert(project.name.clone(), (tasks, messages));
     }
     assert_eq!(hosted, [("harbor".to_owned(), (21, 35)), ("orchard".to_owned(), (1, 6))].into());
 }
