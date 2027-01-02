@@ -66,6 +66,17 @@ fn a_hooks_command_of_a_thread_that_named_itself_is_its_principals() -> Result<(
     Ok(())
 }
 
+/// A hook's `fwd context` given a scope that does not exist fails for an agent of Claude Code's that no
+/// principal is bound to, as for any other, so that a wrong FWD_SCOPE is seen.
+#[test]
+fn a_hooks_context_given_a_scope_that_does_not_exist_fails() -> Result<()> {
+    let s = Scratch::new()?;
+    let failed = s.claudes_hook("c-1", &[("FWD_SCOPE", "zzzzzzzz")], &["context"])?;
+    let told = "Error: no scope has an id starting with `zzzzzzzz`\n".to_string();
+    assert_eq!(failed, Ended { status: Some(1), out: String::new(), err: told });
+    Ok(())
+}
+
 /// Given a deadline, a hook's `fwd context` always prints one line, which says what the thread or the agent
 /// of Claude Code's does to hold something.
 #[test]

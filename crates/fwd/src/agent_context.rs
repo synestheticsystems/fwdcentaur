@@ -204,12 +204,13 @@ pub(crate) async fn for_agent(
             }
         }
         let nothing_held = held.holdings.is_empty();
-        if nothing_held && format == Format::Hook && timeout.is_none() {
-            // As every hook of an agent that has not named itself prints nothing.
-            return Ok(None);
-        }
+        // As every hook of an agent that has not named itself prints nothing, once what the command was
+        // given is found to hold, so that a scope that does not exist fails the hook of any agent.
+        let silent = nothing_held && format == Format::Hook && timeout.is_none();
         let read_for = match &agent {
-            Some(agent) if nothing_held => none_at_work(graph, &context_of, agent, here, directory).await?.or(read_for),
+            Some(agent) if nothing_held && !silent => {
+                none_at_work(graph, &context_of, agent, here, directory).await?.or(read_for)
+            }
             _ => read_for,
         };
         let scope = match (&cli.scope, &resolved) {
@@ -229,7 +230,7 @@ pub(crate) async fn for_agent(
         let whole = whole_command(project, directory, typed_as, session.as_deref());
         let contents =
             Contents::new(graph, format, held, read_for, directory, scope, daemon_page(client.port), whole).await?;
-        Ok(Some((contents, notices)))
+        anyhow::Ok((!silent).then_some((contents, notices)))
     };
     let Some((contents, notices)) = client.while_connected(read).await? else { return Ok(()) };
     match contents.answer(*max_chars, &notices.lines()) {
