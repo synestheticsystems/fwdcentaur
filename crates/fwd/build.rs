@@ -27,14 +27,22 @@ fn main() {
 /// behind the checkout's commit, `.g` and its short hash, and `.dirty.<UTC time>` when the
 /// checkout has changes not committed (`0.0.1-<commits>.g<short hash>[.dirty.20260929120000]`);
 /// outside a git checkout, the crate's version alone. Cargo runs this again when the page, the sources of
-/// `fwd` and `fwd-core`, the lock file, the checkout's commit or `FWD_BUILD` change, so a build
-/// from a checkout with changes gets a new time whenever what goes into the binary changed.
+/// `fwd`, `fwd-core` and `fwd-search`, the lock file, the checkout's commit or `FWD_BUILD` change, so a
+/// build from a checkout with changes gets a new time whenever what goes into the binary changed.
 fn build(manifest: &Path) -> String {
     println!("cargo:rerun-if-env-changed=FWD_BUILD");
     if let Some(given) = std::env::var("FWD_BUILD").ok().filter(|given| !given.is_empty()) {
         return given;
     }
-    for input in ["src", "Cargo.toml", "../fwd-core/src", "../fwd-core/Cargo.toml", "../../Cargo.lock"] {
+    for input in [
+        "src",
+        "Cargo.toml",
+        "../fwd-core/src",
+        "../fwd-core/Cargo.toml",
+        "../fwd-search/src",
+        "../fwd-search/Cargo.toml",
+        "../../Cargo.lock",
+    ] {
         println!("cargo:rerun-if-changed={}", manifest.join(input).display());
     }
     let version = std::env::var("CARGO_PKG_VERSION").expect("cargo sets CARGO_PKG_VERSION");

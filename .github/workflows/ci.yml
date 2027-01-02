@@ -6,9 +6,9 @@ on:
 jobs:
   rust:
     runs-on: ubuntu-latest
-    # The whole job has taken 17 to 28 minutes with the cache restored, and over 30 when a change of the pins leaves the cache cold: run 44055982477 reached its last step after 26 minutes and was cancelled at 30.
+    # The whole job now takes 45 to 59 minutes: run 53209364413 took 59, and two runs of the main line were cancelled at sixty minutes, without a verdict, so the limit is two hours.
     # The limit is still a guard: on 2026-09-30 a test waited for good and the job ran on toward the six-hour limit until cancelled (run 36783874154).
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       # The toolchain rust-toolchain.toml pins, so that CI and a developer's machine run the same

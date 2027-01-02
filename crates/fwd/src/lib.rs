@@ -56,6 +56,8 @@ mod moved;
 mod nudges;
 mod relations;
 mod runs_in;
+mod search_modules;
+mod search_records;
 mod serve;
 mod services;
 mod session_view;
