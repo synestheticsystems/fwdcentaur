@@ -194,7 +194,11 @@ fn a_session_of_a_harness_no_code_names_is_read_and_counted_as_any_other() -> Re
         let held = read(&t.beta, &name).await?;
         assert_eq!(agents(&held), [("lead-sam", true), ("lead-sam", true), ("impl-sam", false)], "{way:?}");
         let mut json = serde_json::to_value(held.document(PAGE))?;
-        assert_eq!(json["companion"], format!("{PAGE}#/sessions/{name}"));
+        let project = |graph: &ProjectGraph| {
+            let of = |project: &&ProjectRecord| project.record == graph.record();
+            held.projects.iter().find(of).expect("a project of the node").uuid.to_string()
+        };
+        assert_eq!(json["companion"], format!("{PAGE}?p={}#/sessions/{name}", project(&t.alpha)));
         for (kind, title) in [
             ("active_intentions", "Readers keep their place"),
             ("waits_on_you", "Is it capped?"),
@@ -209,10 +213,6 @@ fn a_session_of_a_harness_no_code_names_is_read_and_counted_as_any_other() -> Re
         assert_eq!(counts, Waiting { questions: 1, tasks: 1, whole: true }, "{way:?}");
 
         undated(&mut json);
-        let project = |graph: &ProjectGraph| {
-            let of = |project: &&ProjectRecord| project.record == graph.record();
-            held.projects.iter().find(of).expect("a project of the node").uuid.to_string()
-        };
         let labels = [
             (lead.to_base64(), "the lead"),
             (their_lead.to_base64(), "the lead in beta"),
@@ -318,12 +318,14 @@ async fn a_session_has_one_view_by_its_key_by_its_full_id_and_by_a_conversation(
     bind(&t.alpha, "lead-other", "yak3:s8/main").await?;
     let by_key = read(&t.alpha, KEY).await?;
     assert_eq!(agents(&by_key), [("lead-sam", true), ("impl-sam", false)]);
+    let alpha = by_key.records.holdings[0].project.uuid;
     let by_key = by_key.document(PAGE);
-    assert_eq!((by_key.lines.len(), by_key.companion.as_deref()), (0, Some(&*format!("{PAGE}#/sessions/s7"))));
+    let address = |name: &str| Some(format!("{PAGE}?p={alpha}#/sessions/{name}"));
+    assert_eq!((by_key.lines.len(), &by_key.companion), (0, &address("s7")));
     assert_eq!(read(&t.alpha, conversation).await?.document(PAGE), by_key);
     for name in [format!("claude-code:{KEY}"), format!("claude-code:{conversation}")] {
         let mut in_full = read(&t.alpha, &name).await?.document(PAGE);
-        assert_eq!(in_full.companion, Some(format!("{PAGE}#/sessions/claude-code:s7")), "{name}");
+        assert_eq!(in_full.companion, address("claude-code:s7"), "{name}");
         in_full.companion = by_key.companion.clone();
         assert_eq!(in_full, by_key, "{name}");
     }

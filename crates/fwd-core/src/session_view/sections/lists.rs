@@ -41,7 +41,7 @@ const KINDS: [ListKind; 5] =
     [ListKind::WaitsOnYou, ListKind::ActiveTasks, ListKind::Backlog, ListKind::OnHold, ListKind::WaitsOnOthers];
 
 /// A record of a section, with the principal of the session that holds it.
-pub(super) struct HeldRecord<'a> {
+pub(in crate::session_view) struct HeldRecord<'a> {
     holder: &'a Holding,
     record: &'a Record,
     entry: Entry<'a>,
@@ -101,10 +101,15 @@ impl AgentRecords<'_> {
 }
 
 impl Held {
-    /// The sections of what the session's principals hold, one with neither rows nor lines left
-    /// out, those over the threshold marked, the rows' paths following `page`, the page's address.
-    pub(in crate::session_view) fn sections(&self, page: &str) -> Vec<List> {
-        let (mut listed, mut unreadable) = (self.records.listed(), self.records.unreadable().lines());
+    /// The sections of what the session's principals hold, `listed` ([`HeldRecords::listed`]), one with
+    /// neither rows nor lines left out, those over the threshold marked, the rows' paths following `page`,
+    /// the page's address.
+    pub(in crate::session_view) fn sections(
+        &self,
+        mut listed: BTreeMap<ListKind, Vec<HeldRecord<'_>>>,
+        page: &str,
+    ) -> Vec<List> {
+        let mut unreadable = self.records.unreadable().lines();
         let home = project_of(listed.values().flatten());
         let mut sections = Vec::new();
         for kind in KINDS {
@@ -133,7 +138,7 @@ impl HeldRecords {
     /// The records of each section, in the section's order. A question one of the session's agents
     /// asked another, or asked of no one where an agent of the session answers first for it, stands
     /// among the active tasks of that agent alone, since it waits on no one outside the session.
-    pub(super) fn listed(&self) -> BTreeMap<ListKind, Vec<HeldRecord<'_>>> {
+    pub(in crate::session_view) fn listed(&self) -> BTreeMap<ListKind, Vec<HeldRecord<'_>>> {
         let mut lists: BTreeMap<ListKind, Vec<HeldRecord<'_>>> = BTreeMap::new();
         let mut asked_of_agents = BTreeSet::new();
         for holder in &self.holdings {
@@ -187,6 +192,15 @@ impl HeldRecords {
     /// Those of them that wait on the person: that ask them, and that they have not answered.
     fn waiting_on_the_person(&self) -> impl Iterator<Item = (&Holding, &Record, &Addressee)> {
         self.asked_by_agents().filter(|(_, r, to)| self.person.asked(r, to) && !self.person.answered.contains(&r.id))
+    }
+
+    /// The records of `listed` ([`HeldRecords::listed`]) that an active principal of the session holds,
+    /// each once: what a retired one left on hold is not among them, nor a question the person has answered.
+    pub(in crate::session_view) fn listed_of_active<'a>(
+        &self,
+        listed: &BTreeMap<ListKind, Vec<HeldRecord<'a>>>,
+    ) -> Vec<&'a Record> {
+        listed.values().flatten().filter(|r| self.is_active(r.holder.principal)).map(|r| r.record).collect()
     }
 
     /// The records that could not be read, which [`HeldRecords::listed`] has in no section.
