@@ -16,6 +16,8 @@ sha2 = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+# `test-support` brings the suite of tests that every vector index runs.
+fwd-core = { path = "../fwd-core", features = ["test-support"] }
 tempfile = { workspace = true }
 # `trace` tells a test which statement runs next, so that another connection can act just before it.
 rusqlite = { workspace = true, features = ["trace"] }

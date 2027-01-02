@@ -12,13 +12,26 @@
 //! A query brings records forward as candidates, by the words they hold, and a record it names
 //! by its address, a decision's number or the start of an id, is looked up.
 //!
-//! The crate takes from `fwd-core` the rules by which fwd reads a decision's number and the start of an id. Where a
-//! rule there takes a typed value that is only a text here, the crate has the rule for the text, and a test holds the
-//! two level. It is plain synchronous code, which whoever keeps the index current runs on a thread of its own, while a
-//! command that searches opens the search index to read only. An id is fwd's base64 text, which the crate compares and
-//! never decodes.
+//! Likeness brings records forward too. An embedding model turns the opening of a record's text into
+//! a vector, and a vector index says which vectors are nearest to a query's. Each is a module of
+//! another crate, which this one knows by the contract it keeps (`fwd_core::search_contract`), and each is
+//! held by one process. One piece of logic keeps the two indexes level with the store
+//! (`keeping::filling`).
+//!
+//! fwd's index is this machine's list of projects (`fwd_core::project::Index`), so the one here is the
+//! search index and the other the vector index, in full, wherever one of them is named.
+//!
+//! The crate takes from `fwd-core` those contracts and the rules by which fwd reads a decision's number and
+//! the start of an id. Where a rule there takes a typed value that is only a text here, the crate has the
+//! rule for the text, and a test holds the two level. It names no model, no vector database and no harness.
+//! It is plain synchronous code, which whoever keeps the indexes current runs on a thread of its own, while a
+//! command that searches opens the search index to read only, and the vector index not at all. An id is fwd's
+//! base64 text, which the crate compares and never decodes.
 
 pub mod keeping;
+pub mod likeness;
+#[cfg(test)]
+mod made_up_modules;
 pub mod search;
 mod word;
 

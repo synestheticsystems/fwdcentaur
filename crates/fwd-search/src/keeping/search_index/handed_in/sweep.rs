@@ -112,6 +112,11 @@ impl Sweep<'_> {
         handed
     }
 
+    /// Whether the sweep has met `record`, one that could not be read among them.
+    pub(crate) fn has_met(&self, record: &str) -> bool {
+        self.records_met.contains(record)
+    }
+
     /// Counts the record with the id `record` as met, though it could not be read. What the search index holds of
     /// it stands, and a first filling can end without it.
     ///
