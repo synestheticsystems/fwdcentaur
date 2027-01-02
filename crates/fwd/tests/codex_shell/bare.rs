@@ -261,49 +261,84 @@ fn a_thread_whose_principal_retired_beside_one_of_another_session_is_told_both_s
 }
 
 /// A thread that has a principal is refused another name, and told how it makes a principal for another
-/// agent, which is bound to nobody; one that would carry on another's job, by which command it does; and
-/// one whose own has retired, also how that one comes back. Each command does so.
+/// agent: by the same command given the name to act as, which makes one bound to nobody that serves what the
+/// command asked for. One whose own has retired is told that, and how that one comes back, which it does.
 #[test]
 fn a_thread_that_has_a_principal_is_refused_a_second_name() -> Result<()> {
     let s = Scratch::new()?;
-    let (env, thread) = (shell(ROOT, ROOT), subject(ROOT, ROOT));
+    let env = shell(ROOT, ROOT);
     s.json(&s.alpha, &env, &["principal", "add", "impl-zed", "--role", "implementer"])?;
-    s.unbound("impl-old", "implementer")?;
-    let already = format!(
-        "this command runs as the agent {thread}, which is @impl-zed already, and a subject binds one principal: "
-    );
-    let helper = |name: &str| {
-        format!("a principal for another agent is made by giving its name to act as, `fwd --as {name} --project 'alpha' principal add {name} --role reviewer`{A_PERSON}")
-    };
-    let adds = |name: &str, more: [&str; 2]| -> Result<String> {
-        let add = [&["--project", "alpha", "principal", "add", name], &more[..]].concat();
+    let scope = s.json(&s.alpha, &env, &["scope", "create", "A scope"])?;
+    let scope = scope["record"]["id"].as_str().ok_or_else(|| anyhow!("no id in {scope}"))?;
+    let helper = "a principal for another agent is made by this same command given its name to act as, `--as <name>` after `fwd`";
+    let refused = |name: &str, more: &[&str], told: &str| -> Result<(String, Value)> {
+        let add = [&["--project", "alpha", "principal", "add", name], more].concat();
         let ended = s.ended(&s.beta, "json", &env, &add)?;
-        assert_ne!(ended.status, Some(0), "{ended:?}");
+        let told = format!("this command runs as the agent {}, which is @impl-zed already, and a subject binds one principal: {told}{A_PERSON}", subject(ROOT, ROOT));
+        assert!(ended.status != Some(0) && ended.err.ends_with(&told), "{ended:?}");
         assert_eq!(s.principals(name)?, Vec::<Value>::new());
-        Ok(ended.err)
+        let made = s.json(&s.beta, &env, &[&["--as", name][..], &add].concat())?["record"].take();
+        assert_eq!((&made["handle"], &made["subject"]), (&json!(name), &Value::Null));
+        Ok((ended.err, made))
     };
-    let refused = adds("rev-a", ["--role", "reviewer"])?;
-    assert!(refused.ends_with(&format!("{already}{}", helper("rev-a"))), "{refused}");
-    s.types(&s.beta, &env, printed(&refused, "--as")?)?;
-    assert_eq!(s.principal("rev-a")?["subject"], Value::Null);
-
-    let refused = adds("impl-next", ["--succeeds", "impl-old"])?;
-    let succeeds = format!(
-        "{already}it carries on another's job with `fwd --project 'alpha' principal succeed impl-old`{A_PERSON}"
+    refused("rev-a", &["--role", "reviewer"], helper)?;
+    let (_, whole) = refused(
+        "triage-all",
+        &["--role", "triage", "--project-wide", "--display-name", "The project's triage"],
+        helper,
+    )?;
+    assert_eq!(
+        (&whole["serves"]["project_wide"], &whole["display_name"]),
+        (&json!(true), &json!("The project's triage"))
     );
-    assert!(refused.ends_with(&succeeds), "{refused}");
-    s.types(&s.beta, &env, printed(&refused, "principal succeed")?)?;
-    assert_eq!(s.principal("impl-old")?["active"], false);
+    let (_, of_one) = refused("triage-one", &["--role", "triage", "--scope", scope], helper)?;
+    assert_eq!(of_one["serves"]["scopes"][0]["id"], scope, "{of_one}");
+
+    let add = ["principal", "add", "rev-c"];
+    let no_role = s.refusal(&env, &add)?;
+    assert!(no_role.ends_with(&format!("{helper}, and a role, `--role {ROLES}`{A_PERSON}")), "{no_role}");
+    s.json(&s.alpha, &env, &[&["--as", "rev-c"][..], &add, &["--role", "reviewer"]].concat())?;
 
     s.json(&s.alpha, &env, &["principal", "retire", "impl-zed"])?;
-    let refused = adds("rev-b", ["--role", "reviewer"])?;
     let back =
-        "@impl-zed is retired, and `fwd --project 'alpha' principal add impl-zed --role implementer` brings it back; ";
-    assert!(refused.ends_with(&format!("{already}{back}{}", helper("rev-b"))), "{refused}");
-    s.types(&s.beta, &env, printed(&refused, "--as")?)?;
-    assert_eq!(s.principal("rev-b")?["subject"], Value::Null);
-    s.types(&s.beta, &env, printed(&refused, "add impl-zed")?)?;
+        "@impl-zed is retired, and `fwd --project 'alpha' principal add impl-zed --role implementer` brings it back";
+    let (said, _) = refused("rev-b", &["--role", "reviewer"], &format!("{back}; {helper}"))?;
+    s.types(&s.beta, &env, printed(&said, "add impl-zed")?)?;
     assert_eq!(s.files_as(&env, &[])?, s.principal("impl-zed")?["id"]);
+    Ok(())
+}
+
+/// A thread that has a principal at work, and would make another to carry on a third one's job, is told the
+/// command by which its own does, whatever that one's name holds; and where no principal is its own to
+/// succeed, why, as `fwd principal succeed` would say it, and no such command.
+#[test]
+fn a_thread_that_has_a_principal_is_told_how_it_carries_on_anothers_job() -> Result<()> {
+    let s = Scratch::new()?;
+    let (env, old) = (shell(ROOT, ROOT), "impl old's");
+    s.json(&s.alpha, &env, &["principal", "add", "impl-zed", "--role", "implementer"])?;
+    s.unbound(old, "implementer")?;
+    let refused = |succeeds: &str| -> Result<String> {
+        let add = ["--project", "alpha", "principal", "add", "impl-next", "--succeeds", succeeds];
+        let ended = s.ended(&s.beta, "json", &env, &add)?;
+        assert_ne!(ended.status, Some(0), "{ended:?}");
+        Ok(ended.err)
+    };
+    let already = "is @impl-zed already, and a subject binds one principal: ";
+    for (succeeds, why) in [
+        ("nobody", "no principal of this project is named `nobody`, so there is none to succeed"),
+        ("tester", "`@tester` is a person, and a person is never succeeded"),
+    ] {
+        let said = refused(succeeds)?;
+        assert!(said.contains(&format!("{already}{why}")) && said.ends_with(A_PERSON), "{said}");
+        assert!(printed(&said, "principal succeed").is_err(), "{said}");
+    }
+    let (said, id) = (refused(old)?, s.principal(old)?["id"].as_str().unwrap_or_default().to_string());
+    let told =
+        format!("{already}it carries on @{old}'s job with `fwd --project 'alpha' principal succeed {id}`{A_PERSON}");
+    assert!(said.ends_with(&told), "{said}");
+    s.types(&s.beta, &env, printed(&said, "principal succeed")?)?;
+    assert_eq!(s.principal(old)?["active"], false);
+    assert_eq!(s.principals("impl-next")?, Vec::<Value>::new());
     Ok(())
 }
 

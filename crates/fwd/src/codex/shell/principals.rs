@@ -169,12 +169,15 @@ pub(super) async fn refuse_add(
     if !at_work {
         ways.push(format!("@{handle} {}", comes_back(own, project_flag)?));
     } else if let Some(old) = adds.succeeds {
-        ways.push(format!("it carries on another's job with `fwd {project_flag}principal succeed {old}`"));
+        ways.push(succeeds(graph, own, old, project_flag).await);
     }
     if adds.succeeds.is_none() {
-        let role = adds.role.map_or_else(|| ops::ROLE_WORDS.to_string(), |role| role.to_string());
+        let role = match adds.role {
+            Some(_) => String::new(),
+            None => format!(", and a role, `--role {}`", ops::ROLE_WORDS),
+        };
         ways.push(format!(
-            "a principal for another agent is made by giving its name to act as, `fwd --as {name} {project_flag}principal add {name} --role {role}`"
+            "a principal for another agent is made by this same command given its name to act as, `--as <name>` after `fwd`{role}"
         ));
     }
     bail!(
@@ -182,6 +185,17 @@ pub(super) async fn refuse_add(
         subject::words(&thread.to_string()),
         ways.join("; ")
     )
+}
+
+/// How `own`, a thread's principal at work, carries on the job of the principal `old` names, by its id,
+/// which a shell takes as it is whatever the name holds; or why `principal succeed` would refuse it that.
+async fn succeeds(graph: &ProjectGraph, own: &PrincipalView, old: &str, project_flag: &str) -> String {
+    let command = |old: &str| format!("`fwd {project_flag}principal succeed {old}`");
+    let offered = async {
+        let old = ops::predecessor(graph, old, Some(own.id()), command).await?;
+        anyhow::Ok(format!("it carries on @{}'s job with {}", old.handle()?, command(&old.id().to_base64())))
+    };
+    offered.await.unwrap_or_else(|why| format!("{why:#}"))
 }
 
 /// How a Codex thread that two principals which are not retired are bound to retires the one it is not

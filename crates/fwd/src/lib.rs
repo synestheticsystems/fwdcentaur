@@ -734,13 +734,13 @@ enum PrincipalCommand {
     /// plugin, or with neither `--as` nor FWD_AS from the shell of a Codex thread, outside any Claude
     /// Code session, it binds the principal to the agent that runs it, whose commands act as it from then
     /// on with no `--as`, and an agent that has a principal here, at work or retired, is refused another
-    /// name; elsewhere, or given the name to act as, it binds the principal to nobody, and `--as <name>`
-    /// acts as it. Made when no principal has the name. Choose a name no other principal of the project
-    /// has (`fwd principal list --all`): a name one principal has is refused, saying whose it is, unless you act as that principal (the one
-    /// your agent is bound to, or without the plugin `--as` or FWD_AS naming it), when it brings it
-    /// back after it retired, as a subagent that retired itself does when its lead resumes it, or
-    /// changes its role; a name two or more share is refused, listing each by its id, which this takes
-    /// too.
+    /// name; elsewhere, or from a thread's shell given the name to act as, it binds the principal to
+    /// nobody, and `--as <name>` acts as it. Made when no principal has the name. Choose a name no other
+    /// principal of the project has (`fwd principal list --all`): a name one principal has is refused,
+    /// saying whose it is, unless you act as that principal (the one your agent is bound to, or without
+    /// the plugin `--as` or FWD_AS naming it), when it brings it back after it retired, as a subagent
+    /// that retired itself does when its lead resumes it, or changes its role; a name two or more share
+    /// is refused, listing each by its id, which this takes too.
     ///
     /// Every agent selects one role of the fixed set: lead (coordinates the project's work with its
     /// person), triage (answers first for the scopes it serves: the questions asked of no one about
