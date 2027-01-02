@@ -77,10 +77,11 @@ jobs:
       - run: cargo clippy -p fwd-search-qwen3 --features model --all-targets -- -D warnings
       - run: cargo test -p fwd-search-qwen3 --features model
   # The vector index's crate with its database, which the rust job compiles empty: all of it is behind the
-  # crate's own feature `edge`. The tests are two steps, because they answer two questions.
+  # crate's own feature `edge`. Its own tests and fwd's are two steps, because they answer two questions.
   #
   # The crate's own tests come first and alone. They show that the database builds, links and runs on this
-  # machine, whatever comes of fwd's.
+  # machine, whatever comes of fwd's. On macOS the one of them that fills up a disk comes next, on a small
+  # volume that is made for it.
   #
   # fwd's own tests come after them, in one build with the database, and show that they pass with the
   # features it turns on in crates that fwd uses already. Those reach whatever is built beside it: a map of
@@ -127,6 +128,35 @@ jobs:
         run: bash scripts/check-not-in-the-everyday-build.sh qdrant-edge fwd-search-edge edge
       - run: cargo clippy --locked -p fwd-search-edge --features edge --all-targets -- -D warnings
       - run: cargo test --locked -p fwd-search-edge --features edge
+      # What the database says when the disk is full is told in one case by its words alone, and a later version may
+      # word it otherwise. Only a disk that is full has the database say them. So one test fills a volume up, a disk
+      # image that is made here for it and is attached for no longer than it takes. The device is noted as soon as
+      # there is one, for the step that detaches it.
+      - name: Make a small volume
+        id: small-volume
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          image="$RUNNER_TEMP/small-volume.dmg"
+          hdiutil create -size 160m -fs APFS -volname fwd-small-volume "$image"
+          attached="$(hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/small-volume" "$image")"
+          echo "$attached"
+          echo "device=$(awk 'NR == 1 { print $1 }' <<< "$attached")" >> "$GITHUB_OUTPUT"
+      # A filter that fits no test passes, so the step also asks that one test ran.
+      - name: The index on a disk that is full
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          FWD_TEST_SMALL_VOLUME: ${{ runner.temp }}/small-volume
+        run: |
+          cargo test --locked -p fwd-search-edge --features edge --lib -- --ignored --nocapture each_call_that_finds_the_disk_full | tee "$RUNNER_TEMP/small-volume.log"
+          grep '^test result: ok\. 1 passed' "$RUNNER_TEMP/small-volume.log"
+      - name: Detach the small volume
+        if: always() && steps.small-volume.outputs.device != ''
+        shell: bash
+        env:
+          DEVICE: ${{ steps.small-volume.outputs.device }}
+        run: hdiutil detach "$DEVICE" || { sleep 5; hdiutil detach -force "$DEVICE"; }
       - run: cargo test --locked -p fwd -p fwd-core -p fwd-search -p fwd-search-edge --features fwd-search-edge/edge --no-fail-fast
   # The script that switches a machine's fwd over (scripts/cutover.py), on stand-in programs and
   # scratch folders. It exchanges two folders by a call that macOS alone has, so elsewhere its tests
