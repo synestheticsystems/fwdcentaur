@@ -19,10 +19,13 @@ const REFUSED: &str = "the other process was refused";
 fn is_refused_a_folder_that_is_open() -> Result<(), Box<dyn Error>> {
     let folder = std::path::PathBuf::from(env::var(FOLDER)?);
     match opened_in(&folder) {
-        Err(OpeningError::OpenElsewhere(path)) if path == folder => println!("{REFUSED}"),
+        Err(OpeningError::OpenElsewhere(path)) if path == folder => {}
         Err(other) => return Err(other.into()),
         Ok(_) => return Err("it opened a folder that is open".into()),
     }
+    let refused = empty_folder(&folder);
+    assert!(matches!(refused, Err(OpeningError::OpenElsewhere(_))), "{refused:?}");
+    println!("{REFUSED}");
     Ok(())
 }
 

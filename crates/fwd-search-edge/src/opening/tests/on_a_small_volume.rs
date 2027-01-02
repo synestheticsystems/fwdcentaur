@@ -104,5 +104,11 @@ fn each_call_that_finds_the_disk_full_says_that_there_is_no_room() -> Result<(),
     let put = said_for_want_of_room(puts.find(Result::is_err).ok_or("every put found room")?);
     assert!(put.contains("(os error 28)"), "{put}");
     println!("a building: {said}\na change: {}\na later change: {refused}\na put: {put}", changes[0]);
+
+    // To empty the folder takes no room, and gives back what the store had.
+    drop(puts);
+    drop(filled);
+    empty_folder(&volume.join("index"))?;
+    fs::write(volume.join("a file"), vec![1; 4 * MEGABYTE])?;
     Ok(())
 }

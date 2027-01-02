@@ -5,6 +5,7 @@ use std::error::Error;
 
 #[cfg(debug_assertions)]
 mod another_process;
+mod emptied_without_an_opening;
 mod on_a_small_volume;
 #[cfg(unix)]
 mod refused_by_the_system;

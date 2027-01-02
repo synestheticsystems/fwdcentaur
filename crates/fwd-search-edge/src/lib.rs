@@ -33,4 +33,4 @@ mod vector_index;
 
 pub use asking::AskedIndex;
 pub use filling::FilledIndex;
-pub use opening::{open_anew, Opened, OpeningError, WhoseDoing};
+pub use opening::{empty_folder, open_anew, Opened, OpeningError, WhoseDoing};

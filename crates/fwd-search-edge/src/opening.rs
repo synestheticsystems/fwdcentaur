@@ -31,8 +31,17 @@ pub struct Opened {
 /// as it is, and so is one that is open already, in this process or in another. After an error of the system or of the
 /// database the folder is this module's as it was before, with all it held or emptied, and can be opened again.
 pub fn open_anew(folder: &Path, holds: &Fingerprint) -> Result<Opened, OpeningError> {
-    let folder = Folder::emptied(folder)?;
+    let folder = Folder::emptied(folder)?.marked()?;
     let store = Store::make(folder.path(), &folder.of_the_store(), holds.numbers)?;
     let index = Arc::new(VectorIndex::new(store, holds.clone(), folder));
     Ok(Opened { filled: FilledIndex::of(Arc::clone(&index)), asked: AskedIndex::of(index) })
+}
+
+/// Empties the folder of an index that is no longer open, and opens none: for whoever wants its room back at once, and
+/// may have none for a new one. The database is not called.
+///
+/// What is left is the folder with its mark and nothing else, which [`open_anew`] goes on from. Where no folder stands none
+/// is made. What an opening refuses is refused here too, and left as it is.
+pub fn empty_folder(folder: &Path) -> Result<(), OpeningError> {
+    Folder::emptied(folder).map(drop)
 }

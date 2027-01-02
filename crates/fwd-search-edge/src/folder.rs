@@ -38,7 +38,7 @@ pub(crate) struct Folder {
 }
 
 impl Folder {
-    /// Takes the right to `folder`, and has it hold nothing but its mark.
+    /// Takes the right to `folder`, and removes all that it holds but for its mark. That needs no room on the disk.
     pub fn emptied(folder: &Path) -> Result<Folder, OpeningError> {
         let lock = locked(folder)?;
         let taken = Folder { path: folder.to_owned(), _lock: lock };
@@ -50,11 +50,21 @@ impl Folder {
         if !holds.is_empty() && !holds.iter().any(is_the_mark) {
             return Err(not_its_own());
         }
-        taken
-            .empty(holds)
-            .and_then(|()| taken.mark())
-            .map_err(|cause| failed(folder, "could not be emptied", cause))?;
+        taken.empty(holds).map_err(|cause| failed(folder, "could not be emptied", cause))?;
         Ok(taken)
+    }
+
+    /// Has the folder carry its mark, and makes it where it is not there. Nothing else may be written to it before the mark
+    /// is on the disk: without it the next opening would refuse the folder.
+    pub fn marked(self) -> Result<Folder, OpeningError> {
+        let mark = || {
+            fs::create_dir_all(&self.path)?;
+            let mut mark = File::create(self.path.join(MARK))?;
+            mark.write_all(MARK_SAYS.as_bytes())?;
+            mark.sync_all()
+        };
+        mark().map_err(|cause| failed(&self.path, "could not be given its mark", cause))?;
+        Ok(self)
     }
 
     /// The folder as its caller named it.
@@ -89,20 +99,19 @@ impl Folder {
                 continue;
             }
             if entry.file_name() != BEING_EMPTIED {
-                fs::rename(entry.path(), &being_emptied)?;
+                match fs::rename(entry.path(), &being_emptied) {
+                    // A disk that is quite full has no room even for another name. Whoever empties the folder may want
+                    // just that room, and the right to change it has been looked at by then.
+                    Err(error) if Reason::of(&error) == Reason::NoRoom => {
+                        fs::remove_dir_all(entry.path())?;
+                        continue;
+                    }
+                    renamed => renamed?,
+                }
             }
             fs::remove_dir_all(&being_emptied)?;
         }
         Ok(())
-    }
-
-    /// The mark is on the disk before anything else is written here. Without it the next opening would refuse the
-    /// folder.
-    fn mark(&self) -> io::Result<()> {
-        fs::create_dir_all(&self.path)?;
-        let mut mark = File::create(self.path.join(MARK))?;
-        mark.write_all(MARK_SAYS.as_bytes())?;
-        mark.sync_all()
     }
 }
 
@@ -140,6 +149,10 @@ mod tests {
     use std::collections::BTreeMap;
     use std::error::Error;
 
+    fn taken(folder: &Path) -> Result<Folder, OpeningError> {
+        Folder::emptied(folder)?.marked()
+    }
+
     /// Whether a folder holds its mark and nothing else, not even an empty folder.
     fn is_marked_and_empty(folder: &Path) -> io::Result<bool> {
         let mark = BTreeMap::from([(folder.join(MARK), MARK_SAYS.as_bytes().to_owned())]);
@@ -152,7 +165,7 @@ mod tests {
         let empty = place.path().join("empty");
         fs::create_dir(&empty)?;
         for path in [empty, place.path().join("not/there/yet")] {
-            let folder = Folder::emptied(&path)?;
+            let folder = taken(&path)?;
             assert!(is_marked_and_empty(&path)?);
             assert_eq!(folder.path(), path);
         }
@@ -165,7 +178,7 @@ mod tests {
         for mark in [MARK_SAYS.as_bytes(), cut_short, b"", &[0xff, 0xfe, 0x00], b"layout 2\nsomething new\n"] {
             let place = tempfile::tempdir()?;
             let path = place.path().join("index");
-            drop(Folder::emptied(&path)?);
+            drop(taken(&path)?);
             fs::write(path.join(MARK), mark)?;
             // The store, what an opening that was cut short left, and what only a newer build would know.
             for folder in [STORE, BEING_EMPTIED, "newer"] {
@@ -173,7 +186,7 @@ mod tests {
                 fs::write(path.join(folder).join("deeper/a file"), "of an earlier run")?;
             }
             fs::write(path.join("another file"), "of a newer build")?;
-            Folder::emptied(&path)?;
+            taken(&path)?;
             assert!(is_marked_and_empty(&path)?, "{:?}", everything_in(&path)?);
         }
         Ok(())
@@ -187,9 +200,9 @@ mod tests {
         let (path, theirs) = (place.path().join("index"), place.path().join("theirs"));
         fs::create_dir(&theirs)?;
         fs::write(theirs.join("a file"), "kept")?;
-        drop(Folder::emptied(&path)?);
+        drop(taken(&path)?);
         std::os::unix::fs::symlink(&theirs, path.join(STORE))?;
-        Folder::emptied(&path)?;
+        taken(&path)?;
         assert!(is_marked_and_empty(&path)?);
         assert_eq!(fs::read_to_string(theirs.join("a file"))?, "kept");
         Ok(())
@@ -212,7 +225,7 @@ mod tests {
             fs::create_dir(&folder)?;
             put(&folder)?;
             let before = everything_in(&folder)?;
-            let refused = Folder::emptied(&folder);
+            let refused = taken(&folder);
             assert!(matches!(&refused, Err(OpeningError::NotItsFolder(path)) if *path == folder), "{refused:?}");
             assert_eq!(everything_in(&folder)?, before);
         }
@@ -223,15 +236,15 @@ mod tests {
     fn a_folder_is_taken_once_at_a_time_and_a_refusal_leaves_it_as_it_is() -> Result<(), Box<dyn Error>> {
         let place = tempfile::tempdir()?;
         let path = place.path().join("index");
-        let first = Folder::emptied(&path)?;
+        let first = taken(&path)?;
         fs::create_dir(first.of_the_store())?;
         fs::write(first.of_the_store().join("a file"), "in use")?;
         let before = everything_in(&path)?;
-        let refused = Folder::emptied(&path);
+        let refused = taken(&path);
         assert!(matches!(refused, Err(OpeningError::OpenElsewhere(_))), "{refused:?}");
         assert_eq!(everything_in(&path)?, before);
         drop(first);
-        Folder::emptied(&path)?;
+        taken(&path)?;
         Ok(())
     }
 
@@ -240,10 +253,10 @@ mod tests {
         let place = tempfile::tempdir()?;
         let file = place.path().join("a file");
         fs::write(&file, "kept")?;
-        let refused = Folder::emptied(&file).err().ok_or("a file was taken for a folder")?;
+        let refused = taken(&file).err().ok_or("a file was taken for a folder")?;
         assert!(matches!(refused, OpeningError::NotItsFolder(_)), "{refused:?}");
         assert_eq!((refused.whose_doing(), fs::read_to_string(&file)?), (WhoseDoing::TheCallers, "kept".to_owned()));
-        let refused = Folder::emptied(&place.path().join("..")).err().ok_or("a path without a name was taken")?;
+        let refused = taken(&place.path().join("..")).err().ok_or("a path without a name was taken")?;
         assert!(matches!(refused, OpeningError::NamesNoFolder(_)), "{refused:?}");
         assert_eq!(refused.whose_doing(), WhoseDoing::TheCallers);
         Ok(())
