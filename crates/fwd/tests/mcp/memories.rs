@@ -133,6 +133,65 @@ async fn a_thread_with_no_principal_reads_a_projects_memories_and_is_made_none()
     Ok(())
 }
 
+/// What each of the tools answers a thread that no principal is bound to, and what the same command does in that
+/// thread's shell. A call that acts as the thread makes its principal, where the shell makes none and refuses the
+/// command until the thread has named itself. A read of anything else answers alike at both, and makes none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_nobody_is_bound_to_is_named_by_its_tools_and_told_to_name_itself_in_its_shell() -> Result<()> {
+    early_in_an_hour();
+    let s = Scratch::new()?;
+    let client = s.client().await?;
+    let writer = Thread::top("019f2d3a-0000-7000-8000-0000000000fb");
+    let id = made(&ok(&client, &writer, "memory_create", json!({"title": RETRY, "why": WHY})).await?);
+    let (id, session) = (id.as_str(), writer.session.as_str());
+    let new = json!({"title": "The cap is read once, at the start", "why": WHY});
+    let of_its_own: [(&str, Value, &[&str]); 7] = [
+        ("memory_create", new, &["memory", "create", "A late ack is dropped", "--why", WHY]),
+        ("memory_list", json!({}), &["memory", "list"]),
+        ("memory_list", json!({"session": true}), &["memory", "list", "--session"]),
+        ("memory_attach", json!({"ids": [id]}), &["memory", "attach", id]),
+        ("memory_touch", json!({"for": "a test", "ids": [id]}), &["memory", "touch", "--for", "a test", id]),
+        ("memory_detach", json!({"reason": "Fixed", "ids": [id]}), &["memory", "detach", "--reason", "Fixed", id]),
+        ("session_fading", json!({}), &["session", "fading"]),
+    ];
+    let of_others: [(&str, Value, &[&str]); 3] = [
+        ("memory_list", json!({"all": true}), &["memory", "list", "--all"]),
+        ("memory_show", json!({"id": id}), &["memory", "show", id]),
+        ("session_fading", json!({"session": session}), &["session", "fading", session]),
+    ];
+    // Each by a thread of its own, its shell before its tool.
+    let mut number = 0;
+    let mut thread = || {
+        number += 1;
+        Thread::top(&format!("019f2d3a-0000-7000-8000-0000000d{number:04}"))
+    };
+    let typed = |t: &Thread, command: &[&str]| {
+        let shell = [("CODEX_SESSION_ID", t.session.as_str()), ("CODEX_THREAD_ID", t.thread.as_str())];
+        s.output_with(&[&["--format", "json"][..], command].concat(), &shell)
+    };
+    for (tool, arguments, command) in of_its_own {
+        let t = thread();
+        let refused = typed(&t, command)?.expect_err("the shell names nobody");
+        assert!(refused.contains("has not named itself") && refused.contains("fwd principal add"), "{refused}");
+        assert!(s.bound_to(&t.subject())?.is_empty(), "{command:?} made a principal");
+        let answer = call(&client, Some(t.meta()), tool, arguments.clone()).await?;
+        // It has nothing to detach, and is told so as the principal that the call made it.
+        let error = answer.structured_content.unwrap_or_default()["error"].clone();
+        let detaches = tool == "memory_detach";
+        assert_eq!(error.as_str().is_some_and(|why| why.contains("nothing was detached")), detaches, "{tool}: {error}");
+        assert_eq!(answer.is_error == Some(true), detaches, "{tool} {arguments}: {error}");
+        assert_eq!(s.bound_to(&t.subject())?.len(), 1, "{tool} {arguments}");
+    }
+    for (tool, arguments, command) in of_others {
+        let t = thread();
+        let answer = ok(&client, &t, tool, arguments.clone()).await?;
+        let typed = typed(&t, command)?.map_err(|why| anyhow!("{command:?} was refused: {why}"))?;
+        assert_eq!(serde_json::from_str::<Value>(&typed)?, answer, "{tool} {arguments}");
+        assert!(s.bound_to(&t.subject())?.is_empty(), "{tool} {arguments} made a principal");
+    }
+    Ok(())
+}
+
 /// What a session's threads hold between them, each thing with its age, which grows with the session's active
 /// hours: read by either thread as its own session's, and by a thread of another session that names it, which is
 /// made no principal. A thing of another session is not in it, and is in what that one's name gives.
