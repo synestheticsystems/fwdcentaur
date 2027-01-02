@@ -35,11 +35,14 @@ type Write = fn(&mut FilledIndex) -> Result<(), VectorIndexError>;
 
 /// Every place where a write or a building calls the database, or has just called it, with a call that comes by there
 /// where so many tasks are held.
-const EVERY_PLACE: [(Place, usize, Write); 8] = [
+const EVERY_PLACE: [(Place, usize, Write); 9] = [
     (Place::Before(Call::Put), 2, |filled| filled.put(&tasks(2..3))),
     (Place::Before(Call::Flush), 2, |filled| filled.put(&tasks(2..3))),
     (Place::Before(Call::ChangeFacts), 2, |filled| filled.change_facts("task-0000", "project-b", SearchedKind::Task)),
     (Place::Before(Call::TakeOut), 2, |filled| filled.take_out(&["task-0001"])),
+    (Place::Before(Call::TakeOut), 2, |filled| {
+        filled.put(&[without_a_vector("task-0001", "project-a", SearchedKind::Task)])
+    }),
     (Place::Before(Call::Build), 256, |filled| filled.prepare()),
     (Place::Built, 256, |filled| filled.prepare()),
     (Place::Before(Call::Flush), 256, |filled| filled.prepare()),
@@ -122,7 +125,7 @@ fn a_change_of_facts_is_one_operation() -> Checked {
         change.join().expect("a change of facts does not panic")
     });
     came_to?;
-    assert_eq!(in_the_database(&filled, "task-0000")?, as_it_should_be("project-b", SearchedKind::Decision));
+    assert_eq!(found_by(&filled, "task-0000")?, as_it_should_be("project-b", SearchedKind::Decision));
     // Nothing met it, so the next change does, unless it has nothing to write.
     filled.change_facts("task-0000", "project-b", SearchedKind::Decision)?;
     filled.change_facts("not held", "project-a", SearchedKind::Task)?;

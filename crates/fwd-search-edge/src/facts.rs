@@ -1,6 +1,6 @@
 //! What stands in the database beside each vector: its project, its kind, and the two joined as one fact. By these a
 //! search is narrowed, and nothing else of a record stands there. Which record a vector is of is told by its number, in
-//! the list that this module keeps of its own (`held.rs`).
+//! the list that this module keeps of its own (`held.rs`), which alone has the records that have no vector.
 //!
 //! **Why the joined fact.** Asked for a kind within a project by two conditions, the database goes through all
 //! points of the one and checks each for the other, so that the work grows with the store though few vectors are
@@ -26,7 +26,7 @@ pub(crate) fn project_and_kind(project: &str, kind: SearchedKind) -> String {
     format!("{project}/{}", kind.word())
 }
 
-/// The facts of a record as the database holds them. A put and a change of facts both take them from here, so none is
+/// The facts beside a record's vector as the database holds them. A put and a change of facts both take them from here, so none is
 /// ever written without the others.
 pub(crate) fn narrowed_by(project: &str, kind: SearchedKind) -> Map<String, Value> {
     Map::from_iter([
@@ -34,4 +34,16 @@ pub(crate) fn narrowed_by(project: &str, kind: SearchedKind) -> Map<String, Valu
         (KIND.to_owned(), kind.word().into()),
         (PROJECT_AND_KIND.to_owned(), project_and_kind(project, kind).into()),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use qdrant_edge::external::serde_json::json;
+
+    #[test]
+    fn the_project_the_kind_and_the_two_joined_stand_beside_a_vector_and_nothing_else() {
+        let facts = Value::Object(narrowed_by("project-a", SearchedKind::Task));
+        assert_eq!(facts, json!({"project": "project-a", "kind": "task", "project_and_kind": "project-a/task"}));
+    }
 }

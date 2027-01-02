@@ -5,17 +5,13 @@ use crate::made_up::without_a_vector;
 use crate::store::Store;
 use fwd_core::search_contract::modules::vector_index::ReadBack;
 
-/// Has the database hold `row` under the number of its record, behind the index's back.
-fn behind_its_back(asked: &AskedIndex, row: &RecordVector) -> Checked {
-    let put = |store: &Store, number| {
-        store.put(&[Point { number, facts: &row.facts, vector: row.vector.as_ref() }])?;
-        store.flush()
-    };
-    asked.index.ask(|store, held| {
-        let number = held.get(&row.facts.record).map(|held| held.number);
-        Ok(number.map(|number| put(store, number)).transpose()?)
+/// Writes to the database by the number of a record's vector, behind the index's back.
+fn behind_its_back(asked: &AskedIndex, record: &str, write: impl Fn(&Store, u64) -> Result<(), Fault>) -> Checked {
+    let written = asked.index.ask(|store, held| match held.number_of(record) {
+        Some(number) => Ok(Some(write(store, number).and_then(|()| store.flush())?)),
+        None => Ok(None),
     })?;
-    Ok(())
+    Ok(written.ok_or("the record is not held with a vector")?)
 }
 
 #[test]
@@ -26,8 +22,12 @@ fn a_vector_that_was_changed_or_lost_in_the_database_is_told_from_one_that_is_no
     rows.push(without_a_vector("blank", HERE, Task));
     filled.put(&rows)?;
     filled.prepare()?;
-    behind_its_back(&asked, &a_row_at(999, "task-0001", HERE, Task))?;
-    behind_its_back(&asked, &without_a_vector("task-0002", HERE, Task))?;
+    let RecordVector { facts, vector } = a_row_at(999, "task-0001", HERE, Task);
+    let another = vector.ok_or("it has one")?;
+    behind_its_back(&asked, "task-0001", |store, number| {
+        store.put(&[Point { number, facts: &facts, vector: &another }])
+    })?;
+    behind_its_back(&asked, "task-0002", |store, number| store.take_out(&[number]))?;
 
     let read_back = asked.read_back(&["task-0000", "task-0001", "task-0002", "blank", "not held"], &made_by())?;
     let as_put = |vector: &Option<Vector>| vector.as_ref().map(|vector| ReadBack::Numbers(vector.numbers().to_vec()));

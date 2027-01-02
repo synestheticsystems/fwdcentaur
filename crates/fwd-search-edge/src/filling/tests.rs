@@ -1,8 +1,8 @@
 use super::*;
-use crate::facts::{project_and_kind, KIND, PROJECT, PROJECT_AND_KIND};
+use crate::facts::project_and_kind;
 use crate::made_up::{a_row, opened_in, tasks, without_a_vector, MadeUpFolder};
 use crate::opening::{open_anew, Opened};
-use qdrant_edge::external::serde_json::Value;
+use crate::question::{By, How, Question};
 use std::error::Error;
 
 #[cfg(debug_assertions)]
@@ -24,61 +24,104 @@ mod suite {
     fwd_core::vector_index_suite!(filling: filled);
 }
 
-/// The project, the kind and the joined fact that stand beside a record in the database itself, where nothing else may.
-fn in_the_database(filled: &FilledIndex, record: &str) -> Result<[String; 3], Box<dyn Error>> {
+const PROJECTS: [&str; 3] = ["project-a", "project-b", "project-c"];
+
+/// By which facts the database finds the vector of a record, where it is asked by one project, one kind or one pair of
+/// the two.
+fn found_by(filled: &FilledIndex, record: &str) -> Result<Vec<By<'static>>, Box<dyn Error>> {
     let kept = filled.index.read()?;
     let (store, held) = kept.open()?;
-    let number = held.get(record).ok_or("the record is not held")?.number;
-    let beside = store.beside(number)?.ok_or("nothing stands beside the record")?;
-    assert_eq!(beside.0.len(), 3, "{beside:?}");
-    let fact = |name: &str| beside.0.get(name).and_then(Value::as_str).unwrap_or("missing").to_owned();
-    Ok([fact(PROJECT), fact(KIND), fact(PROJECT_AND_KIND)])
+    let number = held.number_of(record).ok_or("the record is not held with a vector")?;
+    let to = store.vector_of(number)?;
+    let pairs = PROJECTS.into_iter().flat_map(|project| SearchedKind::ALL.map(|kind| project_and_kind(project, kind)));
+    let every_fact = PROJECTS.into_iter().map(By::Project);
+    let every_fact = every_fact.chain(SearchedKind::ALL.into_iter().map(|kind| By::Kinds(vec![kind])));
+    let mut finds = Vec::new();
+    for by in every_fact.chain(pairs.map(|pair| By::ProjectAndKind(vec![pair]))) {
+        let question = Question { by, without: Vec::new(), how: How::ComparedWhole, at_most: 50 };
+        if store.nearest(&to, &question)?.contains(&number) {
+            finds.push(question.by);
+        }
+    }
+    Ok(finds)
 }
 
-/// What has to stand there for a project and a kind.
-fn as_it_should_be(project: &str, kind: SearchedKind) -> [String; 3] {
-    [project.to_owned(), kind.word().to_owned(), project_and_kind(project, kind)]
+/// By which it has to be found as a record of a project and a kind.
+fn as_it_should_be(project: &'static str, kind: SearchedKind) -> Vec<By<'static>> {
+    vec![By::Project(project), By::Kinds(vec![kind]), By::ProjectAndKind(vec![project_and_kind(project, kind)])]
 }
 
 #[test]
-fn a_record_carries_its_joined_fact_from_the_first_put_and_through_a_change_of_facts() -> Checked {
+fn a_record_is_found_by_its_project_its_kind_and_the_two_joined_from_the_first_put_and_after_a_change() -> Checked {
     let folder = MadeUpFolder::new()?;
     let Opened { mut filled, .. } = opened_in(folder.path())?;
-    let every_kind_of = |project: &'static str| {
-        SearchedKind::ALL.map(|kind| a_row(&format!("{}-of-{project}", kind.word()), project, kind))
-    };
-    let mut rows = ["project-a", "project-b", "project-c"].map(every_kind_of).concat();
-    rows.push(without_a_vector("blank", "project-a", SearchedKind::Comment));
-    filled.put(&rows)?;
-    // Read before anything else is written, so that no later write can have added it.
-    for RecordVector { facts, .. } in &rows {
-        assert_eq!(in_the_database(&filled, &facts.record)?, as_it_should_be(&facts.project, facts.kind));
+    let pairs = || PROJECTS.into_iter().flat_map(|project| SearchedKind::ALL.map(|kind| (project, kind)));
+    let id = |project: &str, kind: SearchedKind| format!("{}-of-{project}", kind.word());
+    filled.put(&pairs().map(|(project, kind)| a_row(&id(project, kind), project, kind)).collect::<Vec<_>>())?;
+    // Asked before anything else is written, so that no later write can have added a fact.
+    for (project, kind) in pairs() {
+        assert_eq!(found_by(&filled, &id(project, kind))?, as_it_should_be(project, kind));
     }
     for (record, project, kind) in [
         ("task-of-project-a", "project-b", SearchedKind::Task),
         ("task-of-project-b", "project-b", SearchedKind::Decision),
         ("scope-of-project-c", "project-a", SearchedKind::Question),
-        ("blank", "project-c", SearchedKind::Comment),
     ] {
         filled.change_facts(record, project, kind)?;
-        assert_eq!(in_the_database(&filled, record)?, as_it_should_be(project, kind));
+        assert_eq!(found_by(&filled, record)?, as_it_should_be(project, kind));
     }
     Ok(())
+}
+
+/// The numbers under which the database holds a vector, of the first ten that could be given.
+fn numbers_in_the_database(filled: &FilledIndex) -> Result<Vec<u64>, Box<dyn Error>> {
+    let kept = filled.index.read()?;
+    let (store, _) = kept.open()?;
+    let mut held = Vec::new();
+    for number in 0..10 {
+        if store.numbers_of(number)?.is_some() {
+            held.push(number);
+        }
+    }
+    Ok(held)
 }
 
 #[test]
 fn a_record_that_stands_in_a_list_twice_is_held_as_its_last() -> Checked {
     let folder = MadeUpFolder::new()?;
     let Opened { mut filled, .. } = opened_in(folder.path())?;
-    let (first, last) = (
-        a_row("twice", "project-a", SearchedKind::Task),
-        without_a_vector("twice", "project-b", SearchedKind::Decision),
-    );
-    filled.put(&[first, a_row("once", "project-a", SearchedKind::Task), last.clone()])?;
-    assert_eq!(filled.held()?.len(), 2);
-    assert_eq!(filled.held_for("twice")?, Some(last.facts));
-    assert_eq!(in_the_database(&filled, "twice")?, as_it_should_be("project-b", SearchedKind::Decision));
-    // The first two numbers are those of the two, so a third would be that of a record which was put twice.
-    assert!(filled.index.read()?.open()?.0.beside(2)?.is_none(), "and the database has each once");
+    let twice = |last: RecordVector| [tasks(1..2), tasks(2..3), vec![last]].concat();
+    let moved = a_row("task-0001", "project-b", SearchedKind::Decision);
+    filled.put(&twice(moved.clone()))?;
+    assert_eq!((filled.held()?.len(), filled.held_for("task-0001")?), (2, Some(moved.facts)));
+    assert_eq!(found_by(&filled, "task-0001")?, as_it_should_be("project-b", SearchedKind::Decision));
+    assert_eq!(numbers_in_the_database(&filled)?, [0, 1], "and the database has each once");
+
+    let blank = without_a_vector("task-0001", "project-c", SearchedKind::Scope);
+    filled.put(&twice(blank.clone()))?;
+    assert_eq!((filled.held()?.len(), filled.held_for("task-0001")?), (2, Some(blank.facts)));
+    assert_eq!(numbers_in_the_database(&filled)?.len(), 1, "and it has only that of the other");
+    Ok(())
+}
+
+#[test]
+fn a_record_without_a_vector_is_held_and_the_database_has_nothing_of_it() -> Checked {
+    let folder = MadeUpFolder::new()?;
+    let Opened { mut filled, .. } = opened_in(folder.path())?;
+    let blank = |project| without_a_vector("blank", project, SearchedKind::Comment);
+    filled.put(&[blank("project-a"), blank("project-b")])?;
+    assert_eq!(numbers_in_the_database(&filled)?, [0; 0]);
+    filled.change_facts("blank", "project-c", SearchedKind::Comment)?;
+    assert_eq!(filled.held()?, [blank("project-c").facts]);
+    filled.take_out(&["blank"])?;
+    assert_eq!(filled.held()?, []);
+
+    // One that had a vector loses it, and gets one again.
+    filled.put(&tasks(0..1))?;
+    assert_eq!(numbers_in_the_database(&filled)?, [0]);
+    filled.put(&[without_a_vector("task-0000", "project-a", SearchedKind::Task)])?;
+    assert_eq!((numbers_in_the_database(&filled)?.len(), filled.held()?.len()), (0, 1));
+    filled.put(&tasks(0..1))?;
+    assert_eq!((numbers_in_the_database(&filled)?.len(), filled.held()?.len()), (1, 1));
     Ok(())
 }

@@ -7,7 +7,7 @@
 //! [`Question`], and the request to the database is made from that value and from nothing else.
 
 use crate::facts::{path, project_and_kind, KIND, PROJECT, PROJECT_AND_KIND};
-use crate::held::Held;
+use crate::held::{Held, HeldRecord};
 use crate::settings::{Walk, LOOKS_PAST_UP_TO, WALK_FOR_EVERY_KIND, WALK_FOR_SOME_KINDS};
 use fwd_core::search_contract::bounds::{CandidateBounds, SearchedKind, MOST_CANDIDATES};
 use fwd_core::search_contract::modules::vector::Vector;
@@ -69,8 +69,8 @@ impl<'a> InReach<'a> {
         // Only what the count below takes in is taken off it: no id that is not held, that has no vector or that lies
         // outside the bounds, and none twice.
         let is_counted = |id: &&str| {
-            let record = held.get(id).filter(|record| record.has_vector)?;
-            bounds.admit(record.facts.kind, &record.facts.project).then_some(record.number)
+            let HeldRecord { facts, number } = held.get(id)?;
+            number.filter(|_| bounds.admit(facts.kind, &facts.project))
         };
         let mut left_out: Vec<u64> = left_out.iter().filter_map(is_counted).collect();
         left_out.sort_unstable();

@@ -36,11 +36,11 @@ mod damaged;
 pub enum Call {
     /// To make a new store and the indexes of its facts.
     Make,
-    /// To hold records, each with its vector or without one.
+    /// To hold vectors, each with the facts of its record.
     Put,
     /// To write another project and another kind beside a vector.
     ChangeFacts,
-    /// To take records out.
+    /// To take vectors out.
     TakeOut,
     /// To take what waits into the graph.
     Build,
@@ -61,7 +61,7 @@ impl Call {
             Call::Make => "could not be made",
             Call::Put => "could not take in what it was given",
             Call::ChangeFacts => "could not change the facts beside a vector",
-            Call::TakeOut => "could not take records out",
+            Call::TakeOut => "could not take vectors out",
             Call::Build => "could not build what waits into its graph",
             Call::Flush => "could not be written to the disk",
             Call::Ask => "could not be searched",
@@ -137,21 +137,12 @@ pub(crate) struct Store {
     has_ended: AtomicBool,
 }
 
-/// A record as it is put.
+/// The vector of a record as it is put.
 pub(crate) struct Point<'a> {
     /// The database's own number for it.
     pub number: u64,
     pub facts: &'a VectorFacts,
-    pub vector: Option<&'a Vector>,
-}
-
-/// A record as the store holds it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Stored {
-    /// The database's own number for it.
-    pub number: u64,
-    pub facts: VectorFacts,
-    pub has_vector: bool,
+    pub vector: &'a Vector,
 }
 
 /// What a building came to.
@@ -191,12 +182,9 @@ impl Store {
     /// Holds `points`, in place of whatever stood there by their numbers. No number may stand in it twice.
     pub fn put(&self, points: &[Point<'_>]) -> Result<(), Fault> {
         let as_the_database_takes_it = |point: &Point<'_>| {
-            let vectors = match point.vector {
-                Some(vector) => Vectors::from(vector.numbers().to_vec()),
-                None => Vectors::from(Vec::<(String, qdrant_edge::Vector)>::new()),
-            };
+            let vector = Vectors::from(point.vector.numbers().to_vec());
             let facts = Value::Object(facts::narrowed_by(&point.facts.project, point.facts.kind));
-            PointStruct::new(point.number, vectors, facts).into()
+            PointStruct::new(point.number, vector, facts).into()
         };
         let points = PointInsertOperations::PointsList(points.iter().map(as_the_database_takes_it).collect());
         self.update(Call::Put, UpdateOperation::PointOperation(PointOperations::UpsertPoints(points)))
@@ -252,7 +240,7 @@ impl Store {
         found.into_iter().map(|point| number(point.id)).collect()
     }
 
-    /// The vector of a point that has one.
+    /// The vector of a point that is held.
     pub fn vector_of(&self, number: u64) -> Result<Vector, Fault> {
         let held = self.numbers_of(number)?.and_then(|numbers| Vector::of(numbers).ok().flatten());
         held.ok_or_else(|| Fault::of_an_answer(Call::Read, "a record is held whose vector is missing or damaged"))
@@ -266,14 +254,6 @@ impl Store {
             Some(VectorStructInternal::Single(numbers)) => Ok(Some(numbers)),
             _ => Ok(None),
         }
-    }
-
-    /// What stands beside the vector of a point, as the database gives it back and unread.
-    #[cfg(test)]
-    pub fn beside(&self, number: u64) -> Result<Option<Payload>, Fault> {
-        let with_payload = qdrant_edge::WithPayloadInterface::Bool(true);
-        let point = RetrieveRequestBuilder::new(vec![PointId::NumId(number)]).with_payload(with_payload).build();
-        Ok(self.call(Call::Read, |shard| shard.retrieve(point))?.pop().and_then(|point| point.payload))
     }
 }
 

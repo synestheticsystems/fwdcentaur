@@ -1,14 +1,16 @@
 //! What the module knows of its own of the records it holds, in memory and nowhere else.
 //!
 //! The database answers by numbers of its own, says of most sets only by an estimate how many vectors they hold, and
-//! does not say at all how many wait to be built in. So the module keeps a list: for each record its facts, its number
-//! and whether it has a vector, and beside it the counts that decide whether and how a search may be answered. The
-//! numbers never leave the crate.
+//! does not say at all how many wait to be built in. So the module keeps a list: for each record its facts and the number
+//! of its vector, and beside it the counts that decide whether and how a search may be answered. The numbers never leave
+//! the crate.
+//!
+//! The database holds vectors alone. A record whose text gives none stands in the list and nowhere else.
 //!
 //! The list changes in the same step as the database's points, from the same change, and only after the database's
 //! call held (`vector_index.rs`), so that a count of the list is a count of what the database holds.
 
-use crate::store::{Building, Point, Stored};
+use crate::store::{Building, Point};
 use fwd_core::search_contract::bounds::{CandidateBounds, SearchedKind};
 use fwd_core::search_contract::modules::vector_index::{
     RecordVector, VectorFacts, COMPARED_WHOLE_BELOW, MOST_BEFORE_PREPARING,
@@ -20,10 +22,18 @@ use std::collections::HashMap;
 /// round before the index is prepared again.
 const MOST_WAITING: usize = COMPARED_WHOLE_BELOW - 1 + MOST_BEFORE_PREPARING;
 
+/// A record that is held.
+#[derive(Debug, Clone)]
+pub(crate) struct HeldRecord {
+    pub facts: VectorFacts,
+    /// The database's number for its vector, and none where its text gives no vector.
+    pub number: Option<u64>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Held {
-    records: HashMap<String, Stored>,
-    /// Whose number each is, for what the database finds.
+    records: HashMap<String, HeldRecord>,
+    /// Whose vector has which number, for what the database finds.
     ids: HashMap<u64, String>,
     /// One more than the highest number that was ever given.
     next_number: u64,
@@ -51,14 +61,14 @@ impl WithAVector {
         [&mut self.in_all, &mut by_kind[facts.kind as usize]]
     }
 
-    fn count(&mut self, record: &Stored) {
-        if record.has_vector {
+    fn count(&mut self, record: &HeldRecord) {
+        if record.number.is_some() {
             self.of(&record.facts).into_iter().for_each(|count| *count += 1);
         }
     }
 
-    fn uncount(&mut self, record: &Stored) {
-        if record.has_vector {
+    fn uncount(&mut self, record: &HeldRecord) {
+        if record.number.is_some() {
             self.of(&record.facts).into_iter().for_each(|count| *count -= 1);
         }
     }
@@ -80,11 +90,16 @@ impl Held {
         self.records.values().map(|record| &record.facts)
     }
 
-    pub fn get(&self, record: &str) -> Option<&Stored> {
+    pub fn get(&self, record: &str) -> Option<&HeldRecord> {
         self.records.get(record)
     }
 
-    /// The record that the database holds by `number`.
+    /// The database's number for the vector of a record, and none where no such vector is held.
+    pub fn number_of(&self, record: &str) -> Option<u64> {
+        self.get(record)?.number
+    }
+
+    /// The record whose vector the database holds by `number`.
     pub fn of_number(&self, number: u64) -> Option<&str> {
         self.ids.get(&number).map(String::as_str)
     }
@@ -94,35 +109,36 @@ impl Held {
         self.with_a_vector.within(bounds)
     }
 
-    #[cfg(test)]
-    pub fn may_wait(&self) -> usize {
-        self.may_wait
-    }
-
-    /// `made` as points, each by the number its record has already, or by a new one. No record may stand in `made`
-    /// twice.
+    /// The vectors of `made` as points, each by the number that its record's vector has already, or by a new one. No
+    /// record may stand in `made` twice.
     pub fn as_points<'a>(&self, made: &[&'a RecordVector]) -> Vec<Point<'a>> {
         let mut next_number = self.next_number;
         let as_a_point = |made: &&'a RecordVector| {
-            let number = self.get(&made.facts.record).map_or(next_number, |held| held.number);
+            let vector = made.vector.as_ref()?;
+            let number = self.number_of(&made.facts.record).unwrap_or(next_number);
             next_number = next_number.max(number + 1);
-            Point { number, facts: &made.facts, vector: made.vector.as_ref() }
+            Some(Point { number, facts: &made.facts, vector })
         };
-        made.iter().map(as_a_point).collect()
+        made.iter().filter_map(as_a_point).collect()
     }
 
     /// The database holds `points`.
     pub fn put(&mut self, points: &[Point<'_>]) {
-        for Point { number, facts, vector } in points {
-            self.may_wait += usize::from(vector.is_some());
-            self.hold(Stored { number: *number, facts: (*facts).clone(), has_vector: vector.is_some() });
+        for Point { number, facts, .. } in points {
+            self.may_wait += 1;
+            self.hold(HeldRecord { facts: (*facts).clone(), number: Some(*number) });
         }
     }
 
-    /// The database holds a record with another project or another kind.
+    /// A record without a vector is held. One that it had is no longer in the database.
+    pub fn put_without_a_vector(&mut self, facts: &VectorFacts) {
+        self.hold(HeldRecord { facts: facts.clone(), number: None });
+    }
+
+    /// A record is held with another project or another kind, by the database too where it has a vector.
     pub fn change_facts(&mut self, record: &str, project: &str, kind: SearchedKind) {
         let Some(mut changed) = self.records.get(record).cloned() else { return };
-        self.may_wait += usize::from(changed.has_vector);
+        self.may_wait += usize::from(changed.number.is_some());
         (changed.facts.project, changed.facts.kind) = (project.to_owned(), kind);
         self.hold(changed);
     }
@@ -131,18 +147,27 @@ impl Held {
     pub fn take_out(&mut self, records: &[&str]) {
         for record in records {
             if let Some(gone) = self.records.remove(*record) {
-                self.ids.remove(&gone.number);
-                self.with_a_vector.uncount(&gone);
+                self.forget_the_vector_of(&gone);
             }
         }
     }
 
-    fn hold(&mut self, record: Stored) {
-        self.next_number = self.next_number.max(record.number + 1);
-        self.ids.insert(record.number, record.facts.record.clone());
+    fn hold(&mut self, record: HeldRecord) {
+        if let Some(before) = self.records.remove(&record.facts.record) {
+            self.forget_the_vector_of(&before);
+        }
+        if let Some(number) = record.number {
+            self.next_number = self.next_number.max(number + 1);
+            self.ids.insert(number, record.facts.record.clone());
+        }
         self.with_a_vector.count(&record);
-        if let Some(before) = self.records.insert(record.facts.record.clone(), record) {
-            self.with_a_vector.uncount(&before);
+        self.records.insert(record.facts.record.clone(), record);
+    }
+
+    fn forget_the_vector_of(&mut self, record: &HeldRecord) {
+        self.with_a_vector.uncount(record);
+        if let Some(number) = record.number {
+            self.ids.remove(&number);
         }
     }
 
@@ -192,7 +217,6 @@ mod tests {
     use fwd_core::search_contract::bounds::SearchReach;
     use fwd_core::search_contract::modules::embedded_text::TextHash;
     use fwd_core::search_contract::modules::vector::Vector;
-    use std::error::Error;
 
     fn a_record(record: &str, project: &str, kind: SearchedKind, has_vector: bool) -> RecordVector {
         let (record, project) = (record.to_owned(), project.to_owned());
@@ -203,6 +227,7 @@ mod tests {
     fn put(held: &mut Held, made: &[RecordVector]) {
         let points = held.as_points(&made.iter().collect::<Vec<_>>());
         held.put(&points);
+        made.iter().filter(|made| made.vector.is_none()).for_each(|made| held.put_without_a_vector(&made.facts));
     }
 
     /// `count` tasks with a vector, by the numbers from `first` on.
@@ -241,22 +266,25 @@ mod tests {
     }
 
     #[test]
-    fn a_record_keeps_its_number_and_no_other_ever_gets_it() -> Result<(), Box<dyn Error>> {
+    fn a_vector_keeps_its_number_while_it_is_held_and_no_other_ever_gets_it() {
         let mut held = Held::default();
-        let task = |record| a_record(record, "a", SearchedKind::Task, true);
-        put(&mut held, &[task("1"), task("2")]);
-        let of_the_second = held.get("2").ok_or("it is held")?.number;
-        put(&mut held, &[task("3"), task("2"), task("4")]);
-        assert_eq!(held.get("2").ok_or("it is held")?.number, of_the_second);
-        let highest = held.get("4").ok_or("it is held")?.number;
-        let numbers: std::collections::HashSet<u64> = held.records.values().map(|record| record.number).collect();
+        let task = |record, has_vector| a_record(record, "a", SearchedKind::Task, has_vector);
+        put(&mut held, &[task("1", true), task("2", true)]);
+        let of_the_second = held.number_of("2").expect("it is held");
+        put(&mut held, &[task("3", true), task("2", true), task("4", true)]);
+        assert_eq!(held.number_of("2"), Some(of_the_second));
+        let highest = held.number_of("4").expect("it is held");
+        let numbers: std::collections::HashSet<_> = ["1", "2", "3", "4"].map(|record| held.number_of(record)).into();
         assert_eq!(numbers.len(), 4);
         assert_eq!(held.of_number(highest), Some("4"));
+        // One is taken out, and one loses its vector.
         held.take_out(&["4"]);
-        assert_eq!((held.of_number(highest), held.of_number(of_the_second)), (None, Some("2")));
-        put(&mut held, &[task("5")]);
-        assert!(held.get("5").ok_or("it is held")?.number > highest, "not that of one that was taken out");
-        Ok(())
+        put(&mut held, &[task("2", false)]);
+        assert_eq!((held.of_number(highest), held.of_number(of_the_second)), (None, None));
+        assert_eq!((held.number_of("2"), held.all().count()), (None, 3));
+        put(&mut held, &[task("5", true), task("2", true)]);
+        assert!(held.number_of("5") > Some(highest), "not that of one that was taken out");
+        assert!(held.number_of("2") > Some(highest), "nor that which it had");
     }
 
     #[test]
@@ -269,15 +297,15 @@ mod tests {
         assert!(held.is_due_to_be_built());
 
         held.built(Building { built: true, in_a_graph: COMPARED_WHOLE_BELOW });
-        assert_eq!((held.may_wait(), held.not_ready(), held.is_due_to_be_built()), (0, None, false));
+        assert_eq!((held.may_wait, held.not_ready(), held.is_due_to_be_built()), (0, None, false));
 
         // The most that may wait, of which some are there by a change of facts.
         put_tasks(&mut held, 1_000, 300);
         (0..19).for_each(|number| held.change_facts(&format!("task-{number}"), "project-b", SearchedKind::Task));
-        assert_eq!((held.may_wait(), held.not_ready()), (319, None));
+        assert_eq!((held.may_wait, held.not_ready()), (319, None));
         assert!(held.is_due_to_be_built());
         held.change_facts("task-19", "project-b", SearchedKind::Task);
-        assert_eq!(held.may_wait(), 320);
+        assert_eq!(held.may_wait, 320);
         assert!(held.not_ready().is_some());
     }
 
@@ -293,11 +321,11 @@ mod tests {
             assert_eq!((held.not_ready(), held.is_due_to_be_built()), (None, false), "few are compared whole");
         }
         put_tasks(&mut held, 2_000, 64);
-        assert_eq!((held.may_wait(), held.not_ready().as_deref()), (256, Some("is being made")));
+        assert_eq!((held.may_wait, held.not_ready().as_deref()), (256, Some("is being made")));
         assert!(held.is_due_to_be_built());
         // One of them in the graph is enough for a walk to begin.
         held.built(Building { built: true, in_a_graph: 255 });
-        assert_eq!((held.may_wait(), held.not_ready()), (255, None));
+        assert_eq!((held.may_wait, held.not_ready()), (255, None));
     }
 
     #[test]
@@ -307,16 +335,16 @@ mod tests {
         held.built(Building { built: true, in_a_graph: 400 });
         // The same record, again and again: one waits, and the count is of the most that can.
         (0..260).for_each(|_| put_tasks(&mut held, 0, 1));
-        assert_eq!(held.may_wait(), 260);
+        assert_eq!(held.may_wait, 260);
         held.take_out(&["task-0"]);
-        assert_eq!(held.may_wait(), 260, "a removal does not lower it");
+        assert_eq!(held.may_wait, 260, "a removal does not lower it");
         // It built nothing, since fewer than 256 waited.
         held.built(Building { built: false, in_a_graph: 400 });
-        assert_eq!((held.may_wait(), held.not_ready()), (255, None));
+        assert_eq!((held.may_wait, held.not_ready()), (255, None));
         // It made its graph anew and left out what waits.
         held.built(Building { built: true, in_a_graph: 390 });
-        assert_eq!(held.may_wait(), 255);
+        assert_eq!(held.may_wait, 255);
         held.built(Building { built: true, in_a_graph: 399 });
-        assert_eq!(held.may_wait(), 0);
+        assert_eq!(held.may_wait, 0);
     }
 }

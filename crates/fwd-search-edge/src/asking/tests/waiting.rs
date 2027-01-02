@@ -5,6 +5,8 @@ use std::collections::HashMap;
 
 /// The most vectors that a set may hold which is compared whole, what waits in it among them.
 const MOST_COMPARED_WHOLE: usize = 255;
+/// The most that a building leaves waiting: the database builds as long as more wait.
+const MOST_LEFT_WAITING: usize = 255;
 /// The most that may wait outside the graph while a search is answered: every search in reach of them compares with all.
 const MOST_WAITING: usize = 319;
 
@@ -54,12 +56,14 @@ impl Watched {
 
     /// Prepares the index, after which it always may be asked.
     fn prepare(&mut self) -> Checked {
+        let is_due =
+            |opened: &Opened| Ok::<_, VectorIndexError>(opened.asked.index.read()?.open()?.1.is_due_to_be_built());
+        let was_due = is_due(&self.opened)?;
         self.opened.filled.prepare()?;
-        if self.is_too_many() {
-            // What it says is left waiting is held to the database's own way by the tests of `held.rs`.
-            let left = self.opened.asked.index.read()?.open()?.1.may_wait();
-            assert!(left < 256, "{left} are left waiting");
-            self.can_wait = self.can_wait.min(left);
+        assert!(!is_due(&self.opened)?, "fewer are left waiting than the database builds from");
+        if was_due {
+            let in_a_graph = self.opened.asked.index.read()?.open()?.0.in_a_graph()?;
+            self.can_wait = if in_a_graph == self.records.len() { 0 } else { self.can_wait.min(MOST_LEFT_WAITING) };
         }
         assert_eq!(self.opened.asked.state()?.not_ready, None);
         self.check()?;

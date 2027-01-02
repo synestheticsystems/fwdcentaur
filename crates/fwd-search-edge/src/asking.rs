@@ -71,8 +71,8 @@ impl NearestVectors for AskedIndex {
     fn vector_of(&self, record: &str, made_by: &Fingerprint) -> Result<Option<Vector>, VectorIndexError> {
         self.index.ask(|store, held| {
             self.refuse_vectors_of_another_model(made_by)?;
-            match held.get(record).filter(|record| record.has_vector) {
-                Some(record) => Ok(Some(store.vector_of(record.number)?)),
+            match held.number_of(record) {
+                Some(number) => Ok(Some(store.vector_of(number)?)),
                 None => Ok(None),
             }
         })
@@ -83,10 +83,10 @@ impl NearestVectors for AskedIndex {
         self.index.ask(|store, held| {
             self.refuse_vectors_of_another_model(made_by)?;
             let of_one = |record: &&str| {
-                let Some(record) = held.get(record).filter(|record| record.has_vector) else {
+                let Some(number) = held.number_of(record) else {
                     return Ok(ReadBack::NotHeld);
                 };
-                match store.numbers_of(record.number) {
+                match store.numbers_of(number) {
                     Ok(Some(numbers)) => Ok(ReadBack::of(numbers, &self.index.holds)),
                     Ok(None) => Ok(ReadBack::CannotBeRead("its database has none".to_owned())),
                     // The store is of no use any more, and so are the others that stand in it.

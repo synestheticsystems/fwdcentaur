@@ -127,7 +127,7 @@ fn a_point_that_stands_in_the_database_and_in_no_list_of_what_is_held_is_a_failu
     let Opened { mut filled, asked } = opened_in(folder.path())?;
     let rows = tasks(0..3);
     filled.put(&rows[..2])?;
-    let unknown = Point { number: 7, facts: &rows[2].facts, vector: rows[2].vector.as_ref() };
+    let unknown = Point { number: 7, facts: &rows[2].facts, vector: rows[2].vector.as_ref().ok_or("it has one")? };
     asked.index.ask(|store, _| Ok(store.put(&[unknown])?))?;
     let failed = nearest(&asked, bounds(None, EVERY_KIND), &[]);
     let Err(VectorIndexError::Failed { what, cause: Some(cause) }) = failed else {

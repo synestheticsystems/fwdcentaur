@@ -1,7 +1,9 @@
 //! What an ask comes to that meets a fault of the database, which a test stages, and what the asks beside it come to.
 
 use super::*;
-use crate::made_up::{says_the_staged_fault, says_the_staged_refusal, says_the_staged_want_of_room, LONG_ENOUGH};
+use crate::made_up::{
+    says_the_staged_fault, says_the_staged_refusal, says_the_staged_want_of_room, without_a_vector, LONG_ENOUGH,
+};
 use crate::staged::{at_next, hold_at_next, Call, Happens, Place};
 use std::path::Path;
 use std::sync::mpsc;
@@ -89,21 +91,17 @@ fn an_ask_under_way_as_a_write_begins_that_fails_is_answered_by_what_was_held_be
     Ok(())
 }
 
-/// A long list goes to the database in parts, and the first of them stands there when the second fails.
+/// The vectors of a list go in first. That of a record which comes without one goes out after them, and this fails.
 #[test]
 fn an_ask_that_comes_beside_a_write_that_fails_half_way_is_refused_and_sees_nothing_of_it() -> Checked {
     let folder = MadeUpFolder::new()?;
     let Opened { mut filled, asked } = with_three_tasks(folder.path())?;
-    let without_a_vector = |row: RecordVector| RecordVector { vector: None, ..row };
-    // So few have a vector that the index could be asked beside any part of them.
-    let rows: Vec<RecordVector> =
-        tasks(3..13).into_iter().chain(tasks(13..1_200).into_iter().map(without_a_vector)).collect();
+    let rows = [tasks(3..13), vec![without_a_vector("task-0000", HERE, Task)]].concat();
     std::thread::scope(|threads| {
         let hold = hold_at_next(folder.path(), Place::Before(Call::Put));
         let put = threads.spawn(|| filled.put(&rows));
         assert!(hold.is_reached_within(LONG_ENOUGH));
-        // The first part stands at the place already, so this is for the second.
-        at_next(folder.path(), Place::Before(Call::Put), Happens::Fails);
+        at_next(folder.path(), Place::Before(Call::TakeOut), Happens::Fails);
         let ask = threads.spawn(|| nearest(&asked, bounds(None, EVERY_KIND), &[]));
         drop(hold);
         let came_to = ask.join().expect("an ask does not panic");

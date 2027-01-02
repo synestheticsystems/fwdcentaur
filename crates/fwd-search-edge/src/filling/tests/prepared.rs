@@ -21,16 +21,11 @@ fn ids(rows: &[RecordVector]) -> Vec<&str> {
 type Fills = fn(&mut FilledIndex) -> Result<(), VectorIndexError>;
 
 /// Ways to come to hold one vector fewer than get a graph, none of which prepares the index on the way.
-const WAYS_TO_ONE_TOO_FEW: [(&str, Fills); 6] = [
+const WAYS_TO_ONE_TOO_FEW: [(&str, Fills); 5] = [
     ("put once", |filled| filled.put(&tasks(1..256))),
     ("among records without a vector", |filled| {
         filled.put(&blanks(300))?;
         filled.put(&tasks(1..256))
-    }),
-    ("left of many records without a vector", |filled| {
-        filled.put(&blanks(1_200))?;
-        filled.put(&tasks(1..256))?;
-        filled.take_out(&ids(&blanks(1_200)))
     }),
     ("put twice", |filled| {
         filled.put(&tasks(1..256))?;
@@ -90,7 +85,10 @@ fn what_waits_is_not_forgotten_when_the_database_only_tidies_its_graph() -> Chec
     }
     let (in_a_graph, not_ready) = after_it_is_prepared(&mut opened)?;
     assert_eq!((in_a_graph, not_ready), (1_370, None), "the graph was made anew, of what had not left it");
-    let may_wait = opened.filled.index.read()?.open()?.1.may_wait();
-    assert!((30..COMPARED_WHOLE_BELOW).contains(&may_wait), "{may_wait}");
+    // So with one more the most can wait from which the database builds.
+    let is_due = |filled: &FilledIndex| Ok::<_, VectorIndexError>(filled.index.read()?.open()?.1.is_due_to_be_built());
+    assert!(!is_due(&opened.filled)?);
+    opened.filled.put(&tasks(600..601))?;
+    assert!(is_due(&opened.filled)?, "what waited is forgotten");
     Ok(())
 }

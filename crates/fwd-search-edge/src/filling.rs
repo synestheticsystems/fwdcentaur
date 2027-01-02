@@ -10,7 +10,7 @@ use std::sync::Arc;
 #[cfg(test)]
 mod tests;
 
-/// How many records go to the database in one operation.
+/// How many vectors go to the database in one operation.
 const PUT_AT_ONCE: usize = 1_000;
 
 /// The handle by which a vector index is filled. There is one for each opening.
@@ -47,15 +47,22 @@ impl FillVectorIndex for FilledIndex {
 
     fn put(&mut self, made: &[RecordVector]) -> Result<(), VectorIndexError> {
         self.refuse_vectors_of_another_length(made)?;
-        let made = last_of_each_record(made);
+        let last = last_of_each_record(made).into_iter();
+        let (with_a_vector, without): (Vec<_>, Vec<_>) = last.partition(|made| made.vector.is_some());
         self.index.write(|store, held| {
-            if made.is_empty() {
-                return Ok(());
-            }
-            for part in made.chunks(PUT_AT_ONCE) {
+            for part in with_a_vector.chunks(PUT_AT_ONCE) {
                 let points = held.as_points(part);
                 store.put(&points)?;
                 held.put(&points);
+            }
+            // The text of a record may have come to give no vector, and the database is then to find the old one no more.
+            let had_one: Vec<u64> = without.iter().filter_map(|made| held.number_of(&made.facts.record)).collect();
+            if !had_one.is_empty() {
+                store.take_out(&had_one)?;
+            }
+            without.iter().for_each(|made| held.put_without_a_vector(&made.facts));
+            if with_a_vector.is_empty() && had_one.is_empty() {
+                return Ok(());
             }
             store.flush()
         })
@@ -64,24 +71,27 @@ impl FillVectorIndex for FilledIndex {
     fn change_facts(&mut self, record: &str, project: &str, kind: SearchedKind) -> Result<(), VectorIndexError> {
         self.index.write(|store, held| {
             let is_another = |facts: &VectorFacts| facts.project != project || facts.kind != kind;
-            let Some(number) = held.get(record).filter(|held| is_another(&held.facts)).map(|held| held.number) else {
+            let Some(changes) = held.get(record).filter(|held| is_another(&held.facts)) else {
                 return Ok(());
             };
-            store.change_facts(number, project, kind)?;
+            if let Some(number) = changes.number {
+                store.change_facts(number, project, kind)?;
+                store.flush()?;
+            }
             held.change_facts(record, project, kind);
-            store.flush()
+            Ok(())
         })
     }
 
     fn take_out(&mut self, records: &[&str]) -> Result<(), VectorIndexError> {
         self.index.write(|store, held| {
-            let numbers: Vec<u64> = records.iter().filter_map(|record| Some(held.get(record)?.number)).collect();
-            if numbers.is_empty() {
-                return Ok(());
+            let numbers: Vec<u64> = records.iter().filter_map(|record| held.number_of(record)).collect();
+            if !numbers.is_empty() {
+                store.take_out(&numbers)?;
+                store.flush()?;
             }
-            store.take_out(&numbers)?;
             held.take_out(records);
-            store.flush()
+            Ok(())
         })
     }
 

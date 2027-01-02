@@ -90,7 +90,7 @@ fn what_is_left_out_is_not_counted_and_the_database_passes_it_over_only_where_it
         (257, [of_the_tasks(3..4), not_in_reach].concat(), 256, 1),
     ] {
         let mut held = holding(&[(HERE, Task, tasks), (HERE, Decision, 20), (ELSEWHERE, Task, 20)]);
-        put(&mut held, &[without_a_vector("blank", HERE, Task)]);
+        held.put_without_a_vector(&without_a_vector("blank", HERE, Task).facts);
         let left_out: Vec<&str> = left_out.iter().map(String::as_str).collect();
         let reached = InReach::of(&held, &bounds(Some(HERE), &[Task]), &left_out);
         assert_eq!((reached.count, reached.left_out.len()), (count, are_left_out), "of {tasks}");
@@ -107,7 +107,7 @@ fn what_waits_is_counted_together_with_what_is_in_the_graph() {
     let mut held = holding(&[(HERE, Decision, 100), (HERE, Task, 200)]);
     held.built(Building { built: true, in_a_graph: 300 });
     put(&mut held, &(100..355).map(|n| a_row(&id(HERE, Decision, n), HERE, Decision)).collect::<Vec<_>>());
-    assert_eq!((held.may_wait(), held.not_ready()), (255, None));
+    assert_eq!(held.not_ready(), None);
     let by = By::ProjectThenKinds(HERE, vec![Decision]);
     assert_eq!(asked(&held, bounds(Some(HERE), &[Decision])), (355, Some((LOOKING_PAST, by))));
 }
