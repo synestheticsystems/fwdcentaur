@@ -3,7 +3,8 @@
 //! closed as the write begins. The text goes back in its box where that is open and empty. Where
 //! the box holds new words by then, or has closed, the new words stay as they are, and the text
 //! shows beside the box with the reason its write failed, to be copied and sent again, until the
-//! person dismisses it.
+//! person dismisses it. A page that keeps the text itself, as a session's page keeps a reply that was left
+//! unconfirmed, shows it there in place of that ([`Apart::leave_to_page`]).
 
 use leptos::prelude::*;
 
