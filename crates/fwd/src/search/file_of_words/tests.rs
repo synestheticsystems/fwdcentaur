@@ -11,7 +11,7 @@ use std::fs::Permissions;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use tokio::sync::Notify;
 
 /// A search of the file that was found, for a word that no record holds.
@@ -41,6 +41,7 @@ async fn once_it_waits<T>(searching: impl Future<Output = Result<T>>, then: impl
     let waits = Arc::new(Notify::new());
     let tells = Tells(Arc::clone(&waits));
     let log = tracing_subscriber::fmt().with_max_level(tracing::Level::DEBUG).with_writer(move || tells.clone());
+    LazyLock::force(&ANOTHER_THAT_HEARS);
     let _heard = tracing::subscriber::set_default(log.finish());
     tokio::pin!(searching);
     tokio::select! {
@@ -50,6 +51,14 @@ async fn once_it_waits<T>(searching: impl Future<Output = Result<T>>, then: impl
     }
     searching.await
 }
+
+/// Whether anybody hears a line of the log is settled as the line is first used. While there is one subscriber, tracing
+/// asks for that of the thread that uses it, and that can be another test's, which has none. Where there are two it asks
+/// them both.
+static ANOTHER_THAT_HEARS: LazyLock<tracing::Dispatch> = LazyLock::new(|| {
+    let log = tracing_subscriber::fmt().with_max_level(tracing::Level::DEBUG).with_writer(std::io::sink);
+    tracing::Dispatch::new(log.finish())
+});
 
 /// Tells of each line of the log that says that a search waits.
 #[derive(Clone)]
