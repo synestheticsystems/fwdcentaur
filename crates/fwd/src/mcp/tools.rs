@@ -456,6 +456,48 @@ mod tests {
         }
     }
 
+    /// The first paragraph of the help of the commands on memories and of `session fading`, and of each of
+    /// their arguments, holds for a tool as for a command line: what is true of a command line alone stands
+    /// in a later paragraph. And what a tool says of it ends where a sentence does.
+    #[test]
+    fn no_argument_speaks_of_standard_input_or_of_a_leading_hyphen() {
+        let cli = crate::Cli::command();
+        for words in [
+            "memory create",
+            "memory list",
+            "memory show",
+            "memory attach",
+            "memory touch",
+            "memory detach",
+            "session fading",
+        ] {
+            let command =
+                words.split(' ').fold(&cli, |command, word| command.find_subcommand(word).expect("a command"));
+            let arguments = command.get_arguments().map(|a| (a.get_id().as_str(), a.get_help(), PROPERTY_CHARS));
+            for (of, help, max) in std::iter::once(("the command", command.get_about(), TOOL_CHARS)).chain(arguments) {
+                let help = help.map(|h| h.to_string()).unwrap_or_default();
+                let first = help.split("\n\n").next().unwrap_or_default();
+                let first = first.split_whitespace().collect::<Vec<_>>().join(" ");
+                for of_a_command_line in ["standard input", "`-`", "--from", "come last"] {
+                    assert!(!first.contains(of_a_command_line), "`fwd {words}`, {of}: {first}");
+                }
+                let said = short(help, max);
+                let left_out = first.strip_prefix(&said).expect("the paragraph's start");
+                assert!(["", "."].contains(&left_out) || left_out.starts_with(". "), "`fwd {words}`, {of}: {said}");
+            }
+        }
+    }
+
+    /// Where no hook runs `fwd context`, its tool's description is all that tells an agent to read what it
+    /// holds as it starts, so it is given whole.
+    #[test]
+    fn the_tool_of_context_says_whole_what_it_gives_and_that_it_is_read_first() {
+        let description = tool("context").description;
+        for part in ["your intentions", "your memories", "Read it first", "nothing else brings you what you saved"] {
+            assert!(description.contains(part), "{part}: {description}");
+        }
+    }
+
     #[test]
     fn a_tools_properties_are_its_commands_arguments_and_say_which_are_required() {
         let create = tool("task create");

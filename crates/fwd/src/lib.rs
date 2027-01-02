@@ -472,6 +472,10 @@ enum Command {
         #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
         count: Option<u64>,
     },
+    /// What you hold, in every project: your intentions, the questions, tasks and notifications that
+    /// wait on you, and your memories. Read it first, as a chat or a context starts: where no hook runs,
+    /// nothing else brings you what you saved.
+    ///
     /// What the agent that runs it holds, in one read: for each principal bound to it, in every
     /// project of the node, the questions that wait on it and those it asked, the tasks assigned to
     /// it, its unread notifications and the ready tasks it could start; then the memories attached to
@@ -1723,17 +1727,20 @@ enum SessionCommand {
         follow: bool,
     },
     /// What a session's agents hold, of any project, each thing with its age: how many of the session's
-    /// active hours have begun since the session last used it, and some more where that use is a mention,
-    /// which weighs less than work or a touch and makes no thing stand. With it go the hours of the clock
-    /// since that use, when the thing was last worked on, touched and mentioned, whether by its age it
-    /// stands, fades or is forgotten, and how many things of each kind do each. What could not be read is
-    /// not known, and is counted so. Nothing is hidden or ended for any of it, and no other command and no
-    /// page goes by it. It writes the active hour that an agent's own run of it opens, where it names no
-    /// session, and nothing else.
+    /// active hours have begun since its last use there, and whether by that it stands, fades or is
+    /// forgotten. Nothing is hidden or ended for it.
+    ///
+    /// The age is some hours more where the last use is a mention, which weighs less than work or a touch
+    /// and makes no thing stand. With it go the hours of the clock since that use, when the thing was last
+    /// worked on, touched and mentioned, and how many things of each kind stand, fade and are forgotten.
+    /// What could not be read is not known, and is counted so. No other command and no page goes by any of
+    /// it. It writes the active hour that an agent's own run of it opens, where it names no session, and
+    /// nothing else.
     #[command(hide = true)]
     Fading {
-        /// The session, as `fwd session view` takes one: its key, the id of any of its recorded
-        /// conversations, or its full id, `<issuer>:<key>`; your own where none is named.
+        /// The session, by its key or its full id, `<issuer>:<key>`; your own where none is named.
+        ///
+        /// As `fwd session view` takes one, the id of any of its recorded conversations names it too.
         session: Option<String>,
     },
 }

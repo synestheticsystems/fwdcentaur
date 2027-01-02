@@ -37,15 +37,19 @@ pub(crate) enum MemoryCommand {
     ///     --why 'the next agent sends a write again and makes two records, as the reconnect test did'
     Create {
         /// One sentence that stands alone, of at most 200 characters, since every list shows it
-        /// alone. What limits the lesson belongs in it (`On version 0.24 of its library ...`). `-`
-        /// reads it from standard input.
+        /// alone. What limits the lesson belongs in it (`On version 0.24 of its library ...`).
+        ///
+        /// `-` reads it from standard input.
         #[arg(allow_hyphen_values = true)]
         title: String,
-        /// What the next reader would do wrong without this, and how you know. `-` reads it from
-        /// standard input.
+        /// What the next reader would do wrong without this, and how you know.
+        ///
+        /// `-` reads it from standard input.
         #[arg(long, allow_hyphen_values = true)]
         why: String,
-        /// What the sentence cannot carry, where there is anything. `-` reads it from standard input.
+        /// What the sentence cannot carry, where there is anything.
+        ///
+        /// `-` reads it from standard input.
         #[arg(long, default_value = "", hide_default_value = true, allow_hyphen_values = true)]
         description: String,
     },
@@ -72,43 +76,54 @@ pub(crate) enum MemoryCommand {
     /// hand. Check first that each fits your work: it holds where it was learned. One attached to you
     /// already stays as it is. All of them are attached or none, within one project.
     Attach {
-        /// The memories, by id or its first characters. An id may start with `-`, so every word after
-        /// the first id is read as another id.
+        /// The memories, by id or its first characters.
+        ///
+        /// An id may start with `-`, so every word after the first id is read as another id.
         #[arg(allow_hyphen_values = true, required = true)]
         ids: Vec<String>,
     },
     /// Say that one or more memories bore on your work just now, attached to you or not. Touch what
     /// was relevant to what you did, and not everything that is attached to you: a touch says that a
     /// memory was of use. One is kept for each memory, agent and hour of the clock, and another where it
-    /// names work that no touch of that hour does. The memories come last, after --for.
+    /// names work that no touch of that hour does.
+    ///
+    /// The memories come last, after --for.
     #[command(override_usage = TOUCH)]
     Touch {
         /// What they bore on, in a few words. Name the task, the question or the intention in double
-        /// brackets where there is one (`[[<id>]]`), so that the memory can be found from it. `-`
-        /// reads it from standard input.
+        /// brackets where there is one (`[[<id>]]`), so that the memory can be found from it.
+        ///
+        /// `-` reads it from standard input.
         #[arg(long = "for", value_name = "WHAT", allow_hyphen_values = true)]
         occasion: String,
-        /// The memories, by id or its first characters. They come last: an id may start with `-`, so
-        /// every word after the first id is read as another id.
+        /// The memories, by id or its first characters.
+        ///
+        /// They come last: an id may start with `-`, so every word after the first id is read as another
+        /// id.
         #[arg(allow_hyphen_values = true, required = true, value_parser = memory_to_touch)]
         ids: Vec<String>,
     },
     /// Take one or more memories off your session, saying why. The session's own thread takes them
-    /// off the whole session, a subagent off itself; a person names whom with --from. A memory stays
-    /// after it is detached, and says who let it go and why. All of them are detached or none, within
-    /// one project. The memories come last, after the flags.
+    /// off the whole session, a subagent off itself. A memory stays after it is detached, and says who
+    /// let it go and why.
+    ///
+    /// All of them are detached or none, within one project. A person names whom to take them off with
+    /// --from. The memories come last, after the flags.
     #[command(override_usage = DETACH)]
     Detach {
-        /// Why they are let go, which whoever finds them later reads. `-` reads it from standard
-        /// input.
+        /// Why they are let go, which whoever finds them later reads.
+        ///
+        /// `-` reads it from standard input.
         #[arg(long, allow_hyphen_values = true)]
         reason: String,
         /// For a person: whom to take them off, by a name of this project or an id of any; once for
         /// each.
         #[arg(long, allow_hyphen_values = true)]
         from: Vec<String>,
-        /// The memories, by id or its first characters. They come last: an id may start with `-`, so
-        /// every word after the first id is read as another id.
+        /// The memories, by id or its first characters.
+        ///
+        /// They come last: an id may start with `-`, so every word after the first id is read as another
+        /// id.
         #[arg(allow_hyphen_values = true, required = true, value_parser = memory_to_detach)]
         ids: Vec<String>,
     },
