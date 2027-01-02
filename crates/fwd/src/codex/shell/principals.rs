@@ -177,17 +177,18 @@ pub(super) async fn refuse_add(
     let (handle, mut ways) = (own.handle()?, Vec::new());
     if !at_work {
         ways.push(format!("@{handle} {}", comes_back(own, project_flag)?));
-    } else if let Some(old) = adds.succeeds {
-        ways.push(succeeds(graph, own, old, project_flag).await);
     }
-    if adds.succeeds.is_none() {
-        let role = match adds.role {
-            Some(_) => String::new(),
-            None => format!(", and a role, `--role {}`", ops::ROLE_WORDS),
-        };
-        ways.push(format!(
-            "a principal for another agent is made by this same command given its name to act as, `--as <name>` after `fwd`{role}"
-        ));
+    match adds.succeeds {
+        None => ways.push(for_another_agent(adds.role, None)),
+        Some(old) => match ops::predecessor(graph, old, Some(own.id()), |_| BY_NAMING_THAT_ONE.to_string()).await {
+            Ok(old) => {
+                ways.push(for_another_agent(adds.role, ops::role_of(&old)));
+                if at_work {
+                    ways.push(carries_it_on_itself(own, &old, project_flag)?);
+                }
+            }
+            Err(why) => ways.push(format!("{why:#}")),
+        },
     }
     bail!(
         "this command runs as {}, which is @{handle} already, and a subject binds one principal: {}{A_PERSON_HERE}",
@@ -196,15 +197,38 @@ pub(super) async fn refuse_add(
     )
 }
 
-/// How `own`, a thread's principal at work, carries on the job of the principal `old` names, by its id,
-/// which a shell takes as it is whatever the name holds; or why `principal succeed` would refuse it that.
-async fn succeeds(graph: &ProjectGraph, own: &PrincipalView, old: &str, project_flag: &str) -> String {
-    let command = |old: &str| format!("`fwd {project_flag}principal succeed {old}`");
-    let offered = async {
-        let old = ops::predecessor(graph, old, Some(own.id()), command).await?;
-        anyhow::Ok(format!("it carries on @{}'s job with {}", old.handle()?, command(&old.id().to_base64())))
+/// How a refused `principal add --succeeds` asks for the one that carries on the job by now, where the one it
+/// named was succeeded already.
+const BY_NAMING_THAT_ONE: &str = "by this same command with that one's name after `--succeeds`";
+
+/// How a principal for another agent is made where a thread's `principal add`, which asks for `role` if for
+/// any, is refused: with a role where neither that command nor the one it is to succeed, whose role is `held`,
+/// gives it, and with `held` where the command asks for another.
+fn for_another_agent(role: Option<AgentRole>, held: Option<AgentRole>) -> String {
+    let role = match (role, held) {
+        (None, None) => format!(", and a role, `--role {}`", ops::ROLE_WORDS),
+        (Some(role), Some(held)) if role != held => {
+            format!(", and the role of the one it succeeds, `--role {held}`")
+        }
+        _ => String::new(),
     };
-    offered.await.unwrap_or_else(|why| format!("{why:#}"))
+    format!(
+        "a principal for another agent is made by this same command given its name to act as, `--as <name>` after `fwd`{role}"
+    )
+}
+
+/// How `own`, a thread's principal at work, carries on the job of `old` itself, by its id, which a shell
+/// takes as it is whatever the name holds; and that it holds the role of `old` then, where it has another.
+fn carries_it_on_itself(own: &PrincipalView, old: &PrincipalView, project_flag: &str) -> Result<String> {
+    let takes = match (ops::role_of(old), ops::role_of(own)) {
+        (Some(role), Some(its_own)) if role != its_own => format!(", as {role} and no longer as {its_own},"),
+        _ => String::new(),
+    };
+    Ok(format!(
+        "this thread itself carries on @{}'s job{takes} with `fwd {project_flag}principal succeed {}`",
+        old.handle()?,
+        old.id().to_base64()
+    ))
 }
 
 /// How a Codex thread that two principals which are not retired are bound to retires the one it is not
