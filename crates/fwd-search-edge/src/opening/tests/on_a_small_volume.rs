@@ -49,19 +49,26 @@ impl Ballast {
         let set_aside = ballast.0.join("set-aside");
         fs::write(&set_aside, vec![1; megabytes * MEGABYTE])?;
         File::open(&set_aside)?.sync_all()?;
-        let mut file = File::create(ballast.0.join("rest"))?;
+        ballast.take_up_the_rest()?;
+        fs::remove_file(set_aside)?;
+        Ok(ballast)
+    }
+
+    /// Takes up whatever room there is by now.
+    fn take_up_the_rest(&self) -> io::Result<()> {
+        let mut file = File::options().create(true).append(true).open(self.0.join("rest"))?;
         // A volume gives the room of a file that was removed back bit by bit, so what it has now is asked for again.
-        for round in 0..5 {
+        for _ in 0..5 {
             for size in [MEGABYTE, 4096] {
                 while file.write_all(&vec![1; size]).and_then(|()| file.sync_all()).is_ok() {}
             }
             // The room for a new file is not that for what stands in one.
-            let small = (0..10_000).map(|number| fs::write(ballast.0.join(format!("small-{round}-{number}")), [1; 64]));
+            let there_are = fs::read_dir(&self.0)?.count();
+            let small = (there_are..).map(|number| fs::write(self.0.join(format!("small-{number}")), [1; 64]));
             small.take_while(Result::is_ok).for_each(drop);
             std::thread::sleep(Duration::from_millis(200));
         }
-        fs::remove_file(set_aside)?;
-        Ok(ballast)
+        Ok(())
     }
 }
 
@@ -135,7 +142,7 @@ fn each_call_that_finds_the_disk_full_says_that_there_is_no_room() -> Result<(),
 
     // So many that the store takes more room than is asked for at the end.
     let mut filled = filled_with(1_000)?;
-    let _ballast = Ballast::all_but(&volume, 0)?;
+    let ballast = Ballast::all_but(&volume, 0)?;
     // The disk takes some of the first, in room that the store had set aside.
     let mut puts = (0..200).map(|round| filled.put(&many_numbers(1_000 + round * 64..1_064 + round * 64)));
     let put = said_for_want_of_room(puts.find(Result::is_err).ok_or("every put found room")?);
@@ -145,6 +152,7 @@ fn each_call_that_finds_the_disk_full_says_that_there_is_no_room() -> Result<(),
     // To empty the folder takes no room, and gives back what the store had.
     drop(puts);
     drop(filled);
+    ballast.take_up_the_rest()?;
     empty_folder(&folder)?;
     assert!(is_written_in_time(&volume.join("a file"), 4), "the room of the store is not given back");
     Ok(())

@@ -29,7 +29,8 @@ pub struct Opened {
 /// A folder that is not there is made. One that has this module's mark is emptied of everything, also where the mark does
 /// not read and also where a newer build laid the folder out. One that holds something and has no mark is refused and left
 /// as it is, and so is one that is open already, in this process or in another. After an error of the system or of the
-/// database the folder is this module's as it was before, with all it held or emptied, and can be opened again.
+/// database, and after a process that ended meanwhile, the folder is still this module's, with all that it held, a part of
+/// it or nothing, and can be opened again.
 pub fn open_anew(folder: &Path, holds: &Fingerprint) -> Result<Opened, OpeningError> {
     let folder = Folder::emptied(folder)?.marked()?;
     let store = Store::make(folder.path(), &folder.of_the_store(), holds.numbers)?;

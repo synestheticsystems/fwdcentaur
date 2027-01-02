@@ -26,9 +26,6 @@ const MARK_SAYS: &str = "A vector index of fwd's. This folder is emptied each ti
 
 const STORE: &str = "store";
 
-/// What a folder in this one is called while what it holds is removed.
-const BEING_EMPTIED: &str = "being-emptied";
-
 /// A folder that this process alone may use for as long as this value lives.
 #[derive(Debug)]
 pub(crate) struct Folder {
@@ -85,33 +82,27 @@ impl Folder {
     }
 
     /// Removes all that the folder `holds` but for its mark, by which the next opening goes on where this one is cut
-    /// short.
-    ///
-    /// A folder in it gets another name before anything in that is removed. So the first step is one that is done or
-    /// not, and where this process has no right to change the folder, all of it stays.
-    fn empty(&self, mut holds: Vec<DirEntry>) -> io::Result<()> {
-        // One that an earlier opening left goes first, since its name is needed.
-        holds.sort_by_key(|entry| entry.file_name() != BEING_EMPTIED);
-        let being_emptied = self.path.join(BEING_EMPTIED);
+    /// short. It is emptied where it lies: a part of an index is worth as little as the whole, so none is kept whole.
+    fn empty(&self, holds: Vec<DirEntry>) -> io::Result<()> {
         for entry in holds.into_iter().filter(|entry| !is_the_mark(entry)) {
-            if !entry.file_type()?.is_dir() {
+            if entry.file_type()?.is_dir() {
+                remove_folder(&entry.path())?;
+            } else {
                 fs::remove_file(entry.path())?;
-                continue;
             }
-            if entry.file_name() != BEING_EMPTIED {
-                match fs::rename(entry.path(), &being_emptied) {
-                    // A disk that is quite full has no room even for another name. Whoever empties the folder may want
-                    // just that room, and the right to change it has been looked at by then.
-                    Err(error) if NotGiven::by(&error) == Some(NotGiven::Room) => {
-                        fs::remove_dir_all(entry.path())?;
-                        continue;
-                    }
-                    renamed => renamed?,
-                }
-            }
-            fs::remove_dir_all(&being_emptied)?;
         }
         Ok(())
+    }
+}
+
+/// Removes a folder with all that it holds.
+///
+/// The folder itself is asked for first, though it holds something. Where this process has no right to change the folder
+/// around it that is refused, and all of it stays. To remove what it holds first would remove it in vain.
+fn remove_folder(folder: &Path) -> io::Result<()> {
+    match fs::remove_dir(folder) {
+        Err(cause) if cause.kind() == io::ErrorKind::DirectoryNotEmpty => fs::remove_dir_all(folder),
+        removed => removed,
     }
 }
 
@@ -180,8 +171,8 @@ mod tests {
             let path = place.path().join("index");
             drop(taken(&path)?);
             fs::write(path.join(MARK), mark)?;
-            // The store, what an opening that was cut short left, and what only a newer build would know.
-            for folder in [STORE, BEING_EMPTIED, "newer"] {
+            // The store, and what only a newer build would know.
+            for folder in [STORE, "newer"] {
                 fs::create_dir_all(path.join(folder).join("deeper"))?;
                 fs::write(path.join(folder).join("deeper/a file"), "of an earlier run")?;
             }
@@ -192,7 +183,31 @@ mod tests {
         Ok(())
     }
 
-    /// Whoever keeps the index on another disk may have put a link in its place.
+    /// Which of its entries a folder gives first is the system's to say, so what stops the emptying has one name after
+    /// another.
+    #[cfg(unix)]
+    #[test]
+    fn an_emptying_that_stops_half_way_leaves_the_mark_by_which_the_next_goes_on() -> Result<(), Box<dyn Error>> {
+        use std::os::unix::fs::PermissionsExt;
+        for stops_it in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+            let place = tempfile::tempdir()?;
+            let path = place.path().join("index");
+            drop(taken(&path)?);
+            fs::create_dir(path.join(STORE))?;
+            fs::write(path.join("a file"), "of an earlier run")?;
+            let stops_it = path.join(stops_it);
+            fs::create_dir(&stops_it)?;
+            fs::write(stops_it.join("stays"), "since its folder cannot be changed")?;
+            fs::set_permissions(&stops_it, fs::Permissions::from_mode(0o500))?;
+            let stopped = taken(&path);
+            fs::set_permissions(&stops_it, fs::Permissions::from_mode(0o700))?;
+            assert!(matches!(stopped, Err(OpeningError::RefusedByTheSystem { .. })), "{stopped:?}");
+            taken(&path)?;
+            assert!(is_marked_and_empty(&path)?, "{:?}", everything_in(&path)?);
+        }
+        Ok(())
+    }
+
     #[cfg(unix)]
     #[test]
     fn of_a_link_in_its_folder_the_link_is_removed_and_not_what_it_leads_to() -> Result<(), Box<dyn Error>> {
