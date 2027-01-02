@@ -75,9 +75,11 @@ impl AsksTheTable {
         ask: impl FnOnce(&dyn NearestVectors) -> Result<T, VectorIndexError>,
     ) -> Result<T, VectorIndexError> {
         let failure = match ask(&*index) {
-            Err(failure @ (VectorIndexError::NoRoom { .. } | VectorIndexError::Failed { .. })) => failure,
-            // An answer, or a refusal that the contract names, which says nothing against the index.
-            answered => return answered,
+            // An answer, or a refusal by the index itself, which says nothing against it.
+            answered @ (Ok(_) | Err(VectorIndexError::NotReady(_) | VectorIndexError::AnotherModels { .. })) => {
+                return answered;
+            }
+            Err(failure) => failure,
         };
         let (kept, given) = for_two(failure);
         let wake = self.shared().behind.failed_an_ask(&index, kept);

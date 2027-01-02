@@ -112,6 +112,7 @@ impl From<Fault> for VectorIndexError {
     fn from(fault: Fault) -> VectorIndexError {
         match fault.reason() {
             Reason::NoRoom => VectorIndexError::no_room(fault.what(), fault),
+            Reason::TheSystem => VectorIndexError::refused_by_the_system(fault.what(), fault),
             Reason::Unknown => VectorIndexError::failed(fault.what(), fault),
         }
     }

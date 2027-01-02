@@ -17,10 +17,12 @@ pub(crate) struct SharedIndex {
     shared: Arc<Mutex<Shared>>,
 }
 
+type MakesAnError = Box<dyn Fn() -> VectorIndexError + Send>;
+
 struct Shared {
     index: ComparesAll,
     /// Gives the error of every call, and is none while it works.
-    fails_with: Option<Box<dyn Fn() -> VectorIndexError + Send>>,
+    fails_with: Option<MakesAnError>,
     during_the_next_ask: Option<Box<dyn FnOnce() + Send>>,
     times_asked: usize,
 }
@@ -61,14 +63,13 @@ impl SharedIndex {
 
     /// Has every call from now on fail with this sentence, or work again.
     pub(crate) fn fails_with(&self, sentence: Option<&'static str>) {
-        self.shared().fails_with = sentence.map(|sentence| {
-            Box::new(move || VectorIndexError::failed(sentence, sentence)) as Box<dyn Fn() -> VectorIndexError + Send>
-        });
+        self.shared().fails_with =
+            sentence.map(|sentence| -> MakesAnError { Box::new(move || VectorIndexError::failed(sentence, sentence)) });
     }
 
-    /// Has every call from now on find no room on the disk, with this sentence before that.
-    pub(crate) fn finds_no_room(&self, sentence: &'static str) {
-        self.shared().fails_with = Some(Box::new(move || VectorIndexError::no_room(sentence, "a full disk")));
+    /// Has every call from now on give the error that `error` makes.
+    pub(crate) fn fails_by(&self, error: impl Fn() -> VectorIndexError + Send + 'static) {
+        self.shared().fails_with = Some(Box::new(error));
     }
 
     /// Has it answer so many calls more, and fail at each after them.

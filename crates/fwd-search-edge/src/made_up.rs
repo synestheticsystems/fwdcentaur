@@ -1,7 +1,6 @@
 //! Records and vectors that the tests make up, and the index they are put into.
 
-use crate::opening::{open_anew, Opened};
-use crate::OpeningError;
+use crate::opening::{open_anew, Opened, OpeningError};
 use fwd_core::search_contract::bounds::{CandidateBounds, SearchReach, SearchedKind};
 use fwd_core::search_contract::modules::embedded_text::TextHash;
 use fwd_core::search_contract::modules::embedder::Fingerprint;
@@ -68,6 +67,13 @@ pub(crate) fn everything_in(folder: &Path) -> io::Result<BTreeMap<PathBuf, Vec<u
 #[cfg(debug_assertions)]
 pub(crate) fn says_the_staged_fault<T>(came_to: Result<T, VectorIndexError>) -> bool {
     let Err(VectorIndexError::Failed { cause: Some(cause), .. }) = came_to else { return false };
+    cause.to_string().contains(crate::staged::SAID)
+}
+
+/// Whether a call came to the system's refusal that a test staged in the database.
+#[cfg(debug_assertions)]
+pub(crate) fn says_the_staged_refusal<T>(came_to: Result<T, VectorIndexError>) -> bool {
+    let Err(VectorIndexError::RefusedByTheSystem { cause, .. }) = came_to else { return false };
     cause.to_string().contains(crate::staged::SAID)
 }
 

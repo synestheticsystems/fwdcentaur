@@ -1,7 +1,10 @@
 //! What stands after a fault of the database, which a test stages.
 
 use super::*;
-use crate::made_up::{a_vector, made_by, says_the_staged_fault, says_the_staged_want_of_room, LONG_ENOUGH, NUMBERS};
+use crate::made_up::{
+    a_vector, made_by, says_the_staged_fault, says_the_staged_refusal, says_the_staged_want_of_room, LONG_ENOUGH,
+    NUMBERS,
+};
 use crate::staged::{at_next, hold_at_next, Call, Happens, Place};
 use crate::OpeningError;
 use fwd_core::search_contract::modules::vector_index::NearestVectors;
@@ -241,7 +244,7 @@ fn a_building_that_fails_leaves_what_is_held_and_the_next_one_makes_it_ready() -
 }
 
 #[test]
-fn a_write_and_a_building_that_find_no_room_say_so_and_the_index_goes_on() -> Checked {
+fn a_write_and_a_building_that_find_no_room_or_are_refused_by_the_system_say_which_and_the_index_goes_on() -> Checked {
     type Write = fn(&mut FilledIndex) -> Result<(), VectorIndexError>;
     let writes: [(Place, Write); 8] = [
         (Place::Before(Call::Put), |filled| filled.put(&tasks(300..301))),
@@ -260,6 +263,9 @@ fn a_write_and_a_building_that_find_no_room_say_so_and_the_index_goes_on() -> Ch
     for (at, (place, write)) in writes.into_iter().enumerate() {
         at_next(folder.path(), place, Happens::FindsNoRoom);
         assert!(says_the_staged_want_of_room(write(&mut filled)), "write {at}, {place:?}");
+        held(&filled)?;
+        at_next(folder.path(), place, Happens::HasNoRight);
+        assert!(says_the_staged_refusal(write(&mut filled)), "write {at}, {place:?}");
         held(&filled)?;
     }
     filled.prepare()?;

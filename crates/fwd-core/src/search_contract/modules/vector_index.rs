@@ -190,6 +190,16 @@ pub enum VectorIndexError {
         cause: Box<dyn Error + Send + Sync>,
     },
 
+    /// The system refused something else that it needed: a right to a file, one more open file, a write to a disk that
+    /// can only be read. Nothing is wrong with the index here either. Trying again helps once the system gives it.
+    #[error("{what}, since the system refused it")]
+    RefusedByTheSystem {
+        what: String,
+        /// The module's own error, whose type its caller need not know.
+        #[source]
+        cause: Box<dyn Error + Send + Sync>,
+    },
+
     #[error("{what}")]
     Failed {
         what: String,
@@ -202,6 +212,13 @@ pub enum VectorIndexError {
 impl VectorIndexError {
     pub fn no_room(what: impl Into<String>, cause: impl Into<Box<dyn Error + Send + Sync>>) -> VectorIndexError {
         VectorIndexError::NoRoom { what: what.into(), cause: cause.into() }
+    }
+
+    pub fn refused_by_the_system(
+        what: impl Into<String>,
+        cause: impl Into<Box<dyn Error + Send + Sync>>,
+    ) -> VectorIndexError {
+        VectorIndexError::RefusedByTheSystem { what: what.into(), cause: cause.into() }
     }
 
     pub fn failed(what: impl Into<String>, cause: impl Into<Box<dyn Error + Send + Sync>>) -> VectorIndexError {

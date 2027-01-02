@@ -3,6 +3,13 @@ use crate::made_up::{opened_in, tasks, MadeUpFolder};
 use fwd_core::search_contract::modules::vector_index::FillVectorIndex;
 use std::error::Error;
 
+#[cfg(debug_assertions)]
+mod another_process;
+mod on_a_small_volume;
+#[cfg(unix)]
+mod refused_by_the_system;
+mod what_an_error_leaves;
+
 /// One thread fills an index while any number ask it.
 #[test]
 fn the_handle_that_fills_goes_to_a_thread_and_the_one_that_asks_is_shared_by_many() {

@@ -12,6 +12,9 @@ use std::io;
 pub(crate) enum Reason {
     /// There is no room on the disk, or less than the database asks for before it begins.
     NoRoom,
+    /// The system refused something else: a right that this process does not have, a file more than it may open, a
+    /// write to a disk that can only be read.
+    TheSystem,
     /// Nothing that this module knows.
     Unknown,
 }
@@ -25,16 +28,36 @@ const REFUSES_TO_BUILD: &str = "Not enough space available for optimization";
 /// log of operations passes on.
 const BEFORE_A_NUMBER: [&str; 2] = ["(os error ", "Os { code: "];
 
+/// The system's numbers for more open files than it gives to all and than it gives to one process, on Linux and on macOS
+/// alike. The standard library has no name for either.
+const TOO_MANY_OPEN_FILES: [i32; 2] = [23, 24];
+
 impl Reason {
     /// What an error of the database came from that says `said`.
     ///
     /// After an error of a write the database refuses each later change of what it holds, and says the first error again
     /// with its number. So those are told as the first is.
     pub fn told_by(said: &str) -> Reason {
-        if said.contains(REFUSES_TO_BUILD) || systems_errors(said).any(|error| is_for_want_of_room(&error)) {
+        if said.contains(REFUSES_TO_BUILD) {
             return Reason::NoRoom;
         }
-        Reason::Unknown
+        let reasons: Vec<Reason> = systems_errors(said).map(|error| Reason::of(&error)).collect();
+        // Where the database says one error within another, want of room is told before the rest.
+        let told = [Reason::NoRoom, Reason::TheSystem].into_iter().find(|reason| reasons.contains(reason));
+        told.unwrap_or(Reason::Unknown)
+    }
+
+    /// What an error came from that this module met by itself.
+    pub fn of(error: &io::Error) -> Reason {
+        match error.kind() {
+            // The disk is full, or what this user may have of it is.
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Reason::NoRoom,
+            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => Reason::TheSystem,
+            _ if error.raw_os_error().is_some_and(|number| TOO_MANY_OPEN_FILES.contains(&number)) => Reason::TheSystem,
+            // A file that is gone, or that the disk does not give back: then something is wrong with what the index
+            // holds.
+            _ => Reason::Unknown,
+        }
     }
 }
 
@@ -45,19 +68,17 @@ fn systems_errors(said: &str) -> impl Iterator<Item = io::Error> + '_ {
     after_each.filter_map(number).map(io::Error::from_raw_os_error)
 }
 
-/// The disk is full, or what this user may have of it is.
-fn is_for_want_of_room(error: &io::Error) -> bool {
-    matches!(error.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const DISK_IS_FULL: i32 = 28;
     const QUOTA_IS_USED_UP: i32 = if cfg!(target_os = "macos") { 69 } else { 122 };
-    const NO_SUCH_FILE: i32 = 2;
-    const NO_RIGHT: i32 = 13;
+    /// To change a file that is another's, to open one, and to write on a disk that can only be read.
+    const NO_RIGHT: [i32; 3] = [1, 13, 30];
+    const TOO_MANY_FILES_ARE_OPEN: [i32; 2] = [23, 24];
+    /// No such file, and a disk that gives an error when it is read.
+    const NOT_THE_SYSTEMS: [i32; 2] = [2, 5];
 
     /// Each form in which the database passes an error of the system on, around the error of this number. What stands
     /// beside the error is the database's. The error itself is written by the standard library, as it is there.
@@ -89,15 +110,15 @@ mod tests {
     }
 
     #[test]
-    fn want_of_room_is_told_by_the_systems_number_whatever_stands_around_it() {
-        for number in [DISK_IS_FULL, QUOTA_IS_USED_UP] {
-            for said in as_the_database_says_it(number) {
-                assert_eq!(Reason::told_by(&said), Reason::NoRoom, "{said}");
-            }
-        }
-        for number in [NO_SUCH_FILE, NO_RIGHT] {
-            for said in as_the_database_says_it(number) {
-                assert_eq!(Reason::told_by(&said), Reason::Unknown, "{said}");
+    fn an_error_of_the_system_is_told_by_its_number_whatever_stands_around_it() {
+        for (numbers, reason) in [
+            (&[DISK_IS_FULL, QUOTA_IS_USED_UP][..], Reason::NoRoom),
+            (&NO_RIGHT, Reason::TheSystem),
+            (&TOO_MANY_FILES_ARE_OPEN, Reason::TheSystem),
+            (&NOT_THE_SYSTEMS, Reason::Unknown),
+        ] {
+            for said in numbers.iter().flat_map(|number| as_the_database_says_it(*number)) {
+                assert_eq!(Reason::told_by(&said), reason, "{said}");
             }
         }
     }

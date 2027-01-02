@@ -10,8 +10,9 @@
 //! is taken before the database touches anything: the database reads and tidies its files before it takes a lock itself,
 //! and two processes would then work on one store.
 
+use crate::opening::OpeningError;
+use crate::reason::Reason;
 use fwd_core::daemon::try_lock;
-use std::error::Error;
 use std::fs::{self, DirEntry, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -28,26 +29,6 @@ const STORE: &str = "store";
 /// What a folder in this one is called while what it holds is removed.
 const BEING_EMPTIED: &str = "being-emptied";
 
-/// Why a vector index did not open, as a sentence a person can act on.
-#[derive(Debug, thiserror::Error)]
-pub enum OpeningError {
-    /// The place may be wrong, so nothing in it was changed.
-    #[error("{} holds something else than a vector index of fwd's, and is left as it is", .0.display())]
-    NotItsFolder(PathBuf),
-
-    /// By this process or by another. One that was dropped counts until its last handle is gone.
-    #[error("the vector index in {} is open already", .0.display())]
-    OpenElsewhere(PathBuf),
-
-    #[error("{what}")]
-    Failed {
-        what: String,
-        /// The module's own error, whose type its caller need not know.
-        #[source]
-        cause: Box<dyn Error + Send + Sync>,
-    },
-}
-
 /// A folder that this process alone may use for as long as this value lives.
 #[derive(Debug)]
 pub(crate) struct Folder {
@@ -61,9 +42,13 @@ impl Folder {
     pub fn emptied(folder: &Path) -> Result<Folder, OpeningError> {
         let lock = locked(folder)?;
         let taken = Folder { path: folder.to_owned(), _lock: lock };
-        let holds = taken.holds().map_err(|cause| failed(folder, "could not be read", cause))?;
+        let not_its_own = || OpeningError::NotItsFolder(folder.to_owned());
+        let holds = taken.holds().map_err(|cause| match cause.kind() {
+            io::ErrorKind::NotADirectory => not_its_own(),
+            _ => failed(folder, "could not be read", cause),
+        })?;
         if !holds.is_empty() && !holds.iter().any(is_the_mark) {
-            return Err(OpeningError::NotItsFolder(folder.to_owned()));
+            return Err(not_its_own());
         }
         taken
             .empty(holds)
@@ -127,29 +112,33 @@ fn is_the_mark(entry: &DirEntry) -> bool {
 
 /// Takes the lock of `folder`, `<folder>.lock` beside it.
 fn locked(folder: &Path) -> Result<File, OpeningError> {
-    let Some(name) = folder.file_name() else {
-        return Err(failed(folder, "could not be locked", "the path does not end in the name of a folder"));
-    };
+    let name = folder.file_name().ok_or_else(|| OpeningError::NamesNoFolder(folder.to_owned()))?;
     let mut lock = name.to_owned();
     lock.push(".lock");
     let lock = folder.with_file_name(lock);
-    if let Some(parent) = folder.parent() {
-        fs::create_dir_all(parent).map_err(|cause| failed(folder, "could not be locked", cause))?;
-    }
-    let held = try_lock(&lock).map_err(|cause| failed(folder, "could not be locked", cause))?;
+    let take = || {
+        if let Some(parent) = folder.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        try_lock(&lock).map_err(|error| error.downcast().unwrap_or_else(io::Error::other))
+    };
+    let held = take().map_err(|cause| failed(folder, "could not be locked", cause))?;
     held.ok_or_else(|| OpeningError::OpenElsewhere(folder.to_owned()))
 }
 
-/// The error of an opening that did not get far enough to say more than what it could not do.
-fn failed(folder: &Path, could_not: &str, cause: impl Into<Box<dyn Error + Send + Sync>>) -> OpeningError {
-    OpeningError::Failed { what: format!("the vector index in {} {could_not}", folder.display()), cause: cause.into() }
+/// The error of an opening that did not get as far as the database.
+fn failed(folder: &Path, could_not: &str, cause: io::Error) -> OpeningError {
+    let what = format!("the vector index in {} {could_not}", folder.display());
+    OpeningError::of(Reason::of(&cause), what, cause)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::made_up::everything_in;
+    use crate::opening::WhoseDoing;
     use std::collections::BTreeMap;
+    use std::error::Error;
 
     /// Whether a folder holds its mark and nothing else, not even an empty folder.
     fn is_marked_and_empty(folder: &Path) -> io::Result<bool> {
@@ -244,5 +233,35 @@ mod tests {
         drop(first);
         Folder::emptied(&path)?;
         Ok(())
+    }
+
+    #[test]
+    fn a_path_that_is_a_file_or_names_no_folder_is_the_callers_mistake() -> Result<(), Box<dyn Error>> {
+        let place = tempfile::tempdir()?;
+        let file = place.path().join("a file");
+        fs::write(&file, "kept")?;
+        let refused = Folder::emptied(&file).err().ok_or("a file was taken for a folder")?;
+        assert!(matches!(refused, OpeningError::NotItsFolder(_)), "{refused:?}");
+        assert_eq!((refused.whose_doing(), fs::read_to_string(&file)?), (WhoseDoing::TheCallers, "kept".to_owned()));
+        let refused = Folder::emptied(&place.path().join("..")).err().ok_or("a path without a name was taken")?;
+        assert!(matches!(refused, OpeningError::NamesNoFolder(_)), "{refused:?}");
+        assert_eq!(refused.whose_doing(), WhoseDoing::TheCallers);
+        Ok(())
+    }
+
+    #[test]
+    fn what_keeps_the_folder_from_being_emptied_is_told_by_the_systems_number() {
+        let number = io::Error::from_raw_os_error;
+        for (cause, whose_doing, says) in [
+            (number(28), WhoseDoing::TheSystems, "could not be emptied, since there is no room for it on the disk"),
+            (number(30), WhoseDoing::TheSystems, "could not be emptied, since the system refused it"),
+            (io::Error::other("nobody knows"), WhoseDoing::Unknown, "could not be emptied"),
+        ] {
+            let error = failed(Path::new("index"), "could not be emptied", cause);
+            assert_eq!(
+                (error.whose_doing(), error.to_string()),
+                (whose_doing, format!("the vector index in index {says}"))
+            );
+        }
     }
 }

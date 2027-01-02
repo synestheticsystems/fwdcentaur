@@ -4,8 +4,9 @@
 
 use super::*;
 use crate::made_up::a_vector;
+use fwd_core::search_contract::bounds::SearchedKind;
 use fwd_core::search_contract::modules::vector::Vector;
-use fwd_core::search_contract::modules::vector_index::NearestVectors;
+use fwd_core::search_contract::modules::vector_index::{NearestVectors, RecordVector, VectorIndexError};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -68,9 +69,14 @@ fn said_for_want_of_room(came_to: Result<(), VectorIndexError>) -> String {
 
 #[test]
 #[ignore = "needs a small volume of its own, whose folder FWD_TEST_SMALL_VOLUME names"]
-fn each_call_that_finds_the_disk_full_says_that_there_is_no_room() -> Checked {
+fn each_call_that_finds_the_disk_full_says_that_there_is_no_room() -> Result<(), Box<dyn Error>> {
     let volume = PathBuf::from(std::env::var(SMALL_VOLUME)?);
     let holds = Fingerprint::of_model("made-up", "1", MANY_NUMBERS);
+    let ballast = Ballast::all_but(&volume, 0)?;
+    let refused = open_anew(&volume.join("index"), &holds).err().ok_or("a store was made without room")?;
+    println!("an opening: {}", said_for_want_of_room(Err(refused.into())));
+    drop(ballast);
+
     let Opened { mut filled, asked } = open_anew(&volume.join("index"), &holds)?;
     filled.put(&many_numbers(0..1_000))?;
 

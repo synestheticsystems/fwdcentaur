@@ -123,6 +123,11 @@ pub(super) fn for_two(error: VectorIndexError) -> (VectorIndexError, VectorIndex
             let cause = Cause::from(cause);
             (VectorIndexError::no_room(what.clone(), Arc::clone(&cause)), VectorIndexError::no_room(what, cause))
         }
+        VectorIndexError::RefusedByTheSystem { what, cause } => {
+            let cause = Cause::from(cause);
+            let refused = |what, cause| VectorIndexError::refused_by_the_system(what, cause);
+            (refused(what.clone(), Arc::clone(&cause)), refused(what, cause))
+        }
         VectorIndexError::Failed { what, cause: Some(cause) } => {
             let cause = Cause::from(cause);
             (VectorIndexError::failed(what.clone(), Arc::clone(&cause)), VectorIndexError::failed(what, cause))
