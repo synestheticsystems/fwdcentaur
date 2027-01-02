@@ -128,8 +128,11 @@ struct Cli {
     /// more principals share is refused, listing each by its id. Local trust only. In a Codex thread's
     /// shell, outside any Claude Code session, a command given neither this nor FWD_AS acts as the
     /// principal bound to the thread, and while none is as no one, not as the person: it is refused its
-    /// writes and its reads of its own inbox and tasks. Given either, it acts as in any other shell, and
-    /// so do the machine's commands, which are no agent's: `admin`, `daemon`, `init`, `project` and `ui`.
+    /// writes and its reads of its own inbox and tasks. Given either, it acts as in any other shell, but
+    /// for `fwd principal bind`, which binds the principal named to the thread whatever it is given. Where
+    /// one of the variables Codex sets for a thread's command, CODEX_SESSION_ID and CODEX_THREAD_ID, is
+    /// missing or is no id, a command given neither is refused. The machine's commands are no agent's, and
+    /// act as in any other shell: `admin`, `daemon`, `init`, `project` and `ui`.
     /// A command the fwd plugin stamped with a Claude Code agent (FWD_CLAUDE_SESSION and
     /// FWD_CLAUDE_AGENT), and a hook's command given `--format hook` with the hook's JSON on standard
     /// input, acts as the principal bound to that agent instead: there FWD_AS is not read, and --as is
@@ -2954,7 +2957,8 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     let hooked = if format == Format::Hook { claude_code::hook_ids_here()? } else { None };
     let (hook, thread_hook) = (hooked.is_some(), hooked.as_ref().is_some_and(claude_code::AgentIds::is_own_thread));
     let words = command_words(&matches).0;
-    let carried = CarriedAgent::of_this_command(hooked, &words)?;
+    let names_a_session = matches!(&cli.command, Command::Context { session: Some(_), .. });
+    let carried = CarriedAgent::of_this_command(hooked, &words, cli.act_as.is_none() && !names_a_session)?;
     // What an agent holds is read in every project, from any directory (`fwd context`): a Claude Code
     // agent's, and a Codex thread's where its command names nobody to act as. One that does reads for the
     // principal it names, in the project it runs in, as every other command does.

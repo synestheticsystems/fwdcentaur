@@ -3,15 +3,17 @@
 //! the two commands by which a thread gets a principal, and the commands that are no thread's. Where a
 //! command is given a name to act as, or is no thread's, it is held to answer, to the byte, as the same
 //! command run from a shell without the variables, but for what the thread is told of itself (told.rs).
-//! What a command given no name meets while the thread is no principal at work is in bare.rs, and what a
-//! thread's own `fwd context` shows in context.rs, and what its command given `--format hook` does in
-//! hook.rs. Each test runs the CLI against a scratch daemon of its own, which hosts two projects, alpha and beta, that the person
-//! `tester` made. The same threads at the daemon's MCP endpoint are in mcp.rs.
+//! What a command given no name meets while the thread is no principal at work is in bare.rs, what a
+//! thread's own `fwd context` shows in context.rs, what its command given `--format hook` does in hook.rs,
+//! and what a shell that names but half a thread is refused in half.rs. Each test runs the CLI against a
+//! scratch daemon of its own, which hosts two projects, alpha and beta, that the person `tester` made. The
+//! same threads at the daemon's MCP endpoint are in mcp.rs.
 
 mod bare;
 mod context;
 #[path = "../common/environment.rs"]
 mod environment;
+mod half;
 mod hook;
 mod told;
 
@@ -528,27 +530,19 @@ fn a_thread_does_not_name_itself_a_second_lead_of_its_session() -> Result<()> {
     Ok(())
 }
 
-/// What is no thread's command runs as if the variables were not there, though a principal is bound to
-/// the thread they name: one variable without the other, a value that is no id, and both in a Claude
-/// Code session.
+/// In a Claude Code session a command runs as if the variables were not there, though a principal is bound
+/// to the thread they name, and though they name but half of one.
 #[test]
-fn half_a_thread_and_a_thread_inside_claude_code_are_not_recognized() -> Result<()> {
+fn a_thread_inside_claude_code_is_not_recognized() -> Result<()> {
     let s = Scratch::new()?;
     s.json(&s.alpha, &shell(ROOT, ROOT), &["principal", "add", "lead-zed", "--role", "lead"])?;
-    let no_id = format!("{ROOT} ");
-    for env in [
-        vec![("CODEX_SESSION_ID", ROOT)],
-        vec![("CODEX_THREAD_ID", ROOT)],
-        vec![("CODEX_SESSION_ID", ROOT), ("CODEX_THREAD_ID", "")],
-        vec![("CODEX_SESSION_ID", no_id.as_str()), ("CODEX_THREAD_ID", ROOT)],
-    ] {
-        assert_eq!(s.whoami(&s.alpha, &env)?, (json!("tester"), Value::Null), "{env:?}");
-    }
     let inside = [("CLAUDE_CODE_SESSION_ID", "c-1")];
     for args in READS {
         s.same_from(&s.alpha, shell(ROOT, ROOT), &inside, args)?;
     }
-    assert_eq!(s.whoami(&s.alpha, &[&inside[..], &shell(ROOT, ROOT)].concat())?, (json!("tester"), Value::Null));
+    for thread in [&shell(ROOT, ROOT)[..], &[("CODEX_THREAD_ID", ROOT)]] {
+        assert_eq!(s.whoami(&s.alpha, &[&inside[..], thread].concat())?, (json!("tester"), Value::Null));
+    }
     // What Claude Code sets is the sign of its session, be it an id or not.
     for no_id in [OsStr::new("no id/at all"), OsStr::from_bytes(b"\xff")] {
         let out = s

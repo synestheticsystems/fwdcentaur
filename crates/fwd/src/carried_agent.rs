@@ -40,7 +40,14 @@ impl CarriedAgent {
     /// in, for a command that is an agent's ([`NOT_FOR_AN_AGENT`]). In a Claude Code session no Codex
     /// thread is looked for: each harness can be started from the other's shell, the environment does
     /// not tell which is inside, and there a command that carries no stamp is the session's.
-    pub fn of_this_command(hook: Option<claude_code::AgentIds>, words: &str) -> Result<Option<CarriedAgent>> {
+    ///
+    /// A shell that says but half of the thread it is fails a command that `asks_who_runs_it`, which would
+    /// otherwise act as the person (docs/DECISIONS.md, D141); any other runs there as in a shell of no thread.
+    pub fn of_this_command(
+        hook: Option<claude_code::AgentIds>,
+        words: &str,
+        asks_who_runs_it: bool,
+    ) -> Result<Option<CarriedAgent>> {
         let attested = match hook {
             Some(ids) => Some(ids),
             None => claude_code::agent_ids::stamped_here()?,
@@ -52,7 +59,11 @@ impl CarriedAgent {
         if no_agents || claude_code::agent_ids::in_a_session() {
             return Ok(None);
         }
-        Ok(codex::shell::thread_here().map(CarriedAgent::Codex))
+        match codex::shell::thread_here() {
+            Ok(thread) => Ok(thread.map(CarriedAgent::Codex)),
+            Err(half) if asks_who_runs_it => Err(half),
+            Err(_) => Ok(None),
+        }
     }
 
     /// The agent's subject, and the key of its session where its harness gives the session one, as the

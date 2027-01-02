@@ -5,7 +5,8 @@
 //! process running as the same user sets them as easily as it runs `fwd --as`. So a typed `--as` is
 //! not held against the thread's own principal, as it is against a stamped agent's: `--as` and FWD_AS
 //! name whom the command acts as, as in any other shell, and a command given neither is the thread's
-//! ([`here`]): it acts as the principal bound to the thread, and as no one while none is.
+//! ([`here`]): it acts as the principal bound to the thread, and as no one while none is. Where the shell
+//! names but half a thread, a command given neither is refused ([`from_env`]).
 //!
 //! A Codex thread has no session key (`fwd_core::session_key`): no conversation is recorded for it,
 //! and no principal is moved to its subject.
@@ -18,7 +19,7 @@ pub(crate) mod told;
 use super::{refuse_split, ISSUER};
 use crate::carried_agent::{with_its_own_way_out, AgentHere};
 use crate::{principal_json, Command, PrincipalCommand};
-use anyhow::Result;
+use anyhow::{bail, Result};
 use fwd_core::ops;
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::subject::{self, Agent};
@@ -35,17 +36,35 @@ const THREAD_VAR: &str = "CODEX_THREAD_ID";
 /// itself, once the principal that would split it in two has retired ([`refuse_split`]).
 const RUNS_IT_AGAIN: &str = "runs this same command again, which gives it one under this session";
 
-/// The thread whose shell this command was typed in, from this process's environment ([`from_env`]).
-pub fn thread_here() -> Option<Agent> {
-    let var = |name: &str| std::env::var(name).ok();
+/// The thread whose shell this command was typed in, from this process's environment ([`from_env`]). A
+/// value that is no text is read as one that is no id, never as none.
+pub fn thread_here() -> Result<Option<Agent>> {
+    let var = |name: &str| std::env::var_os(name).map(|value| value.to_string_lossy().into_owned());
     from_env(var(SESSION_VAR).as_deref(), var(THREAD_VAR).as_deref())
 }
 
 /// The thread whose shell runs a command, given the values of [`SESSION_VAR`] and [`THREAD_VAR`], by
-/// the subject the daemon's MCP endpoint gives it. None unless both are ids a subject can hold: what
-/// one of them alone names is no thread, and the command runs as in any other shell.
-fn from_env(session: Option<&str>, thread: Option<&str>) -> Option<Agent> {
-    ISSUER.agent(session?, thread?).ok()
+/// the subject the daemon's MCP endpoint gives it (an empty value counts as unset): none when neither is
+/// set, and refused when only one is, or when either is no id a subject can hold, since Codex always sets
+/// both, and no command should act as the person because fwd could read but half of the thread that runs it.
+fn from_env(session: Option<&str>, thread: Option<&str>) -> Result<Option<Agent>> {
+    let [session, thread] = [session, thread].map(|value| value.filter(|value| !value.is_empty()));
+    let is = |name: &str, value: Option<&str>| match value {
+        None => format!("{name} is not set"),
+        Some(value) if subject::valid_id(value) => format!("{name} is set"),
+        Some(_) => format!("{name} is set to what is no id (1 to 128 letters, digits, `.`, `_` and `-`)"),
+    };
+    match (session, thread) {
+        (None, None) => Ok(None),
+        (Some(session), Some(thread)) if [session, thread].into_iter().all(subject::valid_id) => {
+            ISSUER.agent(session, thread).map(Some)
+        }
+        _ => bail!(
+            "{SESSION_VAR} and {THREAD_VAR} name the Codex thread whose shell a command is typed in, and Codex sets both: here {}, and {}, so fwd cannot tell which thread runs this command. Set both, or neither, or give `--as <name>`, which says whom the command acts as",
+            is(SESSION_VAR, session),
+            is(THREAD_VAR, thread)
+        ),
+    }
 }
 
 /// `thread`, whose subject is `subject`, as `command`, typed in its shell with a principal named by `--as`
@@ -120,22 +139,35 @@ mod tests {
 
     #[test]
     fn a_command_is_a_threads_where_both_variables_hold_an_id() {
-        let root = from_env(Some("s1"), Some("s1")).expect("a thread");
+        let thread = |session, thread| from_env(Some(session), Some(thread)).expect("ids").expect("a thread");
+        let root = thread("s1", "s1");
         assert_eq!(root.to_string(), "codex:s1/s1");
         assert!(root.is_own_thread());
-        let spawned = from_env(Some("s1"), Some("t2")).expect("a thread");
+        let spawned = thread("s1", "t2");
         assert_eq!(spawned.to_string(), "codex:s1/t2");
         assert!(!spawned.is_own_thread());
-        for (session, thread) in [
-            (None, None),
-            (Some("s1"), None),
-            (None, Some("t2")),
-            (Some(""), Some("t2")),
-            (Some("s1"), Some("")),
-            (Some("s/1"), Some("t2")),
-            (Some("s1"), Some("t 2")),
+        for (session, thread) in [(None, None), (Some(""), None), (None, Some("")), (Some(""), Some(""))] {
+            assert_eq!(from_env(session, thread).expect("no thread"), None, "{session:?} {thread:?}");
+        }
+    }
+
+    /// One variable without the other, or with what no subject can hold, is refused, with what each holds.
+    #[test]
+    fn half_a_thread_is_refused_with_which_half_is_there() {
+        let (set, unset, no_id) =
+            ("is set", "is not set", "is set to what is no id (1 to 128 letters, digits, `.`, `_` and `-`)");
+        for (session, thread, of_session, of_thread) in [
+            (Some("s1"), None, set, unset),
+            (None, Some("t2"), unset, set),
+            (Some(""), Some("t2"), unset, set),
+            (Some("s1"), Some(""), set, unset),
+            (Some("s/1"), Some("t2"), no_id, set),
+            (Some("s1"), Some("t 2"), set, no_id),
+            (Some("s\u{fffd}"), None, no_id, unset),
         ] {
-            assert_eq!(from_env(session, thread), None, "{session:?} {thread:?}");
+            let why = from_env(session, thread).expect_err("half a thread").to_string();
+            let says = format!("here CODEX_SESSION_ID {of_session}, and CODEX_THREAD_ID {of_thread}, so fwd cannot");
+            assert!(why.contains(&says), "{session:?} {thread:?}: {why}");
         }
     }
 }
