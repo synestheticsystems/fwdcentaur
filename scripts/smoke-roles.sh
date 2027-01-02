@@ -56,7 +56,9 @@ check "the project's mark, the page's favicon, is served with its type" "$(curl 
 check "no other site may frame the page" "$(curl -sI "$U/" | tr -d '\r' | grep -ciE "^(x-frame-options: DENY|content-security-policy: frame-ancestors 'none')$")" "2"
 check "a page from another origin is refused" "$(curl -s -o /dev/null -w '%{http_code}' -H 'Origin: https://evil.example' "$U/health")" "403"
 check "a rebinding page's host is refused" "$(curl -s -o /dev/null -w '%{http_code}' -H "Host: evil.example:$PORT" "$U/health")" "403"
-check "health names no project" "$(curl -s "$U/health" | j "','.join(sorted(d))")" "bind,build,instance_id,ok,pid,started"
+check "health names no project" "$(curl -s "$U/health" | j "','.join(sorted(d))")" "bind,build,instance_id,ok,pid,search,started"
+# What it says of search is fixed words, a time, a count, and the names of what the build holds: the keys are held here, so that one more is looked at before it is let in.
+check "nor does what health says of search" "$(curl -s "$U/health" | j "';'.join(','.join(sorted(part)) for part in (d['search'], d['search']['words'], d['search']['vectors']))")" "embedder,vector_index,vectors,words;last_level_ms,level,reason,unreadable;level,reason"
 check "stop from a page of another origin is refused" "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://evil.example' "$U/stop")" "403"
 check "the daemon still runs after that" "$(curl -s -o /dev/null -w '%{http_code}' "$U/health")" "200"
 check "there is no socket at /ws" "$(curl -s -o /dev/null -w '%{http_code}' "$U/ws")" "404"
