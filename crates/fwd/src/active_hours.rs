@@ -1,6 +1,6 @@
 //! What a command of an agent does before its own work, once its project and its agent's session are
 //! found: it opens the hour it runs in as an active one of the agent's session
-//! (`fwd_core::active_hours`). The command line and the daemon's MCP endpoint do it where they run a
+//! (`fwd_core::active_hours`). The command line and an MCP endpoint do it where they run a
 //! command as its caller (`crate::run_as_caller`), and an agent's `fwd context`, which leaves before that,
 //! where it reads (`crate::agent_context::for_agent`). The hours from before any was opened are written
 //! by a command of their own, `fwd admin record-past-hours`.

@@ -1,4 +1,4 @@
-//! The tools the daemon's MCP endpoint offers, made from the CLI's own grammar (`crate::Cli`) so
+//! The tools fwd's MCP endpoint offers, made from the CLI's own grammar (`crate::Cli`) so
 //! that the two cannot drift: each tool is a CLI command, named by its words joined with `_`
 //! (`task create` is `task_create`), whose properties are the command's arguments under their
 //! long names (`--done-when` is `done_when`) or, for a positional one, its name in the grammar,
