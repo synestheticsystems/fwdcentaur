@@ -350,7 +350,7 @@ async fn handle(node: &NodeGraph, event: Event, statuses: &mut Statuses) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::start;
+    use crate::services::{start, EarlyLock};
     use ankurah::policy::DEFAULT_CONTEXT;
     use ankurah::LiveQuery;
     use ankurah_storage_sqlite::SqliteStorageEngine;
@@ -1017,7 +1017,7 @@ mod tests {
         let waiting = ops::create_task(&alpha, daniel, spec).await?;
         ops::assign(&alpha, daniel, waiting, Some(alice)).await?;
         let node = NodeGraph::new(ctx.clone());
-        let _routing = start(node.clone()).await?;
+        let _routing = start(node.clone(), EarlyLock::default()).await?;
         let made_before = node.all::<NotificationView>().await?.len();
         let (mut alices, _query, _guard) = arrivals(&alpha, alice)?;
 
@@ -1051,7 +1051,7 @@ mod tests {
         let spec = CreateTask { title: "Name the page".into(), ..Default::default() };
         let task = ops::create_task(&graph, omar, spec).await?;
         ops::assign(&graph, omar, task, Some(bob)).await?;
-        let _routing = start(node.clone()).await?;
+        let _routing = start(node.clone(), EarlyLock::default()).await?;
         let (mut bobs, bobs_query, _bobs_guard) = arrivals(&graph, bob)?;
         let (mut iness, iness_query, _iness_guard) = arrivals(&graph, ines)?;
         // What comes before a query has its first results is among them, and not heard as an arrival.

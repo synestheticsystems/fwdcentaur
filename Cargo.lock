@@ -1644,6 +1644,7 @@ dependencies = [
  "dirs",
  "fs4",
  "fwd-core",
+ "fwd-search",
  "include_dir",
  "libc",
  "local-ip-address",

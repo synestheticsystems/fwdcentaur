@@ -48,6 +48,7 @@ use fwd_core::durable;
 use fwd_core::project::{self, Checkout, Index, NamedProject, Paths};
 use fwd_core::project_graph::{NodeGraph, ProjectGraph};
 use fwd_core::store_signpost::{FolderState, StoreSignpost, MOVE_THEM};
+use fwd_search::Keeper;
 use include_dir::{include_dir, Dir};
 use other_generation::ClientOfAnotherGeneration;
 use rmcp::service::RequestContext;
@@ -74,7 +75,7 @@ use crate::mcp::{
     self,
     caller::{Caller, Thread},
 };
-use crate::services;
+use crate::services::{self, EarlyLock};
 use crate::BUILD;
 
 #[derive(Clone)]
@@ -226,24 +227,45 @@ struct DaemonNode {
     /// A context on the node, from which each hosted project's graph is made.
     ctx: NodeContext,
     socket: Socket,
-    _services: services::Services,
+    services: services::Services,
     _node: Node<SqliteStorageEngine, PermissiveAgent>,
 }
 
 impl DaemonNode {
     /// Opens the node over `store` (made on first use), with the Commons' components that fwd writes
     /// bound on it (`fwd_core::durable`), starts the daemon's services over every project's records in
-    /// it, and readies the socket clients join it through. Runs under the lifetime lock.
-    async fn open(store: SqliteStorageEngine) -> Result<DaemonNode> {
+    /// it, and readies the socket clients join it through. Runs under the lifetime lock, of a daemon with
+    /// the folders `paths`.
+    async fn open(store: SqliteStorageEngine, paths: &Paths) -> Result<DaemonNode> {
         let node = durable::open(store).await?;
         let ctx = node.context_async(DEFAULT_CONTEXT).await?;
-        let services = services::start(NodeGraph::new(ctx.clone())).await.context("starting the daemon's services")?;
+        let services = services::start(NodeGraph::new(ctx.clone()), EarlyLock::tried(paths));
+        let services = services.await.context("starting the daemon's services")?;
+        Ok(DaemonNode::over(node, ctx, services))
+    }
+
+    /// The daemon's node once its `services` have started, with the socket clients join it through.
+    fn over(
+        node: Node<SqliteStorageEngine, PermissiveAgent>,
+        ctx: NodeContext,
+        services: services::Services,
+    ) -> DaemonNode {
         let upgrade = WebsocketServer::new(node.clone()).route_handler();
         let socket: Socket = Box::new(move |req| {
             let upgrade = upgrade.clone();
             Box::pin(async move { upgrade.call(req, ()).await })
         });
-        Ok(DaemonNode { ctx, socket, _services: services, _node: node })
+        DaemonNode { ctx, socket, services, _node: node }
+    }
+}
+
+/// Tells search to begin nothing more as it is dropped, which it is on every way out of [`serve`]. The drop of
+/// the node would come too late: a socket that was upgraded keeps the node until the runtime is gone.
+struct StopsSearch(Arc<DaemonNode>);
+
+impl Drop for StopsSearch {
+    fn drop(&mut self) {
+        self.0.services.search().stop();
     }
 }
 
@@ -314,7 +336,7 @@ pub async fn serve(paths: Paths) -> Result<()> {
     dev_runner.starting();
 
     let store = SqliteStorageEngine::open(paths.store_path()).await.context("opening the daemon's store")?;
-    let node = Arc::new(DaemonNode::open(store).await?);
+    let node = Arc::new(DaemonNode::open(store, &paths).await?);
     // After the node is over the store, so that the signpost never leads to a store that is not there or
     // that no node opens. A start cut short in between leaves a store without its signpost, which the
     // next start mends.
@@ -344,7 +366,7 @@ pub async fn serve(paths: Paths) -> Result<()> {
 
     let hosted = projects.len();
     let open = open_projects(&projects);
-    let state = AppState::new(&paths, info.clone(), node, projects, dev_runner.clone());
+    let state = AppState::new(&paths, info.clone(), node.clone(), projects, dev_runner.clone());
     let shutdown = state.shutdown.clone();
     let app = router(state);
 
@@ -361,6 +383,11 @@ pub async fn serve(paths: Paths) -> Result<()> {
         Bind::Lan => "every interface",
     };
     info!("daemon listening on {address}, port {port}, for {hosted} project(s)");
+
+    // Only now, since what search does first may take long on a large store, and a command waits for the daemon to
+    // answer.
+    node.services.search().keep(&paths, Keeper { instance_id: info.instance_id.clone() });
+    let stops_search = StopsSearch(node);
 
     let result = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(async move {
@@ -380,6 +407,7 @@ pub async fn serve(paths: Paths) -> Result<()> {
             }
         })
         .await;
+    drop(stops_search);
     let _ = std::fs::remove_file(paths.port_file());
     dev_runner.clear();
     info!("daemon exiting");
@@ -666,6 +694,7 @@ async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
         "started": state.info.started,
         "bind": state.info.bind,
         "build": BUILD,
+        "search": state.node.services.search().stands(),
     }))
 }
 
@@ -985,6 +1014,7 @@ const NOT_BUILT: &str = "<!doctype html><meta charset='utf-8'><title>fwd</title>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::standing_queries::{rows_of, Asked};
     use axum::body::Body;
     use axum::extract::connect_info::MockConnectInfo;
     use axum::http::request::Builder;
@@ -1000,11 +1030,19 @@ mod tests {
 
     /// The state of a daemon that hosts no project, over a store in memory.
     pub(super) async fn state(dir: &Path, bind: Bind) -> AppState {
-        let paths = Paths { runtime_dir: dir.join("run"), data_dir: dir.join("data") };
+        let store = SqliteStorageEngine::open_in_memory().await.expect("a store in memory");
+        state_over(dir, bind, DaemonNode::open(store, &paths_in(dir)).await.expect("the daemon's node"))
+    }
+
+    fn paths_in(dir: &Path) -> Paths {
+        Paths { runtime_dir: dir.join("run"), data_dir: dir.join("data") }
+    }
+
+    /// The state of a daemon that hosts no project, over `node`.
+    fn state_over(dir: &Path, bind: Bind, node: DaemonNode) -> AppState {
+        let paths = paths_in(dir);
         let info = PortFile { port: PORT, pid: std::process::id(), instance_id: "test".into(), started: 0, bind };
         let dev_runner = dev_runner::Entry::new(Some(dir.join("dev-runner")), &paths.data_dir);
-        let store = SqliteStorageEngine::open_in_memory().await.expect("a store in memory");
-        let node = DaemonNode::open(store).await.expect("the daemon's node");
         AppState::new(&paths, Arc::new(info), Arc::new(node), BTreeMap::new(), Arc::new(dev_runner))
     }
 
@@ -1035,6 +1073,37 @@ mod tests {
     /// takes at once.
     async fn asked_to_stop(state: &AppState) -> bool {
         tokio::time::timeout(Duration::from_millis(20), state.shutdown.notified()).await.is_ok()
+    }
+
+    /// Search runs, and ends once what `serve` holds for it is dropped, though the node lives on, as it does while a
+    /// socket is open. `/health` tells of it meanwhile.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn search_ends_with_what_serve_holds_for_it_and_not_with_the_node() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let free = fs4::available_space(dir.path())?;
+        assert!(free >= 1 << 30, "search needs 1 GiB free on the disk of {}: {free} bytes are", dir.path().display());
+        let state = state(dir.path(), Bind::Loopback).await;
+        let (paths, node) = (state.paths.clone(), state.node.clone());
+        let app = app(state, THIS_MACHINE);
+        let words =
+            async || json(send(&app, request(Method::GET, "/health", HERE)).await).await["search"]["words"].clone();
+        assert_eq!(words().await["level"], "not_open_yet");
+
+        node.services.search().keep(&paths, Keeper { instance_id: "test".into() });
+        let stops_search = StopsSearch(node.clone());
+        // The minute only detects what never comes.
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while words().await["level"] != "current" {
+            assert!(Instant::now() < deadline, "the words are level: {}", words().await);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(try_lock(&paths.search_lock())?.is_none(), "search holds its folder");
+        drop(stops_search);
+        while try_lock(&paths.search_lock())?.is_none() {
+            assert!(Instant::now() < deadline, "search lets its folder go");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        Ok(())
     }
 
     #[tokio::test]
@@ -1079,6 +1148,78 @@ mod tests {
             );
         }
         assert_eq!(answer(from_here, list()).await, StatusCode::OK);
+    }
+
+    /// What the MCP tool `tool` answers the Codex thread `thread` with, called with `args` in the project
+    /// relay.
+    async fn called(app: &Router, thread: &str, tool: &str, mut args: serde_json::Value) -> serde_json::Value {
+        args["project"] = "relay".into();
+        let mut meta = serde_json::json!({ "threadId": thread, "sessionId": thread });
+        meta[mcp::caller::TURN_METADATA] = serde_json::json!({ "thread_id": thread, "session_id": thread });
+        let params = serde_json::json!({ "name": tool, "arguments": args, "_meta": meta });
+        let call = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params });
+        let request = request(Method::POST, "/mcp", HERE)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .body(Body::from(call.to_string()))
+            .expect("a request");
+        let answer = json(app.clone().oneshot(request).await.expect("the router answers")).await;
+        let result = &answer["result"]["structuredContent"]["result"];
+        assert!(!result.is_null(), "{tool} answers: {answer}");
+        result.clone()
+    }
+
+    async fn json(response: Response) -> serde_json::Value {
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.expect("the answer's body");
+        serde_json::from_slice(&body).expect("the answer is JSON")
+    }
+
+    /// The daemon's standing query of scopes never holds its rows, so its services start once the wait for
+    /// them has passed. It answers the health check as an ordinary daemon does; and over MCP, in a project
+    /// it hosts, one thread takes a task, another comments on it, and the comment's notification is in the
+    /// first one's inbox.
+    #[tokio::test]
+    async fn a_daemon_whose_query_of_scopes_never_holds_its_rows_does_all_that_an_ordinary_one_does() -> Result<()> {
+        const TIDE: &str = "019a0000-0000-7000-8000-0000000000a1";
+        const SAM: &str = "019a0000-0000-7000-8000-0000000000b2";
+        // Each minute only detects what never comes.
+        const MINUTE: Duration = Duration::from_secs(60);
+        let node = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+        let ctx = node.context_async(DEFAULT_CONTEXT).await?;
+        let records = NodeGraph::new(ctx.clone());
+        let asked = Asked::of(&records)?;
+        let intentions = rows_of(&asked.intentions);
+        let settled = asked.settled(std::future::pending(), intentions, Duration::from_millis(50));
+        let queries = tokio::time::timeout(MINUTE, settled).await??;
+        assert!(queries.unready().iter().any(|(records, _)| *records == "scopes"), "{:?}", queries.unready());
+        let services = services::Services::start(records, queries, EarlyLock::default()).await?;
+        let dir = tempfile::tempdir()?;
+        let state = state_over(dir.path(), Bind::Loopback, DaemonNode::over(node, ctx, services));
+        state.paths.ensure()?;
+        let relay = NamedProject { id: Uuid::new_v4(), name: "relay".into() };
+        let slot = open_slot(&state.paths, &state.node, relay.clone()).await;
+        state.projects.write().expect("projects lock").insert(relay.id, slot);
+        let late = app(state, THIS_MACHINE);
+
+        let elsewhere = tempfile::tempdir()?;
+        let ordinary = app(self::state(elsewhere.path(), Bind::Loopback).await, THIS_MACHINE);
+        let health = || request(Method::GET, "/health", HERE);
+        assert_eq!(json(send(&late, health()).await).await, json(send(&ordinary, health()).await).await);
+
+        let made = called(&late, TIDE, "task_create", serde_json::json!({ "title": "Cap the backoff" })).await;
+        let task = &made["record"]["id"];
+        called(&late, TIDE, "task_start", serde_json::json!({ "id": task })).await;
+        called(&late, SAM, "comment", serde_json::json!({ "first": task, "text": "At 30 seconds?" })).await;
+        let deadline = Instant::now() + MINUTE;
+        loop {
+            let inbox = called(&late, TIDE, "inbox", serde_json::json!({ "unread": true })).await;
+            if inbox.as_array().into_iter().flatten().any(|n| n["type"] == "task_commented") {
+                break;
+            }
+            assert!(Instant::now() < deadline, "no one was told of the comment: {inbox}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Ok(())
     }
 
     #[tokio::test]
