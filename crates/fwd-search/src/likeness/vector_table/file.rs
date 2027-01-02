@@ -8,7 +8,7 @@ pub(super) mod row;
 
 use super::error::VectorTableError;
 use super::Opening;
-use crate::keeping::derived_file::{self, says_that_the_file_is_damaged, Found};
+use crate::keeping::derived_file::{self, Found};
 use crate::keeping::only_filler::OnlyFiller;
 use fwd_core::search_contract::modules::embedder::Fingerprint;
 use layout::{Layout, NotCarriedOver, THIS_BUILDS};
@@ -91,12 +91,12 @@ fn bring_in_order(
     Ok((held, Opening { emptied_of, rows_dropped }))
 }
 
+/// Carries the file over. Only what would stop it whenever it was tried is told as a table that could not be carried
+/// over, with what to do to go on without its vectors. Of a lock or a full disk nobody is to delete a file.
 fn carry_over(tx: &Transaction<'_>, path: &Path, layout: &Layout, found: i32) -> Result<(), VectorTableError> {
     layout.carry_over(tx, found).map_err(|why| match why {
-        NotCarriedOver::Sqlite(source) if says_that_the_file_is_damaged(&source) => {
-            VectorTableError::of_sqlite(path, source)
-        }
-        why => {
+        NotCarriedOver::Sqlite(source) => VectorTableError::of_sqlite(path, source),
+        NotCarriedOver::NoStep | NotCarriedOver::NotWhole { .. } | NotCarriedOver::Statement(_) => {
             let (path, built) = (path.to_path_buf(), layout.version);
             VectorTableError::NotCarriedOver { path, found, built, why: why.to_string() }
         }
