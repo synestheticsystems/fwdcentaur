@@ -1,4 +1,4 @@
-//! New stores that the tests look into, by plain SQLite and through a node of Ankurah 0.10.2.
+//! New stores that the tests look into, by plain SQLite and through a node of Ankurah 0.10.3.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
