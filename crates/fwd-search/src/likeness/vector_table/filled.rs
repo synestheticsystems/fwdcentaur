@@ -170,11 +170,30 @@ mod tests {
         conn.pragma_update_and_check(None, "max_page_count", pages, |_| Ok(()))?;
 
         let many: Vec<_> = (0..1_000).map(|n| task(&format!("task-{n:04}"), &SOUND)).collect::<Result<_, _>>()?;
-        let failed = table.put(&many).map_err(|error| error.to_string());
+        let failed = table.put(&many);
         let sentence = format!("the table of vectors {} could not be read or written", scratch.path.display());
-        assert!(failed.as_ref().is_err_and(|error| error.starts_with(&sentence)), "{failed:?}");
+        let Err(VectorIndexError::NoRoom { what, .. }) = failed else { panic!("it came to {failed:?}") };
+        assert!(what.starts_with(&sentence), "{what}");
         assert_eq!(scratch.in_the_file()?, before, "none of the many is there");
         assert_eq!(table.held()?.len(), 1, "and the table goes on");
+        Ok(())
+    }
+
+    /// As SQLite itself gives the two: of a file that it may only read, and of one that it may not open.
+    #[test]
+    fn a_write_and_an_opening_that_the_system_refuses_say_so() -> Tested {
+        let scratch = ScratchTable::new()?;
+        let mut table = scratch.open(&model("counts", 1));
+        let conn = table.file.as_ref().map(|file| &file.conn).map_err(|why| why.to_string())?;
+        conn.pragma_update(None, "query_only", true)?;
+        let refused = table.put(&[task("task-a", &SOUND)?]);
+        assert!(matches!(refused, Err(VectorIndexError::RefusedByTheSystem { .. })), "{refused:?}");
+
+        let scratch = ScratchTable::new()?;
+        std::fs::create_dir(&scratch.path)?;
+        let table = scratch.open(&model("counts", 1));
+        let refused = table.asks().vector_of("task-a", &model("counts", 1).fingerprint);
+        assert!(matches!(refused, Err(VectorIndexError::RefusedByTheSystem { .. })), "{refused:?}");
         Ok(())
     }
 
