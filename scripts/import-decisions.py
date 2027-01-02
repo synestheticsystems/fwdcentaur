@@ -34,6 +34,13 @@ FWD = os.environ.get("FWD", "fwd")
 WORK = pathlib.Path.cwd()
 FILER = "claude"
 
+# The environment `fwd` runs in here: this one, without what names an agent or its session, in Claude
+# Code or in Codex. The script acts for the person who runs it, and says with `--as` whom it files
+# as; from an agent's shell, a command with no `--as` would be that agent's, and not the person's.
+NAMES_AN_AGENT = {"FWD_CLAUDE_SESSION", "FWD_CLAUDE_AGENT", "FWD_CLAUDE_APP_SESSION",
+                  "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID"}
+ENVIRONMENT = {name: value for name, value in os.environ.items() if name not in NAMES_AN_AGENT}
+
 # An area only when exactly one area's words appear in the title, as whole words.
 AREAS = {
     "architecture": ["architecture", "daemon", "node", "extension", "model", "models", "multi-model", "transport",
@@ -54,7 +61,7 @@ def area_of(title):
 
 def fwd(*args, as_=None):
     cmd = [FWD, "--format", "json", "--project", str(WORK)] + (["--as", as_] if as_ else []) + list(args)
-    out = subprocess.run(cmd, cwd=WORK, capture_output=True, text=True)
+    out = subprocess.run(cmd, cwd=WORK, env=ENVIRONMENT, capture_output=True, text=True)
     if out.returncode != 0:
         raise SystemExit(f"{' '.join(cmd[:8])} ...\n{out.stderr}")
     return json.loads(out.stdout) if out.stdout.strip() else None
