@@ -20,8 +20,10 @@ type Tool = (&'static str, fn(&str) -> Option<Vec<&str>>);
 const SUITES: &[Tool] =
     &[("crates/fwd-host/smoke.mjs", deleted_in_a_loop), ("extensions/vscode/.vscode-test.mjs", deleted_in_a_loop)];
 
-/// The tools that take out what names an agent or its session. Their caller chooses the rest.
-const SCRIPTS: &[Tool] = &[("scripts/import-decisions.py", left_out_of_a_set), ("scripts/smoke-roles.sh", unset)];
+/// The tools that take out what names an agent or its session, each with what else it takes out: the script
+/// that acts for the person who runs it takes out the name to act as too. Their caller chooses the rest.
+const SCRIPTS: &[(Tool, &[&str])] =
+    &[(("scripts/import-decisions.py", left_out_of_a_set), &["FWD_AS"]), (("scripts/smoke-roles.sh", unset), &[])];
 
 /// Those of the list that name no agent and no session: any other does, so that one added to the list is
 /// missing from the scripts until it is put there, or here.
@@ -40,11 +42,13 @@ fn deleted_in_a_loop(source: &str) -> Option<Vec<&str>> {
     body.trim_start().starts_with("delete ").then(|| quoted(list, "//"))
 }
 
-/// The names of the set a Python script leaves out of the environment it gives `fwd`.
+/// The names a Python script leaves out of the environment it gives `fwd`: those of its set, and those the
+/// line that leaves them out adds to it.
 fn left_out_of_a_set(source: &str) -> Option<Vec<&str>> {
     let (_, rest) = source.split_once("\nNAMES_AN_AGENT = {")?;
     let (list, rest) = rest.split_once('}')?;
-    rest.contains("if name not in NAMES_AN_AGENT").then(|| quoted(list, "#"))
+    let (_, added) = rest.split_once("if name not in NAMES_AN_AGENT")?;
+    Some([quoted(list, "#"), quoted(added.lines().next()?, "#")].concat())
 }
 
 /// The names a shell script unsets, on lines of their own.
@@ -60,16 +64,16 @@ fn each_tool_drops_every_name_of_its_caller() {
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let of_an_agent = |name: &&str| !OF_NO_AGENT.contains(name);
     let names_an_agent: Vec<&str> = environment::OF_THE_CALLER.iter().copied().filter(of_an_agent).collect();
+    let suites = SUITES.iter().map(|suite| (suite, environment::OF_THE_CALLER.to_vec()));
+    let scripts = SCRIPTS.iter().map(|(script, besides)| (script, [&names_an_agent, *besides].concat()));
     let mut missing = Vec::new();
-    for (tools, names) in [(SUITES, environment::OF_THE_CALLER), (SCRIPTS, &names_an_agent[..])] {
-        for (tool, dropped) in tools {
-            let source = std::fs::read_to_string(checkout.join(tool)).unwrap_or_else(|e| panic!("{tool}: {e}"));
-            let dropped =
-                dropped(&source).unwrap_or_else(|| panic!("{tool} keeps no list of names in the form this reads"));
-            missing.extend(
-                names.iter().filter(|name| !dropped.contains(name)).map(|name| format!("{tool} does not drop {name}")),
-            );
-        }
+    for ((tool, dropped), names) in suites.chain(scripts) {
+        let source = std::fs::read_to_string(checkout.join(tool)).unwrap_or_else(|e| panic!("{tool}: {e}"));
+        let dropped =
+            dropped(&source).unwrap_or_else(|| panic!("{tool} keeps no list of names in the form this reads"));
+        missing.extend(
+            names.iter().filter(|name| !dropped.contains(name)).map(|name| format!("{tool} does not drop {name}")),
+        );
     }
     assert!(missing.is_empty(), "of the names in crates/fwd/tests/common/environment.rs:\n{}", missing.join("\n"));
 }
