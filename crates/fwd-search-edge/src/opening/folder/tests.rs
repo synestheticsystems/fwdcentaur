@@ -94,11 +94,13 @@ fn of_a_link_in_its_folder_the_link_is_removed_and_not_what_it_leads_to() -> Res
 #[test]
 fn a_folder_that_holds_something_and_has_no_mark_is_refused_and_every_byte_stays() -> Result<(), Box<dyn Error>> {
     type Puts = fn(&Path) -> io::Result<()>;
-    let held: [Puts; 4] = [
+    let held: [Puts; 5] = [
         |folder| fs::write(folder.join("a file"), "kept"),
         // What an opening that went on would empty.
         |folder| fs::create_dir(folder.join(STORE)).and_then(|()| fs::write(folder.join("store/theirs"), "kept")),
         |folder| fs::write(folder.join("mark"), MARK_SAYS),
+        // On a disk that takes `A` and `a` for the same, the mark's path leads to this one.
+        |folder| fs::write(folder.join(MARK.to_uppercase()), "kept"),
         // No file, and so not the mark.
         |folder| fs::create_dir(folder.join(MARK)).and_then(|()| fs::write(folder.join(MARK).join("a"), "kept")),
     ];

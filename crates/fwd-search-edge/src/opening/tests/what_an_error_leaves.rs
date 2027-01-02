@@ -30,7 +30,7 @@ fn a_folder_that_this_process_has_no_right_to_stays_as_it_is() -> Result<(), Box
     let folder = filled_and_closed()?;
     let before = everything_in(folder.path())?;
     let has_the_rights = |mode| fs::set_permissions(folder.path(), fs::Permissions::from_mode(mode));
-    // It may read what is there and change nothing, or read the names alone and not look at the mark, or not even that.
+    // It may read what is there and change nothing, or read the names alone, or not even those.
     for mode in [0o500, 0o400, 0o000] {
         has_the_rights(mode)?;
         let error = refused(folder.path());

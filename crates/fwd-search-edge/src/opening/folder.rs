@@ -19,7 +19,7 @@ use crate::opening::OpeningError;
 use fwd_core::daemon::try_lock;
 use fwd_core::search_contract::modules::vector_index::NotGiven;
 use std::ffi::OsStr;
-use std::fs::{self, File, Metadata};
+use std::fs::{self, DirEntry, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -50,7 +50,8 @@ enum Stands {
 }
 
 impl Folder {
-    /// Takes the right to `folder`, and removes all that it holds but for its mark. That needs no room on the disk.
+    /// Takes the right to `folder`, and removes all that it holds but for its mark. That needs no room on the disk where
+    /// its lock file and the folder above it stand already, as they do after any earlier opening.
     pub fn emptied(folder: &Path) -> Result<Folder, OpeningError> {
         let name = folder.file_name().ok_or_else(|| OpeningError::NamesNoFolder(folder.to_owned()))?;
         // Without a slash at its end, by which the system would follow a link.
@@ -100,22 +101,31 @@ impl Folder {
 
     /// An error of the system here is an error, and never said to be a folder without its mark.
     fn what_stands_there(&self) -> io::Result<Stands> {
-        // Neither look follows a link, so one is no folder and no mark here.
-        let Some(there) = unless_it_is_gone(fs::symlink_metadata(&self.path))? else { return Ok(Stands::Nothing) };
+        // This follows no link, so one is no folder here.
+        let there = match fs::symlink_metadata(&self.path) {
+            Err(cause) if cause.kind() == io::ErrorKind::NotFound => return Ok(Stands::Nothing),
+            there => there?,
+        };
         if !there.is_dir() {
             return Ok(Stands::SomethingElse);
         }
-        if unless_it_is_gone(fs::symlink_metadata(self.path.join(MARK)))?.is_some_and(|mark| mark.is_file()) {
-            return Ok(Stands::AnIndexsFolder);
+        let mut stands = Stands::Nothing;
+        for entry in fs::read_dir(&self.path)? {
+            if is_the_mark(&entry?)? {
+                return Ok(Stands::AnIndexsFolder);
+            }
+            stands = Stands::SomethingElse;
         }
-        let holds_something = fs::read_dir(&self.path)?.next().transpose()?.is_some();
-        Ok(if holds_something { Stands::SomethingElse } else { Stands::Nothing })
+        Ok(stands)
     }
 
     /// Removes all that the folder holds but for its mark, by which the next opening goes on where this one is cut short.
     fn empty(&self) -> io::Result<()> {
         let holds = fs::read_dir(&self.path)?.collect::<io::Result<Vec<_>>>()?;
-        for entry in holds.into_iter().filter(|entry| entry.file_name() != MARK) {
+        for entry in holds {
+            if is_the_mark(&entry)? {
+                continue;
+            }
             if entry.file_type()?.is_dir() {
                 remove_folder(&entry.path())?;
             } else {
@@ -126,11 +136,10 @@ impl Folder {
     }
 }
 
-fn unless_it_is_gone(there: io::Result<Metadata>) -> io::Result<Option<Metadata>> {
-    match there {
-        Err(cause) if cause.kind() == io::ErrorKind::NotFound => Ok(None),
-        there => there.map(Some),
-    }
+/// Whether this is the mark: a file, and no link to one, whose name is the mark's to the letter. A path would find one in
+/// other letters too, on a disk that takes `A` and `a` for the same, and the folder would be emptied by somebody's file.
+fn is_the_mark(entry: &DirEntry) -> io::Result<bool> {
+    Ok(entry.file_name() == MARK && entry.file_type()?.is_file())
 }
 
 /// Removes a folder with all that it holds.
