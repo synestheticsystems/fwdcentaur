@@ -18,12 +18,12 @@ fn a_file_is_made_with_its_folder_and_laid_out_for_the_model() -> Tested {
 }
 
 #[test]
-fn the_file_is_filled_and_read_by_two_connections_that_wait_at_locks_and_one_only_reads() -> Tested {
+fn the_file_is_filled_and_read_by_two_connections_each_with_its_own_wait_at_a_lock_and_one_only_reads() -> Tested {
     let scratch = ScratchTable::new()?;
     let (file, reads) = open(&scratch.path, &model("counts", 1), OpenedBy::ABuildWithTheModel)?;
-    for conn in [&file.conn, &reads] {
-        let waits_ms: i64 = conn.pragma_query_value(None, "busy_timeout", |row| row.get(0))?;
-        assert_eq!(waits_ms, 5000);
+    for (conn, waits_ms, whose) in [(&file.conn, 5000, "the filler's"), (&reads, 250, "a search's")] {
+        let held: i64 = conn.pragma_query_value(None, "busy_timeout", |row| row.get(0))?;
+        assert_eq!(held, waits_ms, "{whose}");
     }
     let synchronous: i64 = file.conn.pragma_query_value(None, "synchronous", |row| row.get(0))?;
     assert_eq!(synchronous, 1, "NORMAL: it syncs at a checkpoint and not at each commit");
