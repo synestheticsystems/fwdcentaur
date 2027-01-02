@@ -14,11 +14,11 @@ pub(super) const WHOAMI: &str = "whoami";
 /// The CLI's full help for a tool's command, which the catalog's descriptions abridge.
 pub(super) const HELP: &str = "help";
 
-/// The commands that read what is the caller's own (`crate::reads_about_caller`), and so make the
-/// caller's principal on a thread's first call: `task list` with `mine`, `inbox` but for another
-/// principal's, `memory list` but with `all`, `context` and `session fading` but where they name a session,
-/// and the rest always, `inbox pop` because it writes too. A tool is annotated one way for all its calls, so
-/// a command stands here when any call of it makes a principal, though another only reads.
+/// The commands that have a form that reads what is the caller's own (`crate::reads_about_caller`), which makes
+/// the caller's principal where it is a thread's first call: `task next`; `task list` with `mine`; `memory
+/// list` without `all`; `inbox` and `inbox pop` where `for` names no principal; `context` and `session fading`
+/// where they name no session. A tool is annotated one way for all its calls, so one such form is enough, though
+/// another only reads. `inbox pop` writes in every form.
 const CALLER_READS: &[&str] =
     &["inbox", "inbox pop", "context", "task next", "task list", "memory list", "session fading"];
 
@@ -49,9 +49,9 @@ pub(super) struct LeftOutForPeople {
 ///
 /// - `task_next`'s `claim`, the one argument with which it writes, so that there it only reads: a tool
 ///   is annotated one way for all its calls, and a person claims a task with `task_start`;
-/// - the `session` by which `context` and `session_fading` read of another's: what a person may read of
-///   that is the hosted node's policy's to say, and the endpoint offers no such read before the policy says
-///   it. `memory_list`'s stays, since it is the caller's own.
+/// - the `session` of `context` and of `session_fading`, which names a session, the caller's own or another's:
+///   what a person may read of another's is the hosted node's policy's to say, and the endpoint offers no such
+///   read before the policy says it. `memory_list`'s stays: it is a switch, for the caller's own, and names none.
 const LEFT_OUT_FOR_PEOPLE: &[LeftOutForPeople] = &[
     LeftOutForPeople { words: "task next", argument: "claim", instead: "it only reads; claim a task with task_start" },
     LeftOutForPeople { words: "context", argument: "session", instead: "it reads what you hold yourself" },
@@ -112,7 +112,7 @@ pub(super) fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
         .with_annotations(ToolAnnotations::new().read_only(true)),
         Tool::new(
             HELP,
-            format!("The CLI's full help for a tool's command (`fwd <command> --help`): what each tool's short description leaves out. A command `fwd a b` that an answer names is the tool `a_b`. Each argument there is the tool's property of the same name; {not_taken} are not taken."),
+            format!("The CLI's full help for a tool's command (`fwd <command> --help`): what each tool's short description leaves out. A command `fwd a b` that an answer names is the tool `a_b`, if offered. Each argument there is the tool's property of the same name; {not_taken} are not taken."),
             object(json!({
                 "type": "object",
                 "properties": {"command": {"type": "string", "description": "A tool's name (task_create) or its CLI words (task create)"}},

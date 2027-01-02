@@ -509,7 +509,7 @@ mod tests {
     }
 
     /// An answer names commands and a caller has tools, so the catalog of each endpoint says how one is the
-    /// other, by the rule the tools are named by.
+    /// other, by the rule the tools are named by, and that not every command is one.
     #[test]
     fn the_help_tool_says_that_a_commands_words_are_its_tools_name() {
         assert_eq!(tools::tool_name("a b"), "a_b");
@@ -517,7 +517,10 @@ mod tests {
             let tools = Operations::new(endpoint, Arc::new(NoWake)).tools();
             let help = tools.iter().find(|tool| tool.name == HELP).expect("offered");
             let said = help.description.as_deref().unwrap_or_default();
-            assert!(said.contains(". A command `fwd a b` that an answer names is the tool `a_b`. "), "{said}");
+            assert!(
+                said.contains(". A command `fwd a b` that an answer names is the tool `a_b`, if offered. "),
+                "{said}"
+            );
         }
     }
 }
