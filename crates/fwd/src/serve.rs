@@ -220,30 +220,30 @@ impl Slot {
 type Socket = Box<dyn Fn(Request) -> Pin<Box<dyn Future<Output = Response> + Send>> + Send + Sync>;
 
 /// The daemon's one durable node, over the store that holds every project's records, the socket
-/// every project's clients join it through, and the one routing service, which tells whoever a
-/// change in any project concerns (docs/DECISIONS.md, D177).
+/// every project's clients join it through, and the daemon's services, one of each for every project
+/// (docs/DECISIONS.md, D177).
 struct DaemonNode {
     /// A context on the node, from which each hosted project's graph is made.
     ctx: NodeContext,
     socket: Socket,
-    _routing: services::Routing,
+    _services: services::Services,
     _node: Node<SqliteStorageEngine, PermissiveAgent>,
 }
 
 impl DaemonNode {
     /// Opens the node over `store` (made on first use), with the Commons' components that fwd writes
-    /// bound on it (`fwd_core::durable`), starts the routing service over every project's records in
+    /// bound on it (`fwd_core::durable`), starts the daemon's services over every project's records in
     /// it, and readies the socket clients join it through. Runs under the lifetime lock.
     async fn open(store: SqliteStorageEngine) -> Result<DaemonNode> {
         let node = durable::open(store).await?;
         let ctx = node.context_async(DEFAULT_CONTEXT).await?;
-        let routing = services::start(NodeGraph::new(ctx.clone())).await.context("starting the routing service")?;
+        let services = services::start(NodeGraph::new(ctx.clone())).await.context("starting the daemon's services")?;
         let upgrade = WebsocketServer::new(node.clone()).route_handler();
         let socket: Socket = Box::new(move |req| {
             let upgrade = upgrade.clone();
             Box::pin(async move { upgrade.call(req, ()).await })
         });
-        Ok(DaemonNode { ctx, socket, _routing: routing, _node: node })
+        Ok(DaemonNode { ctx, socket, _services: services, _node: node })
     }
 }
 
