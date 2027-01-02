@@ -17,15 +17,15 @@ mod read_only_tools;
 #[path = "common/records.rs"]
 mod records;
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use clock::early_in_an_hour;
 use fwd_core::anchoring::git;
 use fwd_core::daemon::{self, Autostart};
 use fwd_core::model::{ActiveHourView, AgentRole, PrincipalView};
 use fwd_core::ops;
 use fwd_core::project::{NamedProject, Paths};
-use read_only_tools::Sample;
-use records::{differing, records_but_active_hours};
+use read_only_tools::{CallersOwn, Sample};
+use records::{differing, records};
 use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorCode, RequestMetaObject};
 use rmcp::service::{RunningService, ServiceError};
 use rmcp::transport::StreamableHttpClientTransport;
@@ -998,62 +998,74 @@ async fn a_threads_first_call_of_an_hour_opens_it_for_its_session() -> Result<()
     Ok(())
 }
 
-/// Each tool the daemon marks read-only is called once by a thread that has a principal, whose stamp would
-/// show, and once by one that has none, whose principal would: no record of the store is changed or made but
-/// the active hour of the calling thread's session, and by what the endpoint answers of itself not that one
+/// Each tool the daemon marks read-only is called by a thread that has a principal, with something of its own
+/// for the tool to find, whose stamp or whose notification would show, and by one that has none, whose principal
+/// would: each time by a session that has run nothing in the hour, and then by the same one again. Of all the
+/// records of the store none is changed, and the one that is made is the present hour as an active one of the
+/// calling thread's session, by the first call alone, and by what the endpoint answers of itself not that one
 /// either.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tool_marked_read_only_writes_nothing_but_its_sessions_active_hour() -> Result<()> {
     let s = Scratch::new()?;
-    // Made by the one person of the project, whom routing tells nothing of what they did themselves, so that
-    // the daemon writes no notification while the tools are called.
-    let create = |args: &[&str]| Ok::<_, anyhow::Error>(made(&s.json(args)?));
-    let task = create(&["task", "create", "Retry on disconnect"])?;
-    let message = create(&["comment", &task, "By Friday."])?;
-    s.run(&["step", "add", &task, &message])?;
-    let sample = Sample {
-        project: "mcp",
-        scope: create(&["scope", "create", "Reconnects"])?,
-        message,
-        decision: create(&["decision", "create", "Only reads are retried"])?,
-        intention: create(&["intention", "create", "Readers keep their place", "--words", ""])?,
-        task,
-    };
     let client = s.client().await?;
-    let calls = sample.calls(&client.list_all_tools().await?);
     let (project, paths) = s.project()?;
-    let store = Connection::open(paths.store_path())?;
     let joined = daemon::ensure_daemon(&paths, &project, Autostart::Never).await?;
-    let active_hours = async || {
-        let mut active = Vec::new();
-        for hour in joined.graph.all::<ActiveHourView>().await? {
-            active.push((hour.session()?, hour.hour()?));
-        }
-        active.sort();
-        Ok::<_, anyhow::Error>(active)
-    };
+    let graph = &joined.graph;
+    let person = ops::principals(graph).await?.first().ok_or_else(|| anyhow!("no one made the project"))?.id();
+    let sample = Sample::made(graph, "mcp", person).await?;
+    let calls = sample.calls(&client.list_all_tools().await?);
 
-    early_in_an_hour();
-    let now = fwd_core::now_ms();
-    let this_hour = now - now.rem_euclid(3_600_000);
-    let named = Thread::top("019f2d3a-0000-7000-8000-0000000000f1");
-    ok(&client, &named, "principal_add", json!({"handle": "impl-fay", "role": "implementer"})).await?;
-    let unnamed = Thread::top("019f2d3a-0000-7000-8000-0000000000f2");
-    let before = records_but_active_hours(&store)?;
-    let mut expected = vec![(format!("codex:{}", named.session), this_hour)];
-    assert_eq!(active_hours().await?, expected);
-    for thread in [&named, &unnamed] {
-        for (tool, arguments) in &calls {
-            let params = CallToolRequestParams::new(tool.clone()).with_arguments(arguments.clone());
-            let answer = client.call_tool(with_meta(params, thread.meta())).await?;
-            assert_ne!(answer.is_error, Some(true), "{tool} was refused: {:?}", answer.structured_content);
-            let after = records_but_active_hours(&store)?;
-            assert_eq!(differing(&before, &after), [""; 0], "{tool} is marked read-only and wrote these records");
-            let opened = (format!("codex:{}", thread.session), this_hour);
-            if !["project_list", "whoami", "help"].contains(&tool.as_str()) && !expected.contains(&opened) {
-                expected.push(opened);
+    // Made from here and not by their threads, whose first calls are still to come.
+    let mut callers = Vec::new();
+    for n in 0..calls.len() {
+        let named = Thread::top(&format!("019f2d3a-0000-7000-8000-0000000f{n:04}"));
+        let role = Some(AgentRole::Implementer);
+        let handle = format!("impl-{n}");
+        let id = ops::add_principal(graph, &handle, role, None, None, None, Some(&named.subject())).await?;
+        let unnamed = Thread::top(&format!("019f2d3a-0000-7000-8000-0000000e{n:04}"));
+        callers.push([(named, Some(CallersOwn::made(graph, id, person).await?)), (unnamed, None)]);
+    }
+    // The daemon writes the notifications these are owed, and is done once the last of them stands: two to each
+    // thread, and to the person one of each question asked of them.
+    let told = async || {
+        let mut told = vec![ops::inbox(graph, person, true).await?.len()];
+        for own in callers.iter().flatten().filter_map(|(_, own)| own.as_ref()) {
+            told.push(ops::inbox(graph, own.principal, true).await?.len());
+        }
+        Ok(json!(told))
+    };
+    let owed = json!([vec![calls.len()], vec![2; calls.len()]].concat());
+    until(told, |told| *told == owed).await?;
+
+    let store = Connection::open(paths.store_path())?;
+    let mut before = records(&store)?;
+    assert!(sample.ids().iter().all(|id| before.contains_key(*id)), "the store is not read: {} records", before.len());
+    for (call, callers) in calls.iter().zip(&callers) {
+        let tool = &call.tool;
+        early_in_an_hour();
+        for (thread, own) in callers {
+            let arguments = call.arguments(own.as_ref());
+            for first in [true, false] {
+                let params = CallToolRequestParams::new(tool.clone()).with_arguments(arguments.clone());
+                let answer = client.call_tool(with_meta(params, thread.meta())).await?;
+                assert_ne!(answer.is_error, Some(true), "{tool} was refused: {:?}", answer.structured_content);
+                call.assert_found(&answer.structured_content.unwrap_or_default(), own.as_ref());
+                let after = records(&store)?;
+                let wrote = differing(&before, &after);
+                let what = format!("{tool} {}, marked read-only, wrote {wrote:?}", json!(arguments));
+                if first && !["project_list", "whoami", "help"].contains(&tool.as_str()) {
+                    let [hour] = wrote[..] else { panic!("{what}, and not its session's active hour alone") };
+                    assert!(!before.contains_key(hour), "{what}, which stood before");
+                    let hour: ActiveHourView = graph.get(hour.parse()?).await.with_context(|| what.clone())?;
+                    let now = fwd_core::now_ms();
+                    assert_eq!(hour.session()?, format!("codex:{}", thread.session), "{what}");
+                    assert_eq!(hour.hour()?, now - now.rem_euclid(3_600_000), "{what}");
+                    assert_eq!(hour.project()?.id(), graph.project().id(), "{what}");
+                } else {
+                    assert_eq!(wrote, [""; 0], "{what}");
+                }
+                before = after;
             }
-            assert_eq!(active_hours().await?, expected, "{tool}");
         }
     }
     Ok(())

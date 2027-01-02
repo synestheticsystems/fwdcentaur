@@ -73,7 +73,7 @@ mod records;
 
 #[cfg(test)]
 mod tests {
-    use super::read_only_tools::Sample;
+    use super::read_only_tools::{CallersOwn, Sample};
     use super::records::{differing, records, Records};
     use super::*;
     use crate::mcp::caller::{Caller, Person};
@@ -81,7 +81,7 @@ mod tests {
     use ankurah::policy::DEFAULT_CONTEXT;
     use ankurah_storage_sqlite::{SqliteConnectionManager, SqliteStorageEngine};
     use fwd_core::model::AgentRole;
-    use fwd_core::{ops, signed_in};
+    use fwd_core::{ops, routing, signed_in};
     use serde_json::{json, Value};
     use std::future::Future;
     use std::sync::Arc;
@@ -120,12 +120,6 @@ mod tests {
         /// What the call answered, for one that is to succeed.
         async fn answer(&self, caller: &Caller, tool: &str, args: Value) -> Value {
             self.call(caller, tool, args).await.result.unwrap_or_else(|why| panic!("{tool}: {why}"))
-        }
-
-        /// The id of what the call, of a tool that makes something, made.
-        async fn made(&self, caller: &Caller, tool: &str, args: Value) -> String {
-            let answer = self.answer(caller, tool, args).await;
-            answer["record"]["id"].as_str().unwrap_or_else(|| panic!("no id under record in {answer}")).to_string()
         }
 
         async fn records(&self) -> Result<Records> {
@@ -244,38 +238,42 @@ mod tests {
         })
     }
 
-    /// Each tool the hosted endpoint marks read-only is called once by a person who has a principal, whose stamp
-    /// would show, and once by one who has none, whose principal would: no record of the store is changed or
-    /// made, an active hour no more than any other, since a person's call is of no agent's session.
+    /// Each tool the hosted endpoint marks read-only is called by a person who has a principal, with something of
+    /// their own for the tool to find, whose stamp or whose notification would show, and by one who has none,
+    /// whose principal would: no record of the store is changed or made, an active hour no more than any other,
+    /// since a person's call is of no agent's session.
     #[test]
     fn a_tool_marked_read_only_writes_nothing_for_a_person() -> Result<()> {
         on_a_worker(async {
             let garden = Garden::new().await?;
             let ada = person("ada-record", "ada@example.com", None);
             let bo = person("bo-record", "bo@example.com", None);
-            let task = garden.made(&bo, "task_create", json!({"title": "Plant beans"})).await;
-            let message = garden.made(&bo, "comment", json!({"first": task, "text": "In rows"})).await;
-            garden.answer(&bo, "step_add", json!({"task": task, "what": message})).await;
-            let intention = json!({"title": "Readers keep their place", "words": "Never lost."});
-            let sample = Sample {
-                project: "garden",
-                scope: garden.made(&bo, "scope_create", json!({"title": "Beds"})).await,
-                message,
-                decision: garden.made(&bo, "decision_create", json!({"title": "Beans go first"})).await,
-                intention: garden.made(&bo, "intention_create", intention).await,
-                task,
-            };
-            let before = garden.records().await?;
-            for caller in [&bo, &ada] {
-                for (tool, arguments) in sample.calls(&garden.operations.tools()) {
-                    let called = garden.operations.call(&garden.hosting, caller, &tool, &arguments).await;
-                    assert!(called.result.is_ok(), "{tool} was refused: {:?}", called.result);
+            let graph = &garden.graph;
+            let lead = ops::add_principal(graph, "gardener", Some(AgentRole::Lead), None, None, None, None).await?;
+            let sample = Sample::made(graph, "garden", lead).await?;
+            garden.answer(&bo, "task_create", json!({"title": "Plant beans"})).await;
+            let as_bo = signed_in::principal(graph, "bo-record").await?.expect("made by the first write").id();
+            let his = CallersOwn::made(graph, as_bo, lead).await?;
+            // A daemon's routing tells him of these, and no daemon runs here.
+            let asked = routing::plan_for_message(graph, &graph.get(his.asked_of_it).await?).await?;
+            let assigned = routing::plan_for_assignee(graph, &graph.get(his.task).await?, None, Some(lead)).await?;
+            routing::apply(graph, &[asked, assigned].concat()).await?;
+            assert_eq!(ops::inbox(graph, as_bo, true).await?.len(), 2);
+
+            let mut before = garden.records().await?;
+            let ids = sample.ids();
+            assert!(ids.iter().all(|id| before.contains_key(*id)), "the store is not read: {} records", before.len());
+            let calls = sample.calls(&garden.operations.tools());
+            for (caller, own) in [(&bo, Some(&his)), (&ada, None)] {
+                for call in &calls {
+                    let (tool, arguments) = (&call.tool, call.arguments(own));
+                    let answer = garden.operations.call(&garden.hosting, caller, tool, &arguments).await.result;
+                    call.assert_found(&answer.unwrap_or_else(|why| panic!("{tool} was refused: {why}")), own);
                     let after = garden.records().await?;
-                    assert_eq!(
-                        differing(&before, &after),
-                        [""; 0],
-                        "{tool} is marked read-only and wrote these records"
-                    );
+                    let wrote = differing(&before, &after);
+                    let what = format!("{tool} {}, marked read-only, wrote these records", json!(arguments));
+                    assert_eq!(wrote, [""; 0], "{what}");
+                    before = after;
                 }
             }
             Ok(())
