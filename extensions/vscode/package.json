@@ -129,7 +129,7 @@
       "title": "fwdcentaur",
       "properties": {
         "fwd.path": { "type": "string", "default": "", "description": "Path to the fwd binary; the daemon is that same binary, started by it when none runs. Empty: fwd on the PATH, else ~/.cargo/bin/fwd." },
-        "fwd.as": { "type": "string", "default": "", "description": "Act as this principal handle; empty means your own identity." }
+        "fwd.as": { "type": "string", "default": "", "description": "Act as this principal handle; empty means your own identity, unless VS Code was started from an agent's shell." }
       }
     }
   },

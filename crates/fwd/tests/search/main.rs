@@ -1,6 +1,7 @@
 //! `fwd search`, as a person or an agent runs it, with a real daemon over a scratch store (`common/hosted.rs`):
 //!
 //! - what it answers, as text and as JSON, for whom, and how it reads its words (`answers`)
+//! - what it answers a Codex thread in whose shell it is typed (`thread_in_its_shell`)
 //! - over a store that no daemon has run on, and over the search index of the daemon before (`first_search`)
 //! - when its daemon goes away while it runs (`daemon_gone`)
 //! - asked by the tool of the daemon's MCP endpoint (`tool`)
@@ -26,6 +27,7 @@ mod daemon_gone;
 mod first_search;
 mod no_index;
 mod not_level;
+mod thread_in_its_shell;
 mod tool;
 
 use ankurah::EntityId;

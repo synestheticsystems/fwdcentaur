@@ -276,7 +276,7 @@ async fn a_sessions_bound_agents_are_found_by_the_session() -> Result<()> {
     assert_eq!(found, expected);
     assert!(of_session(ours, "s3").is_empty());
     assert_eq!(of_session(Issuer::new("zed9"), "s1"), [theirs]);
-    let unnamed = subject::unnamed(&agent("a7"));
+    let unnamed = subject::unnamed(&agent("a7"), None);
     assert!(
         unnamed.starts_with("this command runs as the agent claude-code:s1/a7, which has not named itself in this project, and an agent writes, and reads its own inbox and its own tasks, only as itself")
             && unnamed.contains("`fwd principal add <name> --role lead|triage|implementer|reviewer`"),
