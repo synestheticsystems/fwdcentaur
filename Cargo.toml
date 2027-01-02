@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/fwd-core", "crates/fwd", "crates/fwd-search", "crates/fwd-store-convert-0-10", "crates/fwd-store-judge-0-10"]
+members = ["crates/fwd-core", "crates/fwd", "crates/fwd-search", "crates/fwd-search-edge", "crates/fwd-store-convert-0-10", "crates/fwd-store-judge-0-10"]
+# Every member but the vector index's crate. This steers a bare `cargo build` alone: `--workspace`
+# takes that crate too, and compiles nothing in it, since all it needs is behind a feature of its own.
+default-members = ["crates/fwd-core", "crates/fwd", "crates/fwd-search", "crates/fwd-store-convert-0-10", "crates/fwd-store-judge-0-10"]
 # The web UI and the extension host's node target wasm32 only and are their own workspaces
 # (crates/fwd-web/Cargo.toml, crates/fwd-host/Cargo.toml), so the native
 # `cargo build|test|clippy --workspace` never tries to build them for this machine.
@@ -74,6 +77,10 @@ base64                 = "0.22"
 # The Model Context Protocol's official Rust SDK: the daemon serves MCP over Streamable HTTP at
 # `/mcp` (crates/fwd/src/mcp.rs). Only the server and its HTTP transport; the tests add its client.
 rmcp                   = { version = "3.5", default-features = false, features = ["server", "transport-streamable-http-server"] }
+# The vector database behind the vector index (crates/fwd-search-edge), a library in the process, at one
+# exact version: how many vectors a search compares and how many of the nearest it finds were counted on
+# this one, and another may build and walk its graph in another way.
+qdrant-edge            = "=0.9.0"
 wasm-bindgen           = "0.2"
 js-sys                 = "0.3"
 
