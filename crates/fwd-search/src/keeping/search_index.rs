@@ -22,6 +22,8 @@ pub use error::{FailedFor, SearchIndexError};
 pub use keeper::Keeper;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::path::PathBuf;
+pub use words::ExcerptError;
+pub(crate) use words::Excerpts;
 
 /// The search index, open at a path.
 pub struct SearchIndex {
