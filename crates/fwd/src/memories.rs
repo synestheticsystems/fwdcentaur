@@ -4,12 +4,14 @@
 
 mod as_json;
 mod as_text;
+#[cfg(test)]
+mod no_principal_yet;
 mod print;
 
 use crate::{after_the_flags, given_text, given_texts, principal_anywhere, App};
 use anyhow::{anyhow, bail, Error, Result};
 use clap::Subcommand;
-use fwd_core::memories::{self, Actor, NewMemory, Occasion, PlacedMemory};
+use fwd_core::memories::{self, Actor, Attachees, NewMemory, Occasion, PlacedMemory};
 use fwd_core::model::{MemoryView, PlacementView};
 use fwd_core::ops::{self, Kind, NamesNothing};
 use fwd_core::project_graph::Followed;
@@ -35,15 +37,19 @@ pub(crate) enum MemoryCommand {
     ///     --why 'the next agent sends a write again and makes two records, as the reconnect test did'
     Create {
         /// One sentence that stands alone, of at most 200 characters, since every list shows it
-        /// alone. What limits the lesson belongs in it (`On version 0.24 of its library ...`). `-`
-        /// reads it from standard input.
+        /// alone. What limits the lesson belongs in it (`On version 0.24 of its library ...`).
+        ///
+        /// `-` reads it from standard input.
         #[arg(allow_hyphen_values = true)]
         title: String,
-        /// What the next reader would do wrong without this, and how you know. `-` reads it from
-        /// standard input.
+        /// What the next reader would do wrong without this, and how you know.
+        ///
+        /// `-` reads it from standard input.
         #[arg(long, allow_hyphen_values = true)]
         why: String,
-        /// What the sentence cannot carry, where there is anything. `-` reads it from standard input.
+        /// What the sentence cannot carry, where there is anything.
+        ///
+        /// `-` reads it from standard input.
         #[arg(long, default_value = "", hide_default_value = true, allow_hyphen_values = true)]
         description: String,
     },
@@ -70,43 +76,54 @@ pub(crate) enum MemoryCommand {
     /// hand. Check first that each fits your work: it holds where it was learned. One attached to you
     /// already stays as it is. All of them are attached or none, within one project.
     Attach {
-        /// The memories, by id or its first characters. An id may start with `-`, so every word after
-        /// the first id is read as another id.
+        /// The memories, by id or its first characters.
+        ///
+        /// An id may start with `-`, so every word after the first id is read as another id.
         #[arg(allow_hyphen_values = true, required = true)]
         ids: Vec<String>,
     },
     /// Say that one or more memories bore on your work just now, attached to you or not. Touch what
     /// was relevant to what you did, and not everything that is attached to you: a touch says that a
     /// memory was of use. One is kept for each memory, agent and hour of the clock, and another where it
-    /// names work that no touch of that hour does. The memories come last, after --for.
+    /// names work that no touch of that hour does.
+    ///
+    /// The memories come last, after --for.
     #[command(override_usage = TOUCH)]
     Touch {
         /// What they bore on, in a few words. Name the task, the question or the intention in double
-        /// brackets where there is one (`[[<id>]]`), so that the memory can be found from it. `-`
-        /// reads it from standard input.
+        /// brackets where there is one (`[[<id>]]`), so that the memory can be found from it.
+        ///
+        /// `-` reads it from standard input.
         #[arg(long = "for", value_name = "WHAT", allow_hyphen_values = true)]
         occasion: String,
-        /// The memories, by id or its first characters. They come last: an id may start with `-`, so
-        /// every word after the first id is read as another id.
+        /// The memories, by id or its first characters.
+        ///
+        /// They come last: an id may start with `-`, so every word after the first id is read as another
+        /// id.
         #[arg(allow_hyphen_values = true, required = true, value_parser = memory_to_touch)]
         ids: Vec<String>,
     },
     /// Take one or more memories off your session, saying why. The session's own thread takes them
-    /// off the whole session, a subagent off itself; a person names whom with --from. A memory stays
-    /// after it is detached, and says who let it go and why. All of them are detached or none, within
-    /// one project. The memories come last, after the flags.
+    /// off the whole session, a subagent off itself. A memory stays after it is detached, and says who
+    /// let it go and why.
+    ///
+    /// All of them are detached or none, within one project. A person names whom to take them off with
+    /// --from. The memories come last, after the flags.
     #[command(override_usage = DETACH)]
     Detach {
-        /// Why they are let go, which whoever finds them later reads. `-` reads it from standard
-        /// input.
+        /// Why they are let go, which whoever finds them later reads.
+        ///
+        /// `-` reads it from standard input.
         #[arg(long, allow_hyphen_values = true)]
         reason: String,
         /// For a person: whom to take them off, by a name of this project or an id of any; once for
         /// each.
         #[arg(long, allow_hyphen_values = true)]
         from: Vec<String>,
-        /// The memories, by id or its first characters. They come last: an id may start with `-`, so
-        /// every word after the first id is read as another id.
+        /// The memories, by id or its first characters.
+        ///
+        /// They come last: an id may start with `-`, so every word after the first id is read as another
+        /// id.
         #[arg(allow_hyphen_values = true, required = true, value_parser = memory_to_detach)]
         ids: Vec<String>,
     },
@@ -122,45 +139,55 @@ fn memory_to_detach(typed: &str) -> std::result::Result<String, String> {
     after_the_flags(typed, ("memory", "memories"), &["--reason", "--from"], DETACH)
 }
 
+/// Runs `command`. `list` and `show` go by whose the memories are, and not by whom the command acts as,
+/// since a caller that has no principal yet reads too, and holds none. Every other command writes, as the
+/// [`Actor`] it is run by.
 pub(crate) async fn memory(app: &App, command: MemoryCommand) -> Result<()> {
     let graph = app.graph();
-    let actor = Actor::read(graph, app.me, app.holder()).await?;
-    let printer = Printer { app, actor: &actor };
     match command {
         MemoryCommand::Create { mut title, mut why, mut description } => {
+            let actor = Actor::read(graph, app.me, app.holder()).await?;
             given_texts(app, [Some(&mut title), Some(&mut why), Some(&mut description)])?;
             let new = NewMemory { title: &title, why: &why, description: &description };
-            printer.made(&memories::create(graph, &actor, new).await?).await
+            Printer { app, whose: actor.whose() }.made(&memories::create(graph, &actor, new).await?).await
         }
-        MemoryCommand::List { all: true, .. } => printer.project(memories::of_project(graph).await?).await,
-        MemoryCommand::List { session: true, .. } => {
-            let Some(session) = actor.session() else {
-                bail!("refused: no session is known for whoever runs this command, so there is none to list the memories of; `fwd memory list` lists those attached to you, and `--all` every one of this project");
+        MemoryCommand::List { session, all } => {
+            let whose = Attachees::read(graph, app.holder()).await?;
+            let printer = Printer { app, whose: &whose };
+            if all {
+                return printer.project(memories::of_project(graph).await?).await;
+            }
+            let (principals, whom) = match (session, whose.session()) {
+                (false, _) => (whose.principals(), "you"),
+                (true, Some(principals)) => (principals, "your session"),
+                (true, None) => bail!("refused: no session is known for whoever runs this command, so there is none to list the memories of; `fwd memory list` lists those attached to you, and `--all` every one of this project"),
             };
-            printer.attached(memories::attached_to_any(graph, session).await?, "your session").await
-        }
-        MemoryCommand::List { .. } => {
-            printer.attached(memories::attached_to_any(graph, actor.principals()).await?, "you").await
+            printer.attached(memories::attached_to_any(graph, principals).await?, whom).await
         }
         MemoryCommand::Show { id } => {
-            let memory = followed(app, &id).await?;
-            printer.shown(&memory).await
+            let whose = Attachees::read(graph, app.holder()).await?;
+            Printer { app, whose: &whose }.shown(&followed(app, &id).await?).await
         }
         MemoryCommand::Attach { ids } => {
+            let actor = Actor::read(graph, app.me, app.holder()).await?;
             let memories = all_followed(app, &ids).await?;
             // What an act answers with is read before the act writes, so that no read that fails afterwards
             // has an act that was done answer that it was not.
             let titles = Titles::read(&memories)?;
-            printer.attached_now(&titles, &memories::attach(graph, &actor, &memories).await?)
+            let attached = memories::attach(graph, &actor, &memories).await?;
+            Printer { app, whose: actor.whose() }.attached_now(&titles, &attached)
         }
         MemoryCommand::Touch { occasion, ids } => {
+            let actor = Actor::read(graph, app.me, app.holder()).await?;
             let occasion = given_text(app, occasion)?;
             let memories = all_followed(app, &ids).await?;
             let occasion = Occasion { words: &occasion, scope: app.scope, at: fwd_core::now_ms() };
             let (titles, names) = (Titles::read(&memories)?, Names::of_actor(graph, &actor).await?);
-            printer.touched(&titles, &names, &memories::touch(graph, &actor, &memories, occasion).await?)
+            let touches = memories::touch(graph, &actor, &memories, occasion).await?;
+            Printer { app, whose: actor.whose() }.touched(&titles, &names, &touches)
         }
         MemoryCommand::Detach { reason, from, ids } => {
+            let actor = Actor::read(graph, app.me, app.holder()).await?;
             let reason = given_text(app, reason)?;
             let mut whom = Vec::with_capacity(from.len());
             for named in &from {
@@ -168,7 +195,8 @@ pub(crate) async fn memory(app: &App, command: MemoryCommand) -> Result<()> {
             }
             let memories = all_followed(app, &ids).await?;
             let (titles, names) = (Titles::read(&memories)?, Names::of_attached(graph, &memories).await?);
-            printer.detached(&titles, &names, &memories::detach(graph, &actor, &memories, &whom, &reason).await?)
+            let detached = memories::detach(graph, &actor, &memories, &whom, &reason).await?;
+            Printer { app, whose: actor.whose() }.detached(&titles, &names, &detached)
         }
     }
 }

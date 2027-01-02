@@ -27,6 +27,7 @@ use std::time::Duration;
 use SearchedQuery::{Scopes, Tasks};
 
 mod another_daemon;
+mod asked;
 mod drift;
 mod one_record;
 mod queries;

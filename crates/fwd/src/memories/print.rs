@@ -10,7 +10,8 @@ use ankurah::EntityId;
 use anyhow::{Context, Result};
 use fwd_core::decision_log::date;
 use fwd_core::memories::{
-    self, Actor, Attached, Detached, Made, MemoriesRead, PlacedMemory, RelationNotRead, Standing, Touch, Unreadable,
+    self, Actor, Attached, Attachees, Detached, Made, MemoriesRead, PlacedMemory, RelationNotRead, Standing, Touch,
+    Unreadable,
 };
 use fwd_core::model::{RelationKind, RelationView};
 use fwd_core::ops;
@@ -100,10 +101,10 @@ fn could_not_be_read(which: &str, unreadable: &Unreadable) -> Option<String> {
     })
 }
 
-/// Prints what a command of `app`'s, run by `actor`, answers.
+/// Prints what a command of `app`'s answers a reader, whose memories are those attached to `whose`.
 pub(super) struct Printer<'a> {
     pub(super) app: &'a App,
-    pub(super) actor: &'a Actor,
+    pub(super) whose: &'a Attachees,
 }
 
 impl Printer<'_> {
@@ -111,13 +112,13 @@ impl Printer<'_> {
         self.app.format == Format::Text
     }
 
-    pub(super) fn is_actor(&self, principal: EntityId) -> bool {
-        self.actor.principals().contains(&principal)
+    pub(super) fn is_reader(&self, principal: EntityId) -> bool {
+        self.whose.principals().contains(&principal)
     }
 
-    pub(super) fn attached_to_actor(&self, attached: &[RelationView]) -> Result<bool, PropertyAccessError> {
+    pub(super) fn attached_to_reader(&self, attached: &[RelationView]) -> Result<bool, PropertyAccessError> {
         for r in attached {
-            if self.is_actor(r.to_id()?) {
+            if self.is_reader(r.to_id()?) {
                 return Ok(true);
             }
         }
@@ -155,7 +156,7 @@ impl Printer<'_> {
             });
             self.app.print(made_json(made))?;
         }
-        if let Some(nudge) = of_session.and_then(|held| Nudge::of_memories(held, self.actor.is_own_thread())) {
+        if let Some(nudge) = of_session.and_then(|held| Nudge::of_memories(held, self.whose.is_own_thread())) {
             self.app.note(format!("fwd: {}", nudge.says));
         }
         Ok(())
@@ -179,7 +180,7 @@ impl Printer<'_> {
             return Ok(());
         }
         let mut shown = self.memory_json(memory, &Whose::This, &standing).await?;
-        if !self.attached_to_actor(&standing.attached)? {
+        if !self.attached_to_reader(&standing.attached)? {
             shown["guidance"] = json!(GUIDANCE);
         }
         let mut last = Vec::new();
@@ -206,7 +207,7 @@ impl Printer<'_> {
     }
 
     /// A list of `rows`, each a memory, its project and where it stands as far as the list was read,
-    /// with the guidance once where one is not attached to the actor; and the count of the
+    /// with the guidance once where one is not attached to the reader; and the count of the
     /// `unreadable`, which is said where no row is, too.
     async fn rows(
         &self,
@@ -219,7 +220,7 @@ impl Printer<'_> {
         }
         let mut every_one_attached = true;
         for (_, _, standing) in &rows {
-            every_one_attached &= self.attached_to_actor(&standing.attached)?;
+            every_one_attached &= self.attached_to_reader(&standing.attached)?;
         }
         if self.for_people() {
             let mut lines = Vec::with_capacity(rows.len() + 1);

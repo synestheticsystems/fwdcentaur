@@ -129,7 +129,7 @@ fn result_of(outcome: Outcome) -> CallToolResult {
 #[cfg(test)]
 mod tests {
     use super::super::catalog::tests::SHARE_OF_CODEX_BUDGET;
-    use super::super::{Endpoint, NoWake};
+    use super::super::{Endpoint, KeptSearchIndex, NoWake};
     use super::*;
     use crate::codex::tool_budget;
     use fwd_core::project::{NamedProject, Paths};
@@ -171,6 +171,9 @@ mod tests {
             Vec::new()
         }
         fn open(&self, _: Uuid) -> Option<(NamedProject, ProjectGraph)> {
+            None
+        }
+        fn search_index(&self) -> Option<KeptSearchIndex> {
             None
         }
     }
