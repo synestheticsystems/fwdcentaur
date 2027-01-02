@@ -1,4 +1,4 @@
-//! Why a record or a relation could not be read for the search index.
+//! Why a record or a relation could not be read for the search index, or a record to be printed.
 
 use ankurah::property::{PropertyAccessError, PropertyError};
 use ankurah::EntityId;

@@ -19,7 +19,8 @@ use uuid::Uuid;
 pub const PROJECT_PARAM: &str = "p";
 
 /// Where on the page `route` is in the project `project`, after the page's address: what a link
-/// from outside the page to one of the project's records follows.
+/// from outside the page follows, to one of the project's records or to the companion view of a
+/// session that works in it.
 pub fn page_path(project: Uuid, route: &Route) -> String {
     format!("?{PROJECT_PARAM}={project}{}", route.hash())
 }

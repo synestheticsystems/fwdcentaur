@@ -59,11 +59,13 @@ pub(crate) async fn held_by_own_thread(graph: &ProjectGraph, holdings: &[Holding
     Ok(held)
 }
 
-/// An intention's row, made as the intention is read, with when it was last touched, in milliseconds since the
-/// epoch, which its age is counted from once the session's hours are read.
+/// An intention's row, made as the intention is read, with the project it is placed in, and with when it was
+/// last touched, in milliseconds since the epoch, which its age is counted from once the session's hours are
+/// read.
 #[derive(Debug, Clone)]
 pub(super) struct IntentionRow {
     pub(super) row: Row,
+    pub(super) project: ProjectRecord,
     pub(super) touched: Option<i64>,
 }
 
@@ -179,7 +181,7 @@ impl HeldIntention {
             path: None,
             actions,
         };
-        Ok(IntentionRow { row, touched })
+        Ok(IntentionRow { row, project: placed_in.clone(), touched })
     }
 }
 

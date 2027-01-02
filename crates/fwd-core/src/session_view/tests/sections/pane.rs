@@ -53,6 +53,23 @@ fn the_document_holds_every_row_and_the_panes_is_cut_to_the_size_the_pane_takes(
     );
 }
 
+/// The address of the session's page is the same in the pane's document as in the whole one, by what the
+/// session holds and not by the rows a cut leaves: here the most is a backlog in beta, and the cut leaves
+/// more of the questions of alpha than of it.
+#[test]
+fn the_panes_document_has_the_address_of_the_whole_one_whatever_rows_the_cut_leaves() {
+    let asks = vec![section(SectionKind::YouAsked, long_questions(20))];
+    let open = (100..140).map(|n| task(n, TaskStatus::Open, &"word ".repeat(400), 1)).collect();
+    let backlog = in_beta(holding(21, "lead-sam", "main", vec![section(SectionKind::Assigned, open)]));
+    let view = held(vec![holding(20, "lead-sam", "main", asks), backlog], person(&[]));
+
+    let (whole, cut) = (view.document(PAGE), view.document_for_pane(PAGE));
+    let shown = |kind| cut.section(kind).expect("a section").shown;
+    assert!(shown(ListKind::Backlog) < shown(ListKind::WaitsOnYou), "the cut leaves the most in alpha");
+    assert_eq!(whole.companion, Some(format!("{PAGE}?p={}#/sessions/s1", project(1).uuid)));
+    assert_eq!(cut.companion, whole.companion);
+}
+
 /// The threshold is held against what the session holds and not against the rows a cut leaves: the
 /// questions are over it still where the pane is shown no more of them than it, and so are the
 /// backlog and the tasks on hold where the pane is shown none.
@@ -68,7 +85,7 @@ fn a_section_is_over_the_threshold_by_what_the_session_holds_whatever_the_pane_i
     let mut view = waiting(WAITING_THRESHOLD as u8 + 1);
     // Active intentions as long as questions, which lose rows last, leave the questions little room.
     let rows = waiting(22).document(PAGE).section(ListKind::WaitsOnYou).expect("what waits").records.clone();
-    view.intentions = rows.into_iter().map(|row| IntentionRow { row, touched: Some(0) }).collect();
+    view.intentions = rows.into_iter().map(|row| IntentionRow { row, project: project(0), touched: Some(0) }).collect();
     let (whole, cut) = (view.document(PAGE), view.document_for_pane(PAGE));
     for kind in [ListKind::WaitsOnYou, ListKind::Backlog, ListKind::OnHold] {
         let [whole, cut] = [&whole, &cut].map(|document| document.section(kind).expect("a section over the threshold"));

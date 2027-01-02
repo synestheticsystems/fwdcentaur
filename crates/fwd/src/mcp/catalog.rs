@@ -22,6 +22,20 @@ pub(super) const HELP: &str = "help";
 const CALLER_READS: &[&str] =
     &["inbox", "inbox pop", "context", "task next", "task list", "memory list", "session fading"];
 
+/// The commands the hosted endpoint offers no tool for: its host keeps no search index (`super::person`), and a
+/// tool that an agent is told to use before it files anything, and that can only refuse, costs each of them a
+/// call. A call that names one all the same is refused in the command's own words. The tool is offered there once the
+/// hosted server keeps a search index (task D88UDB5o).
+const NOT_FOR_PEOPLE: &[&str] = &["search"];
+
+/// Whether `endpoint` offers the tool of the command `words`.
+fn offers(endpoint: Endpoint, words: &str) -> bool {
+    match endpoint {
+        Endpoint::Daemon => true,
+        Endpoint::Hosted => !NOT_FOR_PEOPLE.contains(&words),
+    }
+}
+
 /// An argument that the daemon's tool takes and the hosted endpoint's does not.
 pub(super) struct LeftOutForPeople {
     /// The command of the tool, by its words.
@@ -31,7 +45,7 @@ pub(super) struct LeftOutForPeople {
     pub(super) instead: &'static str,
 }
 
-/// What the hosted endpoint leaves out:
+/// What the hosted endpoint leaves out of the tools it offers:
 ///
 /// - `task_next`'s `claim`, the one argument with which it writes, so that there it only reads: a tool
 ///   is annotated one way for all its calls, and a person claims a task with `task_start`;
@@ -64,7 +78,7 @@ fn writes(words: &str, left_out: Option<&str>) -> bool {
 }
 
 /// Every tool, as `tools/list` gives it: the three of the endpoint's own, which describe the caller
-/// `endpoint` serves, and one per offered command (`tools::specs`).
+/// `endpoint` serves, and one per offered command (`tools::specs`) but those it has none for ([`NOT_FOR_PEOPLE`]).
 pub(super) fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
     let object = |v: Value| Arc::new(v.as_object().cloned().unwrap_or_default());
     let (projects, whoami, not_taken) = match endpoint {
@@ -107,13 +121,16 @@ pub(super) fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
         )
         .with_annotations(ToolAnnotations::new().read_only(true)),
     ];
-    for spec in specs {
-        // On the daemon's endpoint a read of what is the caller's own makes the caller's
-        // principal on its first call, so it is not read-only either; on the hosted one it makes no
-        // one. That a thread's first command of an hour in a project also records the hour as an active one of its
-        // session (`crate::active_hours`) makes no read a write: the record is fwd's own, and no work of
-        // the caller's. Only a read-only tool is annotated, which is all the annotation says: a write keeps
-        // MCP's defaults (not read-only, possibly destructive), claiming nothing it cannot keep.
+    for spec in specs.iter().filter(|spec| offers(endpoint, spec.words)) {
+        // On the daemon's endpoint a read of what is the caller's own makes the caller's principal on its first
+        // call, so it is not read-only either; on the hosted one it makes no one. A tool marked read-only
+        // may still record the present hour, once, as an active one of the calling agent's session, and writes
+        // no other record of fwd's; the database may write its own definition of a kind of record the first time
+        // a store meets that kind. The hour is fwd's own account that a session was at work, which the caller
+        // did not ask for and which changes nothing of the person's, and it is an exception to the strict words
+        // of the hint, by which a marked tool writes nothing. Only a read-only tool is annotated, which is all
+        // the annotation says: a write keeps MCP's defaults (not read-only, possibly destructive), claiming
+        // nothing it cannot keep.
         let mut schema = spec.schema.clone();
         let left_out = left_out_for_people(endpoint, spec.words).map(|left_out| left_out.argument);
         if let (Some(argument), Some(Value::Object(properties))) = (left_out, schema.get_mut("properties")) {
@@ -294,6 +311,16 @@ pub(super) mod tests {
             crate::Cli::try_parse_from(&argv).ok()
         });
         parsed.unwrap_or_else(|| panic!("no call of `{}` with {given:?} parses", spec.name)).command
+    }
+
+    #[test]
+    fn the_hosted_catalog_offers_every_tool_of_the_daemons_but_search() {
+        let names = |endpoint: Endpoint| -> Vec<String> {
+            catalog(&tools::specs(), endpoint).iter().map(|tool| tool.name.to_string()).collect()
+        };
+        let (daemons, hosted) = (names(Endpoint::Daemon), names(Endpoint::Hosted));
+        assert!(daemons.iter().any(|name| name == "search"));
+        assert_eq!(hosted, daemons.into_iter().filter(|name| name != "search").collect::<Vec<_>>());
     }
 
     #[test]

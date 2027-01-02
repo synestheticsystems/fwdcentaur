@@ -119,6 +119,7 @@ pub const OFFERED: &[&str] = &[
     "context",
     "session fading",
     "graph",
+    "search",
     "capabilities",
 ];
 

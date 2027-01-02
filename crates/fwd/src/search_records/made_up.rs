@@ -2,6 +2,8 @@
 //! records several of them make, those that no operation of fwd's makes among them, and a search index in a
 //! folder of its own.
 
+#[path = "../../../fwd-core/tests/common/message.rs"]
+mod message;
 #[path = "../../../fwd-core/tests/common/relation_of_a_word.rs"]
 pub(crate) mod relation_of_a_word;
 #[path = "../../../fwd-core/tests/common/two.rs"]
@@ -14,16 +16,19 @@ pub(super) mod untitled;
 use super::to_index::at_version::AtVersion;
 use super::to_index::record::StoredRecord;
 use super::to_index::relation::StoredRelation;
-use ankurah::EntityId;
+use ankurah::{EntityId, Ref, View};
 use ankurah_commons::cognition::IntentionView;
+use ankurah_commons::messaging::Message;
 use ankurah_commons::records::Title;
 use anyhow::Result;
+use fwd_core::decision_log;
 use fwd_core::memories::{self, Actor, NewMemory, PlacedMemory};
 use fwd_core::messages::MessageParts;
 use fwd_core::model::{
-    AgentRole, DecisionView, MessageRouting, MessageStatus, PlacementView, RelationView, ScopeView, TaskView,
+    AgentRole, DecisionView, MessageRouting, MessageStatus, PlacementView, RelationView, Scope, ScopeView, Task,
+    TaskView,
 };
-use fwd_core::ops::{self, CreateTask};
+use fwd_core::ops::{self, CreateScope, CreateTask, MessageContext};
 use fwd_core::project_graph::{ProjectGraph, RecordViews};
 use fwd_core::working_set::Holder;
 use fwd_search::keeping::search_index::handed_in::sweep::{Swept, DRIFT_ALLOWED};
@@ -32,7 +37,11 @@ use rusqlite::{Connection, OpenFlags};
 use std::collections::HashSet;
 use std::convert::Infallible;
 use std::path::PathBuf;
+use std::time::Duration;
 use two::Two;
+
+/// The day [`comment_by_hand`] has a comment written on.
+pub(super) const WRITTEN_ON: &str = "2026-03-05";
 
 /// The agent of a session of its own that writes a memory down.
 const AGENT: &str = "claude-code:s1/main";
@@ -40,6 +49,65 @@ const AGENT: &str = "claude-code:s1/main";
 /// A task of alpha's that is titled `title` and has nothing else to say.
 pub(crate) async fn task(w: &Two, title: &str) -> Result<EntityId> {
     ops::create_task(&w.alpha, w.ines, CreateTask { title: title.into(), ..Default::default() }).await
+}
+
+pub(super) async fn scope(w: &Two, title: &str) -> Result<EntityId> {
+    ops::create_scope(&w.alpha, w.ines, CreateScope { title: title.into(), ..Default::default() }).await
+}
+
+/// A task of alpha's whose title holds no value.
+pub(super) async fn untitled_task(w: &Two) -> Result<EntityId> {
+    let own: Task = w.alpha.get::<TaskView>(task(w, "Count the lanterns").await?).await?.to_model()?;
+    let trx = w.node.begin();
+    let id = trx.create(&(own, untitled::Title {})).await?.0.id();
+    trx.commit().await?;
+    Ok(id)
+}
+
+/// A scope of alpha's whose title holds no value.
+pub(super) async fn untitled_scope(w: &Two) -> Result<EntityId> {
+    // One that says nothing of what it is for holds no value there, and is not read back whole.
+    let whole = CreateScope { title: "The quay".into(), intention: "No boat waits".into(), ..Default::default() };
+    let whole = ops::create_scope(&w.alpha, w.ines, whole).await?;
+    let own: Scope = w.alpha.get::<ScopeView>(whole).await?.to_model()?;
+    let trx = w.node.begin();
+    let id = trx.create(&(own, untitled::Title {})).await?.0.id();
+    trx.commit().await?;
+    Ok(id)
+}
+
+/// A comment of Ines's in alpha that names `thread` as the message that opens its thread, and `scope`, and
+/// nothing else: on one that is posted, fwd writes what its thread is about too, and an id it had before is
+/// written as the one it has now.
+pub(super) async fn comment_by_hand(
+    w: &Two,
+    text: &str,
+    thread: Option<EntityId>,
+    scope: Option<EntityId>,
+) -> Result<EntityId> {
+    comment_about_by_hand(w, text, thread, MessageContext { scope_id: scope, ..Default::default() }).await
+}
+
+/// [`comment_by_hand`], which names the task, the decision and the scope of `about`, as many as there are.
+pub(super) async fn comment_about_by_hand(
+    w: &Two,
+    text: &str,
+    thread: Option<EntityId>,
+    about: MessageContext,
+) -> Result<EntityId> {
+    let at = decision_log::parse_date(WRITTEN_ON)?;
+    let (placement, says, created, routing) = message::by_hand(w.alpha.project(), w.ines, at, text);
+    let says = Message { thread: thread.map(Ref::new), ..says };
+    let routing = MessageRouting {
+        task: about.task_id.map(Ref::new),
+        decision: about.decision_id.map(Ref::new),
+        scope: about.scope_id.map(Ref::new),
+        ..routing
+    };
+    let trx = w.alpha.begin();
+    let id = trx.create(&(placement, says, created, routing)).await?.0.id();
+    trx.commit().await?;
+    Ok(id)
 }
 
 /// Sets the title of `task` and nothing else of it: every amendment that fwd makes of a task writes its own
@@ -140,6 +208,11 @@ impl ScratchIndex {
         let mut scratch = ScratchIndex::new()?;
         fill(&mut scratch.index, graphs).await?;
         Ok(scratch)
+    }
+
+    /// The same search index, opened as a search opens it.
+    pub(crate) fn opened_to_search(&self) -> Result<SearchIndex> {
+        Ok(SearchIndex::open_read_only(&self.file, Duration::from_secs(1))?)
     }
 
     /// The rows `sql` selects of the file, each column of them a text.

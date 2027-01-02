@@ -2,7 +2,7 @@
 //! person's own context on the hosted node, so that the node's policy, not the endpoint, decides
 //! which records the person reaches. Their principal in each project is `fwd_core::signed_in`'s.
 
-use super::Hosting;
+use super::{Hosting, KeptSearchIndex};
 use ankurah::Context;
 use anyhow::Result;
 use fwd_core::project::{NamedProject, Paths};
@@ -62,19 +62,34 @@ impl Hosting for PersonHosting {
     fn open(&self, id: Uuid) -> Option<(NamedProject, ProjectGraph)> {
         self.projects.iter().find(|(project, _)| project.id == id).cloned()
     }
+
+    /// A search index holds the records of every project of its node, and what a person may reach is the policy's to
+    /// decide, which no search asks. So none is kept here.
+    fn search_index(&self) -> Option<KeptSearchIndex> {
+        None
+    }
 }
 
 #[cfg(test)]
+#[path = "../../tests/common/read_only_tools.rs"]
+mod read_only_tools;
+#[cfg(test)]
+#[path = "../../tests/common/records.rs"]
+mod records;
+
+#[cfg(test)]
 mod tests {
+    use super::read_only_tools::{CallersOwn, MarkedToolArguments};
+    use super::records::{differing, records, Records};
     use super::*;
     use crate::mcp::caller::{Caller, Person};
     use crate::mcp::{Endpoint, NoWake, Operations, Outcome};
+    use crate::on_a_worker;
     use ankurah::policy::DEFAULT_CONTEXT;
-    use ankurah_storage_sqlite::SqliteStorageEngine;
+    use ankurah_storage_sqlite::{SqliteConnectionManager, SqliteStorageEngine};
     use fwd_core::model::AgentRole;
-    use fwd_core::{ops, signed_in};
+    use fwd_core::{ops, routing, signed_in};
     use serde_json::{json, Value};
-    use std::future::Future;
     use std::sync::Arc;
 
     const PAGE: &str = "https://web.example.com/";
@@ -83,6 +98,7 @@ mod tests {
     /// write it: which principal a call acts as is tested here, and not what a policy lets through.
     struct Garden {
         _folder: tempfile::TempDir,
+        store: bb8::Pool<SqliteConnectionManager>,
         graph: ProjectGraph,
         hosting: PersonHosting,
         operations: Operations,
@@ -91,13 +107,15 @@ mod tests {
     impl Garden {
         async fn new() -> Result<Garden> {
             let folder = tempfile::tempdir()?;
-            let node = fwd_core::durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+            let engine = SqliteStorageEngine::open_in_memory().await?;
+            let store = engine.pool().clone();
+            let node = fwd_core::durable::open(engine).await?;
             let ctx = node.context_async(DEFAULT_CONTEXT).await?;
             let graph = ProjectGraph::ensure(ctx.clone(), Uuid::new_v4(), "garden").await?;
             let paths = Paths { runtime_dir: folder.path().join("run"), data_dir: folder.path().join("data") };
             let hosting = PersonHosting::open(ctx, paths, PAGE.into()).await?;
             let operations = Operations::new(Endpoint::Hosted, Arc::new(NoWake));
-            Ok(Garden { _folder: folder, graph, hosting, operations })
+            Ok(Garden { _folder: folder, store, graph, hosting, operations })
         }
 
         async fn call(&self, caller: &Caller, tool: &str, mut args: Value) -> Outcome {
@@ -108,6 +126,10 @@ mod tests {
         /// What the call answered, for one that is to succeed.
         async fn answer(&self, caller: &Caller, tool: &str, args: Value) -> Value {
             self.call(caller, tool, args).await.result.unwrap_or_else(|why| panic!("{tool}: {why}"))
+        }
+
+        async fn records(&self) -> Result<Records> {
+            Ok(self.store.get().await?.with_connection(|store| Ok(records(store)?)).await?)
         }
     }
 
@@ -191,12 +213,6 @@ mod tests {
         Ok(())
     }
 
-    /// Runs `test` on a worker of the process's own runtime, which has the stack that an intention's tool needs
-    /// in a debug build (`crate::WORKER_STACK`) and a test's own thread has not.
-    fn on_a_worker(test: impl Future<Output = Result<()>> + Send + 'static) -> Result<()> {
-        crate::runtime()?.block_on(async { tokio::spawn(test).await? })
-    }
-
     /// The three tools of the intentions and the build that are marked as only reading answer a person who has
     /// a principal and one who has none, and make neither of them one.
     #[test]
@@ -222,6 +238,48 @@ mod tests {
         })
     }
 
+    /// Each tool the hosted endpoint marks read-only is called by a person who has a principal, with something of
+    /// their own for the tool to find, whose stamp or whose notification would show, and by one who has none,
+    /// whose principal would: no record of the store is changed, and none is made but a definition of the
+    /// database's own, an active hour no more than any other, since a person's call is of no agent's session.
+    #[test]
+    fn a_tool_marked_read_only_writes_nothing_for_a_person() -> Result<()> {
+        on_a_worker(async {
+            let garden = Garden::new().await?;
+            let ada = person("ada-record", "ada@example.com", None);
+            let bo = person("bo-record", "bo@example.com", None);
+            let graph = &garden.graph;
+            let lead = ops::add_principal(graph, "gardener", Some(AgentRole::Lead), None, None, None, None).await?;
+            let called_with = MarkedToolArguments::made(graph, "garden", lead).await?;
+            garden.answer(&bo, "task_create", json!({"title": "Plant beans"})).await;
+            let as_bo = signed_in::principal(graph, "bo-record").await?.expect("made by the first write").id();
+            let his = CallersOwn::made(graph, as_bo, lead).await?;
+            // A daemon's routing tells him of these, and no daemon runs here.
+            let asked = routing::plan_for_message(graph, &graph.get(his.asked_of_it).await?).await?;
+            let assigned = routing::plan_for_assignee(graph, &graph.get(his.task).await?, None, Some(lead)).await?;
+            routing::apply(graph, &[asked, assigned].concat()).await?;
+            assert_eq!(ops::inbox(graph, as_bo, true).await?.len(), 2);
+
+            let mut before = garden.records().await?;
+            let ids = called_with.ids();
+            assert!(ids.iter().all(|id| before.contains_key(*id)), "the store is not read: {} records", before.len());
+            let calls = called_with.calls(&garden.operations.tools());
+            for (caller, own) in [(&bo, Some(&his)), (&ada, None)] {
+                for call in &calls {
+                    let (tool, arguments) = (&call.tool, call.arguments(own));
+                    let answer = garden.operations.call(&garden.hosting, caller, tool, &arguments).await.result;
+                    call.assert_found(&answer.unwrap_or_else(|why| panic!("{tool} was refused: {why}")), own);
+                    let after = garden.records().await?;
+                    let wrote = differing(&before, &after);
+                    let what = format!("{tool} {}, marked read-only, wrote these records", json!(arguments));
+                    assert_eq!(wrote, [""; 0], "{what}");
+                    before = after;
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// An inbox asked for by a principal's name is that principal's, for a person who has none too.
     #[tokio::test]
     async fn a_person_with_no_principal_reads_the_inbox_they_name() -> Result<()> {
@@ -234,6 +292,18 @@ mod tests {
         let nobody = garden.call(&ada, "inbox", json!({"for": "nobody"})).await;
         assert!(nobody.result.is_err_and(|why| why.contains("nobody")));
         assert!(signed_in::principal(&garden.graph, "ada-record").await?.is_none());
+        Ok(())
+    }
+
+    /// An empty answer would say that there is nothing.
+    #[tokio::test]
+    async fn a_host_that_keeps_no_search_index_refuses_a_search() -> Result<()> {
+        let garden = Garden::new().await?;
+        let ada = person("ada-record", "ada@example.com", None);
+        garden.answer(&ada, "task_create", json!({"title": "Plant beans"})).await;
+        let refused = garden.call(&ada, "search", json!({"query": "beans"})).await;
+        let why = "this host keeps no search index, so nothing can be searched here";
+        assert_eq!((refused.result, refused.made), (Err(why.to_owned()), None));
         Ok(())
     }
 
