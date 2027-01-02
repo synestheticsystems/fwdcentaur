@@ -334,6 +334,7 @@ impl Operations {
                 me: acting.unwrap_or_else(EntityId::random),
                 me_handle,
                 acting,
+                person_stands_in: false,
                 subject: match caller {
                     Caller::Thread(thread) => Some(thread.subject.clone()),
                     Caller::Person(_) => None,
