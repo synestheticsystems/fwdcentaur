@@ -37,7 +37,7 @@ const env = {
 };
 // What a caller's shell may carry that would change whom or what `fwd` acts for here. The Rust suites
 // take the same names out (crates/fwd/tests/common/environment.rs), and a test there
-// (crates/fwd/tests/harness_environment.rs) fails when one of theirs is missing from this list.
+// (crates/fwd/tests/tools_run_as_no_agent.rs) fails when one of theirs is missing from this list.
 for (const name of [
   // Settings that would point `fwd` at another project, principal, scope or daemon binary.
   "FWD_PROJECT", "FWD_AS", "FWD_SCOPE", "FWD_HANDLE", "FWD_DAEMON_BIN", "FWD_DEV_ORIGIN",
