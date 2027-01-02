@@ -256,6 +256,30 @@ mod tests {
         Ok(())
     }
 
+    /// The reads of memories and of a session's ages go by whom the caller's principal is, so they fail for a
+    /// person who has none, and make them none; and the ages of a session the person names are refused.
+    #[test]
+    fn a_person_with_no_principal_is_answered_no_memories_and_no_ages_and_is_made_no_one() -> Result<()> {
+        on_a_worker(async {
+            let garden = Garden::new().await?;
+            let ada = person("ada-record", "ada@example.com", None);
+            let reviewer = Some(AgentRole::Reviewer);
+            ops::add_principal(&garden.graph, "rev-zed", reviewer, None, None, None, Some("zed9:s1/main")).await?;
+            let no_principal = "is no principal of a project the node holds";
+            for (tool, args, why) in [
+                ("memory_list", json!({}), no_principal),
+                ("memory_list", json!({"all": true}), no_principal),
+                ("session_fading", json!({}), "Entity not found"),
+                ("session_fading", json!({"session": "zed9:s1"}), "takes no `session` here"),
+            ] {
+                let failed = garden.call(&ada, tool, args.clone()).await.result.expect_err("no answer");
+                assert!(failed.contains(why), "{tool} {args}: {failed}");
+            }
+            assert!(signed_in::principal(&garden.graph, "ada-record").await?.is_none(), "what failed made her one");
+            Ok(())
+        })
+    }
+
     #[tokio::test]
     async fn a_person_claims_no_task_with_task_next() -> Result<()> {
         let garden = Garden::new().await?;

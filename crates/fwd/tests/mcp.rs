@@ -10,6 +10,9 @@ mod clock;
 #[path = "common/environment.rs"]
 mod environment;
 
+#[path = "mcp/memories.rs"]
+mod memories;
+
 use anyhow::{anyhow, Result};
 use clock::early_in_an_hour;
 use fwd_core::anchoring::git;

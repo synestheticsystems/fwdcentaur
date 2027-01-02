@@ -14,11 +14,13 @@ pub(super) const WHOAMI: &str = "whoami";
 /// The CLI's full help for a tool's command, which the catalog's descriptions abridge.
 pub(super) const HELP: &str = "help";
 
-/// The commands that read the caller's own inbox or tasks (`crate::reads_about_caller`), and so
-/// make the caller's principal on a thread's first call: `task list` with `mine`, `context` but where it
-/// names a session, the rest always. A tool is annotated one way for all its calls, so a command stands
-/// here when any call of it makes a principal: `context` too, though with `session` it only reads.
-const CALLER_READS: &[&str] = &["inbox", "inbox pop", "context", "task next", "task list"];
+/// The commands that read what is the caller's own (`crate::reads_about_caller`), and so make the
+/// caller's principal on a thread's first call: `task list` with `mine`, `inbox` but for another
+/// principal's, `memory list` but with `all`, `context` and `session fading` but where they name a session,
+/// and the rest always, `inbox pop` because it writes too. A tool is annotated one way for all its calls, so
+/// a command stands here when any call of it makes a principal, though another only reads.
+const CALLER_READS: &[&str] =
+    &["inbox", "inbox pop", "context", "task next", "task list", "memory list", "session fading"];
 
 /// An argument that the daemon's tool takes and the hosted endpoint's does not.
 pub(super) struct LeftOutForPeople {
@@ -33,11 +35,13 @@ pub(super) struct LeftOutForPeople {
 ///
 /// - `task_next`'s `claim`, the one argument with which it writes, so that there it only reads: a tool
 ///   is annotated one way for all its calls, and a person claims a task with `task_start`;
-/// - `context`'s `session`: what a person may read of another's session is the hosted node's policy's to
-///   say, and the endpoint offers no such read before the policy says it.
+/// - the `session` by which `context` and `session_fading` read of another's: what a person may read of
+///   that is the hosted node's policy's to say, and the endpoint offers no such read before the policy says
+///   it. `memory_list`'s stays, since it is the caller's own.
 const LEFT_OUT_FOR_PEOPLE: &[LeftOutForPeople] = &[
     LeftOutForPeople { words: "task next", argument: "claim", instead: "it only reads; claim a task with task_start" },
     LeftOutForPeople { words: "context", argument: "session", instead: "it reads what you hold yourself" },
+    LeftOutForPeople { words: "session fading", argument: "session", instead: "it reads your own session" },
 ];
 
 /// What `endpoint` leaves out of the tool of the command `words`, when it leaves an argument out.
@@ -104,7 +108,7 @@ pub(super) fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
         .with_annotations(ToolAnnotations::new().read_only(true)),
     ];
     for spec in specs {
-        // On the daemon's endpoint a read of the caller's own inbox or tasks makes the caller's
+        // On the daemon's endpoint a read of what is the caller's own makes the caller's
         // principal on its first call, so it is not read-only either; on the hosted one it makes no
         // one. That a thread's first command of an hour in a project also records the hour as an active one of its
         // session (`crate::active_hours`) makes no read a write: the record is fwd's own, and no work of
@@ -127,6 +131,8 @@ pub(super) fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
 pub(super) mod tests {
     use super::*;
     use crate::codex::tool_budget;
+    use clap::Parser;
+    use std::collections::{BTreeMap, BTreeSet};
 
     /// The most that the daemon's catalog may take of the budget Codex has for the tools of all
     /// plugins of the portable form together (`tool_budget::ALL_PLUGINS`, 64,000), in Codex's own
@@ -211,8 +217,87 @@ pub(super) mod tests {
         }
     }
 
+    /// The tools on memories and on a session's ages, each as a thread's endpoint marks it and as a person's
+    /// does: what is the caller's own is read there without a principal being made for it.
     #[test]
-    fn the_hosted_catalog_offers_task_next_without_its_claim_and_context_without_its_session() {
+    fn the_memory_tools_and_session_fading_are_annotated_by_what_a_call_of_them_makes_at_each_endpoint() {
+        let marks = |endpoint: Endpoint| -> BTreeMap<String, bool> {
+            let tools = catalog(&tools::specs(), endpoint).into_iter();
+            tools.map(|t| (t.name.to_string(), t.annotations.and_then(|a| a.read_only_hint) == Some(true))).collect()
+        };
+        let (for_a_thread, for_a_person) = (marks(Endpoint::Daemon), marks(Endpoint::Hosted));
+        for (name, read_only) in [
+            ("memory_create", (false, false)),
+            ("memory_list", (false, true)),
+            ("memory_show", (true, true)),
+            ("memory_attach", (false, false)),
+            ("memory_touch", (false, false)),
+            ("memory_detach", (false, false)),
+            ("session_fading", (false, true)),
+        ] {
+            assert_eq!((for_a_thread[name], for_a_person[name]), read_only, "{name}");
+        }
+    }
+
+    /// `CALLER_READS` against `crate::reads_about_caller`, for a call of each offered command with what it
+    /// requires alone, and with each of its other arguments beside that.
+    #[test]
+    fn every_read_about_the_caller_is_unmarked_where_it_makes_a_principal() {
+        // Whether the call with no more than it requires reads about the caller, and what turns that.
+        let about_the_caller: BTreeMap<&str, (bool, &[&str])> = BTreeMap::from([
+            ("inbox", (true, &["for"][..])),
+            // With `for` it reads another's, and makes the caller's principal all the same, since it writes.
+            ("inbox pop", (true, &["for"])),
+            ("context", (true, &["session"])),
+            ("session fading", (true, &["session"])),
+            ("memory list", (true, &["all"])),
+            ("task next", (true, &[])),
+            ("task list", (false, &["mine"])),
+        ]);
+        for spec in tools::specs() {
+            let reads = |arguments: &[&str]| crate::reads_about_caller(&called(&spec, arguments));
+            let bare = reads(&[]);
+            let properties = spec.schema["properties"].as_object().expect("properties").keys();
+            let turning: Vec<&str> = properties.map(String::as_str).filter(|name| reads(&[name]) != bare).collect();
+            let expected = about_the_caller.get(spec.words).copied().unwrap_or((false, &[]));
+            assert_eq!((bare, turning.as_slice()), expected, "`fwd {}`", spec.words);
+        }
+        let listed: BTreeSet<&str> = CALLER_READS.iter().copied().collect();
+        assert_eq!(listed, about_the_caller.into_keys().collect::<BTreeSet<_>>());
+        assert!(crate::WRITES_TOO.contains(&"inbox pop"));
+        for tool in catalog(&tools::specs(), Endpoint::Daemon) {
+            let listed = CALLER_READS.iter().any(|words| tools::tool_name(words) == tool.name);
+            assert!(!listed || tool.annotations.is_none(), "{} is not said to only read", tool.name);
+        }
+    }
+
+    /// What a call of `spec` with `arguments`, beside those it requires, parses to, whatever its texts say.
+    fn called(spec: &tools::Spec, arguments: &[&str]) -> crate::Command {
+        fn value(property: &Value, word: &str) -> Value {
+            match property["type"].as_str() {
+                Some("boolean") => json!(true),
+                Some("integer") => json!(1),
+                Some("array") => json!([value(&property["items"], word)]),
+                _ => property["enum"].get(0).cloned().unwrap_or(json!(word)),
+            }
+        }
+        // `scope intention` requires its `set` by the parser alone, which the schema does not say.
+        let by_the_parser = (spec.words == "scope intention").then_some("set");
+        let required = spec.schema["required"].as_array().into_iter().flatten().filter_map(Value::as_str);
+        let given: Vec<&str> = required.chain(by_the_parser).chain(arguments.iter().copied()).collect();
+        // A text may be one of a few words, a date or a number, which the parser alone says: the first that it takes.
+        let words =
+            ["any", "implementer", "depends_on", "active", "open", "accepted", "next", "2027-01-01", "1", "relations"];
+        let parsed = words.iter().find_map(|word| {
+            let args = given.iter().map(|name| (name.to_string(), value(&spec.schema["properties"][name], word)));
+            let argv = spec.argv(&args.collect()).ok()?;
+            crate::Cli::try_parse_from(&argv).ok()
+        });
+        parsed.unwrap_or_else(|| panic!("no call of `{}` with {given:?} parses", spec.name)).command
+    }
+
+    #[test]
+    fn the_hosted_catalog_leaves_out_a_claim_and_what_names_anothers_session() {
         let taking = |endpoint: Endpoint, argument: &str| {
             catalog(&tools::specs(), endpoint)
                 .iter()
@@ -220,9 +305,9 @@ pub(super) mod tests {
                 .map(|t| t.name.to_string())
                 .collect::<Vec<_>>()
         };
-        for (argument, tool) in [("claim", "task_next"), ("session", "context")] {
-            assert_eq!(taking(Endpoint::Daemon, argument), [tool]);
-            assert!(taking(Endpoint::Hosted, argument).is_empty(), "{argument}");
-        }
+        assert_eq!(taking(Endpoint::Daemon, "claim"), ["task_next"]);
+        assert!(taking(Endpoint::Hosted, "claim").is_empty());
+        assert_eq!(taking(Endpoint::Daemon, "session"), ["memory_list", "context", "session_fading"]);
+        assert_eq!(taking(Endpoint::Hosted, "session"), ["memory_list"], "which is a switch, for the caller's own");
     }
 }
