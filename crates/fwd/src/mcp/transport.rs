@@ -51,13 +51,13 @@ impl<A: Admission> Server<A> {
 }
 
 impl<A: Admission> ServerHandler for Server<A> {
-    /// The endpoint's name and build, and no `instructions`. Codex 0.159.2 shows the model the tools
-    /// of every plugin's MCP servers, in name order, only within one budget of about 60,000 bytes
-    /// that all installed plugins share, and charges each tool its definition plus its server's
-    /// whole `instructions`: fwd's 648 characters, charged 74 times, hid all but 48 of its tools.
-    /// What they said is in the
-    /// tools themselves: `project_list` says what `project` and `scope` are, `whoami` how a thread
-    /// is attributed and named, and the plugin's skills the rest.
+    /// The endpoint's name and build, and no `instructions`. Codex shows the model the tools of the
+    /// plugins of the portable form, which fwd's is, only within one budget of 64,000 bytes that all
+    /// of them share, and counts a server's whole `instructions` (to 1,000 bytes) in each of its
+    /// tools (`codex::tool_budget`): a few sentences here would take tens of thousands of bytes, and
+    /// hide tools of fwd's or of the person's other plugins. What they would say is in the tools
+    /// themselves: `project_list` says what `project` and `scope` are, `whoami` how a thread is
+    /// attributed and named, and the plugin's skills the rest.
     fn get_info(&self) -> InitializeResult {
         InitializeResult::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("fwd", crate::BUILD).with_title("fwdcentaur"))
@@ -128,26 +128,23 @@ fn result_of(outcome: Outcome) -> CallToolResult {
 
 #[cfg(test)]
 mod tests {
-    use super::super::catalog::catalog;
-    use super::super::catalog::tests::{served_bytes, CATALOG_BUDGET};
-    use super::super::{tools, Endpoint, NoWake};
+    use super::super::catalog::tests::SHARE_OF_CODEX_BUDGET;
+    use super::super::{Endpoint, NoWake};
     use super::*;
+    use crate::codex::tool_budget;
     use fwd_core::project::{NamedProject, Paths};
     use fwd_core::project_graph::ProjectGraph;
     use uuid::Uuid;
 
-    /// What Codex 0.159.2 charges a plugin's tools against the budget all installed plugins share,
-    /// about 60,000: each tool's definition plus its server's whole `initialize` instructions.
-    /// fwd sends no instructions, and its charge stays at most `CATALOG_BUDGET`, leaving the rest to
-    /// the person's other plugins.
+    /// Codex charges a server's instructions to every one of its tools, so fwd's server sends none,
+    /// and the catalog it serves stays within fwd's share of Codex's budget as it is charged.
     #[test]
-    fn what_codex_charges_the_plugins_tools_leaves_room_in_its_shared_budget() {
+    fn the_server_sends_no_instructions_for_codex_to_charge_to_every_tool() {
         let server = Server::new(Arc::new(Operations::new(Endpoint::Daemon, Arc::new(NoWake))), Arc::new(NoHosting));
         let instructions = server.get_info().instructions.unwrap_or_default();
         assert!(instructions.is_empty(), "Codex charges the instructions once per tool: {instructions}");
-        let tools = catalog(&tools::specs(), Endpoint::Daemon);
-        let charged: usize = served_bytes(&tools) + tools.len() * instructions.len();
-        assert!(charged <= CATALOG_BUDGET && CATALOG_BUDGET < 60_000, "{charged}");
+        let charged = tool_budget::charge_for_all(&server.ops.tools(), &instructions);
+        assert!(charged <= SHARE_OF_CODEX_BUDGET, "{charged}");
     }
 
     /// An endpoint that admits no call and hosts no project, for the test that reads what the server

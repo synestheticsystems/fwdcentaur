@@ -12,6 +12,7 @@
 #[cfg(feature = "uniffi")]
 uniffi::setup_scaffolding!();
 
+pub mod active_hours;
 pub mod anchor_name;
 #[cfg(feature = "native")]
 pub mod anchoring;
@@ -26,12 +27,14 @@ pub mod decision_log;
 pub mod dormancy;
 #[cfg(feature = "native")]
 pub mod durable;
+pub mod fading;
 pub mod file_mention;
 pub mod former_ids;
 pub mod guidance;
 pub mod hold;
 pub mod intentions;
 pub mod labels;
+pub mod last_uses;
 mod lifecycle;
 pub mod live_read;
 pub mod memories;

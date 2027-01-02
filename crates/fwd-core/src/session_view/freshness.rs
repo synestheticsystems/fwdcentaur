@@ -7,8 +7,8 @@
 //!
 //! The measure is the clock. A row's freshness is to be measured in the session's active hours
 //! (D288, "A row on the Current Session page shows how fresh it is, by a small age and a subtle
-//! colour, measured in the session's active hours"), which fwd does not count yet: the measure is
-//! taken here alone, so that it changes in one place.
+//! colour, measured in the session's active hours"), which the row gives beside that time
+//! (`Row::age`): the measure is taken here alone, so that it changes in one place.
 
 use crate::calendar::DAY_MS;
 

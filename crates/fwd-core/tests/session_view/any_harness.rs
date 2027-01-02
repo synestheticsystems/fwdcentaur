@@ -147,7 +147,7 @@ fn undated(document: &mut Value) {
         Value::Object(fields) => {
             for (key, value) in fields {
                 match key.as_str() {
-                    "at" => *value = Value::Null,
+                    "at" | "last_use" => *value = Value::Null,
                     _ => undated(value),
                 }
             }

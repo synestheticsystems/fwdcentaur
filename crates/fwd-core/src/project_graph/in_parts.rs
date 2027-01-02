@@ -5,6 +5,8 @@
 //! beside a relation's kind, which every relation has, and is limited; one that comes back full may have
 //! left some out, so its range is read again as its two halves.
 
+#[cfg(feature = "native")]
+use super::held::KnownHeld;
 use super::selections::equals;
 use super::{ProjectGraph, RecordViews};
 use crate::model::{RelationKind, RelationView};
@@ -64,6 +66,17 @@ impl ProjectGraph {
     /// order, in reads that each find [`RECORDS_PER_READ`] at most: one read where there are fewer.
     pub async fn all_in_parts<R: RecordViews>(&self) -> Result<Vec<R>, RetrievalError> {
         self.in_parts(Predicate::True).await
+    }
+
+    /// What [`ProjectGraph::all_in_parts`] reads, for a reader of a kind that the node may hold no record of,
+    /// in any project: nothing then, by one small read that names no property, where a read by the project
+    /// would load the whole store (`held`).
+    #[cfg(feature = "native")]
+    pub(crate) async fn all_in_parts_if_any<R: RecordViews>(&self) -> Result<Vec<R>, RetrievalError> {
+        if !KnownHeld::default().ask::<R::Select>(&self.ctx).await? {
+            return Ok(Vec::new());
+        }
+        self.all_in_parts().await
     }
 
     /// Every relation of `kind` that the project made, whatever its status, each once and in no order, in

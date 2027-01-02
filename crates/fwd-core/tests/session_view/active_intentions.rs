@@ -50,12 +50,14 @@ async fn the_active_intentions_are_those_assigned_to_the_sessions_own_thread() -
     let day = date(ours.1 .3.created()?.unix_millis());
     let mut shown = row(&ours);
     shown["actions"] = json!([]);
+    assert_eq!(shown["age"], json!({"active_hours": 0, "last_use": shown["tags"][0]["at"]}));
+    shown["age"] = Value::Null;
     shown["tags"] = tags_but_touched(&shown);
     assert_eq!(
         shown,
         json!({
             "id": ours.0.id().to_base64(), "kind": "intention", "title": "Readers keep their place",
-            "title_is_cut": false, "about": null, "agent": null, "hold_reason": null, "tags": [],
+            "title_is_cut": false, "about": null, "agent": null, "hold_reason": null, "tags": [], "age": null,
             "lines": ["The list stays where I left it.", "In the words of Ines Moreau (design), who alone can retitle or withdraw it."],
             "attribution": {"by": "Ines Moreau (design)", "at": day}, "holders": ["lead-sam"], "path": null,
             "actions": [],
