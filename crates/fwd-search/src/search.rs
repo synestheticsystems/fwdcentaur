@@ -6,10 +6,10 @@
 //! agents who ask the same from different work get different answers, and each line can say why it is there.
 //!
 //! The steps are: a query's lookups and its candidates by words, its candidates by likeness, plain and
-//! leaning, joining the lists (`candidates/joining.rs`), and ordering what they come to for the searcher
-//! (`order`). [`SearchIndex::search`] takes them in a row. Whoever wants to find by words without a searcher
-//! takes [`SearchIndex::candidates_by_words`] and [`joining::join`] by themselves. An answer is printed as
-//! lines (`lines`).
+//! leaning, its common words where none of these found anything, joining the lists (`candidates/joining.rs`), and
+//! ordering what they come to for the searcher (`order`). [`SearchIndex::search`] takes them in a row. Whoever
+//! wants to find by words without a searcher takes [`SearchIndex::candidates_by_words`] and [`joining::join`] by
+//! themselves. An answer is printed as lines (`lines`).
 //!
 //! Everything that is read of the search index is read here. What compares texts is somewhere else, and is
 //! asked once (`candidates/likeness.rs`).
@@ -211,14 +211,22 @@ impl SearchIndex {
         self.reading_one_state(|| {
             self.refuse_unless_kept_by(kept.keeper)?;
             let held_and_on_it = self.held_and_on_it(searcher)?;
-            let FoundByWords { looked_up, candidates, more_match, words_asked } =
-                self.candidates_by_words(query, formerly, options.bounds(searcher))?;
+            let bounds = options.bounds(searcher);
+            let by_rarer_words = self.candidates_by_rarer_words(query, formerly, bounds)?;
+            let looked_up = &by_rarer_words.found.looked_up;
             let by_likeness =
-                self.candidates_by_likeness(query, searcher, options, &looked_up, &held_and_on_it, likeness)?;
+                self.candidates_by_likeness(query, searcher, options, looked_up, &held_and_on_it, likeness)?;
             let (by_likeness, likeness_off) = match by_likeness {
                 Ok(found) => (found, None),
                 Err(off) => (ByLikeness::default(), Some(off)),
             };
+            // What likeness brought is found as well, and whatever holds a common word would be noise beside it.
+            // Whether what it brought holds one is still said.
+            let by_words = match by_likeness.is_empty() {
+                true => self.or_by_common_words(by_rarer_words, bounds)?,
+                false => by_rarer_words.with_common_words_unasked(),
+            };
+            let FoundByWords { looked_up, candidates, more_match, words_asked } = by_words;
             let joined = joining::join(&candidates, &by_likeness.plain, &by_likeness.leaning);
             let Ordered { mut lines, beyond, scopes_of_its_tasks } =
                 self.order(&BroughtForward { looked_up, joined }, searcher, &held_and_on_it, options)?;

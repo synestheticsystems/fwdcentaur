@@ -1,6 +1,8 @@
 //! The lines of comments, and of what comments are on.
 
 use super::*;
+use crate::search::made_up::search_by;
+use fwd_core::search_contract::likeness::{LikenessAsk, NearestRecords};
 
 #[test]
 fn a_comment_has_the_ties_of_what_it_is_on_said_of_that() -> Tested {
@@ -52,6 +54,37 @@ fn a_comments_line_names_what_it_is_on_its_day_and_twelve_of_its_words_at_the_mo
         line_of(&lines, "question"),
         "question question open · in no scope: Which of all the many nets that hang there on the long…"
     );
+    Ok(())
+}
+
+/// Most records of the quay hold "clock", so it is not asked for where likeness brings records.
+#[test]
+fn a_record_that_likeness_brings_is_not_there_by_likeness_only_when_it_holds_a_common_word_of_the_query() -> Tested {
+    let mut quay = Quay::new()?;
+    let long = "We went down to the quay at noon and looked at each one there. The clock had stopped.";
+    quay.add(message("c0mment1", false, long, [None, None, None]), "")?;
+    quay.task("aZ-9_bQ7-ropes", "Coil the ropes")?;
+    for query in ["clock", "clock zebra"] {
+        let likeness = |_: &LikenessAsk| {
+            Ok(NearestRecords {
+                plain: vec!["c0mment1".to_owned(), "aZ-9_bQ7-ropes".to_owned()],
+                leaning: Vec::new(),
+                leaned_toward: Vec::new(),
+                waiting: Some(0),
+                plain_short_by: 0,
+                leaning_short_by: 0,
+            })
+        };
+        let answer = search_by(&quay.index, query, &unbound(&[]), &options(), likeness)?;
+        assert_eq!(
+            quay.lines(&answer)?[1..],
+            [
+                "c0mment1 comment 2026-12-01 · in no scope: …The clock had stopped.",
+                "aZ-9_bQ7 task open · in no scope; likeness only: Coil the ropes",
+            ],
+            "{query}"
+        );
+    }
     Ok(())
 }
 
