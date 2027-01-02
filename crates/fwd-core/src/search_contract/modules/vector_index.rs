@@ -179,6 +179,16 @@ pub enum VectorIndexError {
     #[error("the vector index holds the vectors of {held}, which cannot be compared with those of {asked}")]
     AnotherModels { held: Box<Fingerprint>, asked: Box<Fingerprint> },
 
+    /// What it was to write, or to build, found no room on the disk. It is a failure like any other, and nothing is
+    /// wrong with the index but that. Trying again helps once there is room, and not before.
+    #[error("{what}, since there is no room for it on the disk")]
+    NoRoom {
+        what: String,
+        /// The module's own error, whose type its caller need not know.
+        #[source]
+        cause: Box<dyn Error + Send + Sync>,
+    },
+
     #[error("{what}")]
     Failed {
         what: String,
@@ -189,6 +199,10 @@ pub enum VectorIndexError {
 }
 
 impl VectorIndexError {
+    pub fn no_room(what: impl Into<String>, cause: impl Into<Box<dyn Error + Send + Sync>>) -> VectorIndexError {
+        VectorIndexError::NoRoom { what: what.into(), cause: cause.into() }
+    }
+
     pub fn failed(what: impl Into<String>, cause: impl Into<Box<dyn Error + Send + Sync>>) -> VectorIndexError {
         VectorIndexError::Failed { what: what.into(), cause: Some(cause.into()) }
     }

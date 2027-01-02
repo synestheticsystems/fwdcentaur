@@ -4,7 +4,7 @@
 //! the disk as it is dropped. A panic there would end the thread that asked and leave the others with whatever it
 //! had half done, so it is caught and comes back as a [`Fault`], as an error of the database does. A fault keeps
 //! what was said and not the database's own error: that one's debug form holds a whole backtrace, and its type is
-//! nobody's business outside this crate.
+//! nobody's business outside this crate. What an error came from is read out of what was said (`reason.rs`).
 //!
 //! What a fault leaves behind is told apart here and dealt with by whoever holds the store:
 //!
@@ -15,6 +15,7 @@
 
 use crate::facts::{self, Damaged};
 use crate::question::Question;
+use crate::reason::Reason;
 use crate::settings;
 #[cfg(debug_assertions)]
 use crate::staged::{self, Place};
@@ -30,6 +31,9 @@ use qdrant_edge::{
 use std::fmt::Display;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+
+#[cfg(test)]
+mod damaged;
 
 /// How many points one reading of the whole store takes at a time.
 const READ_AT_ONCE: usize = 1_000;
@@ -88,6 +92,14 @@ impl Fault {
     pub fn what(&self) -> String {
         format!("the vector index {}", self.during.failed())
     }
+
+    /// What it came from. A panic is never put down to anything, whatever it says, since nobody knows what it broke off.
+    pub fn reason(&self) -> Reason {
+        match self.is_panic {
+            true => Reason::Unknown,
+            false => Reason::told_by(&self.said),
+        }
+    }
 }
 
 impl From<Damaged> for Fault {
@@ -98,7 +110,10 @@ impl From<Damaged> for Fault {
 
 impl From<Fault> for VectorIndexError {
     fn from(fault: Fault) -> VectorIndexError {
-        VectorIndexError::failed(fault.what(), fault)
+        match fault.reason() {
+            Reason::NoRoom => VectorIndexError::no_room(fault.what(), fault),
+            Reason::Unknown => VectorIndexError::failed(fault.what(), fault),
+        }
     }
 }
 
@@ -369,6 +384,11 @@ mod tests {
             assert_eq!(fault.is_panic, is_panic);
             assert_eq!(fault.what(), "the vector index could not be written to the disk");
             assert!(fault.to_string().contains(SAID), "{fault}");
+        }
+        // Nobody knows what it broke off, though it may say that the disk is full.
+        let said = std::io::Error::from_raw_os_error(28).to_string();
+        for (is_panic, reason) in [(false, Reason::NoRoom), (true, Reason::Unknown)] {
+            assert_eq!(Fault { during: Call::Put, is_panic, said: said.clone() }.reason(), reason);
         }
         // Nothing holds the store back from being closed, and a panic there ends no thread either.
         at_next(folder.path(), Place::Before(Call::Close), Happens::Panics);

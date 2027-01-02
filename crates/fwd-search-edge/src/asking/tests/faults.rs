@@ -1,7 +1,7 @@
 //! What an ask comes to that meets a fault of the database, which a test stages, and what the asks beside it come to.
 
 use super::*;
-use crate::made_up::{says_the_staged_fault, LONG_ENOUGH};
+use crate::made_up::{says_the_staged_fault, says_the_staged_want_of_room, LONG_ENOUGH};
 use crate::staged::{at_next, hold_at_next, Call, Happens, Place};
 use std::path::Path;
 use std::sync::mpsc;
@@ -46,6 +46,8 @@ fn an_ask_that_fails_is_an_error_and_the_next_one_is_answered() -> Checked {
     for (call, ask) in BOTH_ASKS {
         at_next(folder.path(), Place::Before(call), Happens::Fails);
         assert!(says_the_staged_fault(ask(&asked)), "{call:?}");
+        at_next(folder.path(), Place::Before(call), Happens::FindsNoRoom);
+        assert!(says_the_staged_want_of_room(ask(&asked)), "{call:?}");
         assert_eq!(asked.state()?.not_ready, None);
         ask(&asked)?;
     }

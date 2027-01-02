@@ -6,6 +6,7 @@
 //! a build without them has nothing of it.
 
 pub use crate::store::Call;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -24,6 +25,8 @@ pub enum Place {
 pub enum Happens {
     /// The call gives an error. Before a call, the database is then not called.
     Fails,
+    /// The call gives the system's error for a disk that is full, in the words in which the database passes it on.
+    FindsNoRoom,
     /// The call panics, as the database might.
     Panics,
     /// The process ends on the spot, and nothing is written or closed any more.
@@ -32,6 +35,9 @@ pub enum Happens {
 
 /// What a staged error and a staged panic say.
 pub const SAID: &str = "a fault that a test staged";
+
+/// The system's number for a disk that is full, on Linux and on macOS alike.
+const NO_SPACE_LEFT: i32 = 28;
 
 /// Has this happen the next time the index in `folder` comes to `place`. What is staged there twice happens at the
 /// next time and at the one after it.
@@ -136,6 +142,9 @@ pub(crate) fn come_by(folder: &Path, place: Place) -> Result<(), String> {
             Ok(())
         }
         Some(Act::Happens(Happens::Fails)) => Err(SAID.to_owned()),
+        Some(Act::Happens(Happens::FindsNoRoom)) => {
+            Err(format!("{SAID}: {}", io::Error::from_raw_os_error(NO_SPACE_LEFT)))
+        }
         #[allow(clippy::panic, reason = "a test asked for it, and a build without debug_assertions has none of this")]
         Some(Act::Happens(Happens::Panics)) => panic!("{SAID}"),
         Some(Act::Happens(Happens::EndsTheProcess)) => std::process::abort(),

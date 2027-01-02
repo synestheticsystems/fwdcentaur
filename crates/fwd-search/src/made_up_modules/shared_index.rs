@@ -19,8 +19,8 @@ pub(crate) struct SharedIndex {
 
 struct Shared {
     index: ComparesAll,
-    /// The sentence with which every call fails, and none while it works.
-    fails_with: Option<&'static str>,
+    /// Gives the error of every call, and is none while it works.
+    fails_with: Option<Box<dyn Fn() -> VectorIndexError + Send>>,
     during_the_next_ask: Option<Box<dyn FnOnce() + Send>>,
     times_asked: usize,
 }
@@ -61,7 +61,14 @@ impl SharedIndex {
 
     /// Has every call from now on fail with this sentence, or work again.
     pub(crate) fn fails_with(&self, sentence: Option<&'static str>) {
-        self.shared().fails_with = sentence;
+        self.shared().fails_with = sentence.map(|sentence| {
+            Box::new(move || VectorIndexError::failed(sentence, sentence)) as Box<dyn Fn() -> VectorIndexError + Send>
+        });
+    }
+
+    /// Has every call from now on find no room on the disk, with this sentence before that.
+    pub(crate) fn finds_no_room(&self, sentence: &'static str) {
+        self.shared().fails_with = Some(Box::new(move || VectorIndexError::no_room(sentence, "a full disk")));
     }
 
     /// Has it answer so many calls more, and fail at each after them.
@@ -96,8 +103,8 @@ impl SharedIndex {
 
     fn call<T>(&self, call: impl FnOnce(&ComparesAll) -> Result<T, VectorIndexError>) -> Result<T, VectorIndexError> {
         let shared = self.shared();
-        match shared.fails_with {
-            Some(sentence) => Err(VectorIndexError::failed(sentence, sentence)),
+        match &shared.fails_with {
+            Some(error) => Err(error()),
             None => call(&shared.index),
         }
     }

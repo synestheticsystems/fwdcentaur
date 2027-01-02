@@ -1,0 +1,102 @@
+//! What a disk that is really full makes the database say, each time in words of its own.
+//!
+//! No other test has the database meet one: they stage its error, or hold its words as they were once read.
+
+use super::*;
+use crate::made_up::a_vector;
+use fwd_core::search_contract::modules::vector::Vector;
+use fwd_core::search_contract::modules::vector_index::NearestVectors;
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Names the folder at the top of a volume of about 160 MB that holds nothing else.
+const SMALL_VOLUME: &str = "FWD_TEST_SMALL_VOLUME";
+
+const MEGABYTE: usize = 1 << 20;
+
+/// As many as a model gives, so that few records fill much.
+const MANY_NUMBERS: usize = 1_024;
+
+/// Files that take up the room of a volume.
+struct Ballast(PathBuf);
+
+impl Ballast {
+    /// Takes up all the room there is but for about `megabytes`.
+    fn all_but(volume: &Path, megabytes: usize) -> io::Result<Ballast> {
+        let ballast = Ballast(volume.join("ballast"));
+        fs::create_dir_all(&ballast.0)?;
+        let set_aside = ballast.0.join("set-aside");
+        fs::write(&set_aside, vec![1; megabytes * MEGABYTE])?;
+        File::open(&set_aside)?.sync_all()?;
+        let mut file = File::create(ballast.0.join("rest"))?;
+        // A volume gives the room of a file that was removed back bit by bit, so what it has now is asked for again.
+        for round in 0..5 {
+            for size in [MEGABYTE, 4096] {
+                while file.write_all(&vec![1; size]).and_then(|()| file.sync_all()).is_ok() {}
+            }
+            // The room for a new file is not that for what stands in one.
+            let small = (0..10_000).map(|number| fs::write(ballast.0.join(format!("small-{round}-{number}")), [1; 64]));
+            small.take_while(Result::is_ok).for_each(drop);
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        fs::remove_file(set_aside)?;
+        Ok(ballast)
+    }
+}
+
+impl Drop for Ballast {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).expect("the ballast can be taken away again");
+    }
+}
+
+fn many_numbers(which: std::ops::Range<usize>) -> Vec<RecordVector> {
+    let vector = |place| -> Option<Vector> { a_vector(MANY_NUMBERS, place) };
+    let rows = tasks(which.clone()).into_iter().zip(which);
+    rows.map(|(row, number)| RecordVector { vector: vector(number % 1_000), ..row }).collect()
+}
+
+/// What the database said with the error, which has to be one for want of room.
+fn said_for_want_of_room(came_to: Result<(), VectorIndexError>) -> String {
+    match came_to {
+        Err(VectorIndexError::NoRoom { cause, .. }) => cause.to_string(),
+        other => panic!("there was no room, and it came to {other:?}"),
+    }
+}
+
+#[test]
+#[ignore = "needs a small volume of its own, whose folder FWD_TEST_SMALL_VOLUME names"]
+fn each_call_that_finds_the_disk_full_says_that_there_is_no_room() -> Checked {
+    let volume = PathBuf::from(std::env::var(SMALL_VOLUME)?);
+    let holds = Fingerprint::of_model("made-up", "1", MANY_NUMBERS);
+    let Opened { mut filled, asked } = open_anew(&volume.join("index"), &holds)?;
+    filled.put(&many_numbers(0..1_000))?;
+
+    let ballast = Ballast::all_but(&volume, 2)?;
+    let said = said_for_want_of_room(filled.prepare());
+    assert!(said.contains("Not enough space available for optimization"), "{said}");
+    drop(ballast);
+    filled.prepare()?;
+    assert_eq!(asked.state()?.not_ready, None);
+    drop((filled, asked));
+
+    let Opened { mut filled, .. } = open_anew(&volume.join("index"), &holds)?;
+    filled.put(&many_numbers(0..700))?;
+    filled.prepare()?;
+    let _ballast = Ballast::all_but(&volume, 0)?;
+    // The first change brings a vector out of the graph into a file that the store does not have yet. After its error
+    // the database refuses every other.
+    let change = |record| filled.change_facts(&format!("task-{record:04}"), "project-b", SearchedKind::Task);
+    let changes: Vec<String> = (0..50).map(change).filter(Result::is_err).map(said_for_want_of_room).collect();
+    let refused = changes.iter().find(|said| said.contains("Not recovered from previous error"));
+    let refused = refused.ok_or_else(|| format!("none was refused for an earlier error: {changes:?}"))?;
+
+    // The disk takes some of the first, in room that the store had set aside.
+    let mut puts = (0..200).map(|round| filled.put(&many_numbers(1_000 + round * 64..1_064 + round * 64)));
+    let put = said_for_want_of_room(puts.find(Result::is_err).ok_or("every put found room")?);
+    assert!(put.contains("(os error 28)"), "{put}");
+    println!("a building: {said}\na change: {}\na later change: {refused}\na put: {put}", changes[0]);
+    Ok(())
+}

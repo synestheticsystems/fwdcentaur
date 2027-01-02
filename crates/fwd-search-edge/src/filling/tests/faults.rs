@@ -1,7 +1,7 @@
 //! What stands after a fault of the database, which a test stages.
 
 use super::*;
-use crate::made_up::{a_vector, made_by, says_the_staged_fault, LONG_ENOUGH, NUMBERS};
+use crate::made_up::{a_vector, made_by, says_the_staged_fault, says_the_staged_want_of_room, LONG_ENOUGH, NUMBERS};
 use crate::staged::{at_next, hold_at_next, Call, Happens, Place};
 use crate::OpeningError;
 use fwd_core::search_contract::modules::vector_index::NearestVectors;
@@ -237,5 +237,32 @@ fn a_building_that_fails_leaves_what_is_held_and_the_next_one_makes_it_ready() -
         opened.filled.prepare()?;
         assert_eq!(opened.asked.state()?.not_ready, None, "{place:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_write_and_a_building_that_find_no_room_say_so_and_the_index_goes_on() -> Checked {
+    type Write = fn(&mut FilledIndex) -> Result<(), VectorIndexError>;
+    let writes: [(Place, Write); 8] = [
+        (Place::Before(Call::Put), |filled| filled.put(&tasks(300..301))),
+        (Place::Before(Call::Flush), |filled| filled.put(&tasks(300..301))),
+        (Place::Before(Call::ChangeFacts), |filled| filled.change_facts("task-0000", "project-b", SearchedKind::Task)),
+        (Place::Before(Call::TakeOut), |filled| filled.take_out(&["task-0001"])),
+        (Place::Before(Call::Build), |filled| filled.prepare()),
+        (Place::Built, |filled| filled.prepare()),
+        (Place::Before(Call::Flush), |filled| filled.prepare()),
+        // What stands in the graph is read after it was built.
+        (Place::Before(Call::Read), |filled| filled.prepare()),
+    ];
+    let folder = MadeUpFolder::new()?;
+    let Opened { mut filled, asked } = opened_in(folder.path())?;
+    filled.put(&tasks(0..300))?;
+    for (at, (place, write)) in writes.into_iter().enumerate() {
+        at_next(folder.path(), place, Happens::FindsNoRoom);
+        assert!(says_the_staged_want_of_room(write(&mut filled)), "write {at}, {place:?}");
+        held(&filled)?;
+    }
+    filled.prepare()?;
+    assert_eq!(asked.state()?.not_ready, None);
     Ok(())
 }

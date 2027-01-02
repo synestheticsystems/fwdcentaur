@@ -24,6 +24,7 @@ mod held;
 mod made_up;
 mod opening;
 mod question;
+mod reason;
 mod settings;
 #[cfg(debug_assertions)]
 pub mod staged;

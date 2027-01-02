@@ -55,6 +55,13 @@ pub(crate) fn says_the_staged_fault<T>(came_to: Result<T, VectorIndexError>) -> 
     cause.to_string().contains(crate::staged::SAID)
 }
 
+/// Whether a call came to the want of room that a test staged in the database.
+#[cfg(debug_assertions)]
+pub(crate) fn says_the_staged_want_of_room<T>(came_to: Result<T, VectorIndexError>) -> bool {
+    let Err(VectorIndexError::NoRoom { cause, .. }) = came_to else { return false };
+    cause.to_string().contains(crate::staged::SAID)
+}
+
 /// A vector of `numbers` numbers, another one for each `place` under a thousand.
 pub(crate) fn a_vector(numbers: usize, place: usize) -> Option<Vector> {
     let (across, along) = (place as f32 * 0.002).sin_cos();

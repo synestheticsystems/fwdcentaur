@@ -111,17 +111,27 @@ impl IndexBehind {
     }
 }
 
-/// One failure for two: for whoever asked, and for whoever takes it from the table.
-pub(super) fn for_two(
-    what: String,
-    cause: Option<Box<dyn Error + Send + Sync>>,
-) -> (VectorIndexError, VectorIndexError) {
-    let cause: Option<Arc<dyn Error + Send + Sync>> = cause.map(Arc::from);
-    let failed = || match cause.clone() {
-        Some(cause) => VectorIndexError::failed(what.clone(), cause),
-        None => VectorIndexError::Failed { what: what.clone(), cause: None },
-    };
-    (failed(), failed())
+/// One error for two: for whoever asked, and for whoever takes it from the table.
+pub(super) fn for_two(error: VectorIndexError) -> (VectorIndexError, VectorIndexError) {
+    type Cause = Arc<dyn Error + Send + Sync>;
+    match error {
+        VectorIndexError::NotReady(why) => (VectorIndexError::NotReady(why.clone()), VectorIndexError::NotReady(why)),
+        VectorIndexError::AnotherModels { held, asked } => {
+            (another_models(&held, &asked), VectorIndexError::AnotherModels { held, asked })
+        }
+        VectorIndexError::NoRoom { what, cause } => {
+            let cause = Cause::from(cause);
+            (VectorIndexError::no_room(what.clone(), Arc::clone(&cause)), VectorIndexError::no_room(what, cause))
+        }
+        VectorIndexError::Failed { what, cause: Some(cause) } => {
+            let cause = Cause::from(cause);
+            (VectorIndexError::failed(what.clone(), Arc::clone(&cause)), VectorIndexError::failed(what, cause))
+        }
+        VectorIndexError::Failed { what, cause: None } => {
+            let failed = |what| VectorIndexError::Failed { what, cause: None };
+            (failed(what.clone()), failed(what))
+        }
+    }
 }
 
 fn another_models(held: &Fingerprint, asked: &Fingerprint) -> VectorIndexError {

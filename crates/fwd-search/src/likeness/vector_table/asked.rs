@@ -74,12 +74,12 @@ impl AsksTheTable {
         index: IndexToAsk,
         ask: impl FnOnce(&dyn NearestVectors) -> Result<T, VectorIndexError>,
     ) -> Result<T, VectorIndexError> {
-        let (what, cause) = match ask(&*index) {
-            Err(VectorIndexError::Failed { what, cause }) => (what, cause),
+        let failure = match ask(&*index) {
+            Err(failure @ (VectorIndexError::NoRoom { .. } | VectorIndexError::Failed { .. })) => failure,
             // An answer, or a refusal that the contract names, which says nothing against the index.
             answered => return answered,
         };
-        let (kept, given) = for_two(what, cause);
+        let (kept, given) = for_two(failure);
         let wake = self.shared().behind.failed_an_ask(&index, kept);
         // Whoever brings an index back waits until the last handle of the old one is gone. The failure is kept by
         // then, and the handle is gone before anyone is woken to look.

@@ -7,6 +7,7 @@ use std::error::Error;
 
 #[cfg(debug_assertions)]
 mod faults;
+mod on_a_small_volume;
 mod prepared;
 
 type Checked = Result<(), Box<dyn Error>>;

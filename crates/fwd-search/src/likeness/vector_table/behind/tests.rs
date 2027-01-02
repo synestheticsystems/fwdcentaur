@@ -178,6 +178,30 @@ fn an_ask_that_fails_gets_its_error_and_the_next_is_told_that_the_index_may_not_
     Ok(())
 }
 
+/// Whoever asked and whoever takes the failure are both told that it is room that is wanting, and both have the error
+/// behind it.
+#[test]
+fn an_index_that_finds_no_room_is_let_go_and_both_who_are_told_hear_that_it_was_for_that() -> Tested {
+    fn is_for_want_of_room(error: &VectorIndexError) -> bool {
+        matches!(error, VectorIndexError::NoRoom { what, cause } if what == GONE && cause.to_string() == "a full disk")
+    }
+    for it_is_an_ask in [true, false] {
+        let mut one = WithAnIndex::new()?;
+        let asks = one.table.asks();
+        one.index.finds_no_room(GONE);
+        if it_is_an_ask {
+            let given = nearest_to_sound(&asks).err().ok_or("an index without room gives no answer")?;
+            assert!(is_for_want_of_room(&given), "{given:?}");
+        } else {
+            one.table.prepare()?;
+        }
+        assert_nothing_is_asked(&asks, GONE)?;
+        let taken = one.table.take_failure().ok_or("the failure waits to be taken")?;
+        assert!(is_for_want_of_room(&taken.first), "{:?}", taken.first);
+    }
+    Ok(())
+}
+
 #[test]
 fn an_ask_that_the_index_refuses_leaves_it_behind_the_table() -> Tested {
     let mut one = WithAnIndex::new()?;
