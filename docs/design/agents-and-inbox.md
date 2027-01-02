@@ -91,7 +91,7 @@ The thread's subject is `codex:<session>/<thread>`, the one the daemon's MCP end
 - `fwd context` shows what each principal bound to the thread holds, in every project, from any directory, as it does for a Claude Code agent (`cli.md`, "Sessions").
 - `fwd principal add <name> --role <role>`, or `--succeeds <old>`, binds the principal it makes to the thread. Once the thread has one, at work or retired, that one's own name adds it again, which brings it back after it retired, and a new name is refused, as any agent's is, since a subject binds one principal. A person's name is refused as taken. A principal for another agent is made by giving its name to act as, `fwd --as <name> principal add <name> --role <role>`, which binds it to no agent. A thread that names itself lead in this way, as a spawned one may, is refused where its session has a lead already, as any agent is; with `--as <name>` the same command makes a lead no agent is bound to.
 
-fwd cannot tell a person who types in that shell from the thread, so what refuses a command to a thread that has not named itself, or whose principal has retired, ends with the person's way, `--as <their name>`, but for `principal bind`, which carries the thread whatever name it is given. Whether a command that a person types in Codex's own app carries the two variables is not known.
+fwd cannot tell a person who types in that shell from the thread, so the refusal that tells a thread to name itself, or to bring its principal back, ends with the person's way, `--as <their name>`, but for that of `principal bind`, which carries the thread whatever name it is given. Whether a command that a person types in Codex's own app carries the two variables is not known.
 
 Three limits of this are deliberate:
 
