@@ -56,6 +56,15 @@ impl HeldKind {
     }
 }
 
+/// The last age, in active hours, at which a thing is fresh, whatever its kind: about one full day of a
+/// session's work. With [`RECENT_TO`] it gives the steps of the tone in which a thing's age is drawn
+/// (`session_view::Freshness`), which say the age alone: how far the thing has faded is for the lines of its
+/// kind to say ([`Fading`]), whose numbers are their own.
+pub(crate) const FRESH_TO: usize = 8;
+
+/// The last age, in active hours, at which a thing is recent, past which it is old.
+pub(crate) const RECENT_TO: usize = 24;
+
 /// A way in which a session uses a thing. Being printed, listed, shown or found is none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum UseKind {

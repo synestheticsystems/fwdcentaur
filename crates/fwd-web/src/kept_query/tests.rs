@@ -122,7 +122,7 @@ pub struct Hosted {
     askings: Arc<Mutex<Askings>>,
     connection: Vec<JoinHandle<()>>,
     /// The project on the server, and the person who works there.
-    project: ProjectGraph,
+    pub project: ProjectGraph,
     pub person: EntityId,
     /// The project on the page.
     pub graph: ProjectGraph,

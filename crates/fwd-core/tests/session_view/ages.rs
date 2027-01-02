@@ -53,7 +53,7 @@ async fn aged(graph: &ProjectGraph) -> Result<BTreeMap<String, (String, Value, V
 }
 
 /// `ms` as the view writes a moment, in UTC to the second, by another calendar than the view's own.
-fn in_utc(ms: i64) -> Result<String> {
+pub(super) fn in_utc(ms: i64) -> Result<String> {
     let written = "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', ?, 'unixepoch')";
     Ok(rusqlite::Connection::open_in_memory()?.query_row(written, [ms / 1000], |row| row.get(0))?)
 }
