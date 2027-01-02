@@ -134,6 +134,32 @@ fn what_broke_off_between_the_table_and_the_index_is_whole_after_the_next_openin
 }
 
 #[test]
+fn an_ask_finds_a_record_that_moved_with_a_new_text_no_more_under_the_project_it_left() -> Tested {
+    let moved = VersionedRecord { project: "project-b", ..made_up::task("task-a", "Trim the lanterns") };
+    let moved = changed(moved, b"2");
+    let [_, task_b, blank] = records();
+    for by_a_sweep in [false, true] {
+        let counts = model("counts", 1);
+        let kept = Kept::with_the_vectors_of(&counts)?;
+        let mut table = kept.vectors.open(&counts);
+        assert_eq!(bring_back(&mut table, SharedIndex::new("counts"))?, EVERY_ONE_IS_PUT);
+        let (asks, mut filling) = (table.asks(), kept.filling(table)?);
+        if by_a_sweep {
+            sweep(&mut filling, &[moved, task_b, blank])?;
+        } else {
+            filling.hand_in(&moved)?;
+        }
+        let mut embedder = CountsWords::new("counts");
+        assert_eq!(like_lanterns(&mut embedder, &asks)?, ["task-b"], "by a sweep: {by_a_sweep}");
+        let there = LikenessAsk { project: "project-b".to_owned(), ..an_ask() };
+        let found = likeness_by(&mut embedder, &asks, None)(&there).map_err(|off| format!("{off:?}"))?;
+        assert_eq!(found.plain, ["task-a"], "by a sweep: {by_a_sweep}");
+        assert_eq!(waits(&mut filling), ["task-a"], "by a sweep: {by_a_sweep}");
+    }
+    Ok(())
+}
+
+#[test]
 fn an_index_that_was_emptied_and_another_in_its_place_are_filled_with_no_call_to_the_model() -> Tested {
     let counts = model("counts", 1);
     let kept = Kept::with_the_vectors_of(&counts)?;
