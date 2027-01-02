@@ -21,6 +21,7 @@
 //! - that one process fills it;
 //! - what stays after it is closed;
 //! - that a call which fails did nothing;
+//! - that a vector which cannot be read is told from one that is not held;
 //! - how many vectors a search compared;
 //! - how many of the true nearest a walk finds in a set of 256 or more.
 //!
@@ -86,6 +87,7 @@ macro_rules! vector_index_suite {
             a_record_that_is_put_again_is_found_once_and_by_its_new_vector,
             the_vectors_of_another_model_are_not_compared_with_its_own,
             the_vector_of_a_record_is_the_one_that_was_put,
+            the_numbers_that_are_read_back_are_those_that_were_put_to_the_last_bit,
             what_was_just_put_is_found_or_its_state_and_an_ask_give_one_reason_why_not,
             of_a_large_set_every_candidate_is_within_the_bounds_and_the_set_is_counted_exactly,
         );

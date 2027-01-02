@@ -13,7 +13,7 @@ use fwd_core::search_contract::modules::embedded_text::TextHash;
 use fwd_core::search_contract::modules::embedder::{EmbedError, Embedder, Fingerprint};
 use fwd_core::search_contract::modules::vector::Vector;
 use fwd_core::search_contract::modules::vector_index::{
-    FillVectorIndex, Nearest, NearestVectors, RecordVector, VectorFacts, VectorIndexError, VectorIndexState,
+    FillVectorIndex, Nearest, NearestVectors, ReadBack, RecordVector, VectorFacts, VectorIndexError, VectorIndexState,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -295,6 +295,17 @@ impl NearestVectors for ComparesAll {
         self.works()?;
         self.holds_those_of(made_by)?;
         Ok(self.rows.borrow().get(record).and_then(|row| row.vector.clone()))
+    }
+
+    fn read_back(&self, records: &[&str], made_by: &Fingerprint) -> Result<Vec<ReadBack>, VectorIndexError> {
+        self.works()?;
+        self.holds_those_of(made_by)?;
+        let rows = self.rows.borrow();
+        let of_one = |record: &&str| match rows.get(*record).and_then(|row| row.vector.as_ref()) {
+            Some(vector) => ReadBack::of(vector.numbers().to_vec(), &self.fingerprint),
+            None => ReadBack::NotHeld,
+        };
+        Ok(records.iter().map(of_one).collect())
     }
 }
 

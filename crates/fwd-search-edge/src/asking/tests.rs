@@ -11,6 +11,7 @@ use SearchedKind::{Comment, Decision, Task};
 
 #[cfg(debug_assertions)]
 mod faults;
+mod read_back;
 mod waiting;
 mod walked;
 

@@ -255,13 +255,18 @@ impl Store {
 
     /// The vector of a point that has one.
     pub fn vector_of(&self, number: u64) -> Result<Vector, Fault> {
+        let held = self.numbers_of(number)?.and_then(|numbers| Vector::of(numbers).ok().flatten());
+        Ok(held.ok_or(Damaged("vector"))?)
+    }
+
+    /// The numbers that stand as the vector of a point, whatever they are, and nothing where none stand there.
+    pub fn numbers_of(&self, number: u64) -> Result<Option<Vec<f32>>, Fault> {
         let point =
             RetrieveRequestBuilder::new(vec![PointId::NumId(number)]).with_vector(WithVector::Bool(true)).build();
-        let held = match self.call(Call::Read, |shard| shard.retrieve(point))?.pop().and_then(|point| point.vector) {
-            Some(VectorStructInternal::Single(numbers)) => Vector::of(numbers).ok().flatten(),
-            _ => None,
-        };
-        Ok(held.ok_or(Damaged("vector"))?)
+        match self.call(Call::Read, |shard| shard.retrieve(point))?.pop().and_then(|point| point.vector) {
+            Some(VectorStructInternal::Single(numbers)) => Ok(Some(numbers)),
+            _ => Ok(None),
+        }
     }
 
     /// What stands beside the vector of a point, as the database gives it back and unread.

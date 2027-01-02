@@ -44,7 +44,7 @@
 
 use super::embedded_text::TextHash;
 use super::embedder::Fingerprint;
-use super::vector::Vector;
+use super::vector::{NotFinite, Vector};
 use crate::search_contract::bounds::{Candidate, CandidateBounds, SearchedKind};
 use std::error::Error;
 
@@ -125,6 +125,13 @@ pub trait NearestVectors {
     /// the read that finds the vector, when `made_by`, the fingerprint of those, is not that of the
     /// vectors it holds.
     fn vector_of(&self, record: &str, made_by: &Fingerprint) -> Result<Option<Vector>, VectorIndexError>;
+
+    /// What it holds as the vector of each of `records`, in their order, for whoever compares that with what was put.
+    /// It is given while the index may not be asked for the nearest too.
+    ///
+    /// A vector that cannot be read is said of its record, and the others are given beside it. An error is of the whole
+    /// call. It refuses as [`Self::vector_of`] does.
+    fn read_back(&self, records: &[&str], made_by: &Fingerprint) -> Result<Vec<ReadBack>, VectorIndexError>;
 }
 
 /// What a vector index gives of the records nearest to a vector.
@@ -136,6 +143,33 @@ pub struct Nearest {
     /// index counts them and never estimates. By this a list that came back shorter than it could have is
     /// told from one of a small set: `at_most` or this many could have come, whichever is fewer.
     pub in_reach: usize,
+}
+
+/// What a vector index holds as the vector of one record.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReadBack {
+    /// The numbers as the index holds them. Where nothing has changed them they are those that were put, to the last bit:
+    /// they are not brought to length one again, as [`Vector::of`] would, since that could hide a difference or make one.
+    Numbers(Vec<f32>),
+    /// It holds no vector of this record: it does not hold the record, or its text gives none.
+    NotHeld,
+    /// It is to hold one, and cannot give it or gives something that is no vector, for this reason.
+    CannotBeRead(String),
+}
+
+impl ReadBack {
+    /// What an index that is to hold the vectors of `holds` read as one.
+    pub fn of(numbers: Vec<f32>, holds: &Fingerprint) -> ReadBack {
+        let why_not = match &numbers[..] {
+            read if read.len() != holds.numbers => {
+                format!("it has {} numbers, and those of {holds} are held", read.len())
+            }
+            read if read.iter().any(|number| !number.is_finite()) => NotFinite.to_string(),
+            read if read.iter().all(|number| *number == 0.0) => "its numbers are all nothing".to_owned(),
+            _ => return ReadBack::Numbers(numbers),
+        };
+        ReadBack::CannotBeRead(why_not)
+    }
 }
 
 /// The facts of a record's vector: which record it is of, which text it is made from, and the two that a
@@ -223,5 +257,27 @@ impl VectorIndexError {
 
     pub fn failed(what: impl Into<String>, cause: impl Into<Box<dyn Error + Send + Sync>>) -> VectorIndexError {
         VectorIndexError::Failed { what: what.into(), cause: Some(cause.into()) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_read_is_given_to_the_last_bit_unless_it_is_no_vector() {
+        let holds = Fingerprint::of_model("made-up", "1", 2);
+        let read = |numbers: &[f32]| ReadBack::of(numbers.to_vec(), &holds);
+        // Of no length but one, as after a bit was turned.
+        assert_eq!(read(&[3.0, 4.0]), ReadBack::Numbers(vec![3.0, 4.0]));
+        for (numbers, says) in [
+            (&[1.0][..], "it has 1 numbers"),
+            (&[0.0, 0.0], "all nothing"),
+            (&[1.0, f32::NAN], "infinite or no number"),
+            (&[f32::INFINITY, 1.0], "infinite or no number"),
+        ] {
+            let came_to = read(numbers);
+            assert!(matches!(&came_to, ReadBack::CannotBeRead(why) if why.contains(says)), "{came_to:?}");
+        }
     }
 }

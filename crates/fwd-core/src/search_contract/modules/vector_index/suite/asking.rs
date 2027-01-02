@@ -5,7 +5,7 @@ use super::{on_the_asked, row, steps_away, without_a_vector, Checked, LendsAsked
 use crate::search_contract::bounds::{CandidateBounds, SearchReach, SearchedKind, MOST_CANDIDATES};
 use crate::search_contract::modules::embedder::Fingerprint;
 use crate::search_contract::modules::vector_index::{
-    FillVectorIndex, Nearest, NearestVectors, RecordVector, VectorIndexError, COMPARED_WHOLE_BELOW,
+    FillVectorIndex, Nearest, NearestVectors, ReadBack, RecordVector, VectorIndexError, COMPARED_WHOLE_BELOW,
 };
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -210,7 +210,8 @@ pub fn the_vectors_of_another_model_are_not_compared_with_its_own(lends: LendsAs
             Fingerprint { recipe: made_by.recipe + 1, ..made_by.clone() },
         ] {
             let refused = asks.nearest(&steps_away(0)?, &another, bounds(Some(HERE), EVERY_KIND), &[]).map(|_| ());
-            for refused in [refused, asks.vector_of("task-1", &another).map(|_| ())] {
+            let read_back = asks.read_back(&["task-1"], &another).map(|_| ());
+            for refused in [refused, asks.vector_of("task-1", &another).map(|_| ()), read_back] {
                 match refused {
                     Err(VectorIndexError::AnotherModels { held, asked }) => {
                         assert_eq!((&*held, &*asked), (made_by, &another));
@@ -238,6 +239,33 @@ pub fn the_vector_of_a_record_is_the_one_that_was_put(lends: LendsAsked<'_>) -> 
         }
         assert_eq!(asks.vector_of("task-blank", made_by)?, None);
         assert_eq!(asks.vector_of("not-held", made_by)?, None);
+        Ok(())
+    })
+}
+
+pub fn the_numbers_that_are_read_back_are_those_that_were_put_to_the_last_bit(lends: LendsAsked<'_>) -> Checked {
+    on_the_asked(lends, |made_by, index, asks| {
+        let mut rows = many(300)?;
+        rows.push(without_a_vector("task-blank", HERE, SearchedKind::Task, 2));
+        index.put(&rows)?;
+        // Not in the order in which they were put, one of them twice, and with one that is not held among them.
+        let (first, second) = (&rows[7], &rows[250]);
+        let asked = [second, first, rows.last().ok_or("some were put")?, second].map(|row| row.facts.record.as_str());
+        let asked = [&asked[..], &["not-held"]].concat();
+        let numbers = |row: &RecordVector| {
+            row.vector.as_ref().map_or(ReadBack::NotHeld, |vector| ReadBack::Numbers(vector.numbers().to_vec()))
+        };
+        let put = [numbers(second), numbers(first), ReadBack::NotHeld, numbers(second), ReadBack::NotHeld];
+        assert_eq!(asks.read_back(&asked, made_by)?, put, "before it is prepared");
+        index.prepare()?;
+        assert_eq!(asks.read_back(&asked, made_by)?, put, "and after it");
+        assert_eq!(asks.read_back(&[], made_by)?, []);
+
+        let of_all: Vec<&str> = rows.iter().map(|row| row.facts.record.as_str()).collect();
+        let put: Vec<ReadBack> = rows.iter().map(numbers).collect();
+        assert!(asks.read_back(&of_all, made_by)? == put, "each of a long list");
+        index.take_out(&[asked[0]])?;
+        assert_eq!(asks.read_back(&asked[..1], made_by)?, [ReadBack::NotHeld]);
         Ok(())
     })
 }

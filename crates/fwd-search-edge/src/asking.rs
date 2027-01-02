@@ -1,11 +1,14 @@
 //! Asking the index: the half of the contract that any number of searches share, by one handle.
 
 use crate::question::InReach;
+use crate::reason::Reason;
 use crate::vector_index::{Kept, VectorIndex, LET_GO};
 use fwd_core::search_contract::bounds::{Candidate, CandidateBounds};
 use fwd_core::search_contract::modules::embedder::Fingerprint;
 use fwd_core::search_contract::modules::vector::Vector;
-use fwd_core::search_contract::modules::vector_index::{Nearest, NearestVectors, VectorIndexError, VectorIndexState};
+use fwd_core::search_contract::modules::vector_index::{
+    Nearest, NearestVectors, ReadBack, VectorIndexError, VectorIndexState,
+};
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -75,6 +78,30 @@ impl NearestVectors for AskedIndex {
                 Some(record) => Ok(Some(store.vector_of(record.number)?)),
                 None => Ok(None),
             }
+        })
+    }
+
+    /// Writes wait until the whole list is read, so whoever compares much gives it in parts.
+    fn read_back(&self, records: &[&str], made_by: &Fingerprint) -> Result<Vec<ReadBack>, VectorIndexError> {
+        self.index.ask(|store, held| {
+            self.refuse_vectors_of_another_model(made_by)?;
+            let of_one = |record: &&str| {
+                let Some(record) = held.get(record).filter(|record| record.has_vector) else {
+                    return Ok(ReadBack::NotHeld);
+                };
+                match store.numbers_of(record.number) {
+                    Ok(Some(numbers)) => Ok(ReadBack::of(numbers, &self.index.holds)),
+                    Ok(None) => Ok(ReadBack::CannotBeRead("its database has none".to_owned())),
+                    // The store is of no use any more, and so are the others that stand in it.
+                    Err(fault) if fault.is_panic => Err(fault.into()),
+                    // The database says so of the one that it was asked for.
+                    Err(fault) => match fault.reason() {
+                        Reason::Unknown => Ok(ReadBack::CannotBeRead(fault.to_string())),
+                        Reason::NoRoom | Reason::TheSystem => Err(fault.into()),
+                    },
+                }
+            };
+            records.iter().map(of_one).collect()
         })
     }
 }

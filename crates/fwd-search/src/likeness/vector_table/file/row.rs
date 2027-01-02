@@ -48,20 +48,38 @@ pub(in crate::likeness::vector_table) fn facts(row: &Row<'_>) -> rusqlite::Resul
     Ok(facts().ok_or(Damaged))
 }
 
+/// The numbers that a row of [`ROW_OF`] holds, to the last bit, and none for a record whose text gives none. It is damaged
+/// as [`read`] says.
+pub(in crate::likeness::vector_table) fn numbers(
+    row: &Row<'_>,
+    numbers: usize,
+) -> rusqlite::Result<Result<Option<Vec<f32>>, Damaged>> {
+    let (facts, held) = (facts(row)?, row.get_ref(4)?);
+    Ok(facts.and_then(|_| {
+        // Looked at as a vector, and given as it is held.
+        vector(held, numbers)?.map(|_| numbers_held(held)).transpose()
+    }))
+}
+
 /// The vector that `held` is, and none for a record whose text gives none.
 fn vector(held: ValueRef<'_>, numbers: usize) -> Result<Option<Vector>, Damaged> {
     if held == ValueRef::Null {
         return Ok(None);
     }
-    let bytes = held.as_blob().map_err(|_| Damaged)?;
-    let (each, left_over) = bytes.as_chunks();
-    if each.len() != numbers || !left_over.is_empty() {
+    let held = numbers_held(held)?;
+    if held.len() != numbers {
         return Err(Damaged);
     }
-    let read = each.iter().map(|number| f32::from_le_bytes(*number));
     // Numbers that are all nothing give no vector, and a record without one has null here.
-    let vector = Vector::of(read.collect()).ok().flatten();
-    vector.map(Some).ok_or(Damaged)
+    Vector::of(held).ok().flatten().map(Some).ok_or(Damaged)
+}
+
+fn numbers_held(held: ValueRef<'_>) -> Result<Vec<f32>, Damaged> {
+    let (each, left_over) = held.as_blob().map_err(|_| Damaged)?.as_chunks();
+    match left_over.is_empty() {
+        true => Ok(each.iter().map(|number| f32::from_le_bytes(*number)).collect()),
+        false => Err(Damaged),
+    }
 }
 
 /// The numbers of `vector` as a row holds them.

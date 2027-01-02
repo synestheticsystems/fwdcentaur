@@ -5,7 +5,7 @@ use fwd_core::search_contract::bounds::{CandidateBounds, SearchedKind};
 use fwd_core::search_contract::modules::embedder::Fingerprint;
 use fwd_core::search_contract::modules::vector::Vector;
 use fwd_core::search_contract::modules::vector_index::{
-    FillVectorIndex, Nearest, NearestVectors, RecordVector, VectorFacts, VectorIndexError, VectorIndexState,
+    FillVectorIndex, Nearest, NearestVectors, ReadBack, RecordVector, VectorFacts, VectorIndexError, VectorIndexState,
 };
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -170,5 +170,9 @@ impl NearestVectors for SharedIndex {
 
     fn vector_of(&self, record: &str, made_by: &Fingerprint) -> Result<Option<Vector>, VectorIndexError> {
         self.ask(|index| index.vector_of(record, made_by))
+    }
+
+    fn read_back(&self, records: &[&str], made_by: &Fingerprint) -> Result<Vec<ReadBack>, VectorIndexError> {
+        self.ask(|index| index.read_back(records, made_by))
     }
 }
