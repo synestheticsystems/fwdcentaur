@@ -226,9 +226,9 @@ impl Operations {
         out: &mut Captured,
     ) -> Result<()> {
         let (started_in, start) = project_named(hosting, args.get(tools::PROJECT).unwrap_or(&Value::Null))?;
-        if let Some(argument) = left_out_for_people(spec.words).filter(|_| self.endpoint == Endpoint::Hosted) {
-            if args.contains_key(argument) {
-                bail!("`{}` takes no `{argument}` here, where it only reads; claim a task with task_start", spec.name);
+        if let Some(left_out) = left_out_for_people(self.endpoint, spec.words) {
+            if args.contains_key(left_out.argument) {
+                bail!("`{}` takes no `{}` here, where {}", spec.name, left_out.argument, left_out.instead);
             }
         }
         let argv = spec.argv(args).map_err(|e| anyhow!(e))?;

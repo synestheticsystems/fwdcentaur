@@ -5,9 +5,10 @@
 //! [`project_graph::ProjectGraph`], but for the two writes that reach a record of another project,
 //! which that module names. See docs/design/data-model.md.
 //!
-//! Features: `native` (default) adds the daemon client, the project directories and git-driven
-//! anchoring; `wasm` compiles the rest for the browser (crates/fwd-web); `uniffi` gives the
-//! components bindings for a Swift app.
+//! Features: `native` (default) adds the daemon client, the project directories, git-driven
+//! anchoring and the contracts of a search's modules; `wasm` compiles the rest for the browser
+//! (crates/fwd-web); `uniffi` gives the components bindings for a Swift app; `test-support` brings the
+//! tests that every vector index runs, for the tests of the crate that has one.
 
 #[cfg(feature = "uniffi")]
 uniffi::setup_scaffolding!();
@@ -58,6 +59,8 @@ pub mod references;
 pub mod route;
 pub mod routing;
 pub mod rules;
+#[cfg(feature = "native")]
+pub mod search_contract;
 pub mod session_key;
 pub mod session_view;
 #[cfg(feature = "native")]

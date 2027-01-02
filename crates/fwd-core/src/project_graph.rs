@@ -27,10 +27,11 @@
 //!   it ([`ProjectGraph::ids_starting`]) and, when no record of the project has an id that starts
 //!   with it, every project's ([`ProjectGraph::ids_in_every_project`]), and a command that acts on
 //!   a record of another project runs in that project, as if it had been run there.
-//! - The routing service alone hears every project's records, through [`NodeGraph`], whose
-//!   standing queries name no project (D177), and it routes each change through the graph of the
-//!   record's own project ([`ProjectGraph::graph_of`]), so that each rule is read where its subject
-//!   is and each notification is made in its recipient's project.
+//! - The daemon's services hear every project's records, through [`NodeGraph`], whose standing
+//!   queries name no project (D177), and nothing that lists or shows records reads through it. The
+//!   routing service, one of them, routes each change through the graph of the record's own project
+//!   ([`ProjectGraph::graph_of`]), so that each rule is read where its subject is and each
+//!   notification is made in its recipient's project.
 //! - What an agent holds is read wherever it now is, since a task moved to another project keeps
 //!   its assignee, and its messages their authors and addressees (`task_move`): three reads, each
 //!   given one principal's id and building its own selection here, find the tasks assigned to it
@@ -45,8 +46,9 @@
 //!   relations of one kind to any of several records are read in the same way
 //!   ([`ProjectGraph::relations_to_any`]), and have a live form too: the memories attached to a
 //!   session (`memories`). So are the relations from any of several, and the records several ids name
-//!   (`by_ids`), for when a session last used what it holds (`last_uses`). No read takes a caller's
-//!   selection across projects.
+//!   (`by_ids`), for when a session last used what it holds (`last_uses`); and the relations of several kinds
+//!   from any of several ([`ProjectGraph::relations_of_kinds_from_any`]), for what is active for it
+//!   (`working_set::active`). No read takes a caller's selection across projects.
 //! - Which principal session a Claude Code conversation belongs to is read wherever it was recorded
 //!   ([`ProjectGraph::sessions_of_conversation`], `conversations`), since a session's agents act in
 //!   several projects and the record names only the one its command ran in. So are the hours in which
@@ -120,6 +122,7 @@ mod ownership;
 mod record;
 mod selections;
 mod transaction;
+mod unread_value;
 mod write_gate;
 
 pub use in_parts::RECORDS_PER_READ;
@@ -129,11 +132,12 @@ pub use node::NodeGraph;
 pub(crate) use record::components_of_parts;
 pub use record::{NewRecord, Parts, RecordViews};
 pub use transaction::ProjectTransaction;
+pub use unread_value::unread_value;
 
 use ownership::Owner;
 use selections::{
-    among, answers_to_any, equals, named_by_start, open_questions_by, open_questions_to, touching,
-    unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
+    among, answers_to_any, equals, named_by_start, open_questions_by, open_questions_to, relations_of_kinds_from_any,
+    touching, unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
 };
 use write_gate::WriteGate;
 
@@ -548,6 +552,19 @@ impl ProjectGraph {
         kind: Option<RelationKind>,
     ) -> Result<Vec<RelationView>, RetrievalError> {
         self.ctx.fetch::<Relation>(touching("to_id", to, kind)).await
+    }
+
+    /// The relations of any of `kinds` from any of `records`, whichever project made them, read at once
+    /// however many the records and the kinds are; none for no record.
+    pub async fn relations_of_kinds_from_any(
+        &self,
+        records: &BTreeSet<EntityId>,
+        kinds: &[RelationKind],
+    ) -> Result<Vec<RelationView>, RetrievalError> {
+        if records.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.ctx.fetch::<Relation>(relations_of_kinds_from_any(records, kinds)).await
     }
 
     /// The messages whose `field`, one of the fields that say what a message is about (`task`,

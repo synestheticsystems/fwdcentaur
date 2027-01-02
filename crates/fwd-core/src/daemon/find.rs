@@ -314,9 +314,17 @@ pub(super) mod tests {
     /// A daemon on a port of its own that answers the probe as `pid`, for as long as the test's runtime runs,
     /// and the port file that names it.
     async fn answering_daemon(pid: u32) -> PortFile {
+        answering_daemon_that_adds(pid, serde_json::json!({})).await
+    }
+
+    /// [`answering_daemon`], one whose health has the fields of `added` too.
+    pub(in crate::daemon) async fn answering_daemon_that_adds(pid: u32, added: serde_json::Value) -> PortFile {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
         let pf = port_file(pid, listener.local_addr().expect("its address").port());
-        let health = serde_json::json!({ "pid": pid, "instance_id": pf.instance_id }).to_string();
+        let mut health = serde_json::json!({ "pid": pid, "instance_id": pf.instance_id });
+        let added = added.as_object().expect("fields").clone();
+        health.as_object_mut().expect("fields").extend(added);
+        let health = health.to_string();
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let mut request = [0; 1024];
@@ -327,6 +335,40 @@ pub(super) mod tests {
             }
         });
         pf
+    }
+
+    /// A daemon of another build answers all the same, whatever its health says of search, and whatever else is
+    /// in it that no build knows. What it says of search is told apart: nothing, what this build cannot read,
+    /// and how it stands.
+    #[tokio::test]
+    async fn a_daemon_answers_whatever_its_health_says_of_search_and_whatever_else_it_says() {
+        use crate::search_contract::health::search_health::{SearchHealth, SearchSaid, TableLevel, TableState};
+        use crate::search_contract::health::words_state::{WordsLevel, WordsState};
+        use serde_json::json;
+
+        let words = WordsState { level: WordsLevel::CatchingUp, reason: None, last_level_ms: None, unreadable: 0 };
+        let vectors = TableState { level: TableLevel::Open, reason: None };
+        let stands = SearchHealth { words, vectors, embedder: None, vector_index: None };
+        let stands_written = json!({
+            "words": {"level": "catching_up", "reason": null, "last_level_ms": null, "unreadable": 0},
+            "vectors": {"level": "open", "reason": null},
+        });
+        for (added, search) in [
+            (json!({}), SearchSaid::NoField),
+            (json!({"asked_of_no_build": {"by": 1}}), SearchSaid::NoField),
+            (json!({"search": null}), SearchSaid::NotUnderstood),
+            (json!({"search": {"words": {"level": "asleep"}}}), SearchSaid::NotUnderstood),
+            (json!({"search": stands_written, "asked_of_no_build": 1}), SearchSaid::Stands(stands)),
+        ] {
+            let dir = tempfile::tempdir().expect("a temp dir");
+            let paths = paths(dir.path());
+            let pf = answering_daemon_that_adds(std::process::id(), added.clone()).await;
+            write_port_file(&paths.port_file(), &pf).expect("written");
+            match find(&paths).await.expect("found") {
+                Found::Answering(running) => assert_eq!((running.pf, running.search), (pf, search), "{added}"),
+                other => panic!("a daemon answers with {added}: {other:?}"),
+            }
+        }
     }
 
     /// A daemon that began to listen after the caller's probe, and before its record was read, is found

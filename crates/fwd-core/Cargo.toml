@@ -9,7 +9,8 @@ repository.workspace = true
 [features]
 default = ["native"]
 # Everything that needs a file system, sockets or the `git` executable: the daemon client, the
-# workspace directories, git-driven anchoring and the operations that call them.
+# workspace directories, git-driven anchoring and the operations that call them. With them comes what
+# the modules of a search are held to (src/search_contract.rs), which hashes a record's text.
 native = [
     "dep:ankurah-storage-sqlite",
     "dep:bb8",
@@ -42,9 +43,12 @@ wasm = [
 # bindings for every component in the build that takes them, fwd-core's included, so fwd-core sets up
 # its own scaffolding and its string enums derive `uniffi::Enum`, so that their getters cross the FFI.
 # uniffi's `tokio` feature runs the derive's generated operations on the Tokio runtime.
-# fwd-core builds with it against Ankurah 0.10.2; no build of fwd and no step of its checks turns it
+# fwd-core builds with it against Ankurah 0.10.3; no build of fwd and no step of its checks turns it
 # on.
 uniffi = ["ankurah/uniffi", "dep:uniffi"]
+# The suite of tests that every vector index runs (src/search_contract/modules/vector_index/suite.rs). Only a
+# dev-dependency turns it on, so it is in no build but a test's.
+test-support = ["native"]
 
 [dependencies]
 ankurah = { workspace = true }
@@ -78,7 +82,7 @@ uniffi = { version = "0.29", features = ["tokio"], optional = true }
 [dev-dependencies]
 # The policy agent under which a server shares its node among people: the tests hold there that one
 # person reads and writes nothing of another's (src/project_graph/ownership/tests/shared_node.rs).
-ankurah-jwt-auth = "0.10.2"
+ankurah-jwt-auth = "0.10.3"
 # `limits` lets a test lower SQLite's cap on the values one statement takes on a store's connection
 # (tests/common/mod.rs), and `trace` lets one count the statements a read runs there
 # (tests/project_graph.rs).

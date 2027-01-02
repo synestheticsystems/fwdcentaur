@@ -56,6 +56,8 @@ mod moved;
 mod nudges;
 mod relations;
 mod runs_in;
+mod search_modules;
+mod search_records;
 mod serve;
 mod services;
 mod session_view;
@@ -488,11 +490,12 @@ enum Command {
     // The name it had before is read as it, and listed nowhere (`agent_context::old_name`).
     #[command(alias = agent_context::old_name::NAME)]
     Context {
-        /// A session, by its key, by the id of any of its recorded conversations, or by its full id,
-        /// `<issuer>:<key>`, as `fwd session view` takes one: read for the session's own thread, whoever
-        /// runs the command, stamped or not, for a command nothing stamps, such as one a skill runs as it
-        /// loads. A key that several sessions have is refused, with each one's full id. Only this command
-        /// takes it, and it only reads.
+        /// Read for the own thread of this session, whoever asks: its key, the id of any of its
+        /// recorded conversations, or its full id, `<issuer>:<key>`. It then only reads.
+        ///
+        /// It is the name `fwd session view` takes, given to a command stamped or not, and made for one
+        /// that nothing stamps, such as one a skill runs as it loads. A key that several sessions have is
+        /// refused, with each one's full id.
         #[arg(long)]
         session: Option<String>,
         /// A budget of characters for the whole output, a guard for when the agent holds more than
@@ -2480,8 +2483,24 @@ fn joins(matches: &ArgMatches) -> bool {
 /// grammar refuses, a deadline (`fwd context --timeout`) and a watch that is over all end it, among
 /// others. A program that links the library to serve commands uses the MCP endpoint's interface
 /// (`mcp`), never this.
-#[tokio::main]
-pub async fn main() -> Result<()> {
+pub fn main() -> Result<()> {
+    runtime()?.block_on(run_process())
+}
+
+/// The runtime the process runs in, whose workers have a stack of [`WORKER_STACK`].
+fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(WORKER_STACK).build()
+}
+
+/// The stack of each of the runtime's workers: 8 MiB, what a main thread has, and not tokio's 2 MiB.
+/// A command of the command line runs on the main thread, and the daemon runs an MCP call on a worker.
+/// In a debug build the frame of the dispatcher ([`run`]) alone is 1.5 MiB, and it stands on the stack
+/// while any command runs under it: the reads of an intention overflowed what 2 MiB left them, which
+/// ended the daemon.
+const WORKER_STACK: usize = 8 * 1024 * 1024;
+
+/// What the process does, in the runtime [`main`] starts.
+async fn run_process() -> Result<()> {
     let parsed = Cli::try_parse().ok();
     let pane = parsed.as_ref().is_some_and(|cli| cli.format == Some(Format::Pane));
     // A pane runs only the commands the view's actions name, and the others print outside it; so
@@ -2636,17 +2655,7 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
             return session_view::print(&cli, paths, session, *follow).await
         }
         Command::Capabilities => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&json!({
-                    "protocol": 0,
-                    "build": BUILD,
-                    "features": ["project", "checkouts", "daemon", "tasks", "relations", "scopes", "messages", "inbox", "watch", "hooks", "ui", "decisions", "steps", "assignees", "mentions", "labels", "roles", "principals", "memories"],
-                    "relation_kinds": ["depends_on","subtask_of","motivated_by","discovered_from","relates_to","supersedes","duplicates","anchored_at","worked_in","concerns","cites","step_of","mention","attached_to","touched_by"],
-                    "task_statuses": TaskStatus::all().map(|status| status.to_string()).collect::<Vec<_>>(),
-                    "decision_statuses": ["proposed","accepted","rejected","superseded","repealed"],
-                }))?
-            );
+            println!("{}", serde_json::to_string_pretty(&capabilities())?);
             return Ok(());
         }
         Command::Init { name, handle, display_name, new } => {
@@ -3128,6 +3137,18 @@ async fn pressed(app: &App, command: Command, joining: bool, stamping: bool) -> 
     Ok(())
 }
 
+/// What `fwd capabilities` answers: the protocol and the features of this build.
+fn capabilities() -> Value {
+    json!({
+        "protocol": 0,
+        "build": BUILD,
+        "features": ["project", "checkouts", "daemon", "tasks", "relations", "scopes", "messages", "inbox", "watch", "hooks", "ui", "decisions", "steps", "assignees", "mentions", "labels", "roles", "principals", "memories", "intentions"],
+        "relation_kinds": ["depends_on","subtask_of","motivated_by","discovered_from","relates_to","supersedes","duplicates","anchored_at","worked_in","concerns","cites","step_of","mention","attached_to","touched_by"],
+        "task_statuses": TaskStatus::all().map(|status| status.to_string()).collect::<Vec<_>>(),
+        "decision_statuses": ["proposed","accepted","rejected","superseded","repealed"],
+    })
+}
+
 /// Refuses, before anything is read or written, a command the CLI refuses for its arguments alone:
 /// `inbox pop --heartbeat` ([`NO_HEARTBEAT`]). The CLI asks before it connects, and the daemon's MCP
 /// endpoint before it runs a call (`mcp`).
@@ -3169,7 +3190,8 @@ pub(crate) async fn run_as_caller(app: &App, command: Command, joining: bool, st
         refuse_without_role(app.graph(), app.me).await?;
     }
     // On the heap: the dispatcher's future holds every command's state, which in a debug build
-    // outgrows the 2 MiB stack of the tokio worker the daemon runs an MCP call on.
+    // outgrows a tokio worker's default stack of 2 MiB, and a server that mounts the MCP endpoint in
+    // a runtime of its own may give a call no more.
     let ran = fwd_core::file_mention::reading_files_in(files_in, Box::pin(run(app, command))).await;
     // A triage agent that serves nothing is told so after each of its commands, the command
     // that binds it among them, which is why this reads the graph once the command has run.
@@ -3558,15 +3580,22 @@ fn stamps(joining: bool, words: &str) -> bool {
 
 /// Whether `command` reads about the principal it acts as, which a command that acts as no one is
 /// refused rather than run for the person (task JFASz_E2): `inbox` and `watch` for no one else
-/// (`--for` naming no one, or `me`), `context`, `session stop-check`, `session fading` that names no
+/// (`--for` naming no one, or `me`), `session stop-check`, `context` and `session fading` that name no
 /// session, `task list --mine`, `task next`, which offers the caller's own tasks first, and `memory
 /// list` but for `--all`. `--for` naming someone says whose inbox it reads, so that read runs.
+///
+/// `intention list --active` reads what the caller holds too, and is not among them: a read named here
+/// makes the calling thread's principal at the MCP endpoint, where that tool is marked as only reading,
+/// since a caller with no principal holds no intention and is told so. The command whose caller fwd cannot
+/// tell it refuses by itself ([`refuse_unstamped`]).
 fn reads_about_caller(command: &Command) -> bool {
     let own = |whose: &Option<String>| whose.as_deref().is_none_or(|w| w == "me");
     match command {
         Command::Inbox { for_handle, .. } | Command::Watch { for_handle, .. } => own(for_handle),
-        Command::Context { .. } | Command::Session { command: SessionCommand::StopCheck } => true,
-        Command::Session { command: SessionCommand::Fading { session } } => session.is_none(),
+        Command::Session { command: SessionCommand::StopCheck } => true,
+        Command::Context { session, .. } | Command::Session { command: SessionCommand::Fading { session } } => {
+            session.is_none()
+        }
         Command::Task { command: TaskCommand::List { mine, .. } } => *mine,
         Command::Task { command: TaskCommand::Next { .. } } => true,
         Command::Memory { command: memories::MemoryCommand::List { all, .. } } => !all,
@@ -3574,11 +3603,16 @@ fn reads_about_caller(command: &Command) -> bool {
     }
 }
 
-/// Whether `command`, which is run as its caller, names the session it reads of, as `fwd session fading` with
-/// a session does and no other such command yet. It is then no command of that session's own, whoever runs
-/// it, so it opens no hour, as `fwd context --session` opens none.
+/// Whether `command`, which is run as its caller, names the session it reads of, as `session fading` and
+/// `context` can: `context` comes here so from an MCP call alone, since on the command line it runs before a
+/// caller is found ([`agent_context::for_agent`]). It is then no command of that session's own, whoever runs
+/// it, so it opens no hour.
 fn names_a_session(command: &Command) -> bool {
-    matches!(command, Command::Session { command: SessionCommand::Fading { session: Some(_) } })
+    matches!(
+        command,
+        Command::Context { session: Some(_), .. }
+            | Command::Session { command: SessionCommand::Fading { session: Some(_) } }
+    )
 }
 
 /// Refuses what the command may not do as whoever it runs as (docs/design/agents-and-inbox.md, "An
@@ -4381,10 +4415,10 @@ fn given_text(app: &App, typed: String) -> Result<String> {
 
 /// Reads standard input whole into the one of the texts a command was given as `-` ([`given_text`]),
 /// leaving each other as typed. Standard input is read once, so two given as `-` are refused rather
-/// than the second read as nothing.
+/// than the second read as nothing, but to an MCP caller, whose `-` is the text itself.
 fn given_texts<const N: usize>(app: &App, texts: [Option<&mut String>; N]) -> Result<()> {
     let mut texts: Vec<&mut String> = texts.into_iter().flatten().collect();
-    if texts.iter().filter(|t| t.as_str() == "-").count() > 1 {
+    if app.client.is_some() && texts.iter().filter(|t| t.as_str() == "-").count() > 1 {
         bail!("standard input is read once, so give `-` to one of the texts alone");
     }
     for text in &mut texts {
@@ -5447,8 +5481,9 @@ async fn notification_with_message(
 async fn run(app: &App, command: Command) -> Result<()> {
     let graph = app.graph();
     match command {
-        Command::Capabilities
-        | Command::Init { .. }
+        // An MCP call's alone: the command line answers it before connecting.
+        Command::Capabilities => app.print(capabilities()),
+        Command::Init { .. }
         | Command::Daemon { .. }
         | Command::Mcp { .. }
         | Command::Ui { .. }
@@ -6528,7 +6563,9 @@ async fn run(app: &App, command: Command) -> Result<()> {
             });
             relations::print(app, answer, &passed_over)
         }
-        Command::Context { max_chars, include, .. } => agent_context::for_app(app, max_chars, &include).await,
+        Command::Context { session, max_chars, include, .. } => {
+            agent_context::for_app(app, session.as_deref(), max_chars, &include).await
+        }
         Command::Session { command } => match command {
             SessionCommand::StopCheck => {
                 let unread = ops::inbox(graph, app.me, true).await?;
@@ -7162,12 +7199,12 @@ mod tests {
     /// own: the grammar reads it, with every argument, as `context`, so that whatever tells a
     /// command by its words (`JOINING`, `WRITES_TOO`, `stamps`) or by what it parsed to
     /// (`reads_about_caller`, the dispatch) gives the old name the answers the command gets: it
-    /// writes nothing, stamps no one, and reads about its caller.
+    /// writes nothing, stamps no one, and reads about its caller unless it names a session.
     #[test]
     fn the_name_context_had_before_is_read_as_context_with_every_argument() {
         let flags = ["--session", "s1", "--max-chars", "200", "--include", "questions,ready", "--timeout", "3"];
-        let read = |name: &str| {
-            let argv = ["fwd", name].into_iter().chain(flags);
+        let read = |name: &str, flags: &[&'static str]| {
+            let argv = ["fwd", name].into_iter().chain(flags.iter().copied());
             let matches = Cli::command().try_get_matches_from(argv).unwrap_or_else(|e| panic!("{name}: {e}"));
             let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| panic!("{name}: {e}"));
             let words = command_words(&matches).0;
@@ -7175,14 +7212,17 @@ mod tests {
             let stamping = stamps(joins(&matches), &words);
             (words, writes, stamping, reads_about_caller(&cli.command), format!("{:?}", cli.command))
         };
-        let (words, writes, stamping, about_caller, parsed) = read("context");
-        assert_eq!((words.as_str(), writes, stamping, about_caller), ("context", false, false, true));
+        let (words, writes, stamping, about_caller, parsed) = read("context", &flags);
+        assert_eq!((words.as_str(), writes, stamping, about_caller), ("context", false, false, false));
         for given in
             ["session: Some(\"s1\")", "max_chars: Some(200)", "include: [Questions, Ready]", "timeout: Some(3)"]
         {
             assert!(parsed.contains(given), "{given}: {parsed}");
         }
-        assert_eq!(read(agent_context::old_name::NAME), (words, writes, stamping, about_caller, parsed));
+        assert_eq!(read(agent_context::old_name::NAME, &flags), (words, writes, stamping, about_caller, parsed));
+        for name in ["context", agent_context::old_name::NAME] {
+            assert!(read(name, &[]).3, "{name} that names no session reads about its caller");
+        }
     }
 
     /// A command that writes work into the project or changes a principal records that the

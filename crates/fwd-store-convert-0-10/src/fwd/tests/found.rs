@@ -1,4 +1,4 @@
-//! What a node of Ankurah 0.10.2 finds in the new store, by the names and the values by which fwd selects.
+//! What a node of Ankurah 0.10.3 finds in the new store, by the names and the values by which fwd selects.
 
 use std::collections::BTreeSet;
 
