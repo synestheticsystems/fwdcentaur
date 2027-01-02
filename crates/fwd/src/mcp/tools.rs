@@ -492,10 +492,10 @@ mod tests {
     /// holds as it starts, so it is given whole.
     #[test]
     fn the_tool_of_context_says_whole_what_it_gives_and_that_it_is_read_first() {
-        let description = tool("context").description;
-        for part in ["your intentions", "your memories", "Read it first", "nothing else brings you what you saved"] {
-            assert!(description.contains(part), "{part}: {description}");
-        }
+        assert_eq!(
+            tool("context").description,
+            "What you hold, in every project: your intentions, the questions, tasks and notifications that wait on you, and your memories. Where no hook runs it for you, call it first, as each chat or context starts"
+        );
     }
 
     #[test]
