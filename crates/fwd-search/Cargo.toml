@@ -1,0 +1,21 @@
+[package]
+name = "fwd-search"
+description = "fwdcentaur: search over a project's records, by words and by likeness, from where its searcher works"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# `native` brings the contracts that a model and a vector index keep, and the ask of a search for what is
+# like its query (`fwd_core::search_contract`).
+fwd-core = { path = "../fwd-core", features = ["native"] }
+rusqlite = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+# `trace` tells a test which statement runs next, so that another connection can act just before it.
+rusqlite = { workspace = true, features = ["trace"] }
