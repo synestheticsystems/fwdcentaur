@@ -218,16 +218,18 @@ fn for_another_agent(role: Option<AgentRole>, held: Option<AgentRole>) -> String
 }
 
 /// How `own`, a thread's principal at work, carries on the job of `old` itself, by its id, which a shell
-/// takes as it is whatever the name holds; and that it holds the role of `old` then, where it has another.
+/// takes as it is whatever the name holds; that it holds the role of `old` then, where it has another; and
+/// what may keep it from that.
 fn carries_it_on_itself(own: &PrincipalView, old: &PrincipalView, project_flag: &str) -> Result<String> {
     let takes = match (ops::role_of(old), ops::role_of(own)) {
         (Some(role), Some(its_own)) if role != its_own => format!(", as {role} and no longer as {its_own},"),
         _ => String::new(),
     };
     Ok(format!(
-        "this thread itself carries on @{}'s job{takes} with `fwd {project_flag}principal succeed {}`",
+        "this thread itself carries on @{}'s job{takes} with `fwd {project_flag}principal succeed {}`{}",
         old.handle()?,
-        old.id().to_base64()
+        old.id().to_base64(),
+        unless_its_role_is_held(old)
     ))
 }
 

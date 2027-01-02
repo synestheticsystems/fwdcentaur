@@ -313,9 +313,10 @@ fn a_thread_whose_principal_retired_beside_one_of_another_session_is_told_both_s
 const FOR_ANOTHER: &str =
     "a principal for another agent is made by this same command given its name to act as, `--as <name>` after `fwd`";
 
-/// The refusal of a second name for the thread [`ROOT`], which `own` is bound to, that gives the ways `told`.
-fn second_name(own: &str, told: &str) -> String {
-    let agent = subject(ROOT, ROOT);
+/// The refusal of a second name for `thread` of the session [`ROOT`], which `own` is bound to, that gives the
+/// ways `told`.
+fn second_name(thread: &str, own: &str, told: &str) -> String {
+    let agent = subject(ROOT, thread);
     format!("Error: this command runs as the agent {agent}, which is @{own} already, and a subject binds one principal: {told}{A_PERSON}")
 }
 
@@ -332,7 +333,7 @@ fn a_thread_that_has_a_principal_is_refused_a_second_name() -> Result<()> {
     let refused = |name: &str, more: &[&str], told: &str| -> Result<(String, Value)> {
         let add = [&["--project", "alpha", "principal", "add", name], more].concat();
         let ended = s.ended(&s.beta, "json", &env, &add)?;
-        assert!(ended.status != Some(0) && ended.err.ends_with(&second_name("impl-zed", told)), "{ended:?}");
+        assert!(ended.status != Some(0) && ended.err.ends_with(&second_name(ROOT, "impl-zed", told)), "{ended:?}");
         assert_eq!(s.principals(name)?, Vec::<Value>::new());
         let made = s.json(&s.beta, &env, &[&["--as", name][..], &add].concat())?["record"].take();
         assert_eq!((&made["handle"], &made["subject"]), (&json!(name), &Value::Null));
@@ -384,12 +385,12 @@ fn a_thread_that_has_a_principal_is_told_how_it_carries_on_anothers_job() -> Res
         ("nobody", "no principal of this project is named `nobody`, so there is none to succeed"),
         ("tester", "`@tester` is a person, and a person is never succeeded: succession hands an agent's job to the agent relaunched to carry it on"),
     ] {
-        assert_eq!(refused(succeeds)?, second_name("impl-zed", why));
+        assert_eq!(refused(succeeds)?, second_name(ROOT, "impl-zed", why));
     }
     let (said, id) = (refused(old)?, s.principal(old)?["id"].as_str().unwrap_or_default().to_string());
     let itself =
         format!("this thread itself carries on @{old}'s job with `fwd --project 'alpha' principal succeed {id}`");
-    assert_eq!(said, second_name("impl-zed", &format!("{FOR_ANOTHER}; {itself}")));
+    assert_eq!(said, second_name(ROOT, "impl-zed", &format!("{FOR_ANOTHER}; {itself}")));
     s.types(&s.beta, &env, printed(&said, "principal succeed")?)?;
     assert_eq!(s.principal(old)?["active"], false);
     assert_eq!(s.principals("impl-next")?, Vec::<Value>::new());
@@ -413,10 +414,10 @@ fn a_leads_thread_that_replaces_a_reviewer_is_told_how_it_stays_the_lead() -> Re
 
     let add = ["principal", "add", "rev-b", "--succeeds", "rev-a"];
     let told = format!("{FOR_ANOTHER}; {}", itself("rev-a")?);
-    assert_eq!(s.refusal(&env, &add)?, second_name("lead-zed", &told));
+    assert_eq!(s.refusal(&env, &add)?, second_name(ROOT, "lead-zed", &told));
     let of_another_role = s.refusal(&env, &[&add[..], &["--role", "implementer"]].concat())?;
     let told = format!("{FOR_ANOTHER}, and the role of the one it succeeds, `--role reviewer`; {}", itself("rev-a")?);
-    assert_eq!(of_another_role, second_name("lead-zed", &told));
+    assert_eq!(of_another_role, second_name(ROOT, "lead-zed", &told));
     s.json(&s.alpha, &env, &[&["--as", "rev-b"][..], &add, &["--role", "reviewer"]].concat())?;
     let (old, new, lead) = (s.principal("rev-a")?, s.principal("rev-b")?, s.principal("lead-zed")?);
     assert_eq!((&old["active"], &old["succeeded_by"]), (&json!(false), &new["id"]), "{old}");
@@ -425,16 +426,38 @@ fn a_leads_thread_that_replaces_a_reviewer_is_told_how_it_stays_the_lead() -> Re
 
     let add = ["principal", "add", "rev-c", "--succeeds"];
     let told = "`@rev-a` was succeeded by @rev-b already, who carries on its job: succeed @rev-b instead, by this same command with that one's name after `--succeeds`";
-    assert_eq!(s.refusal(&env, &[&add[..], &["rev-a"]].concat())?, second_name("lead-zed", told));
+    assert_eq!(s.refusal(&env, &[&add[..], &["rev-a"]].concat())?, second_name(ROOT, "lead-zed", told));
     let add = [&add[..], &["rev-b"]].concat();
     let refused = s.refusal(&env, &add)?;
-    assert_eq!(refused, second_name("lead-zed", &format!("{FOR_ANOTHER}; {}", itself("rev-b")?)));
+    assert_eq!(refused, second_name(ROOT, "lead-zed", &format!("{FOR_ANOTHER}; {}", itself("rev-b")?)));
     s.json(&s.alpha, &env, &[&["--as", "rev-c"][..], &add].concat())?;
     assert_eq!(s.principal("rev-b")?["succeeded_by"], s.principal("rev-c")?["id"]);
 
     let refused = s.refusal(&env, &["principal", "add", "rev-d", "--succeeds", "rev-c"])?;
     s.types(&s.alpha, &env, printed(&refused, "principal succeed")?)?;
     assert_eq!(s.principal("lead-zed")?["agent_role"], "reviewer");
+    Ok(())
+}
+
+/// A thread that would carry on a lead's job in a session that has one is told what may keep it from that, which
+/// does until the session's lead has retired.
+#[test]
+fn a_thread_that_would_succeed_a_lead_is_told_what_may_keep_it_from_that() -> Result<()> {
+    let s = Scratch::new()?;
+    let (root, env) = (shell(ROOT, ROOT), shell(ROOT, SPAWNED));
+    s.json(&s.alpha, &root, &["principal", "add", "lead-zed", "--role", "lead"])?;
+    s.json(&s.alpha, &env, &["principal", "add", "impl-zed", "--role", "implementer"])?;
+    s.unbound("lead-old", "lead")?;
+    let refused = s.refusal(&env, &["principal", "add", "lead-next", "--succeeds", "lead-old"])?;
+    let id = s.principal("lead-old")?["id"].as_str().unwrap_or_default().to_string();
+    let itself = format!("this thread itself carries on @lead-old's job, as lead and no longer as implementer, with `fwd principal succeed {id}` unless another holds its role (the lead of its session, or the triage agent of what it serves)");
+    assert_eq!(refused, second_name(SPAWNED, "impl-zed", &format!("{FOR_ANOTHER}; {itself}")));
+    let succeed = printed(&refused, "principal succeed")?;
+    let held = s.typed(&s.alpha, &env, succeed)?;
+    assert!(held.status != Some(0) && held.err.contains("has a lead already, @lead-zed"), "{held:?}");
+    s.json(&s.alpha, &root, &["principal", "retire", "lead-zed"])?;
+    s.types(&s.alpha, &env, succeed)?;
+    assert_eq!(s.principal("impl-zed")?["agent_role"], "lead");
     Ok(())
 }
 
@@ -451,10 +474,10 @@ fn a_thread_whose_principal_retired_is_refused_one_that_succeeds_another() -> Re
     let back = "@impl-zed is retired, and `fwd principal add impl-zed --role implementer` brings it back";
     let nobody = s.refusal(&env, &["principal", "add", "impl-next", "--succeeds", "nobody"])?;
     let why = "no principal of this project is named `nobody`, so there is none to succeed";
-    assert_eq!(nobody, second_name("impl-zed", &format!("{back}; {why}")));
+    assert_eq!(nobody, second_name(ROOT, "impl-zed", &format!("{back}; {why}")));
     let add = ["principal", "add", "impl-next", "--succeeds", "impl-old"];
     let refused = s.refusal(&env, &add)?;
-    assert_eq!(refused, second_name("impl-zed", &format!("{back}; {FOR_ANOTHER}")));
+    assert_eq!(refused, second_name(ROOT, "impl-zed", &format!("{back}; {FOR_ANOTHER}")));
     assert_eq!(s.principals("impl-next")?, Vec::<Value>::new());
     assert_eq!(s.principal("impl-old")?["active"], true);
     s.json(&s.alpha, &env, &[&["--as", "impl-next"][..], &add].concat())?;

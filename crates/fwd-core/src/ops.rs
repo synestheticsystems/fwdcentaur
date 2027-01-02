@@ -1002,8 +1002,8 @@ pub async fn add_successor(
 /// The principal `name` names, whose job a successor, `heir` when it is a principal already, is to
 /// carry on: refused for a name no principal has, for `heir` itself, for a person, and for a
 /// principal a successor took over already, naming that successor and the command, `how`, by which
-/// the caller would succeed it instead. Asked too by who tells an agent that it may succeed one, so that
-/// it is told only what it can do.
+/// the caller would succeed it instead. Asked too by who tells an agent that it may succeed one; whether
+/// another holds the role that would move ([`succeed_principal`]) is not looked at here.
 pub async fn predecessor(
     graph: &ProjectGraph,
     name: &str,
