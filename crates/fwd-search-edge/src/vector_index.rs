@@ -6,10 +6,10 @@
 //!
 //! **An index ends at the first error of its database in a write or in a building.** The contract asks that no search
 //! see half of a write, and the database does not undo one that failed. An operation that failed stands in its log all
-//! the same, a removal ends at its first error with a part of it done, and no write helps after that, since the database
-//! refuses it. So the index is closed for good, and whoever fills it makes another. A panic closes it in whichever call
-//! it comes, since nobody knows then what the store's memory is worth. An error of an ask does not: an ask writes
-//! nothing.
+//! the same, a removal ends at its first error with a part of it done, and no write helps after that, since the
+//! database refuses it. So the index is closed for good, and whoever fills it makes another. A panic closes it in
+//! whichever call it comes, since nobody knows then what the store's memory is worth. An error of an ask does not: an
+//! ask writes nothing.
 //!
 //! **No call begins on the store after that.** A write has the lock to itself and closes the index before it gives it
 //! up. An ask and a building do not, and others can come before them to the lock that closing takes. So these say first
@@ -174,7 +174,7 @@ impl VectorIndex {
     /// Closes the index after a fault of a call that had not the lock to itself, and that has said that the store has
     /// ended.
     fn close_an_ended_store(&self, fault: &Fault) {
-        // A test may hold the thread here, and stages nothing else.
+        // A test holds the thread here. An error that it stages has nothing to fail.
         #[cfg(debug_assertions)]
         let _ = staged::come_by(self.folder.path(), Place::Closing);
         // A lock that a write poisoned makes every call an error already.

@@ -7,7 +7,8 @@ use std::collections::HashMap;
 const MOST_COMPARED_WHOLE: usize = 255;
 /// The most that a building leaves waiting: the database builds as long as more wait.
 const MOST_LEFT_WAITING: usize = 255;
-/// The most that may wait outside the graph while a search is answered: every search in reach of them compares with all.
+/// The most that may wait outside the graph while a search is answered: every search in reach of them compares with
+/// all.
 const MOST_WAITING: usize = 319;
 
 const ALL_BOUNDS: [(Option<&str>, &[SearchedKind]); 6] = [

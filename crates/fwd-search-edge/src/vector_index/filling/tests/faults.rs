@@ -178,7 +178,7 @@ fn the_database_is_not_called_for_a_vector_of_another_length_nor_to_take_out_not
     Ok(())
 }
 
-/// To ask for its vector would not tell: the database has none of a record either that it holds without one.
+/// To ask for its vector would not tell, since the database gives none either where it holds a record without one.
 #[test]
 fn the_database_is_not_called_for_a_record_without_a_vector() -> Checked {
     let folder = MadeUpFolder::new()?;
@@ -226,7 +226,8 @@ fn a_panic_is_logged_once_whichever_call_meets_it() -> Checked {
         (Call::Read, |opened| opened.asked.vector_of("task-0000", &made_by()).map(drop)),
     ];
     let logged = CountsLogs::default();
-    // While there is but one, a thread of another test that logs something first has it taken for what nobody listens to.
+    // While there is but one, a thread of another test that logs something first has it taken for what nobody listens
+    // to.
     let (log, _another) = (Dispatch::new(logged.clone()), Dispatch::new(CountsLogs::default()));
     for (call, meets) in calls {
         let folder = MadeUpFolder::new()?;

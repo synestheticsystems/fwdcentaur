@@ -1,9 +1,9 @@
 //! What the module knows of its own of the records it holds, in memory and nowhere else.
 //!
 //! The database answers by numbers of its own, says of most sets only by an estimate how many vectors they hold, and
-//! does not say at all how many wait to be built in. So the module keeps a list: for each record its facts and the number
-//! of its vector, and beside it the counts that decide whether and how a search may be answered. The numbers never leave
-//! the crate.
+//! does not say at all how many wait to be built in. So the module keeps a list: for each record its facts and the
+//! number of its vector, and beside it the counts that decide whether and how a search may be answered. The numbers
+//! never leave the crate.
 //!
 //! The database holds vectors alone. A record whose text gives none stands in the list and nowhere else.
 //!
@@ -17,9 +17,8 @@ use fwd_core::search_contract::modules::vector_index::{
 };
 use std::collections::HashMap;
 
-/// How many vectors may wait while the index is asked. A building takes in all that wait and leaves none, and the
-/// database builds as soon as [`COMPARED_WHOLE_BELOW`] do, so after each [`Held::built`] fewer wait. Then comes one
-/// round before the index is prepared again.
+/// How many vectors may wait while the index is asked. The database builds for as long as [`COMPARED_WHOLE_BELOW`] or
+/// more wait, so after each [`Held::built`] fewer do. Then comes one round before the index is prepared again.
 const MOST_WAITING: usize = COMPARED_WHOLE_BELOW - 1 + MOST_BEFORE_PREPARING;
 
 /// A record that is held.

@@ -3,8 +3,8 @@
 //!
 //! **This module decides it, by a count, and the database never does.** For most sets the database knows only an
 //! estimate of their size, and it reads what waits apart from what is in the graph. So the count comes from the list of
-//! what is held, which takes in both and leaves out what the caller leaves out. What comes of it is a [`Question`], from
-//! which alone the request to the database is made.
+//! what is held, which takes in both and leaves out what the caller leaves out. What comes of it is a [`Question`],
+//! from which alone the request to the database is made.
 
 use crate::database::facts::project_and_kind;
 use crate::database::question::{By, How, Question};

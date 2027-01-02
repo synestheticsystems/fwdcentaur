@@ -33,10 +33,10 @@
 //! **An error of its database in a write or in [`FillVectorIndex::prepare`] ends an index that cannot undo what was
 //! half done.** It refuses every later call, so that no search sees the half, and to call again helps nothing. An ask
 //! that was under way beside the call that failed is answered by what the index held before it, or is refused as the
-//! later ones are. A refusal of what the index was given, before anything was written, does not end it. Whoever fills an
-//! index need not tell the two apart: after any error of a write or of `prepare` it may let go of every handle and make
-//! the index anew. That helps once there is room, where it was want of room, and once the system gives what it refused,
-//! where it was that. A table that undoes what failed goes on with what it held.
+//! later ones are. A refusal of what the index was given, before anything was written, does not end it. Whoever fills
+//! an index need not tell the two apart: after any error of a write or of `prepare` it may let go of every handle and
+//! make the index anew. That helps once there is room, where it was want of room, and once the system gives what it
+//! refused, where it was that. A table that undoes what failed goes on with what it held.
 //!
 //! No query is compared with every vector of a large index, since each search would then cost the more the
 //! more records there are. A set in reach of fewer than [`COMPARED_WHOLE_BELOW`] vectors may be compared
@@ -155,12 +155,13 @@ pub struct Nearest {
     pub in_reach: usize,
 }
 
-/// What a vector index holds as the vector of one record. Two are equal where their numbers are to the last bit, so 0 is
-/// not -0 here.
+/// What a vector index holds as the vector of one record. Two are equal where their numbers are to the last bit, so 0
+/// is not -0 here.
 #[derive(Debug, Clone)]
 pub enum ReadBack {
-    /// The numbers as the index holds them. Where nothing has changed them they are those that were put, to the last bit:
-    /// they are not brought to length one again, as [`Vector::of`] would, since that could hide a difference or make one.
+    /// The numbers as the index holds them. Where nothing has changed them they are those that were put, to the last
+    /// bit: they are not brought to length one again, as [`Vector::of`] would, since that could hide a difference or
+    /// make one.
     Numbers(Vec<f32>),
     /// It holds no vector of this record: it does not hold the record, or its text gives none.
     NotHeld,
@@ -311,11 +312,11 @@ pub enum NotGiven {
 }
 
 impl NotGiven {
-    /// What was not given where the system gave this error, and nothing where the error is not of that kind. A file that is
-    /// gone, or that the disk does not give back, tells of what an index holds.
+    /// What was not given where the system gave this error, and nothing where the error is not of that kind. A file
+    /// that is gone, or that the disk does not give back, tells of what an index holds.
     pub fn by(error: &io::Error) -> Option<NotGiven> {
         /// More open files than the system gives to all, and than it gives to one process, on Linux and on macOS alike.
-        /// The standard library has no name for either.
+        /// The standard library's name for the two is not stable yet.
         const TOO_MANY_OPEN_FILES: [i32; 2] = [23, 24];
         match error.kind() {
             io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Some(NotGiven::Room),

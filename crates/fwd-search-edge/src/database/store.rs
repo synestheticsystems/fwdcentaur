@@ -6,8 +6,8 @@
 //! what was said and not the database's own error: that one's debug form holds a whole backtrace, and its type is
 //! nobody's business outside this crate. What an error came from is read out of what was said (`reason.rs`).
 //!
-//! What a fault leaves behind is dealt with by whoever holds the store (`vector_index.rs`), which says to the store when
-//! it has ended.
+//! What a fault leaves behind is dealt with by whoever holds the store (`vector_index.rs`), which says to the store
+//! when it has ended.
 
 use crate::database::facts;
 use crate::database::question::Question;
@@ -94,8 +94,8 @@ impl Fault {
         format!("the vector index {}", self.during.failed())
     }
 
-    /// What the system did not give, where it came of that. A panic is never put down to anything, whatever it says, since
-    /// nobody knows what it broke off.
+    /// What the system did not give, where it came of that. A panic is never put down to anything, whatever it says,
+    /// since nobody knows what it broke off.
     pub fn not_given(&self) -> Option<NotGiven> {
         match self.is_panic {
             true => None,
@@ -225,8 +225,8 @@ impl Store {
     }
 
     /// Has the database take what waits into the graph, where enough waits, and writes what it built to the disk.
-    /// Searches go on meanwhile. One of them may end the store by a panic, and the building then goes no further than the
-    /// call that it is in, and came to nothing.
+    /// Searches go on meanwhile. One of them may end the store by a panic, and the building then goes no further than
+    /// the call that it is in, and comes to nothing.
     pub fn build(&self) -> Result<Option<Building>, Fault> {
         let built = self.call(Call::Build, |shard| {
             let built = shard.optimize().map_err(|error| error.to_string())?;

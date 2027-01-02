@@ -1,19 +1,19 @@
 //! The folder that a vector index is kept in: the right to it, whose it is, and what is emptied.
 //!
 //! In it lie the database's store, in a folder of its own, and a mark, a file whose name says that the folder is this
-//! module's. No build keeps what an index holds from one opening to the next. So the mark is never read, and a folder that
-//! has one is emptied whoever wrote it: a build that was cut short, or a newer one that lays things out in another way.
-//! Nobody loses anything by it, and nobody else is to keep anything there. An empty folder is taken too, and gets its mark
-//! before anything else is written to it. One that holds something and has no mark is refused before anything in it is
-//! changed, since the caller may have named the wrong place, and nothing that fwd did not write is removed.
+//! module's. No build keeps what an index holds from one opening to the next. So the mark is never read, and a folder
+//! that has one is emptied whoever wrote it: a build that was cut short, or a newer one that lays things out in another
+//! way. Nobody loses anything by it, and nobody else is to keep anything there. An empty folder is taken too, and gets
+//! its mark before anything else is written to it. One that holds something and has no mark is refused before anything
+//! in it is changed, since the caller may have named the wrong place, and nothing that fwd did not write is removed.
 //!
 //! A link is followed neither in the folder nor in its place. In its place it is refused: the lock is named after the
-//! path, so a folder that two paths lead to would have two, and could be emptied while an index is open there. A link to a
-//! folder above it does no harm, since the lock lies beneath that one too.
+//! path, so a folder that two paths lead to would have two, and could be emptied while an index is open there. A link
+//! to a folder above it does no harm, since the lock lies beneath that one too.
 //!
-//! The lock lies beside the folder and not in it, since the folder is emptied while the lock is held. It is fwd's own and
-//! is taken before the database touches anything: the database reads and tidies its files before it takes a lock itself,
-//! and two processes would then work on one store.
+//! The lock lies beside the folder and not in it, since the folder is emptied while the lock is held. It is fwd's own
+//! and is taken before the database touches anything: the database reads and tidies its files before it takes a lock
+//! itself, and two processes would then work on one store.
 
 use crate::opening::OpeningError;
 use fwd_core::daemon::try_lock;
@@ -50,8 +50,8 @@ enum Stands {
 }
 
 impl Folder {
-    /// Takes the right to `folder`, and removes all that it holds but for its mark. That needs no room on the disk where
-    /// its lock file and the folder above it stand already, as they do after any earlier opening.
+    /// Takes the right to `folder`, and removes all that it holds but for its mark. That needs no room on the disk
+    /// where its lock file and the folder above it stand already, as they do after any earlier opening.
     pub fn emptied(folder: &Path) -> Result<Folder, OpeningError> {
         let name = folder.file_name().ok_or_else(|| OpeningError::NamesNoFolder(folder.to_owned()))?;
         // Without a slash at its end, by which the system would follow a link.
@@ -67,8 +67,8 @@ impl Folder {
         Ok(taken)
     }
 
-    /// Has the folder carry its mark on the disk, and makes either where it is not there. Nothing else may be written to
-    /// it before: a folder that holds something and lost its mark with the power would be refused from then on.
+    /// Has the folder carry its mark on the disk, and makes either where it is not there. Nothing else may be written
+    /// to it before: a folder that holds something and lost its mark with the power would be refused from then on.
     pub fn marked(self) -> Result<Folder, OpeningError> {
         let mark = || {
             fs::create_dir_all(&self.path)?;
@@ -81,8 +81,8 @@ impl Folder {
                 Err(cause) if cause.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(cause) => return Err(cause),
             }
-            // The file's name is on the disk only once the folder is. An opening that was cut short may have left a mark
-            // whose folder is not.
+            // The file's name is on the disk only once the folder is. An opening that was cut short may have left a
+            // mark whose folder is not.
             File::open(&self.path)?.sync_all()
         };
         mark().map_err(|cause| failed(&self.path, "could not be given its mark", cause))?;
@@ -119,7 +119,8 @@ impl Folder {
         Ok(stands)
     }
 
-    /// Removes all that the folder holds but for its mark, by which the next opening goes on where this one is cut short.
+    /// Removes all that the folder holds but for its mark, by which the next opening goes on where this one is cut
+    /// short.
     fn empty(&self) -> io::Result<()> {
         let holds = fs::read_dir(&self.path)?.collect::<io::Result<Vec<_>>>()?;
         for entry in holds {
@@ -136,16 +137,17 @@ impl Folder {
     }
 }
 
-/// Whether this is the mark: a file, and no link to one, whose name is the mark's to the letter. A path would find one in
-/// other letters too, on a disk that takes `A` and `a` for the same, and the folder would be emptied by somebody's file.
+/// Whether this is the mark: a file, and no link to one, whose name is the mark's to the letter. A path would find one
+/// in other letters too, on a disk that takes `A` and `a` for the same, and the folder would be emptied by somebody's
+/// file.
 fn is_the_mark(entry: &DirEntry) -> io::Result<bool> {
     Ok(entry.file_name() == MARK && entry.file_type()?.is_file())
 }
 
 /// Removes a folder with all that it holds.
 ///
-/// The folder itself is asked for first, though it holds something. Where this process has no right to change the folder
-/// around it that is refused, and all of it stays. To remove what it holds first would remove it in vain.
+/// The folder itself is asked for first, though it holds something. Where this process has no right to change the
+/// folder around it that is refused, and all of it stays. To remove what it holds first would remove it in vain.
 fn remove_folder(folder: &Path) -> io::Result<()> {
     match fs::remove_dir(folder) {
         Err(cause) if cause.kind() == io::ErrorKind::DirectoryNotEmpty => fs::remove_dir_all(folder),

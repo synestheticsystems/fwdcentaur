@@ -48,8 +48,8 @@ pub(in crate::likeness::vector_table) fn facts(row: &Row<'_>) -> rusqlite::Resul
     Ok(facts().ok_or(Damaged))
 }
 
-/// The numbers that a row of [`ROW_OF`] holds, to the last bit, and none for a record whose text gives none. It is damaged
-/// as [`read`] says.
+/// The numbers that a row of [`ROW_OF`] holds, to the last bit, and none for a record whose text gives none. It is
+/// damaged as [`read`] says.
 pub(in crate::likeness::vector_table) fn numbers(
     row: &Row<'_>,
     numbers: usize,

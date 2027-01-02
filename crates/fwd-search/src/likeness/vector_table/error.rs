@@ -131,19 +131,23 @@ impl VectorTableError {
     }
 }
 
-/// What the system did not give, where SQLite gave this error. SQLite passes no number of the system's on, and sorts what
-/// the system says into codes of its own.
+/// What the system did not give, where SQLite gave this error. SQLite passes no number of the system's on, and sorts
+/// what the system says into codes of its own.
 ///
-/// It has one code for a file that may not be opened, whatever the system's reason: a folder that stands at the path, or
-/// a disk with no room for a new file, comes to that one too.
+/// It says that the disk is full for one number of the system's alone. So a quota that it finds used up is a failure,
+/// though [`NotGiven::Room`] names it.
+///
+/// It has one code for a file that may not be opened, whatever the system's reason: a folder that stands at the path,
+/// or a disk with no room for a new file, comes to that one too.
 fn not_given_by_sqlites_code(error: &rusqlite::Error) -> Option<NotGiven> {
     let error = error.sqlite_error()?;
     match (error.code, error.extended_code) {
-        // Of the two files beside a database in WAL mode, the one that is shared as memory has a code for itself when it
-        // cannot be made longer.
+        // Of the two files beside a database in WAL mode, the one that is shared as memory has a code for itself when
+        // it cannot be made longer.
         (ErrorCode::DiskFull, _) | (_, ffi::SQLITE_IOERR_SHMSIZE) => Some(NotGiven::Room),
-        // The other codes for a file that can only be read are of one that another process has to bring in order, or that
-        // is no longer the one at its path.
+        // The other codes for a file that can only be read are of one that another process has to bring in order, or
+        // that is no longer the one at its path. The first can come of a missing right too: a journal or the shared
+        // file has to be brought in order, and this process may only read it. The code does not say which it was.
         (ErrorCode::ReadOnly, ffi::SQLITE_READONLY | ffi::SQLITE_READONLY_DIRECTORY)
         | (ErrorCode::PermissionDenied | ErrorCode::CannotOpen, _) => Some(NotGiven::SomethingElse),
         _ => None,

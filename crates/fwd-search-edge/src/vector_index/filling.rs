@@ -16,8 +16,8 @@ const PUT_AT_ONCE: usize = 1_000;
 /// The handle by which a vector index is filled. There is one for each opening.
 ///
 /// The first error of its database in a write or in a building closes the index, and so does a panic there in any call,
-/// an ask's among them. Every call is an error from then on, until the index was dropped with all its handles and opened
-/// anew.
+/// an ask's among them. Every call is an error from then on, until the index was dropped with all its handles and
+/// opened anew.
 pub struct FilledIndex {
     index: Arc<VectorIndex>,
 }
@@ -55,7 +55,8 @@ impl FillVectorIndex for FilledIndex {
                 store.put(&points)?;
                 held.put(&points);
             }
-            // The text of a record may have come to give no vector, and the database is then to find the old one no more.
+            // The text of a record may have come to give no vector, and the database is then to find the old one no
+            // more.
             let had_one: Vec<u64> = without.iter().filter_map(|made| held.number_of(&made.facts.record)).collect();
             if !had_one.is_empty() {
                 store.take_out(&had_one)?;

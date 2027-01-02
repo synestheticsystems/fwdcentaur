@@ -1,20 +1,22 @@
 //! What an error of the database came from, read out of its words.
 //!
 //! The database keeps no error of the system as one: it writes it into a sentence of its own, often into several around
-//! each other, and nearly all that leaves it is of one kind. The system's number stands in the sentence all the same, and
-//! is the same whatever the words around it. So an error is told by that number, and by words in the one case in which the
-//! database refuses by itself and asks no system. **No other place in this crate reads what the database says.**
+//! each other, and nearly all that leaves it is of one kind. The system's number stands in the sentence all the same,
+//! and is the same whatever the words around it. So an error is told by that number, and by words in the one case in
+//! which the database refuses by itself and asks no system. **No other place in this crate reads what the database
+//! says.**
 
 use fwd_core::search_contract::modules::vector_index::NotGiven;
 use std::io;
 
-/// How the sentence begins with which the database refuses to build its graph where the disk has less room free than twice
-/// what it builds from takes. It works that out by itself before it writes anything (`optimize`), so the system gives no
-/// error and there is no number. A test on a small volume has the database say it (`opening/tests/on_a_small_volume.rs`).
+/// How the sentence begins with which the database refuses to build its graph where the disk has less room free than
+/// twice what it builds from takes. It works that out by itself before it writes anything (`optimize`), so the system
+/// gives no error and there is no number. A test on a small volume has the database say it
+/// (`opening/tests/on_a_small_volume.rs`).
 const REFUSES_TO_BUILD: &str = "Not enough space available for optimization";
 
-/// What stands before the number of an error of the system: in its sentence, and in its debug form, which the database's
-/// log of operations passes on.
+/// What stands before the number of an error of the system: in its sentence, and in its debug form, which the
+/// database's log of operations passes on.
 const BEFORE_A_NUMBER: [&str; 2] = ["(os error ", "Os { code: "];
 
 /// What the system did not give, where an error of the database says so in `said`.

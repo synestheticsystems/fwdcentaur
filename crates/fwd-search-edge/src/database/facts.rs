@@ -1,10 +1,10 @@
 //! What stands in the database beside each vector: its project, its kind, and the two joined as one fact. By these a
 //! search is narrowed, and nothing else of a record stands there. Which record a vector is of is told by its number, in
-//! the list that this module keeps of its own (`held.rs`), which alone has the records that have no vector.
+//! the list that the index keeps of its own (`vector_index/held.rs`), which alone has the records that have no vector.
 //!
 //! **Why the joined fact.** Asked for a kind within a project by two conditions, the database goes through all
 //! points of the one and checks each for the other, so that the work grows with the store though few vectors are
-//! compared. By one fact that holds both it goes through that set alone. The fact is this module's own: the
+//! compared. By one fact that holds both it goes through that set alone. The fact is this crate's own: the
 //! contract knows a project and a kind. It is there from the first put, since the database takes a point that
 //! gets it later out of its graph.
 

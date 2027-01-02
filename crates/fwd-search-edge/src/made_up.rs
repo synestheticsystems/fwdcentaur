@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tempfile::TempDir;
 
-/// For how long a thread may take to come to a place where it is held, or to give an answer, and a disk to give back what
-/// was removed from it.
+/// For how long a thread may take to come to a place where it is held, or to give an answer, and a disk to give back
+/// what was removed from it.
 pub(crate) const LONG_ENOUGH: Duration = Duration::from_secs(60);
 
 /// How many numbers a made-up vector has.
