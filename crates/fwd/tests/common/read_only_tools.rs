@@ -51,6 +51,7 @@ pub struct CallersOwn {
 type Own = fn(&CallersOwn) -> String;
 
 /// One call of a marked tool.
+#[derive(Clone)]
 pub struct MarkedToolCall {
     pub tool: String,
     arguments: Map<String, Value>,
@@ -145,15 +146,19 @@ impl MarkedToolArguments {
         let marked = tools.iter().filter(|t| t.annotations.as_ref().and_then(|a| a.read_only_hint) == Some(true));
         let (mut calls, mut unknown, mut not_given) = (Vec::new(), Vec::new(), Vec::new());
         for tool in marked {
-            let Some(of_tool) = self.calls_of(&tool.name) else {
+            let Some(mut of_tool) = self.calls_of(&tool.name) else {
                 unknown.push(&tool.name);
                 continue;
             };
-            // Every tool of a command takes the scope the call works in, as it takes the project.
-            let mut given = BTreeSet::from(["scope"]);
-            given.extend(of_tool.iter().flat_map(|call| call.arguments.keys().map(String::as_str)));
             let offered = tool.input_schema.get("properties").and_then(Value::as_object);
-            for argument in offered.into_iter().flat_map(Map::keys).filter(|name| !given.contains(name.as_str())) {
+            // Every tool of a command takes the scope the call works in, as it takes the project.
+            if offered.is_some_and(|offered| offered.contains_key("scope")) {
+                let mut in_scope = of_tool[0].clone();
+                in_scope.arguments.insert("scope".into(), json!(self.scope));
+                of_tool.push(in_scope);
+            }
+            let given = BTreeSet::from_iter(of_tool.iter().flat_map(|call| call.arguments.keys()));
+            for argument in offered.into_iter().flat_map(Map::keys).filter(|name| !given.contains(name)) {
                 not_given.push(format!("{} {argument}", tool.name));
             }
             calls.extend(of_tool);
