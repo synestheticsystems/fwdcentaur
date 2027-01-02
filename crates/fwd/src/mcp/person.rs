@@ -65,12 +65,21 @@ impl Hosting for PersonHosting {
 }
 
 #[cfg(test)]
+#[path = "../../tests/common/read_only_tools.rs"]
+mod read_only_tools;
+#[cfg(test)]
+#[path = "../../tests/common/records.rs"]
+mod records;
+
+#[cfg(test)]
 mod tests {
+    use super::read_only_tools::Sample;
+    use super::records::{differing, records, Records};
     use super::*;
     use crate::mcp::caller::{Caller, Person};
     use crate::mcp::{Endpoint, NoWake, Operations, Outcome};
     use ankurah::policy::DEFAULT_CONTEXT;
-    use ankurah_storage_sqlite::SqliteStorageEngine;
+    use ankurah_storage_sqlite::{SqliteConnectionManager, SqliteStorageEngine};
     use fwd_core::model::AgentRole;
     use fwd_core::{ops, signed_in};
     use serde_json::{json, Value};
@@ -83,6 +92,7 @@ mod tests {
     /// write it: which principal a call acts as is tested here, and not what a policy lets through.
     struct Garden {
         _folder: tempfile::TempDir,
+        store: bb8::Pool<SqliteConnectionManager>,
         graph: ProjectGraph,
         hosting: PersonHosting,
         operations: Operations,
@@ -91,13 +101,15 @@ mod tests {
     impl Garden {
         async fn new() -> Result<Garden> {
             let folder = tempfile::tempdir()?;
-            let node = fwd_core::durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+            let engine = SqliteStorageEngine::open_in_memory().await?;
+            let store = engine.pool().clone();
+            let node = fwd_core::durable::open(engine).await?;
             let ctx = node.context_async(DEFAULT_CONTEXT).await?;
             let graph = ProjectGraph::ensure(ctx.clone(), Uuid::new_v4(), "garden").await?;
             let paths = Paths { runtime_dir: folder.path().join("run"), data_dir: folder.path().join("data") };
             let hosting = PersonHosting::open(ctx, paths, PAGE.into()).await?;
             let operations = Operations::new(Endpoint::Hosted, Arc::new(NoWake));
-            Ok(Garden { _folder: folder, graph, hosting, operations })
+            Ok(Garden { _folder: folder, store, graph, hosting, operations })
         }
 
         async fn call(&self, caller: &Caller, tool: &str, mut args: Value) -> Outcome {
@@ -108,6 +120,16 @@ mod tests {
         /// What the call answered, for one that is to succeed.
         async fn answer(&self, caller: &Caller, tool: &str, args: Value) -> Value {
             self.call(caller, tool, args).await.result.unwrap_or_else(|why| panic!("{tool}: {why}"))
+        }
+
+        /// The id of what the call, of a tool that makes something, made.
+        async fn made(&self, caller: &Caller, tool: &str, args: Value) -> String {
+            let answer = self.answer(caller, tool, args).await;
+            answer["record"]["id"].as_str().unwrap_or_else(|| panic!("no id under record in {answer}")).to_string()
+        }
+
+        async fn records(&self) -> Result<Records> {
+            Ok(self.store.get().await?.with_connection(|store| Ok(records(store)?)).await?)
         }
     }
 
@@ -218,6 +240,44 @@ mod tests {
             }
             assert!(signed_in::principal(&garden.graph, "ada-record").await?.is_none(), "no read made her one");
             assert_eq!(ops::principals(&garden.graph).await?.len(), 1, "nor him a second");
+            Ok(())
+        })
+    }
+
+    /// Each tool the hosted endpoint marks read-only is called once by a person who has a principal, whose stamp
+    /// would show, and once by one who has none, whose principal would: no record of the store is changed or
+    /// made, an active hour no more than any other, since a person's call is of no agent's session.
+    #[test]
+    fn a_tool_marked_read_only_writes_nothing_for_a_person() -> Result<()> {
+        on_a_worker(async {
+            let garden = Garden::new().await?;
+            let ada = person("ada-record", "ada@example.com", None);
+            let bo = person("bo-record", "bo@example.com", None);
+            let task = garden.made(&bo, "task_create", json!({"title": "Plant beans"})).await;
+            let message = garden.made(&bo, "comment", json!({"first": task, "text": "In rows"})).await;
+            garden.answer(&bo, "step_add", json!({"task": task, "what": message})).await;
+            let intention = json!({"title": "Readers keep their place", "words": "Never lost."});
+            let sample = Sample {
+                project: "garden",
+                scope: garden.made(&bo, "scope_create", json!({"title": "Beds"})).await,
+                message,
+                decision: garden.made(&bo, "decision_create", json!({"title": "Beans go first"})).await,
+                intention: garden.made(&bo, "intention_create", intention).await,
+                task,
+            };
+            let before = garden.records().await?;
+            for caller in [&bo, &ada] {
+                for (tool, arguments) in sample.calls(&garden.operations.tools()) {
+                    let called = garden.operations.call(&garden.hosting, caller, &tool, &arguments).await;
+                    assert!(called.result.is_ok(), "{tool} was refused: {:?}", called.result);
+                    let after = garden.records().await?;
+                    assert_eq!(
+                        differing(&before, &after),
+                        [""; 0],
+                        "{tool} is marked read-only and wrote these records"
+                    );
+                }
+            }
             Ok(())
         })
     }

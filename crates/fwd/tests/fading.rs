@@ -7,6 +7,8 @@
 mod checkout;
 #[path = "common/clock.rs"]
 mod clock;
+#[path = "common/records.rs"]
+mod records;
 
 use anyhow::{anyhow, Result};
 use checkout::Checkout;
@@ -16,6 +18,7 @@ use fwd_core::model::{AgentRole, SessionConversation};
 use fwd_core::ops;
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::subject::Agent as Subject;
+use records::{differing, records_but_active_hours, Records};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -184,18 +187,9 @@ async fn a_caller_of_no_known_session_and_a_name_of_no_one_session_are_refused()
     Ok(())
 }
 
-/// Every record of the store but the active hours and those by which the store knows its components, each by
-/// its id with its head, the ids of the last events it came from, and its state, so that a change of any
-/// component of any record shows.
-fn records(project: &Checkout) -> Result<BTreeMap<String, (String, Vec<u8>)>> {
-    let store = Connection::open(project.paths().store_path())?;
-    let mut read = store.prepare(
-        r#"SELECT "id", "head", "state_buffer" FROM "_ankurah_entity" WHERE "id" NOT IN (
-            SELECT "id" FROM "activehour" UNION SELECT "id" FROM "_ankurah_model"
-            UNION SELECT "id" FROM "_ankurah_property" UNION SELECT "id" FROM "_ankurah_model_property")"#,
-    )?;
-    let rows = read.query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?;
-    Ok(rows.collect::<Result<_, _>>()?)
+/// Every record of the project's store but the active hours.
+fn records(project: &Checkout) -> Result<Records> {
+    Ok(records_but_active_hours(&Connection::open(project.paths().store_path())?)?)
 }
 
 /// A session that has worked so long since it used anything that all it holds is past every line its kind has
@@ -260,9 +254,7 @@ async fn no_record_changes_for_age_whatever_reads_a_session_past_every_line() ->
         succeeded(&project, PERSON, "text", args)?;
     }
     let after = records(&project)?;
-    let changed = before.iter().filter(|(id, was)| after.get(*id) != Some(was)).map(|(id, _)| id);
-    let made = after.keys().filter(|id| !before.contains_key(*id));
-    let differ: Vec<_> = changed.chain(made).collect();
+    let differ = differing(&before, &after);
     assert!(differ.is_empty(), "{differ:?} are not as they were");
     Ok(())
 }
