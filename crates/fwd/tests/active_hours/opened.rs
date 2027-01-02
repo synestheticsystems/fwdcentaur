@@ -60,13 +60,13 @@ async fn an_agents_context_opens_the_hour_from_any_folder_and_from_a_hook() -> R
 }
 
 /// A command typed in the shell of a Codex thread opens the hour for the thread's session, as an agent's of
-/// any harness does: a read of the graph alone that runs while the thread has not named itself, and, in a
-/// project of its own, the command by which it does.
+/// any harness does, each in a project of its own: a read of the graph alone and `fwd context`, which run while
+/// the thread has not named itself, and the command by which it does.
 #[tokio::test]
 async fn a_command_typed_in_a_codex_threads_shell_opens_the_hour_named_or_not() -> Result<()> {
     early_in_an_hour();
     let add = ["principal", "add", "impl-ines", "--role", "implementer"];
-    for args in [&["task", "list"][..], &add] {
+    for args in [&["task", "list"][..], &["context"], &add] {
         let project = Checkout::new("hours")?;
         succeeded(typed_in_a_thread(project.command("json", args)))?;
         assert_eq!(sessions_at_work(&project).await?, [format!("codex:{THREAD}")], "{args:?}");
