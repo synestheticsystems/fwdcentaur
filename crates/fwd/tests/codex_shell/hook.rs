@@ -3,9 +3,6 @@
 
 use super::*;
 
-/// The commands a harness's hooks run.
-const HOOKS: [&[&str]; 3] = [&["inbox", "pop"], &["context"], &["session", "stop-check"]];
-
 /// Each hook's command prints nothing, marks nothing read and succeeds for a thread nobody is bound to, for
 /// one whose principal has retired and for one whose id is bound under another session, as it does for an
 /// agent of Claude Code's in the first two. Without `--format hook`, the thread's `inbox pop` is refused.
@@ -28,7 +25,8 @@ fn a_hooks_command_of_a_thread_that_is_no_principal_at_work_prints_nothing_as_cl
     assert!(before.iter().all(|inbox| inbox.as_array().is_some_and(|unread| unread.len() == 1)), "{before:?}");
 
     let nothing = Ended { status: Some(0), out: String::new(), err: String::new() };
-    for args in HOOKS {
+    for command in fwd::RUN_BY_HOOKS {
+        let args = &command.split(' ').collect::<Vec<_>>()[..];
         for (session, thread) in [(OTHER, OTHER), (ROOT, ROOT), (OTHER, SPAWNED)] {
             assert_eq!(s.ended(&s.alpha, "hook", &shell(session, thread), args)?, nothing, "{thread}: {args:?}");
         }
@@ -45,6 +43,26 @@ fn a_hooks_command_of_a_thread_that_is_no_principal_at_work_prints_nothing_as_cl
         assert!(refused.contains(why), "{refused}");
     }
     assert_eq!(unread()?, before);
+    Ok(())
+}
+
+/// What no hook runs is refused in the hook's form as it is without it, and nothing is written: to a thread
+/// nobody is bound to, with the command that names it, and to one whose principal has retired, with the one
+/// that brings it back.
+#[test]
+fn a_write_no_hook_runs_is_refused_in_the_hooks_form_too() -> Result<()> {
+    let s = Scratch::new()?;
+    let (unnamed, retired) = (shell(OTHER, OTHER), shell(ROOT, ROOT));
+    s.json(&s.alpha, &retired, &["principal", "add", "impl-gone", "--role", "implementer"])?;
+    s.json(&s.alpha, &retired, &["principal", "retire", "impl-gone"])?;
+    let create = ["task", "create", "A task"];
+    for (env, way) in [(unnamed, "`fwd principal add <name> --role"), (retired, "`fwd principal add impl-gone --role")]
+    {
+        let hooks = s.ended(&s.alpha, "hook", &env, &create)?;
+        assert!(hooks.status != Some(0) && hooks.err.contains(way), "{hooks:?}");
+        assert_eq!(hooks.err, s.refusal(&env, &create)?);
+    }
+    assert_eq!(s.json(&s.alpha, &[], &["task", "list"])?, json!([]));
     Ok(())
 }
 

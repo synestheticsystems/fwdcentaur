@@ -165,7 +165,9 @@ enum Format {
     /// for the principal bound to the agent whose hook fired. While that agent has not named itself,
     /// the session's own thread's hook acts for the principal --as or FWD_AS names, and a subagent's
     /// for no one, printing nothing, as the hook of a retired principal does; without the hook's
-    /// JSON, --as and FWD_AS name the principal.
+    /// JSON, --as and FWD_AS name the principal, and a command typed in a Codex thread's shell with
+    /// neither acts for the thread's: while none at work is bound to the thread, `inbox pop`, `session
+    /// stop-check` and `context` without --timeout print nothing.
     Hook,
     /// What an action of `fwd session view` prints, which a pane runs when the person presses it:
     /// nothing when the command succeeds, since the view shows what changed, and when it fails one
@@ -3026,10 +3028,11 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     // marks nothing read either, so that what a retired agent left unread still reaches whoever comes
     // after it, as a question a retired triage agent never heard of reaches the next one (task
     // Wbkkwpyq; docs/design/agents-and-inbox.md, rule 5 of the routing rules). A Codex thread's own command
-    // given `--format hook` is a hook's too, which must fail no turn of a thread that has not named itself;
-    // the one that names the thread runs, since nothing else would say that it did not.
-    let threads_own = app.codex_thread.is_some() && app.subject.is_some() && !names_its_agent(&cli.command);
-    if hook || (format == Format::Hook && threads_own) {
+    // given `--format hook` is a hook's too where a harness's hooks run it ([`RUN_BY_HOOKS`]), and must
+    // fail no turn of a thread that has not named itself. Any other is refused as it is without that form,
+    // since nothing else would say that it did nothing.
+    let threads_hook = format == Format::Hook && app.codex_thread.is_some() && app.subject.is_some();
+    if hook || (threads_hook && RUN_BY_HOOKS.contains(&words.as_str())) {
         let active = match app.acting {
             Some(me) => app.graph().get::<PrincipalView>(me).await?.active()?,
             None => false,
@@ -3545,6 +3548,11 @@ const WRITES_TOO: &[&str] = &[
     // It writes records of hours, which are the person's upkeep too.
     "admin record-past-hours",
 ];
+
+/// The commands a harness's hooks run, by their words: given `--format hook` and no hook's JSON, one typed
+/// in the shell of a Codex thread that is no principal at work prints nothing (`run_cli`). Public for the
+/// test that runs each.
+pub const RUN_BY_HOOKS: &[&str] = &["inbox pop", "context", "session stop-check"];
 
 /// The commands that write whose second run finishes what a first one began, so that one cut off from
 /// its daemon says to run it again (`Client::while_finishing`).
