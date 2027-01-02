@@ -1,7 +1,8 @@
-//! What of a record is searched, made from the title and the body that its fields give, by one rule for
-//! every caller.
+//! What of a record is searched and what of it is embedded, both made from the title and the body that
+//! its fields give, by one rule for every caller.
 
-use super::RecordFields;
+use super::{RecordFields, VersionedRecord};
+use fwd_core::search_contract::modules::embedded_text::EmbeddedText;
 use sha2::{Digest, Sha256};
 
 /// The title and the body of a record as its fields give them.
@@ -18,6 +19,15 @@ fn title_and_body<'a>(fields: &RecordFields<'a>) -> (&'a str, String) {
         RecordFields::Message { text, .. } => ("", text.to_owned()),
         RecordFields::Intention { title, description } => (title, description.to_owned()),
         RecordFields::Scope { title, purpose } => (title, purpose.to_owned()),
+    }
+}
+
+impl VersionedRecord<'_> {
+    /// What an embedding model is given of the record. A decision's number is not in it: it means
+    /// nothing to a model.
+    pub(crate) fn embedded_text(&self) -> EmbeddedText {
+        let (title, body) = title_and_body(&self.fields);
+        EmbeddedText::of(title, &body)
     }
 }
 
@@ -85,6 +95,20 @@ mod tests {
         assert_eq!(made_up::holding(&scratch, "watch")?, ["task-a"], "each word of a label is a word");
         assert_eq!(made_up::holding(&scratch, "D9001")?, ["decision-a"]);
         Ok(())
+    }
+
+    #[test]
+    fn a_decisions_number_is_not_embedded() {
+        let fields = RecordFields::Decision {
+            number: 9001,
+            title: "Lanterns are counted at dusk",
+            decision: "Count them",
+            context: "",
+            consequences: "",
+            scope: None,
+        };
+        let decision = VersionedRecord { fields, ..made_up::task("decision-a", "") };
+        assert_eq!(decision.embedded_text().as_str(), "Lanterns are counted at dusk\nCount them");
     }
 
     #[test]
