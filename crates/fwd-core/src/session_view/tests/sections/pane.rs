@@ -5,7 +5,7 @@
 use super::*;
 
 /// The most bytes the pane's document takes as it is printed, as docs/design/cli.md gives them.
-const PANE_TAKES: usize = 60_000;
+const PANE_TAKES: usize = 70_000;
 
 /// `n` questions the person is asked in alpha, by their principal there, each as long as a record's
 /// text is shown.
@@ -67,7 +67,8 @@ fn a_section_is_over_the_threshold_by_what_the_session_holds_whatever_the_pane_i
     };
     let mut view = waiting(WAITING_THRESHOLD as u8 + 1);
     // Active intentions as long as questions, which lose rows last, leave the questions little room.
-    view.intentions = waiting(22).document(PAGE).section(ListKind::WaitsOnYou).expect("what waits").records.clone();
+    let rows = waiting(22).document(PAGE).section(ListKind::WaitsOnYou).expect("what waits").records.clone();
+    view.intentions = rows.into_iter().map(|row| IntentionRow { row, touched: Some(0) }).collect();
     let (whole, cut) = (view.document(PAGE), view.document_for_pane(PAGE));
     for kind in [ListKind::WaitsOnYou, ListKind::Backlog, ListKind::OnHold] {
         let [whole, cut] = [&whole, &cut].map(|document| document.section(kind).expect("a section over the threshold"));

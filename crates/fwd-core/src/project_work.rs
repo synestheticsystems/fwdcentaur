@@ -1,6 +1,7 @@
 //! A project's work, for the tests that read what a store holds once it is done: which components its
 //! records are in (`durable`), and whom they belong to (`project_graph::ownership`).
 
+use crate::active_hours;
 use crate::anchoring::{self, AnchorSpec};
 use crate::intentions;
 use crate::memories::{self, Actor, NewMemory};
@@ -74,6 +75,8 @@ pub(crate) async fn work_in(graph: &ProjectGraph, checkout: &Checkout) -> Result
     ops::create_anchor(graph, agent, repo, &checkout.on_file).await?;
 
     let (session, carried) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
-    Recording::Conversations { session, carried, listed: Vec::new() }.write(graph, &Issuer::new("zed9")).await?;
+    let issuer = Issuer::new("zed9");
+    active_hours::open(graph, &issuer.session(&session), crate::now_ms()).await?;
+    Recording::Conversations { session, carried, listed: Vec::new() }.write(graph, &issuer).await?;
     Ok(task)
 }

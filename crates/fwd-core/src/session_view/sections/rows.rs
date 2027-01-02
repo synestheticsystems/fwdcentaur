@@ -2,6 +2,7 @@
 //! a task of the session's principals becomes one. An intention becomes one in `intention`, and a
 //! memory in `memory`.
 
+use crate::fading;
 use crate::model::{MessagePriority, TaskStatus};
 use crate::naming;
 use crate::project_graph::ProjectRecord;
@@ -60,11 +61,15 @@ pub struct Row {
     /// gives the reason whole.
     pub hold_reason: Option<String>,
     /// What the row is tagged with, one of them, the only one with an `at`, saying when it was last
-    /// touched: a question's is the tag that says when it was asked, while it stands as it was
-    /// asked; a task's, an intention's and a memory's, and that of a question whose text was edited
-    /// since, is [`TOUCHED`], the last of its tags. How fresh that makes the row is
-    /// `Freshness::since`'s to say, to whoever draws it.
+    /// touched, where that could be read: a question's is the tag that says when it was asked,
+    /// while it stands as it was asked; a task's, an intention's and a memory's, and that of a
+    /// question whose text was edited since, is [`TOUCHED`], the last of its tags. How fresh that
+    /// makes the row is `Freshness::since`'s to say, to whoever draws it.
     pub tags: Vec<Tag>,
+    /// How old it is to the session, in the session's active hours, with the moment that is counted from:
+    /// the one its dated tag gives, and for a question the last reply to it by an agent of the session
+    /// where that is later. None where no such moment could be read.
+    pub age: Option<RowAge>,
     /// The record's own text as one Markdown block, cut where it is long, its references named,
     /// which for a question titled by its first line is the rest of its text; none for a task with
     /// no what, and none where the title holds the whole text, unless it is a question's that cites
@@ -124,6 +129,17 @@ pub struct RowAgent {
     /// `assigned to impl-sam` on a task, and `attached to impl-sam and impl-tide` on a memory, with
     /// the name of each agent it is attached to, once.
     pub whose: String,
+}
+
+/// How old what a row shows is to the session: counted in the session's active hours, and so never by how
+/// long ago anything was (`crate::fading`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RowAge {
+    /// How many active hours of the session have begun since the hour of `last_use`: 0 from that hour until
+    /// the session's next active one, whenever that comes.
+    pub active_hours: usize,
+    /// When the session last used it, in UTC (`2026-11-13T21:52:49Z`), from which its age is counted.
+    pub last_use: String,
 }
 
 /// Whose words a row holds, and the day they were last written down.
@@ -258,6 +274,7 @@ impl Held {
         row.priority = r.priority.filter(|_| matches!(asked, Asked::You));
         // A text that could be read is the row's line, in the title's place, unless the title, its
         // opening, holds it whole and the text links nothing; why it cannot be answered comes after.
+        row.age = self.age(self.records.last_use(r));
         row.title_is_cut = !titled_by_first_line && r.text.is_some() && !row.lines.is_empty();
         row.about = r.about.map(|task| self.cited.about(task));
         row.tags.extend(edited.map(Tag::touched));
@@ -288,6 +305,7 @@ impl Held {
             row.lines.insert(0, why);
         }
         row.tags.extend(r.changed.map(Tag::touched));
+        row.age = self.age(self.records.last_use(r));
         row
     }
 
@@ -327,12 +345,21 @@ impl Held {
             agent: None,
             hold_reason: None,
             tags,
+            age: None,
             lines,
             attribution: None,
             holders: None,
             path: r.route.as_ref().map(|route| page_path(r.project.uuid, route)),
             actions: Vec::new(),
         }
+    }
+
+    /// The age of a row whose record the session last used at `last_use`, in milliseconds since the epoch; none
+    /// where that is not known.
+    pub(in crate::session_view) fn age(&self, last_use: Option<i64>) -> Option<RowAge> {
+        let last_use = last_use?;
+        let active_hours = fading::age(last_use, &self.hours);
+        Some(RowAge { active_hours, last_use: crate::calendar::instant_utc(last_use) })
     }
 
     /// The name of the principal `id`, without its id where fwd cannot find it.

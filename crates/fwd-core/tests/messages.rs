@@ -516,15 +516,60 @@ async fn the_messages_about_records_that_two_parts_of_a_read_ask_for_are_all_fou
     Ok(())
 }
 
-/// The messages of a thread, and the answers to a question, read once and live, are found on a store that
-/// holds more records than one statement takes values (`common`), where a read of every message fails.
+/// The answers to several questions are each given once: one of a thread that one question opens, which
+/// replies to another, among them, also where the two questions fall to two reads of the store, as they do on
+/// one that takes fewer values in a statement than the questions are. For no question nothing is read.
 #[tokio::test]
-async fn a_thread_and_the_answers_to_a_question_are_read_on_a_store_too_large_to_read_whole() -> Result<()> {
+async fn the_answers_to_several_questions_are_each_given_once_however_many_the_questions_are() -> Result<()> {
     let (store, cap) = common::store_to_cap().await?;
     let t = two_over(store).await?;
     let question = posted(&t.alpha, t.ines, "Is the retry capped?", None).await?;
     let first = posted(&t.beta, t.omar, "At two seconds.", Some(question)).await?;
-    let second = posted(&t.beta, t.omar, "And doubled.", Some(first)).await?;
+    let to_both = posted(&t.alpha, t.ines, "And doubled.", Some(first)).await?;
+    let another = posted(&t.alpha, t.ines, "Which page?", None).await?;
+    let to_another = posted(&t.beta, t.omar, "The task's.", Some(another)).await?;
+    let remark = posted(&t.alpha, t.ines, "A thread of its own.", None).await?;
+    posted(&t.alpha, t.ines, "And its reply.", Some(remark)).await?;
+
+    let questions = BTreeSet::from([question, first, another]);
+    // Between the two that have an answer in common stand as many more as one read takes: ids that name no
+    // record.
+    let next = |n: usize| {
+        let (mut bytes, at) = (question.min(first).to_bytes(), EntityId::BYTE_LEN - size_of::<u64>());
+        let end = u64::from_be_bytes(bytes[at..].try_into().expect("eight bytes")) + n as u64;
+        bytes[at..].copy_from_slice(&end.to_be_bytes());
+        EntityId::from_bytes(bytes)
+    };
+    let apart = &questions | &(1..=IDS_PER_READ).map(next).collect();
+    // A read names each question twice, by what replies to it and by its thread.
+    let values = 2 * IDS_PER_READ as i32 + 4;
+    let trx = t.alpha.begin();
+    for n in 0..values {
+        trx.create(&message::by_hand(t.alpha.project(), t.ines, i64::from(n), "a remark")).await?;
+    }
+    trx.commit().await?;
+    cap.lower_to(values).await?;
+    for asked in [&questions, &apart] {
+        let read = t.beta.answers_to_any(asked).await?;
+        assert_eq!((ids(&read), read.len()), (BTreeSet::from([first, to_both, to_another]), 3), "{}", asked.len());
+    }
+    assert_eq!(t.alpha.answers_to_any(&BTreeSet::new()).await?.len(), 0);
+    Ok(())
+}
+
+/// The messages of a thread, and the answers to questions, read once and live, are found on a store that
+/// holds more records than one statement takes values (`common`), where a read of every message fails:
+/// while none of the questions has an answer, and once one has. The store holds a reply to another message
+/// from the start, as a store in use does, since a read by a property that no record has would load it whole.
+#[tokio::test]
+async fn a_thread_and_the_answers_to_questions_are_read_on_a_store_too_large_to_read_whole() -> Result<()> {
+    let (store, cap) = common::store_to_cap().await?;
+    let t = two_over(store).await?;
+    let question = posted(&t.alpha, t.ines, "Is the retry capped?", None).await?;
+    let another = posted(&t.alpha, t.ines, "Which page?", None).await?;
+    let questions = BTreeSet::from([question, another]);
+    let remark = posted(&t.alpha, t.ines, "A thread of its own.", None).await?;
+    posted(&t.alpha, t.ines, "And its reply.", Some(remark)).await?;
     let trx = t.alpha.begin();
     for n in 0..common::VALUES_PER_STATEMENT {
         trx.create(&message::by_hand(t.alpha.project(), t.ines, i64::from(n), "a remark")).await?;
@@ -534,14 +579,22 @@ async fn a_thread_and_the_answers_to_a_question_are_read_on_a_store_too_large_to
     let refused = t.alpha.all::<Whole>().await.map(|all| all.len()).expect_err("more than one read takes");
     assert!(refused.to_string().contains("too many SQL variables"), "{refused}");
 
+    let live = t.alpha.query_answers_to_any(&questions)?;
+    live.wait_initialized().await?;
+    assert_eq!((ids(&live.peek()), live.error().value().is_none()), (BTreeSet::new(), true), "no answer, live");
+    assert_eq!(t.alpha.answers_to_any(&questions).await?.len(), 0, "no answer");
+
+    let first = posted(&t.beta, t.omar, "At two seconds.", Some(question)).await?;
+    let second = posted(&t.beta, t.omar, "And doubled.", Some(first)).await?;
     let answers = BTreeSet::from([first, second]);
     assert_eq!(ids(&ops::messages_about(&t.alpha, "thread", question).await?), answers, "the thread");
     assert_eq!(ids(&ops::messages_about(&t.alpha, "reply_to", question).await?), BTreeSet::from([first]));
-    assert_eq!(ids(&t.alpha.answers_to(question).await?), answers, "the answers");
+    assert_eq!(ids(&t.alpha.answers_to_any(&questions).await?), answers, "the answers");
     let thread = t.alpha.query_messages_about("thread", question)?;
     thread.wait_initialized().await?;
     assert_eq!((held(&thread), thread.error().value().is_none()), (answers.clone(), true), "the thread, live");
-    let live = t.alpha.query_answers_to(question)?;
+    assert_eq!(ids(&live.peek()), answers, "the answers, as the live read that stood was told of them");
+    let live = t.alpha.query_answers_to_any(&questions)?;
     live.wait_initialized().await?;
     assert_eq!((ids(&live.peek()), live.error().value().is_none()), (answers, true), "the answers, live");
     Ok(())

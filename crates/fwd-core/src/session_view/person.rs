@@ -49,7 +49,7 @@ pub struct Person {
     pub(super) shared: Vec<ProjectRecord>,
     /// What the document says of the reader, when it names no person.
     pub(super) said: Option<String>,
-    /// The questions asked of them that they have answered in their threads.
+    /// The questions of the session that they have answered in their threads, whoever each asks.
     pub answered: HashSet<EntityId>,
 }
 

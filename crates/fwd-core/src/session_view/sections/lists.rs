@@ -172,6 +172,12 @@ impl HeldRecords {
         lists
     }
 
+    /// When the session last used each of the records that stand in a section, where that is known
+    /// ([`HeldRecords::last_use`]).
+    pub(in crate::session_view) fn last_uses(&self) -> Vec<i64> {
+        self.listed().values().flatten().filter_map(|r| self.last_use(r.record)).collect()
+    }
+
     /// The questions the session's agents asked, each with the principal that asked it and whom it
     /// asks.
     fn asked_by_agents(&self) -> impl Iterator<Item = (&Holding, &Record, &Addressee)> {

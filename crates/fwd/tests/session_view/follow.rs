@@ -79,14 +79,14 @@ fn the_view_is_printed_again_when_what_it_shows_changes_and_only_then() -> Resul
     Ok(())
 }
 
-/// A session that holds more than the pane takes is printed cut to the pane's size, 60,000 bytes,
+/// A session that holds more than the pane takes is printed cut to the pane's size, 70,000 bytes,
 /// by the stream as by the view printed once: the backlog, which concerns the person least, loses
 /// rows from its end and says how many it holds, then, over the threshold too, what the session's
 /// agents must do; the question that waits on them stays.
 #[tokio::test]
 async fn a_session_that_holds_more_than_the_pane_takes_is_printed_cut_to_the_panes_size() -> Result<()> {
-    const PANE_TAKES: usize = 60_000;
-    const TASKS: usize = 40;
+    const PANE_TAKES: usize = 70_000;
+    const TASKS: usize = 50;
     let s = Scratch::new()?;
     let lead = s.made(&s.alpha, Some("main"), &["principal", "add", "lead-sam", "--role", "lead"])?.parse()?;
     s.made(&s.alpha, Some("main"), &["ask", "--to", "tester", "Should the primer name the page?"])?;

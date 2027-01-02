@@ -37,11 +37,17 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod active_hours;
 mod agent_context;
 mod carried_agent;
 mod claude_code;
 mod codex;
+// A store whose cap a test lowers, for the tests of each command that reads a store too large to read whole.
+#[cfg(test)]
+#[path = "../../fwd-core/tests/common/mod.rs"]
+mod common;
 mod dev_runner;
+mod fading;
 mod intentions;
 pub mod mcp;
 mod mcp_stdio;
@@ -546,6 +552,22 @@ enum AdminCommand {
         #[arg(long)]
         subject: String,
     },
+    /// Write down the hours in which each session's agents wrote in the project before fwd kept its
+    /// active hours, as its records show them: once in each project, after the first install of a build
+    /// that keeps them.
+    ///
+    /// It writes every hour that the records show and the project does not hold, whenever the act was. An
+    /// hour is taken from who made, edited or ended a record, and when, and is the session's that the
+    /// writer is bound to now; one in which an agent only read shows nowhere and is not found, and no
+    /// writer is guessed. Each is marked as written by a migration. Running it again finishes a run that
+    /// was cut off, and writes nothing unless the records have changed since and show more. Run it one at a
+    /// time in a project: two at once may each write the same hour.
+    ///
+    /// It prints, for each session that the project holds such an hour of, how many it wrote and how many
+    /// the project holds. `held` counts each hour once, and none that a command of the session recorded
+    /// too. It also counts the principals it left out because their conversation is recorded for more than
+    /// one session, with their hours: one in which two of them wrote is counted for each.
+    RecordPastHours,
     /// Copy every project's graph, with the files beside it in the data folder, into a new dated
     /// folder while the daemon runs, and remove the oldest backups beyond --keep.
     ///
@@ -1700,6 +1722,20 @@ enum SessionCommand {
         #[arg(long)]
         follow: bool,
     },
+    /// What a session's agents hold, of any project, each thing with its age: how many of the session's
+    /// active hours have begun since the session last used it, and some more where that use is a mention,
+    /// which weighs less than work or a touch and makes no thing stand. With it go the hours of the clock
+    /// since that use, when the thing was last worked on, touched and mentioned, whether by its age it
+    /// stands, fades or is forgotten, and how many things of each kind do each. What could not be read is
+    /// not known, and is counted so. Nothing is hidden or ended for any of it, and no other command and no
+    /// page goes by it. It writes the active hour that an agent's own run of it opens, where it names no
+    /// session, and nothing else.
+    #[command(hide = true)]
+    Fading {
+        /// The session, as `fwd session view` takes one: its key, the id of any of its recorded
+        /// conversations, or its full id, `<issuer>:<key>`; your own where none is named.
+        session: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -2397,7 +2433,10 @@ const JOINING: &[(&str, Writes)] = &[
     ("session stop-check", Writes::No),
     ("session stamp", Writes::No),
     ("session view", Writes::No),
+    ("session fading", Writes::No),
     ("admin bind", Writes::No),
+    // It writes what the agents' work shows, and none of it is work of whoever runs it.
+    ("admin record-past-hours", Writes::No),
     ("admin backup", Writes::No),
     ("admin restore", Writes::No),
 ];
@@ -3018,8 +3057,7 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     // only brings the same notifications back at the next pop, while Claude Code drops what a
     // hook printed when the hook exits 7, and the notifications whose mark did reach the daemon
     // would reach no one.
-    // A move run again finishes what it began, so its loss says to run it again.
-    let stamped = if words == "task move" {
+    let stamped = if FINISHED_BY_A_SECOND_RUN.contains(&words.as_str()) {
         client.while_finishing(body).await
     } else if writes && words != "inbox pop" {
         client.while_writing(body).await
@@ -3103,12 +3141,19 @@ pub(crate) const STAMP_FAILED: &str = "the command's work is recorded, so do not
 
 /// Runs `command` as the principal `app` acts as, once [`refuse_by_identity`] has let it through:
 /// the part of a command the CLI and the daemon's MCP endpoint (`mcp`) share, so that a tool
-/// call refuses, writes, makes its principal belong and stamps it as the command does. A command
+/// call refuses, writes, makes its principal belong and stamps it as the command does. One that
+/// carries an agent, whether it writes, reads or is refused here, first opens the hour it runs in for
+/// the agent's session ([`active_hours::open`]), unless it names a session ([`names_a_session`]). One
 /// that writes work (`joining`, [`JOINING`]) is refused to an agent with no role, and makes the
-/// principal belong once it has run; one that `stamping` ([`stamps`]) records that it wrote just
-/// now. The outer result is the command's; the inner one the stamp's, which fails after the work
-/// was made and is told apart ([`STAMP_FAILED`]).
+/// principal belong once it has run; one that `stamping` ([`stamps`]) records that it wrote just now.
+/// The outer result is the command's; the inner one the stamp's, which fails after the work was made
+/// and is told apart ([`STAMP_FAILED`]).
 pub(crate) async fn run_as_caller(app: &App, command: Command, joining: bool, stamping: bool) -> Result<Result<()>> {
+    if let Some(subject) = app.subject.as_ref().filter(|_| !names_a_session(&command)) {
+        if let Some(not_opened) = active_hours::open(app.graph(), subject).await {
+            app.note(not_opened);
+        }
+    }
     // A file a message's text names is read in this checkout, whichever command writes the text.
     let files_in = app.checkout_root().ok().map(Path::to_path_buf);
     // An agent that holds no role reads as before, and writes nothing until it selects one.
@@ -3484,7 +3529,13 @@ const WRITES_TOO: &[&str] = &[
     "dismiss",
     // It binds a principal to a thread, which writes the principal, but is the person's upkeep.
     "admin bind",
+    // It writes records of hours, which are the person's upkeep too.
+    "admin record-past-hours",
 ];
+
+/// The commands that write whose second run finishes what a first one began, so that one cut off from
+/// its daemon says to run it again (`Client::while_finishing`).
+const FINISHED_BY_A_SECOND_RUN: &[&str] = &["task move", "admin record-past-hours"];
 
 /// Whether a command, once it has run, records that the principal it acts as wrote just now
 /// (`dormancy::wrote`), so that the pickers never list an agent at work as dormant
@@ -3499,19 +3550,27 @@ fn stamps(joining: bool, words: &str) -> bool {
 
 /// Whether `command` reads about the principal it acts as, which a command that acts as no one is
 /// refused rather than run for the person (task JFASz_E2): `inbox` and `watch` for no one else
-/// (`--for` naming no one, or `me`), `context`, `session stop-check`, `task list --mine`, `task
-/// next`, which offers the caller's own tasks first, and `memory list` but for `--all`. `--for`
-/// naming someone says whose inbox it reads, so that read runs.
+/// (`--for` naming no one, or `me`), `context`, `session stop-check`, `session fading` that names no
+/// session, `task list --mine`, `task next`, which offers the caller's own tasks first, and `memory
+/// list` but for `--all`. `--for` naming someone says whose inbox it reads, so that read runs.
 fn reads_about_caller(command: &Command) -> bool {
     let own = |whose: &Option<String>| whose.as_deref().is_none_or(|w| w == "me");
     match command {
         Command::Inbox { for_handle, .. } | Command::Watch { for_handle, .. } => own(for_handle),
         Command::Context { .. } | Command::Session { command: SessionCommand::StopCheck } => true,
+        Command::Session { command: SessionCommand::Fading { session } } => session.is_none(),
         Command::Task { command: TaskCommand::List { mine, .. } } => *mine,
         Command::Task { command: TaskCommand::Next { .. } } => true,
         Command::Memory { command: memories::MemoryCommand::List { all, .. } } => !all,
         _ => false,
     }
+}
+
+/// Whether `command`, which is run as its caller, names the session it reads of, as `fwd session fading` with
+/// a session does and no other such command yet. It is then no command of that session's own, whoever runs
+/// it, so it opens no hour, as `fwd context --session` opens none.
+fn names_a_session(command: &Command) -> bool {
+    matches!(command, Command::Session { command: SessionCommand::Fading { session: Some(_) } })
 }
 
 /// Refuses what the command may not do as whoever it runs as (docs/design/agents-and-inbox.md, "An
@@ -5834,6 +5893,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             let id = ops::admin_bind(graph, &handle, &subject).await?;
             print_principal(app, id).await
         }
+        Command::Admin { command: AdminCommand::RecordPastHours } => active_hours::record_past(app).await,
         Command::Link { from, kind, to, note, propose } => {
             let id = ops::link(
                 graph,
@@ -6477,6 +6537,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 }
                 Ok(())
             }
+            SessionCommand::Fading { session } => fading::print(app, session.as_deref()).await,
             SessionCommand::Stamp | SessionCommand::View { .. } => unreachable!("handled before connecting"),
         },
     }
@@ -7031,6 +7092,10 @@ mod tests {
                 "`{line}` in WRITES_TOO is no command, or one JOINING says writes work already"
             );
         }
+        for line in FINISHED_BY_A_SECOND_RUN {
+            let writes_work = JOINING.iter().any(|(joining, writes)| joining == line && *writes != Writes::No);
+            assert!(writes_work || WRITES_TOO.contains(line), "`{line}` is no command that writes");
+        }
     }
 
     /// What the rule says of the commands the design names: a command that writes work into the
@@ -7075,6 +7140,7 @@ mod tests {
             &["graph"],
             &["principal", "add", "impl-bob"],
             &["admin", "bind", "lead-ana", "--subject", "codex:s1/t1"],
+            &["admin", "record-past-hours"],
         ] {
             assert!(!joins_for(reads), "{reads:?} writes no work into the project");
         }
@@ -7113,8 +7179,8 @@ mod tests {
 
     /// A command that writes work into the project or changes a principal records that the
     /// principal it acts as wrote just now, which keeps an agent at work off the pickers' dormant
-    /// list; marking notifications, the person's bind of a lead to its thread and reading stamp no
-    /// one (docs/DECISIONS.md, D123).
+    /// list; marking notifications, the person's bind of a lead to its thread, the writing of the past
+    /// hours and reading stamp no one (docs/DECISIONS.md, D123).
     #[test]
     fn a_write_of_work_or_of_a_principal_stamps_its_principal_and_nothing_else_does() {
         let stamps_for = |argv: &[&str]| {
@@ -7144,6 +7210,7 @@ mod tests {
             &["read", "N1"],
             &["dismiss", "N1"],
             &["admin", "bind", "lead-ana", "--subject", "codex:s1/t1"],
+            &["admin", "record-past-hours"],
             &["principal", "list"],
             &["task", "list"],
             &["task", "next"],

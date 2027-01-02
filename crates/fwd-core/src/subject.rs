@@ -108,6 +108,12 @@ impl fmt::Display for Session {
 }
 
 impl Session {
+    /// The session the stored text `id` names, by its first colon; none where it has no colon.
+    pub fn read(id: &str) -> Option<Session> {
+        let (issuer, key) = id.split_once(':')?;
+        Some(Issuer::read(issuer).session(key))
+    }
+
     pub fn issuer(&self) -> &Issuer {
         &self.issuer
     }
@@ -236,6 +242,7 @@ mod tests {
         ] {
             let agent = Agent::read(subject).unwrap_or_else(|| panic!("{subject} is an agent's"));
             assert_eq!(agent.session().to_string(), session);
+            assert_eq!(Session::read(session).as_ref(), Some(agent.session()), "a session is read as it is stored");
             assert_eq!((agent.session().key(), agent.id()), (key, id), "{subject}");
             assert_eq!(agent.to_string(), subject, "it is printed as it is stored");
         }

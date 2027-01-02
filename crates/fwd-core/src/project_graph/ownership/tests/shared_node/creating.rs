@@ -51,6 +51,7 @@ async fn a_person_makes_every_kind_of_record_in_their_project_and_none_in_one_th
     owners.extend(owners_among::<ScopeView>(&as_root).await?);
     owners.extend(owners_among::<DecisionView>(&as_root).await?);
     owners.extend(owners_among::<SessionConversationView>(&as_root).await?);
+    owners.extend(owners_among::<ActiveHourView>(&as_root).await?);
     owners.extend(owners_among::<PlacementView>(&as_root).await?);
     assert_eq!(owners, BTreeSet::from([Some(ada)]));
 
