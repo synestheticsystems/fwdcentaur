@@ -105,7 +105,7 @@ fn a_record_that_stands_in_a_list_twice_is_held_as_its_last() -> Checked {
 }
 
 #[test]
-fn a_record_without_a_vector_is_held_and_the_database_has_nothing_of_it() -> Checked {
+fn a_record_without_a_vector_is_held_and_the_database_has_no_vector_of_it() -> Checked {
     let folder = MadeUpFolder::new()?;
     let Opened { mut filled, .. } = opened_in(folder.path())?;
     let blank = |project| without_a_vector("blank", project, SearchedKind::Comment);

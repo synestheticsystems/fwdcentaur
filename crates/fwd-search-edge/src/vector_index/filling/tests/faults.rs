@@ -35,11 +35,13 @@ type Write = fn(&mut FilledIndex) -> Result<(), VectorIndexError>;
 
 /// Every place where a write or a building calls the database, or has just called it, with a call that comes by there
 /// where so many tasks are held.
-const EVERY_PLACE: [(Place, usize, Write); 9] = [
+const EVERY_PLACE: [(Place, usize, Write); 11] = [
     (Place::Before(Call::Put), 2, |filled| filled.put(&tasks(2..3))),
     (Place::Before(Call::Flush), 2, |filled| filled.put(&tasks(2..3))),
     (Place::Before(Call::ChangeFacts), 2, |filled| filled.change_facts("task-0000", "project-b", SearchedKind::Task)),
+    (Place::Before(Call::Flush), 2, |filled| filled.change_facts("task-0000", "project-b", SearchedKind::Task)),
     (Place::Before(Call::TakeOut), 2, |filled| filled.take_out(&["task-0001"])),
+    (Place::Before(Call::Flush), 2, |filled| filled.take_out(&["task-0001"])),
     (Place::Before(Call::TakeOut), 2, |filled| {
         filled.put(&[without_a_vector("task-0001", "project-a", SearchedKind::Task)])
     }),
@@ -70,6 +72,24 @@ fn the_first_fault_of_a_write_or_a_building_is_told_by_its_kind_and_closes_the_i
         }
     }
     Ok(())
+}
+
+/// The first part of it stands in the database by then.
+#[test]
+fn a_long_list_whose_second_part_fails_closes_the_index() -> Checked {
+    let folder = MadeUpFolder::new()?;
+    let mut opened = opened_in(folder.path())?;
+    let came_to = std::thread::scope(|threads| {
+        let hold = hold_at_next(folder.path(), Place::Before(Call::Put));
+        let put = threads.spawn(|| opened.filled.put(&tasks(0..PUT_AT_ONCE + 1)));
+        assert!(hold.is_reached_within(LONG_ENOUGH));
+        // The first part stands at the place already, so the second meets this.
+        at_next(folder.path(), Place::Before(Call::Put), Happens::Fails);
+        drop(hold);
+        put.join().expect("a put does not panic")
+    });
+    assert!(says_the_staged_fault(came_to));
+    is_closed(&mut opened)
 }
 
 #[test]
@@ -155,6 +175,22 @@ fn the_database_is_not_called_for_a_vector_of_another_length_nor_to_take_out_not
     filled.take_out(&[])?;
     filled.take_out(&["not held"])?;
     assert!(says_the_staged_fault(filled.take_out(&["task-0000"])));
+    Ok(())
+}
+
+/// To ask for its vector would not tell: the database has none of a record either that it holds without one.
+#[test]
+fn the_database_is_not_called_for_a_record_without_a_vector() -> Checked {
+    let folder = MadeUpFolder::new()?;
+    let Opened { mut filled, .. } = opened_in(folder.path())?;
+    for call in [Call::Put, Call::ChangeFacts, Call::TakeOut, Call::Flush] {
+        at_next(folder.path(), Place::Before(call), Happens::Fails);
+    }
+    filled.put(&[without_a_vector("blank", "project-a", SearchedKind::Task)])?;
+    filled.change_facts("blank", "project-b", SearchedKind::Task)?;
+    filled.take_out(&["blank"])?;
+    assert_eq!(filled.held()?, []);
+    assert!(says_the_staged_fault(filled.put(&tasks(0..1))), "nothing had met a staged fault until now");
     Ok(())
 }
 

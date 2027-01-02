@@ -7,6 +7,7 @@ use crate::made_up::{
 };
 use std::path::Path;
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 /// A call that asks the database, with the place where it does.
 type Ask = (Call, fn(&AskedIndex) -> Result<(), VectorIndexError>);
@@ -70,6 +71,19 @@ fn nothing_gets_in_between_a_panic_in_an_ask_and_the_closing() -> Checked {
     })
 }
 
+/// Whether a write comes to wait, in no longer than `at_most`, for the lock that an ask has. Nobody else gets the lock
+/// from then on, not even beside the ask.
+fn a_write_waits_within(at_most: Duration, asked: &AskedIndex) -> bool {
+    let began = Instant::now();
+    while asked.index.kept.try_read().is_ok() {
+        if began.elapsed() > at_most {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    true
+}
+
 #[test]
 fn an_ask_under_way_as_a_write_begins_that_fails_is_answered_by_what_was_held_before_it() -> Checked {
     let folder = MadeUpFolder::new()?;
@@ -80,7 +94,9 @@ fn an_ask_under_way_as_a_write_begins_that_fails_is_answered_by_what_was_held_be
         let hold = hold_at_next(folder.path(), Place::Before(Call::Ask));
         let ask = threads.spawn(|| nearest(&asked, bounds(None, EVERY_KIND), &[]));
         assert!(hold.is_reached_within(LONG_ENOUGH));
+        assert!(asked.index.kept.try_write().is_err(), "the ask has the lock until it is answered");
         let put = threads.spawn(|| filled.put(&tasks(3..4)));
+        assert!(a_write_waits_within(LONG_ENOUGH, &asked));
         drop(hold);
         let found = ask.join().expect("an ask does not panic")?;
         assert_eq!((found.candidates.len(), found.in_reach), (3, 3));
