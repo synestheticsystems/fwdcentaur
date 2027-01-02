@@ -178,6 +178,39 @@ fn an_ask_that_fails_gets_its_error_and_the_next_is_told_that_the_index_may_not_
     Ok(())
 }
 
+/// Whoever asked and whoever takes the failure both have the same case of the error, with what is behind it.
+#[test]
+fn an_index_that_lacks_room_or_is_refused_by_the_system_is_let_go_and_both_who_are_told_hear_which() -> Tested {
+    type Case = (fn() -> VectorIndexError, fn(&VectorIndexError) -> bool);
+    let cases: [Case; 2] = [
+        (|| VectorIndexError::no_room(GONE, GONE), |error| matches!(error, VectorIndexError::NoRoom { .. })),
+        (
+            || VectorIndexError::refused_by_the_system(GONE, GONE),
+            |error| matches!(error, VectorIndexError::RefusedByTheSystem { .. }),
+        ),
+    ];
+    for (error, is_the_same_case) in cases {
+        let is_told = |told: &VectorIndexError| {
+            let cause = told.source().map(|cause| cause.to_string());
+            assert!(is_the_same_case(told) && told.to_string() == error().to_string(), "{told:?}");
+            assert_eq!(cause.as_deref(), Some(GONE), "{told:?}");
+        };
+        for it_is_an_ask in [true, false] {
+            let mut one = WithAnIndex::new()?;
+            let asks = one.table.asks();
+            one.index.fails_by(error);
+            if it_is_an_ask {
+                is_told(&nearest_to_sound(&asks).err().ok_or("an index that fails gives no answer")?);
+            } else {
+                one.table.prepare()?;
+            }
+            assert_nothing_is_asked(&asks, GONE)?;
+            is_told(&one.table.take_failure().ok_or("the failure waits to be taken")?.first);
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn an_ask_that_the_index_refuses_leaves_it_behind_the_table() -> Tested {
     let mut one = WithAnIndex::new()?;

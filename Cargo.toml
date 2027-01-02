@@ -1,8 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/fwd-core", "crates/fwd", "crates/fwd-search", "crates/fwd-search-qwen3", "crates/fwd-store-convert-0-10", "crates/fwd-store-judge-0-10"]
-# Every member but the embedding model's crate. This steers a bare `cargo build` alone: `--workspace`
-# takes that crate too, and compiles nothing in it, since all it needs is behind a feature of its own.
+members = ["crates/fwd-core", "crates/fwd", "crates/fwd-search", "crates/fwd-search-edge", "crates/fwd-search-qwen3", "crates/fwd-store-convert-0-10", "crates/fwd-store-judge-0-10"]
+# Every member but the crates of the embedding model and the vector index. This steers a bare `cargo build` alone:
+# `--workspace` takes those two too, and compiles nothing in them, since all that each needs is behind a feature
+# of its own.
 default-members = ["crates/fwd-core", "crates/fwd", "crates/fwd-search", "crates/fwd-store-convert-0-10", "crates/fwd-store-judge-0-10"]
 # The web UI and the extension host's node target wasm32 only and are their own workspaces
 # (crates/fwd-web/Cargo.toml, crates/fwd-host/Cargo.toml), so the native
@@ -91,6 +92,10 @@ candle-metal-kernels   = "=0.11.1"
 # Memory of a size asked for, which goes back to the system the moment it is let go: the model's weights
 # are read into it. The version candle builds on.
 memmap2                = "0.9"
+# The vector database behind the vector index (crates/fwd-search-edge), a library in the process, at one
+# exact version: how many vectors a search compares and how many of the nearest it finds were counted on
+# this one, and another may build and walk its graph in another way.
+qdrant-edge            = "=0.9.0"
 wasm-bindgen           = "0.2"
 js-sys                 = "0.3"
 

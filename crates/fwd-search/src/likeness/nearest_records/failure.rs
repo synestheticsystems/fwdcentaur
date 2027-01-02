@@ -42,7 +42,9 @@ impl From<VectorIndexError> for LikenessFailure {
         match error {
             VectorIndexError::NotReady(why) => LikenessFailure::NotReady(why),
             VectorIndexError::AnotherModels { held, asked } => LikenessFailure::AnotherModels { held, query: asked },
-            failed @ VectorIndexError::Failed { .. } => LikenessFailure::VectorIndexFailed(failed),
+            failed @ (VectorIndexError::NoRoom { .. }
+            | VectorIndexError::RefusedByTheSystem { .. }
+            | VectorIndexError::Failed { .. }) => LikenessFailure::VectorIndexFailed(failed),
         }
     }
 }
@@ -98,6 +100,16 @@ mod tests {
             (
                 VectorIndexError::failed("the vector index could not be read", "gone").into(),
                 "the vector index could not be read",
+                LikenessOff::VectorIndexFailed,
+            ),
+            (
+                VectorIndexError::refused_by_the_system("the vector index could not be read", "no right").into(),
+                "the vector index could not be read, since the system refused it",
+                LikenessOff::VectorIndexFailed,
+            ),
+            (
+                VectorIndexError::no_room("the vector index could not be written", "a full disk").into(),
+                "the vector index could not be written, since there is no room for it on the disk",
                 LikenessOff::VectorIndexFailed,
             ),
         ] {

@@ -111,17 +111,32 @@ impl IndexBehind {
     }
 }
 
-/// One failure for two: for whoever asked, and for whoever takes it from the table.
-pub(super) fn for_two(
-    what: String,
-    cause: Option<Box<dyn Error + Send + Sync>>,
-) -> (VectorIndexError, VectorIndexError) {
-    let cause: Option<Arc<dyn Error + Send + Sync>> = cause.map(Arc::from);
-    let failed = || match cause.clone() {
-        Some(cause) => VectorIndexError::failed(what.clone(), cause),
-        None => VectorIndexError::Failed { what: what.clone(), cause: None },
-    };
-    (failed(), failed())
+/// One error for two: for whoever asked, and for whoever takes it from the table.
+pub(super) fn for_two(error: VectorIndexError) -> (VectorIndexError, VectorIndexError) {
+    type Cause = Arc<dyn Error + Send + Sync>;
+    match error {
+        VectorIndexError::NotReady(why) => (VectorIndexError::NotReady(why.clone()), VectorIndexError::NotReady(why)),
+        VectorIndexError::AnotherModels { held, asked } => {
+            (another_models(&held, &asked), VectorIndexError::AnotherModels { held, asked })
+        }
+        VectorIndexError::NoRoom { what, cause } => {
+            let cause = Cause::from(cause);
+            (VectorIndexError::no_room(what.clone(), Arc::clone(&cause)), VectorIndexError::no_room(what, cause))
+        }
+        VectorIndexError::RefusedByTheSystem { what, cause } => {
+            let cause = Cause::from(cause);
+            let refused = |what, cause| VectorIndexError::refused_by_the_system(what, cause);
+            (refused(what.clone(), Arc::clone(&cause)), refused(what, cause))
+        }
+        VectorIndexError::Failed { what, cause: Some(cause) } => {
+            let cause = Cause::from(cause);
+            (VectorIndexError::failed(what.clone(), Arc::clone(&cause)), VectorIndexError::failed(what, cause))
+        }
+        VectorIndexError::Failed { what, cause: None } => {
+            let failed = |what| VectorIndexError::Failed { what, cause: None };
+            (failed(what.clone()), failed(what))
+        }
+    }
 }
 
 fn another_models(held: &Fingerprint, asked: &Fingerprint) -> VectorIndexError {
@@ -151,7 +166,9 @@ impl VectorTable {
     /// refuse to be opened twice. It keeps a `Weak` of the `asked` that it gave [`Self::set_index`], which is dead
     /// once the last ask of the old index has ended. The half that is filled goes with the call that failed. When it
     /// was an ask that failed, it still lies with the table, on the thread that fills it, and goes at the next
-    /// write or `prepare` or as this is called. So this is called first and the `Weak` is looked at after it.
+    /// write or `prepare` or as this is called. So this is called first and the `Weak` is looked at after it. It is
+    /// dead as soon as the last handle begins to go, and the index may take a moment after that to close. So an opening
+    /// that is refused right then because the old one is still open is no failure, and is tried again shortly.
     ///
     /// An ask that was under way when its index was let go can fail after this was called. Its failure is then the
     /// first one again, and nobody is woken for it. It has come once the `Weak` is dead, so whoever waited for that

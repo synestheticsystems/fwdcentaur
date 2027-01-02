@@ -11,7 +11,9 @@ use super::VectorTableError;
 use fwd_core::search_contract::bounds::CandidateBounds;
 use fwd_core::search_contract::modules::embedder::Fingerprint;
 use fwd_core::search_contract::modules::vector::Vector;
-use fwd_core::search_contract::modules::vector_index::{Nearest, NearestVectors, VectorIndexError, VectorIndexState};
+use fwd_core::search_contract::modules::vector_index::{
+    Nearest, NearestVectors, ReadBack, VectorIndexError, VectorIndexState,
+};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -74,12 +76,14 @@ impl AsksTheTable {
         index: IndexToAsk,
         ask: impl FnOnce(&dyn NearestVectors) -> Result<T, VectorIndexError>,
     ) -> Result<T, VectorIndexError> {
-        let (what, cause) = match ask(&*index) {
-            Err(VectorIndexError::Failed { what, cause }) => (what, cause),
-            // An answer, or a refusal that the contract names, which says nothing against the index.
-            answered => return answered,
+        let failure = match ask(&*index) {
+            // An answer, or a refusal by the index itself, which says nothing against it.
+            answered @ (Ok(_) | Err(VectorIndexError::NotReady(_) | VectorIndexError::AnotherModels { .. })) => {
+                return answered;
+            }
+            Err(failure) => failure,
         };
-        let (kept, given) = for_two(what, cause);
+        let (kept, given) = for_two(failure);
         let wake = self.shared().behind.failed_an_ask(&index, kept);
         // Whoever brings an index back waits until the last handle of the old one is gone. The failure is kept by
         // then, and the handle is gone before anyone is woken to look.
@@ -139,14 +143,43 @@ impl NearestVectors for AsksTheTable {
     /// From the table itself, whatever stands behind it. A row that was damaged since the table was opened gives
     /// none, as the row of a record without a vector does.
     fn vector_of(&self, record: &str, made_by: &Fingerprint) -> Result<Option<Vector>, VectorIndexError> {
+        self.reading_vectors_of(made_by, |conn| {
+            let mut row_of = conn.prepare_cached(row::ROW_OF)?;
+            let read = row_of.query_row([record], |row| row::read(row, made_by.numbers)).optional()?;
+            Ok(read.and_then(Result::ok).and_then(|row| row.vector))
+        })
+    }
+
+    /// From the table itself too, and a row that is damaged is told from one that is not there.
+    fn read_back(&self, records: &[&str], made_by: &Fingerprint) -> Result<Vec<ReadBack>, VectorIndexError> {
+        self.reading_vectors_of(made_by, |conn| {
+            let mut row_of = conn.prepare_cached(row::ROW_OF)?;
+            let of_one = |record: &&str| {
+                let read = row_of.query_row([record], |row| row::numbers(row, made_by.numbers)).optional()?;
+                Ok(match read {
+                    Some(Ok(Some(numbers))) => ReadBack::Numbers(numbers),
+                    Some(Ok(None)) | None => ReadBack::NotHeld,
+                    Some(Err(row::Damaged)) => ReadBack::CannotBeRead("its row in the table is damaged".to_owned()),
+                })
+            };
+            records.iter().map(of_one).collect()
+        })
+    }
+}
+
+impl AsksTheTable {
+    /// Runs `work`, which reads vectors, and refuses in the same read where the table does not hold those of `made_by`.
+    fn reading_vectors_of<T>(
+        &self,
+        made_by: &Fingerprint,
+        work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+    ) -> Result<T, VectorIndexError> {
         let of_this_model = self.reading(|conn| {
             let held = made_by::held(conn)?.fingerprint;
             if held != *made_by {
                 return Ok(Err(held));
             }
-            let read =
-                conn.prepare_cached(row::ROW_OF)?.query_row([record], |row| row::read(row, held.numbers)).optional()?;
-            Ok(Ok(read.and_then(Result::ok).and_then(|row| row.vector)))
+            work(conn).map(Ok)
         })?;
         of_this_model.map_err(|held| {
             let (held, asked) = (Box::new(held), Box::new(made_by.clone()));
@@ -199,7 +232,8 @@ mod tests {
     }
 
     #[test]
-    fn a_row_that_is_damaged_after_the_opening_is_taken_as_none() -> Tested {
+    fn a_row_that_is_damaged_after_the_opening_is_taken_as_none_and_said_to_be_damaged_when_it_is_read_back() -> Tested
+    {
         let scratch = two_tasks()?;
         let counts = model("counts", 1);
         let table = scratch.open(&counts);
@@ -211,6 +245,11 @@ mod tests {
             let damaged = format!("UPDATE vector SET {damage} WHERE record = 'task-a'");
             scratch.another_connection()?.execute(&damaged, [])?;
             assert_eq!(asks.vector_of("task-a", &counts.fingerprint)?, None, "{damage}");
+            let read_back = asks.read_back(&["task-a", "task-blank", "not-held"], &counts.fingerprint)?;
+            let [ReadBack::CannotBeRead(why), ReadBack::NotHeld, ReadBack::NotHeld] = &read_back[..] else {
+                panic!("{damage}: {read_back:?}");
+            };
+            assert!(why.contains("damaged"), "{why}");
         }
         Ok(())
     }

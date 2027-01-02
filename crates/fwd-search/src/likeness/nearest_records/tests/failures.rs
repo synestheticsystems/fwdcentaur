@@ -4,7 +4,7 @@ use super::*;
 use fwd_core::search_contract::bounds::CandidateBounds;
 use fwd_core::search_contract::modules::embedder::{EmbedError, Fingerprint};
 use fwd_core::search_contract::modules::vector::Vector;
-use fwd_core::search_contract::modules::vector_index::{VectorIndexError, VectorIndexState};
+use fwd_core::search_contract::modules::vector_index::{ReadBack, VectorIndexError, VectorIndexState};
 use std::cell::Cell;
 
 /// The vector of a query of lanterns.
@@ -112,6 +112,10 @@ impl NearestVectors for Becomes<'_> {
 
     fn vector_of(&self, record: &str, made_by: &Fingerprint) -> Result<Option<Vector>, VectorIndexError> {
         self.now().vector_of(record, made_by)
+    }
+
+    fn read_back(&self, records: &[&str], made_by: &Fingerprint) -> Result<Vec<ReadBack>, VectorIndexError> {
+        self.now().read_back(records, made_by)
     }
 }
 

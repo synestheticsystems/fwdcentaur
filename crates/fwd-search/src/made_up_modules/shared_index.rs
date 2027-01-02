@@ -5,7 +5,7 @@ use fwd_core::search_contract::bounds::{CandidateBounds, SearchedKind};
 use fwd_core::search_contract::modules::embedder::Fingerprint;
 use fwd_core::search_contract::modules::vector::Vector;
 use fwd_core::search_contract::modules::vector_index::{
-    FillVectorIndex, Nearest, NearestVectors, RecordVector, VectorFacts, VectorIndexError, VectorIndexState,
+    FillVectorIndex, Nearest, NearestVectors, ReadBack, RecordVector, VectorFacts, VectorIndexError, VectorIndexState,
 };
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -17,10 +17,12 @@ pub(crate) struct SharedIndex {
     shared: Arc<Mutex<Shared>>,
 }
 
+type MakesAnError = Box<dyn Fn() -> VectorIndexError + Send>;
+
 struct Shared {
     index: ComparesAll,
-    /// The sentence with which every call fails, and none while it works.
-    fails_with: Option<&'static str>,
+    /// Gives the error of every call, and is none while it works.
+    fails_with: Option<MakesAnError>,
     during_the_next_ask: Option<Box<dyn FnOnce() + Send>>,
     times_asked: usize,
 }
@@ -61,7 +63,13 @@ impl SharedIndex {
 
     /// Has every call from now on fail with this sentence, or work again.
     pub(crate) fn fails_with(&self, sentence: Option<&'static str>) {
-        self.shared().fails_with = sentence;
+        self.shared().fails_with =
+            sentence.map(|sentence| -> MakesAnError { Box::new(move || VectorIndexError::failed(sentence, sentence)) });
+    }
+
+    /// Has every call from now on give the error that `error` makes.
+    pub(crate) fn fails_by(&self, error: impl Fn() -> VectorIndexError + Send + 'static) {
+        self.shared().fails_with = Some(Box::new(error));
     }
 
     /// Has it answer so many calls more, and fail at each after them.
@@ -96,8 +104,8 @@ impl SharedIndex {
 
     fn call<T>(&self, call: impl FnOnce(&ComparesAll) -> Result<T, VectorIndexError>) -> Result<T, VectorIndexError> {
         let shared = self.shared();
-        match shared.fails_with {
-            Some(sentence) => Err(VectorIndexError::failed(sentence, sentence)),
+        match &shared.fails_with {
+            Some(error) => Err(error()),
             None => call(&shared.index),
         }
     }
@@ -162,5 +170,9 @@ impl NearestVectors for SharedIndex {
 
     fn vector_of(&self, record: &str, made_by: &Fingerprint) -> Result<Option<Vector>, VectorIndexError> {
         self.ask(|index| index.vector_of(record, made_by))
+    }
+
+    fn read_back(&self, records: &[&str], made_by: &Fingerprint) -> Result<Vec<ReadBack>, VectorIndexError> {
+        self.ask(|index| index.read_back(records, made_by))
     }
 }
