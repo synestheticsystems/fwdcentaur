@@ -70,6 +70,28 @@ fn a_list_asked_for_by_a_command_that_acts_as_no_one_is_refused() -> Result<()> 
     Ok(())
 }
 
+/// An agent that has named itself in no project acts as no one: it is refused its own memories with how to
+/// name itself, as it is its inbox, and it reads the project's, none of them attached to it.
+#[test]
+fn an_agent_that_has_named_itself_in_no_project_reads_the_projects_memories_and_is_refused_its_own() -> Result<()> {
+    let s = Scratch::new()?;
+    let (leads, tides) = (s.memory(LEAD, RETRY)?, s.memory(TIDE, BACKOFF)?);
+    let unnamed = Some(("0b5e55ed-1d1e-4c0a-9d2e-5ca1ab1e0005", "main"));
+    let how_to_name_itself = "name yourself and select your role, `fwd principal add <name> --role lead|triage|implementer|reviewer`, with a name no other principal of this project has (`fwd principal list --all`); or take over, once, a principal of your own that no agent is bound to: `fwd --as <its name> principal bind <its name>`";
+    for flags in [&[][..], &["--session"]] {
+        let refused = s.refused(unnamed, &[&["memory", "list"], flags].concat())?;
+        assert!(refused.contains("which has not named itself in this project"), "{flags:?}: {refused}");
+        assert!(refused.contains(how_to_name_itself), "{flags:?}: {refused}");
+    }
+    let said = |memory: &Value| json!([memory["id"], memory["attached_to_you"]]);
+    let all = s.json(&s.widgets, unnamed, &["memory", "list", "--all"])?;
+    let listed: Vec<Value> = all.as_array().into_iter().flatten().map(said).collect();
+    assert_eq!(listed, [json!([tides, false]), json!([leads, false])]);
+    let shown = s.json(&s.widgets, unnamed, &["memory", "show", &leads])?;
+    assert_eq!(said(&shown), json!([leads, false]));
+    Ok(())
+}
+
 /// A project of more memories than one read of them finds, which the daemon gives in parts: the list holds
 /// each once, the last written down first.
 #[tokio::test]
