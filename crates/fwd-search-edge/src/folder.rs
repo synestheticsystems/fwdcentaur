@@ -3,8 +3,13 @@
 //! In it lie the database's store, in a folder of its own, and a mark, a file whose name says that the folder is this
 //! module's. No build keeps what an index holds from one opening to the next. So the mark is never read, and a folder that
 //! has one is emptied whoever wrote it: a build that was cut short, or a newer one that lays things out in another way.
-//! Nobody loses anything by it, and nobody else is to keep anything there. A folder that holds something and has no mark is refused before anything in it is changed,
-//! since the caller may have named the wrong place, and nothing that fwd did not write is removed.
+//! Nobody loses anything by it, and nobody else is to keep anything there. An empty folder is taken too, and gets its mark
+//! before anything else is written to it. One that holds something and has no mark is refused before anything in it is
+//! changed, since the caller may have named the wrong place, and nothing that fwd did not write is removed.
+//!
+//! A link is followed neither in the folder nor in its place. In its place it is refused: the lock is named after the
+//! path, so a folder that two paths lead to would have two, and could be emptied while an index is open there. A link to a
+//! folder above it does no harm, since the lock lies beneath that one too.
 //!
 //! The lock lies beside the folder and not in it, since the folder is emptied while the lock is held. It is fwd's own and
 //! is taken before the database touches anything: the database reads and tidies its files before it takes a lock itself,
@@ -13,7 +18,8 @@
 use crate::opening::OpeningError;
 use fwd_core::daemon::try_lock;
 use fwd_core::search_contract::modules::vector_index::NotGiven;
-use std::fs::{self, DirEntry, File};
+use std::ffi::OsStr;
+use std::fs::{self, File, Metadata};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -34,31 +40,49 @@ pub(crate) struct Folder {
     _lock: File,
 }
 
+/// What stands at a folder's path.
+enum Stands {
+    /// No folder, or one that holds nothing.
+    Nothing,
+    AnIndexsFolder,
+    /// A folder that holds something and has no mark, a file, or a link, whatever that leads to.
+    SomethingElse,
+}
+
 impl Folder {
     /// Takes the right to `folder`, and removes all that it holds but for its mark. That needs no room on the disk.
     pub fn emptied(folder: &Path) -> Result<Folder, OpeningError> {
-        let lock = locked(folder)?;
-        let taken = Folder { path: folder.to_owned(), _lock: lock };
-        let not_its_own = || OpeningError::NotItsFolder(folder.to_owned());
-        let holds = taken.holds().map_err(|cause| match cause.kind() {
-            io::ErrorKind::NotADirectory => not_its_own(),
-            _ => failed(folder, "could not be read", cause),
-        })?;
-        if !holds.is_empty() && !holds.iter().any(is_the_mark) {
-            return Err(not_its_own());
+        let name = folder.file_name().ok_or_else(|| OpeningError::NamesNoFolder(folder.to_owned()))?;
+        // Without a slash at its end, by which the system would follow a link.
+        let folder = &folder.with_file_name(name);
+        let taken = Folder { path: folder.to_owned(), _lock: locked(folder, name)? };
+        match taken.what_stands_there().map_err(|cause| failed(folder, "could not be read", cause))? {
+            Stands::Nothing => {}
+            Stands::AnIndexsFolder => {
+                taken.empty().map_err(|cause| failed(folder, "could not be emptied", cause))?;
+            }
+            Stands::SomethingElse => return Err(OpeningError::NotItsFolder(folder.to_owned())),
         }
-        taken.empty(holds).map_err(|cause| failed(folder, "could not be emptied", cause))?;
         Ok(taken)
     }
 
-    /// Has the folder carry its mark, and makes it where it is not there. Nothing else may be written to it before the mark
-    /// is on the disk: without it the next opening would refuse the folder.
+    /// Has the folder carry its mark on the disk, and makes either where it is not there. Nothing else may be written to
+    /// it before: a folder that holds something and lost its mark with the power would be refused from then on.
     pub fn marked(self) -> Result<Folder, OpeningError> {
         let mark = || {
             fs::create_dir_all(&self.path)?;
-            let mut mark = File::create(self.path.join(MARK))?;
-            mark.write_all(MARK_SAYS.as_bytes())?;
-            mark.sync_all()
+            match File::create_new(self.path.join(MARK)) {
+                Ok(mut mark) => {
+                    mark.write_all(MARK_SAYS.as_bytes())?;
+                    mark.sync_all()?;
+                }
+                // It is known by its name alone, so one that stands is left as it is.
+                Err(cause) if cause.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(cause) => return Err(cause),
+            }
+            // The file's name is on the disk only once the folder is. An opening that was cut short may have left a mark
+            // whose folder is not.
+            File::open(&self.path)?.sync_all()
         };
         mark().map_err(|cause| failed(&self.path, "could not be given its mark", cause))?;
         Ok(self)
@@ -74,17 +98,24 @@ impl Folder {
         self.path.join(STORE)
     }
 
-    fn holds(&self) -> io::Result<Vec<DirEntry>> {
-        match fs::read_dir(&self.path) {
-            Err(cause) if cause.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-            entries => entries?.collect(),
+    /// An error of the system here is an error, and never said to be a folder without its mark.
+    fn what_stands_there(&self) -> io::Result<Stands> {
+        // Neither look follows a link, so one is no folder and no mark here.
+        let Some(there) = unless_it_is_gone(fs::symlink_metadata(&self.path))? else { return Ok(Stands::Nothing) };
+        if !there.is_dir() {
+            return Ok(Stands::SomethingElse);
         }
+        if unless_it_is_gone(fs::symlink_metadata(self.path.join(MARK)))?.is_some_and(|mark| mark.is_file()) {
+            return Ok(Stands::AnIndexsFolder);
+        }
+        let holds_something = fs::read_dir(&self.path)?.next().transpose()?.is_some();
+        Ok(if holds_something { Stands::SomethingElse } else { Stands::Nothing })
     }
 
-    /// Removes all that the folder `holds` but for its mark, by which the next opening goes on where this one is cut
-    /// short. It is emptied where it lies: a part of an index is worth as little as the whole, so none is kept whole.
-    fn empty(&self, holds: Vec<DirEntry>) -> io::Result<()> {
-        for entry in holds.into_iter().filter(|entry| !is_the_mark(entry)) {
+    /// Removes all that the folder holds but for its mark, by which the next opening goes on where this one is cut short.
+    fn empty(&self) -> io::Result<()> {
+        let holds = fs::read_dir(&self.path)?.collect::<io::Result<Vec<_>>>()?;
+        for entry in holds.into_iter().filter(|entry| entry.file_name() != MARK) {
             if entry.file_type()?.is_dir() {
                 remove_folder(&entry.path())?;
             } else {
@@ -92,6 +123,13 @@ impl Folder {
             }
         }
         Ok(())
+    }
+}
+
+fn unless_it_is_gone(there: io::Result<Metadata>) -> io::Result<Option<Metadata>> {
+    match there {
+        Err(cause) if cause.kind() == io::ErrorKind::NotFound => Ok(None),
+        there => there.map(Some),
     }
 }
 
@@ -106,13 +144,8 @@ fn remove_folder(folder: &Path) -> io::Result<()> {
     }
 }
 
-fn is_the_mark(entry: &DirEntry) -> bool {
-    entry.file_name() == MARK && entry.file_type().is_ok_and(|entry| entry.is_file())
-}
-
-/// Takes the lock of `folder`, `<folder>.lock` beside it.
-fn locked(folder: &Path) -> Result<File, OpeningError> {
-    let name = folder.file_name().ok_or_else(|| OpeningError::NamesNoFolder(folder.to_owned()))?;
+/// Takes the lock of `folder`, which is called `name`: `<folder>.lock` beside it.
+fn locked(folder: &Path, name: &OsStr) -> Result<File, OpeningError> {
     let mut lock = name.to_owned();
     lock.push(".lock");
     let lock = folder.with_file_name(lock);
@@ -144,10 +177,14 @@ mod tests {
         Folder::emptied(folder)?.marked()
     }
 
-    /// Whether a folder holds its mark and nothing else, not even an empty folder.
-    fn is_marked_and_empty(folder: &Path) -> io::Result<bool> {
-        let mark = BTreeMap::from([(folder.join(MARK), MARK_SAYS.as_bytes().to_owned())]);
+    /// Whether a folder holds a mark that says this and nothing else, not even an empty folder.
+    fn holds_only_a_mark(folder: &Path, that_says: &[u8]) -> io::Result<bool> {
+        let mark = BTreeMap::from([(folder.join(MARK), that_says.to_owned())]);
         Ok(everything_in(folder)? == mark && fs::read_dir(folder)?.count() == 1)
+    }
+
+    fn is_marked_and_empty(folder: &Path) -> io::Result<bool> {
+        holds_only_a_mark(folder, MARK_SAYS.as_bytes())
     }
 
     #[test]
@@ -164,7 +201,8 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_with_its_mark_is_emptied_of_all_else_whatever_the_mark_says() -> Result<(), Box<dyn Error>> {
+    fn a_folder_with_its_mark_is_emptied_of_all_else_and_the_mark_stays_whatever_it_says() -> Result<(), Box<dyn Error>>
+    {
         let cut_short = &MARK_SAYS.as_bytes()[..10];
         for mark in [MARK_SAYS.as_bytes(), cut_short, b"", &[0xff, 0xfe, 0x00], b"layout 2\nsomething new\n"] {
             let place = tempfile::tempdir()?;
@@ -178,7 +216,7 @@ mod tests {
             }
             fs::write(path.join("another file"), "of a newer build")?;
             taken(&path)?;
-            assert!(is_marked_and_empty(&path)?, "{:?}", everything_in(&path)?);
+            assert!(holds_only_a_mark(&path, mark)?, "{:?}", everything_in(&path)?);
         }
         Ok(())
     }
@@ -244,6 +282,69 @@ mod tests {
             assert!(matches!(&refused, Err(OpeningError::NotItsFolder(path)) if *path == folder), "{refused:?}");
             assert_eq!(everything_in(&folder)?, before);
         }
+        Ok(())
+    }
+
+    /// It leads to the folder of an index that is open, or to one that is closed or empty, or nowhere.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_place_of_the_folder_is_refused_and_what_it_leads_to_stays_as_it_is() -> Result<(), Box<dyn Error>>
+    {
+        let place = tempfile::tempdir()?;
+        let [open, closed, empty, nowhere] = ["open", "closed", "empty", "nowhere"].map(|name| place.path().join(name));
+        let is_open = taken(&open)?;
+        drop(taken(&closed)?);
+        fs::create_dir(&empty)?;
+        for path in [&open, &closed] {
+            fs::create_dir(path.join(STORE))?;
+            fs::write(path.join(STORE).join("a file"), "kept")?;
+        }
+        let hold =
+            || [&open, &closed, &empty].into_iter().map(|path| everything_in(path)).collect::<io::Result<Vec<_>>>();
+        let before = hold()?;
+        for leads_to in [&open, &closed, &empty, &nowhere] {
+            let link = place.path().join("link");
+            std::os::unix::fs::symlink(leads_to, &link)?;
+            // With a slash at its end the system itself would follow it.
+            for path in [link.clone(), link.join("")] {
+                let refused = Folder::emptied(&path).and_then(Folder::marked);
+                assert!(matches!(&refused, Err(OpeningError::NotItsFolder(path)) if *path == link), "{refused:?}");
+            }
+            assert_eq!(hold()?, before, "{}", leads_to.display());
+            fs::remove_file(&link)?;
+        }
+        assert!(!nowhere.exists());
+        drop(is_open);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_has_one_lock_by_whichever_link_above_it_it_is_named() -> Result<(), Box<dyn Error>> {
+        let place = tempfile::tempdir()?;
+        let (above, link) = (place.path().join("above"), place.path().join("link"));
+        fs::create_dir(&above)?;
+        std::os::unix::fs::symlink(&above, &link)?;
+        let first = taken(&link.join("index"))?;
+        for path in [above.join("index"), link.join("index")] {
+            let refused = taken(&path);
+            assert!(matches!(refused, Err(OpeningError::OpenElsewhere(_))), "{refused:?}");
+        }
+        drop(first);
+        taken(&above.join("index"))?;
+        Ok(())
+    }
+
+    /// Its other name may be that of a file which somebody keeps.
+    #[test]
+    fn a_mark_that_stands_is_not_written_over() -> Result<(), Box<dyn Error>> {
+        let place = tempfile::tempdir()?;
+        let (path, theirs) = (place.path().join("index"), place.path().join("theirs"));
+        fs::create_dir(&path)?;
+        fs::write(&theirs, "kept")?;
+        fs::hard_link(&theirs, path.join(MARK))?;
+        taken(&path)?;
+        assert_eq!(fs::read_to_string(&theirs)?, "kept");
         Ok(())
     }
 

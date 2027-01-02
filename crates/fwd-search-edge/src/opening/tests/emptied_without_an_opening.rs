@@ -30,10 +30,13 @@ fn what_is_left_is_the_folder_with_its_mark_and_it_opens_afterwards() -> Result<
 }
 
 #[test]
-fn where_no_folder_stands_none_is_made() -> Result<(), Box<dyn Error>> {
+fn where_no_folder_stands_none_is_made_and_an_empty_one_stays_empty() -> Result<(), Box<dyn Error>> {
     let folder = MadeUpFolder::new()?;
     empty_folder(folder.path())?;
     assert!(!folder.path().exists());
+    fs::create_dir(folder.path())?;
+    empty_folder(folder.path())?;
+    assert_eq!(fs::read_dir(folder.path())?.count(), 0);
     Ok(())
 }
 

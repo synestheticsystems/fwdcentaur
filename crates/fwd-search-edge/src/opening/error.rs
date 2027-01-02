@@ -11,9 +11,10 @@ use std::path::PathBuf;
 /// Why a vector index did not open, as a sentence a person can act on.
 #[derive(Debug, thiserror::Error)]
 pub enum OpeningError {
-    /// The place may be wrong, so nothing in it was changed. It is a file, or a folder that holds something and has no
-    /// mark of this module's.
-    #[error("{} holds something else than a vector index of fwd's, and is left as it is", .0.display())]
+    /// The place may be wrong, so nothing in it was changed. It is a file, a folder that holds something and has no mark of
+    /// this module's, or a link, whatever that leads to. An index on another disk is reached by a link to a folder above
+    /// its own.
+    #[error("{} is a link, or holds something else than a vector index of fwd's, and is left as it is", .0.display())]
     NotItsFolder(PathBuf),
 
     #[error("{} does not end in the name of a folder, so no vector index can be kept there", .0.display())]
