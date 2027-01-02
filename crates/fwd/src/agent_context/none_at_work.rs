@@ -2,7 +2,7 @@
 //! project, where what the agent is told turns on the principals of each. An agent is bound project by
 //! project, so it is told project by project: how it names itself in the one it works in, and where its own
 //! principal has retired, which one and the command that brings it back. What a Codex thread is told is
-//! worded by its recognizer (`codex::shell::holds_nothing::told`).
+//! worded by its recognizer (`codex::shell::none_at_work::told`).
 
 use crate::retired::{come_back_command, succession, unless_its_role_is_held};
 use crate::runs_in;

@@ -12,7 +12,7 @@
 //! - that its `principal add` asks for the name of an agent that nobody is bound to, which it may take over
 //!   (`carried_agent::with_its_bind_here`).
 //!
-//! So does a `fwd context` that shows the thread nothing ([`holds_nothing`](super::holds_nothing)). It does
+//! So does a `fwd context` that shows the thread nothing ([`none_at_work`](super::none_at_work)). It does
 //! not stand on the refusal of a `principal bind`, which binds the thread whatever it is given, so that `--as`
 //! is no person's way there; of any command while two at work are bound to the thread, which gives `--as`
 //! itself ([`RETIRES_ONE_BY_ITSELF`]); nor on what the core refuses any agent, such as a second lead.

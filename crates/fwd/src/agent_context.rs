@@ -268,7 +268,7 @@ async fn none_at_work(
         ContextOf::Session(_) => None,
         ContextOf::Thread(thread) => {
             let projects = InProject::each(graph, subject, here, directory).await?;
-            Some(codex::shell::holds_nothing::told(thread, &projects)?)
+            Some(codex::shell::none_at_work::told(thread, &projects)?)
         }
         ContextOf::Agent(_) => {
             let projects = InProject::each(graph, subject, here, directory).await?;
