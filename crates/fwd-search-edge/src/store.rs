@@ -34,8 +34,10 @@ mod damaged;
 /// What the database is called for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Call {
-    /// To make a new store and the indexes of its facts.
+    /// To make a new store.
     Make,
+    /// To have a new store index the facts that a search is narrowed by.
+    IndexFacts,
     /// To hold vectors, each with the facts of its record.
     Put,
     /// To write another project and another kind beside a vector.
@@ -58,7 +60,7 @@ impl Call {
     /// That it failed, as words that follow "the vector index".
     fn failed(self) -> &'static str {
         match self {
-            Call::Make => "could not be made",
+            Call::Make | Call::IndexFacts => "could not be made",
             Call::Put => "could not take in what it was given",
             Call::ChangeFacts => "could not change the facts beside a vector",
             Call::TakeOut => "could not take vectors out",
@@ -159,7 +161,7 @@ impl Store {
     pub fn make(folder: &Path, at: &Path, numbers: usize) -> Result<Store, Fault> {
         let shard = guarded(folder, Call::Make, || EdgeShard::new(at, settings::of_a_store(numbers)))?;
         let store = Store { shard: Some(shard), folder: folder.to_owned(), has_ended: AtomicBool::new(false) };
-        store.call(Call::Make, settings::index_facts)?;
+        store.call(Call::IndexFacts, settings::index_facts)?;
         Ok(store)
     }
 

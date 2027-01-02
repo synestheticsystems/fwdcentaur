@@ -57,7 +57,7 @@ fn a_folder_that_is_open_already_stays_as_it_is() -> Result<(), Box<dyn Error>> 
     opens(folder.path())
 }
 
-/// The folder is empty by then, since a store is made in no other.
+/// The folder holds its mark alone as the store is made, and the new store besides as that indexes its facts.
 #[cfg(debug_assertions)]
 #[test]
 fn a_folder_whose_store_could_not_be_made_opens_the_next_time() -> Result<(), Box<dyn Error>> {
@@ -72,18 +72,20 @@ fn a_folder_whose_store_could_not_be_made_opens_the_next_time() -> Result<(), Bo
         (Happens::HasNoRight, WhoseDoing::TheSystems, refused_by_the_system),
     ] {
         let folder = filled_and_closed()?;
-        at_next(folder.path(), Place::Before(Call::Make), happens);
-        let error = refused(folder.path())?;
-        assert_eq!(error.whose_doing(), whose_doing, "{happens:?}: {error:?}");
-        let error = VectorIndexError::from(error);
-        let is_the_case_it_says = match &error {
-            VectorIndexError::NoRoom { .. } => says_why == no_room,
-            VectorIndexError::RefusedByTheSystem { .. } => says_why == refused_by_the_system,
-            _ => says_why == failed,
-        };
-        assert!(is_the_case_it_says, "{happens:?}: {error:?}");
-        assert_eq!(error.to_string(), format!("the vector index could not be made{says_why}"));
-        opens(folder.path())?;
+        for call in [Call::Make, Call::IndexFacts] {
+            at_next(folder.path(), Place::Before(call), happens);
+            let error = refused(folder.path())?;
+            assert_eq!(error.whose_doing(), whose_doing, "{happens:?} at {call:?}: {error:?}");
+            let error = VectorIndexError::from(error);
+            let is_the_case_it_says = match &error {
+                VectorIndexError::NoRoom { .. } => says_why == no_room,
+                VectorIndexError::RefusedByTheSystem { .. } => says_why == refused_by_the_system,
+                _ => says_why == failed,
+            };
+            assert!(is_the_case_it_says, "{happens:?} at {call:?}: {error:?}");
+            assert_eq!(error.to_string(), format!("the vector index could not be made{says_why}"));
+            opens(folder.path())?;
+        }
     }
     Ok(())
 }
