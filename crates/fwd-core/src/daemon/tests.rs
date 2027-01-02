@@ -1,7 +1,8 @@
 //! The launcher's reports when no daemon answers, or one only as the launcher gives up, `stop` on a daemon that stops answering after it
-//! was found, the probe's one deadline, and the bound on a command's wait for its node.
+//! was found, the probe's one deadline, what a daemon says of search when it is asked again, and the bound on a
+//! command's wait for its node.
 
-use super::find::tests::begins_to_listen_during_a_probe;
+use super::find::tests::{answering_daemon_that_adds, begins_to_listen_during_a_probe};
 use super::holder::tests::paths;
 use super::*;
 
@@ -99,7 +100,7 @@ async fn stop_on_a_daemon_that_stopped_answering_after_it_was_found_stops_nothin
     LockHolder { listening_on: Some(port), ..this }.write(&lock).expect("written");
     let pf = PortFile { port, pid: this.pid, instance_id: "found".into(), started: 0, bind: Bind::Loopback };
     write_port_file(&paths.port_file(), &pf).expect("written");
-    let found = Running { pf, projects: Vec::new(), build: None };
+    let found = Running { pf, projects: Vec::new(), build: None, search: SearchSaid::NoField };
 
     let error = stop_running(&paths, &found).await.expect_err("nothing was stopped");
     match error.downcast_ref::<StoppedNothing>() {
@@ -130,6 +131,54 @@ async fn the_probe_ends_at_its_deadline_on_a_listener_that_accepts_nothing() {
     let answer = tokio::time::timeout(Duration::from_secs(10), probe).await.expect("the probe kept to its deadline");
     let error = answer.expect_err("nothing answers");
     assert!(error.is::<NoAnswer>(), "{error:#}");
+}
+
+/// The daemon that is asked again how its search stands says it. One whose port nothing listens on any more, and
+/// one whose port another daemon has taken, is gone.
+#[tokio::test]
+async fn a_daemon_says_again_how_its_search_stands_and_one_that_is_gone_is_told_from_it() {
+    let pf = answering_daemon_that_adds(std::process::id(), serde_json::json!({ "search": null })).await;
+    assert_eq!(search_said(&pf).await.expect("it answers"), Some(SearchSaid::NotUnderstood));
+    let without_the_field = answering_daemon_that_adds(std::process::id(), serde_json::json!({})).await;
+    assert_eq!(search_said(&without_the_field).await.expect("it answers"), Some(SearchSaid::NoField));
+
+    let started_again = PortFile { instance_id: "the one before".into(), ..pf.clone() };
+    assert_eq!(search_said(&started_again).await.expect("another answers"), None);
+    let port = std::net::TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("its address").port();
+    assert_eq!(search_said(&PortFile { port, ..pf }).await.expect("nothing listens"), None);
+}
+
+/// Whatever listens on the daemon's port and answers no health check as a daemon does, or none at all, is not
+/// taken for a daemon that is gone.
+#[tokio::test]
+async fn an_answer_that_is_no_health_or_that_does_not_come_is_an_error_and_not_a_daemon_that_is_gone() {
+    let told = |answers: Option<&'static str>| async move {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let port = listener.local_addr().expect("its address").port();
+        let pf = PortFile { port, pid: 1, instance_id: "asked".into(), started: 0, bind: Bind::Loopback };
+        let listens = async {
+            let (mut stream, _) = listener.accept().await.expect("a request");
+            let _ = stream.read(&mut [0; 1024]).await;
+            match answers {
+                Some(answer) => stream.write_all(answer.as_bytes()).await.expect("answered"),
+                None => std::future::pending().await,
+            }
+            drop(stream);
+            std::future::pending::<()>().await
+        };
+        tokio::select! {
+            said = search_said(&pf) => said,
+            () = listens => unreachable!("it listens for good"),
+        }
+    };
+    for (answers, says) in [
+        (Some("HTTP/1.1 200 OK\r\n\r\nno health at all"), "parsing the daemon's health check"),
+        (Some("HTTP/1.1 404 Not Found\r\n\r\nno such page"), "the health check was refused (404): no such page"),
+        (None, "the daemon did not answer GET /health"),
+    ] {
+        let error = told(answers).await.expect_err("it is no daemon's answer");
+        assert!(error.to_string().starts_with(says), "{answers:?}: {error:#}");
+    }
 }
 
 /// A daemon that keeps the socket open and never answers a command's first queries leaves the
