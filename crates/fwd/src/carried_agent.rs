@@ -4,10 +4,11 @@
 //! (docs/design/agents-and-inbox.md, "An agent's identity"). What one harness alone has, such as the
 //! desktop app's record of a session or a command its hook runs, is asked of its recognizer.
 
-use crate::{bound_here, claude_code, codex, subject_of, Cli, Command, PrincipalCommand};
+use crate::{bound_here, claude_code, codex, subject_of, App, Cli, Command, PrincipalCommand};
 use anyhow::Result;
 use fwd_core::daemon::Client;
 use fwd_core::model::PrincipalView;
+use fwd_core::ops::NameTaken;
 use fwd_core::session_key::Key;
 use fwd_core::subject::{Agent, SeveralNotRetired};
 
@@ -40,7 +41,14 @@ impl CarriedAgent {
     /// in, for a command that is an agent's ([`NOT_FOR_AN_AGENT`]). In a Claude Code session no Codex
     /// thread is looked for: each harness can be started from the other's shell, the environment does
     /// not tell which is inside, and there a command that carries no stamp is the session's.
-    pub fn of_this_command(hook: Option<claude_code::AgentIds>, words: &str) -> Result<Option<CarriedAgent>> {
+    ///
+    /// A shell that says but half of the thread it is fails a command that `asks_who_runs_it`, which would
+    /// otherwise act as the person (docs/DECISIONS.md, D141); any other runs there as in a shell of no thread.
+    pub fn of_this_command(
+        hook: Option<claude_code::AgentIds>,
+        words: &str,
+        asks_who_runs_it: bool,
+    ) -> Result<Option<CarriedAgent>> {
         let attested = match hook {
             Some(ids) => Some(ids),
             None => claude_code::agent_ids::stamped_here()?,
@@ -52,7 +60,11 @@ impl CarriedAgent {
         if no_agents || claude_code::agent_ids::in_a_session() {
             return Ok(None);
         }
-        Ok(codex::shell::thread_here().map(CarriedAgent::Codex))
+        match codex::shell::thread_here() {
+            Ok(thread) => Ok(thread.map(CarriedAgent::Codex)),
+            Err(half) if asks_who_runs_it => Err(half),
+            Err(_) => Ok(None),
+        }
     }
 
     /// The agent's subject, and the key of its session where its harness gives the session one, as the
@@ -69,10 +81,11 @@ impl CarriedAgent {
 
     /// The agent, whose subject is `subject`, as the command `cli` carries it in the project of
     /// `client`'s graph: none where the command runs there as one that carries no agent, as a Codex
-    /// thread's may ([`codex::shell::here`]) and a Claude Code agent's never does. Only a Claude Code
-    /// agent's principal is first moved to it from a conversation of its session ([`bound_here`]), and
-    /// not for `principal bind`, which asks for the one that is bound as the graph has it. A Codex thread's
-    /// refusal gives a command with `project_flag` in it (`App::project_flag_if_needed`).
+    /// thread's given a name to act as does ([`codex::shell::here`]) and a Claude Code agent's never
+    /// does. Only a Claude Code agent's principal is first moved to it from a conversation of its
+    /// session ([`bound_here`]), and not for `principal bind`, which asks for the one that is bound as
+    /// the graph has it. A Codex thread's refusal gives a command with `project_flag` in it
+    /// (`App::project_flag_if_needed`).
     pub async fn here(
         &self,
         client: &Client,
@@ -92,6 +105,19 @@ impl CarriedAgent {
             }
         }
     }
+}
+
+/// `error`, which `fwd principal add`, run as `app` says, ends with: where it gives the bind that takes over
+/// the principal whose name is taken, with the project that bind needs where the command was typed, and for
+/// a Codex thread's own command with the way of a person who typed it.
+pub(crate) fn with_its_bind_here(mut error: anyhow::Error, app: &App) -> anyhow::Error {
+    if let Some(bind) = error.downcast_mut::<NameTaken>().and_then(|taken| taken.taken_over_by.as_mut()) {
+        bind.project_flag.clone_from(&app.project_flag_if_needed);
+        if app.codex_thread.is_some() {
+            bind.then = codex::shell::principals::A_PERSON_HERE;
+        }
+    }
+    error
 }
 
 /// `error`, which a command ends with or says, with what the agent's harness alone can say of it added:

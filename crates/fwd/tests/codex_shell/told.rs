@@ -173,7 +173,8 @@ fn a_thread_is_told_when_a_principal_it_adds_is_its_own() -> Result<()> {
     let add = |name| ["principal", "add", name, "--role", "implementer"];
     assert_eq!(said(&env, "json", &add("impl-1"))?, bound("impl-1", (ROOT, ROOT)));
     assert_eq!(said(&env, "json", &add("impl-1"))?, "", "it was at work on the thread");
-    assert_eq!(said(&env, "json", &add("impl-2"))?, "", "it is bound to nothing");
+    let by_name = [&["--as", "impl-2"][..], &add("impl-2")].concat();
+    assert!(!said(&env, "json", &by_name)?.contains("is bound to this thread"), "it is bound to nothing");
     s.json(&s.alpha, &env, &["principal", "retire", "impl-1"])?;
     assert_eq!(said(&env, "text", &["principal", "add", "impl-1"])?, bound("impl-1", (ROOT, ROOT)));
     let succeeds = ["principal", "add", "impl-3", "--succeeds", "impl-2"];
@@ -200,9 +201,12 @@ async fn whoami_says_the_thread_whoever_the_command_acts_as() -> Result<()> {
 
     assert_eq!(whoami(&[], &[])?["codex_thread"], Value::Null);
     let nobody = json!({"subject": own, "session": format!("codex:{ROOT}"), "principal": null, "why": null});
-    for options in [&[][..], &["--as", "lead-old"]] {
+    for (options, acts_as, carries) in
+        [(&[][..], Value::Null, json!(own)), (&["--as", "lead-old"], json!("lead-old"), Value::Null)]
+    {
         let me = whoami(&env, options)?;
-        assert_eq!((&me["codex_thread"], &me["subject"]), (&nobody, &Value::Null), "{options:?}");
+        assert_eq!((&me["codex_thread"], &me["subject"]), (&nobody, &carries), "{options:?}");
+        assert_eq!(me["principal"]["handle"], acts_as, "{options:?}");
         assert_eq!(line(options)?, said("bound to no principal of this project"));
     }
 
@@ -218,7 +222,7 @@ async fn whoami_says_the_thread_whoever_the_command_acts_as() -> Result<()> {
 
     s.json(&s.alpha, &env, &["principal", "retire", "impl-zed"])?;
     let retired = whoami(&env, &[])?;
-    assert_eq!((&retired["principal"]["handle"], &retired["subject"]), (&json!("tester"), &Value::Null));
+    assert_eq!((&retired["principal"]["handle"], &retired["subject"]), (&json!("impl-zed"), &json!(own)));
     assert_eq!(retired["codex_thread"]["principal"]["active"], false);
     assert_eq!(line(&[])?, said("bound to @impl-zed, which is retired"));
     s.json(&s.alpha, &env, &["principal", "add", "impl-zed"])?;
@@ -247,8 +251,41 @@ fn the_sentences_that_lead_to_a_bind_say_it_for_a_thread() -> Result<()> {
     let none = s.refusal(&inside, &["--as", "impl-old", "principal", "bind", "impl-old"])?;
     assert!(none.contains(where_from), "{none}");
     let taken = s.refusal(&shell(ROOT, ROOT), &["principal", "add", "impl-old", "--role", "implementer"])?;
-    let bind = "if it is yours, take it over, once: `fwd --as impl-old principal bind impl-old`";
-    assert!(taken.contains("the name `impl-old` is taken") && taken.contains(bind), "{taken}");
+    let bind = format!(
+        "if it is yours, take it over, once: `fwd --as impl-old principal bind impl-old`{}",
+        super::bare::A_PERSON
+    );
+    assert!(taken.contains("the name `impl-old` is taken") && taken.ends_with(&bind), "{taken}");
+    let bound = s.typed(&s.alpha, &shell(ROOT, ROOT), printed(&taken, "principal bind")?)?;
+    assert_eq!(bound.status, Some(0), "{bound:?}");
+    assert_eq!(s.whoami(&s.alpha, &shell(ROOT, ROOT))?, (json!("impl-old"), json!(subject(ROOT, ROOT))));
+    Ok(())
+}
+
+/// An agent of either harness that asks, from a folder of beta, for a name in alpha that nobody is bound to is
+/// given the bind of alpha's principal of that name, which binds that one when it is typed in beta as it was
+/// printed, where beta has one of the same name too.
+#[test]
+fn the_bind_of_a_taken_name_binds_the_principal_of_the_project_it_was_refused_in() -> Result<()> {
+    let s = Scratch::new()?;
+    let stamp = [("FWD_CLAUDE_SESSION", "c-1"), ("FWD_CLAUDE_AGENT", "main")];
+    for (env, agent, name, ends) in [
+        (shell(ROOT, ROOT), subject(ROOT, ROOT), "impl-old", super::bare::A_PERSON),
+        (stamp, "claude-code:c-1/main".to_string(), "impl-older", "\n"),
+    ] {
+        s.unbound(name, "implementer")?;
+        let add = ["principal", "add", name, "--role", "implementer"];
+        s.json(&s.beta, &[], &[&["--as", name][..], &add].concat())?;
+        let refused = s.ended(&s.beta, "json", &env, &[&["--project", "alpha"][..], &add].concat())?;
+        let bind = format!(
+            "; if it is yours, take it over, once: `fwd --as {name} --project 'alpha' principal bind {name}`{ends}"
+        );
+        assert!(refused.status != Some(0) && refused.err.ends_with(&bind), "{refused:?}");
+        let bound = s.typed(&s.beta, &env, printed(&refused.err, "principal bind")?)?;
+        assert_eq!(bound.status, Some(0), "{bound:?}");
+        assert_eq!(s.principal(name)?["subject"], agent);
+        assert_eq!(s.whoami(&s.beta, &env)?.0, Value::Null, "beta's {name} is nobody's still");
+    }
     Ok(())
 }
 
@@ -318,8 +355,8 @@ fn a_thread_whose_principal_retired_is_told_of_no_bind_a_person_could_not_make()
     Ok(())
 }
 
-/// A bind leaves a retired principal retired, so that the thread's bare commands act as the person: the
-/// thread is told so, with the command that brings it back, which names the project where the bind was
+/// A bind leaves a retired principal retired, so that the thread's bare writes are refused: the thread is
+/// told so, with the command that brings it back, which names the project where the bind was
 /// sent to another and, typed as it is printed, does.
 #[test]
 fn a_thread_that_binds_a_retired_principal_is_told_how_it_comes_back() -> Result<()> {
@@ -329,9 +366,10 @@ fn a_thread_that_binds_a_retired_principal_is_told_how_it_comes_back() -> Result
     s.json(&s.alpha, &[], &["principal", "retire", "impl-old"])?;
     let bind = ["--project", "alpha", "--as", "impl-old", "principal", "bind", "impl-old"];
     let bound = s.ended(&s.beta, "json", &env, &bind)?;
-    let told = format!("fwd: @impl-old is bound to this thread ({thread}) and is retired still: `fwd --project 'alpha' principal add impl-old`, given neither `--as` nor FWD_AS, brings it back, and until then the thread's commands that give neither act as the person\n");
+    let told = format!("fwd: @impl-old is bound to this thread ({thread}) and is retired still: `fwd --project 'alpha' principal add impl-old`, given neither `--as` nor FWD_AS, brings it back, and until then the thread's commands that give neither are refused their writes\n");
     assert_eq!((bound.status, bound.err.as_str()), (Some(0), told.as_str()));
-    assert_eq!(s.whoami(&s.alpha, &env)?, (json!("tester"), Value::Null));
+    assert_eq!(s.whoami(&s.alpha, &env)?, (json!("impl-old"), json!(thread)));
+    assert!(s.refusal(&env, &["task", "create", "A task"])?.contains("`@impl-old` is retired"));
 
     let back = s.typed(&s.beta, &env, printed(&told, "principal add")?)?;
     assert_eq!(back.status, Some(0), "{back:?}");
@@ -350,7 +388,7 @@ fn a_thread_that_binds_a_retired_lead_is_told_what_keeps_it_from_coming_back() -
     s.unbound("lead-old", "lead")?;
     s.json(&s.alpha, &[], &["principal", "retire", "lead-old"])?;
     let bound = s.ended(&s.alpha, "json", &env, &["--as", "lead-old", "principal", "bind", "lead-old"])?;
-    let told = format!("fwd: @lead-old is bound to this thread ({thread}) and is retired still: `fwd principal add lead-old`, given neither `--as` nor FWD_AS, brings it back unless another holds its role (the lead of this thread's session, or the triage agent of what it serves), and until then the thread's commands that give neither act as the person\n");
+    let told = format!("fwd: @lead-old is bound to this thread ({thread}) and is retired still: `fwd principal add lead-old`, given neither `--as` nor FWD_AS, brings it back unless another holds its role (the lead of its session, or the triage agent of what it serves), and until then the thread's commands that give neither are refused their writes\n");
     assert_eq!((bound.status, bound.err.as_str()), (Some(0), told.as_str()));
 
     let come_back = printed(&told, "principal add")?;

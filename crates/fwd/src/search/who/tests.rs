@@ -126,41 +126,47 @@ async fn a_command_that_nothing_names_stands_on_its_session_and_not_on_the_perso
     Ok(())
 }
 
-/// The person stands in for a thread in its shell while no principal at work is bound to it in the project.
+/// A thread's command given no name is the thread's, never the person's, while no principal at work is bound to it in
+/// the project too.
 #[tokio::test]
-async fn a_thread_that_the_person_stands_in_for_in_its_shell_searches_as_it_does_by_the_tool() -> Result<()> {
+async fn a_thread_that_no_principal_at_work_is_bound_to_searches_from_its_shell_as_it_does_by_the_tool() -> Result<()> {
     let w = two().await?;
     let (alpha, ines) = (&w.alpha, w.ines);
     started(alpha, ines, "Paint the pier", None).await?;
     let (quay, hand) = ("codex:t-quay/t-quay", "codex:t-quay/t-hand");
-    let in_its_shell = |thread| async move {
-        let app = in_the_shell_of(by_the_person_who_stands_in(alpha, ines).await?, thread)?;
-        who_searches(&app).await
+    let in_its_shell = |thread, bound| async move {
+        let carries_it = stamped(alpha, ines, &format!("codex:t-quay/{thread}"), bound).await?;
+        who_searches(&in_the_shell_of(carries_it, thread)?).await
     };
-    let by_the_tool = |subject| async move { who_searches(&stamped(alpha, ines, subject, None).await?).await };
+    // Where the CLI puts the person in the place of a caller that acts as no one, the daemon puts an id that no
+    // principal has.
+    let by_the_tool = |subject| async move {
+        let acts_as_no_one = stamped(alpha, ines, subject, None).await?;
+        who_searches(&App { me: EntityId::random(), me_handle: String::new(), ..acts_as_no_one }).await
+    };
 
-    let who = in_its_shell("t-quay").await?;
+    let who = in_its_shell("t-quay", None).await?;
     assert_eq!((given(&who), name(&who)), (None, None), "no agent of its session is bound anywhere");
     assert_eq!(who, by_the_tool(quay).await?);
 
     let lead = agent(&w.beta, "quay-lead", quay).await?;
     let lead_task = started(&w.beta, lead, "Count the lanterns", None).await?;
-    let who = in_its_shell("t-quay").await?;
+    let who = in_its_shell("t-quay", None).await?;
     let its_own = vec![task(lead_task, ComesBy::Searcher)];
     assert_eq!((given(&who), name(&who)), (Some(its_own), None), "it is bound in the other project");
     assert_eq!(who, by_the_tool(quay).await?);
-    let who = in_its_shell("t-hand").await?;
+    let who = in_its_shell("t-hand", None).await?;
     let of_the_lead = vec![task(lead_task, ComesBy::Agent("quay-lead"))];
     assert_eq!((given(&who), name(&who)), (Some(of_the_lead), None), "another of its session is");
     assert_eq!(who, by_the_tool(hand).await?);
 
     ops::retire_principal(&w.beta, "quay-lead").await?;
-    let who = in_its_shell("t-quay").await?;
+    let who = in_its_shell("t-quay", None).await?;
     assert_eq!((given(&who), name(&who)), (Some(vec![]), None), "its principal there has retired");
 
     let pier = agent(alpha, "pier-lead", quay).await?;
     ops::retire_principal(alpha, "pier-lead").await?;
-    let who = in_its_shell("t-quay").await?;
+    let who = in_its_shell("t-quay", Some(pier)).await?;
     assert_eq!((given(&who), name(&who).as_deref()), (Some(vec![]), Some("pier-lead")), "one here has retired too");
     assert_eq!(who, who_searches(&stamped(alpha, ines, quay, Some(pier)).await?).await?);
     Ok(())
