@@ -2474,8 +2474,12 @@ fn joins(matches: &ArgMatches) -> bool {
 /// others. A program that links the library to serve commands uses the MCP endpoint's interface
 /// (`mcp`), never this.
 pub fn main() -> Result<()> {
-    let mut runtime = tokio::runtime::Builder::new_multi_thread();
-    runtime.enable_all().thread_stack_size(WORKER_STACK).build()?.block_on(run_process())
+    runtime()?.block_on(run_process())
+}
+
+/// The runtime the process runs in, whose workers have a stack of [`WORKER_STACK`].
+fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(WORKER_STACK).build()
 }
 
 /// The stack of each of the runtime's workers: 8 MiB, what a main thread has, and not tokio's 2 MiB.

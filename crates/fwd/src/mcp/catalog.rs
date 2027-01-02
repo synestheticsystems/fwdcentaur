@@ -182,17 +182,32 @@ pub(super) mod tests {
 
     /// A client runs a tool marked read-only without asking its person, so each of these is decided here
     /// by name: those that only read the graph or the build are marked, `intention_list` with `active`
-    /// too, which reads what the caller's principals hold and makes none.
+    /// too, which reads what the caller's principals hold and makes none; and each endpoint offers them all.
     #[test]
     fn the_reads_of_intentions_and_capabilities_are_annotated_read_only_and_no_write_of_an_intention_is() {
         for endpoint in [Endpoint::Daemon, Endpoint::Hosted] {
-            let read_only: Vec<String> = catalog(&tools::specs(), endpoint)
+            let marks: Vec<(String, Option<bool>)> = catalog(&tools::specs(), endpoint)
                 .into_iter()
                 .filter(|t| t.name.starts_with("intention_") || t.name == "capabilities")
-                .filter(|t| t.annotations.as_ref().and_then(|a| a.read_only_hint) == Some(true))
-                .map(|t| t.name.to_string())
+                .map(|t| (t.name.to_string(), t.annotations.and_then(|a| a.read_only_hint)))
                 .collect();
-            assert_eq!(read_only, ["intention_list", "intention_show", "capabilities"], "{endpoint:?}");
+            assert_eq!(
+                marks,
+                [
+                    ("intention_create", None),
+                    ("intention_list", Some(true)),
+                    ("intention_show", Some(true)),
+                    ("intention_respond", None),
+                    ("intention_reword", None),
+                    ("intention_fulfil", None),
+                    ("intention_withdraw", None),
+                    ("intention_assign", None),
+                    ("intention_unassign", None),
+                    ("capabilities", Some(true)),
+                ]
+                .map(|(name, mark)| (name.to_string(), mark)),
+                "{endpoint:?}"
+            );
         }
     }
 

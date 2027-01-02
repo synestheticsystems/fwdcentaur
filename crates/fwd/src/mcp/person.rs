@@ -74,6 +74,7 @@ mod tests {
     use fwd_core::model::AgentRole;
     use fwd_core::{ops, signed_in};
     use serde_json::{json, Value};
+    use std::future::Future;
     use std::sync::Arc;
 
     const PAGE: &str = "https://web.example.com/";
@@ -188,6 +189,37 @@ mod tests {
         assert!(signed_in::principal(&garden.graph, "ada-record").await?.is_none(), "no read made one");
         assert_eq!(ops::principals(&garden.graph).await?.len(), 1);
         Ok(())
+    }
+
+    /// Runs `test` on a worker of the process's own runtime, which has the stack that an intention's tool needs
+    /// in a debug build (`crate::WORKER_STACK`) and a test's own thread has not.
+    fn on_a_worker(test: impl Future<Output = Result<()>> + Send + 'static) -> Result<()> {
+        crate::runtime()?.block_on(async { tokio::spawn(test).await? })
+    }
+
+    /// The three tools of the intentions and the build that are marked as only reading answer a person who has
+    /// a principal and one who has none, and make neither of them one.
+    #[test]
+    fn a_person_reads_the_intentions_and_what_the_build_can_do_and_is_made_no_one() -> Result<()> {
+        on_a_worker(async {
+            let garden = Garden::new().await?;
+            let ada = person("ada-record", "ada@example.com", None);
+            let bo = person("bo-record", "bo@example.com", None);
+            let args = json!({"title": "Readers keep their place", "words": "Never lost."});
+            let id = garden.answer(&bo, "intention_create", args).await["record"]["id"].clone();
+            garden.answer(&bo, "intention_assign", json!({"id": id})).await;
+            for (caller, active) in [(&ada, 0), (&bo, 1)] {
+                let shown = garden.answer(caller, "intention_show", json!({"id": id})).await;
+                assert_eq!((&shown["id"], &shown["words"]), (&id, &json!("Never lost.")));
+                assert_eq!(garden.answer(caller, "intention_list", json!({})).await, json!([shown]));
+                let held = garden.answer(caller, "intention_list", json!({"active": true})).await;
+                assert_eq!(held, json!(vec![shown; active]));
+                assert_eq!(garden.answer(caller, "capabilities", json!({})).await, crate::capabilities());
+            }
+            assert!(signed_in::principal(&garden.graph, "ada-record").await?.is_none(), "no read made her one");
+            assert_eq!(ops::principals(&garden.graph).await?.len(), 1, "nor him a second");
+            Ok(())
+        })
     }
 
     /// An inbox asked for by a principal's name is that principal's, for a person who has none too.
