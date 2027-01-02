@@ -241,6 +241,7 @@ fn refused_with(code: ErrorCode) -> FailedFor {
 mod tests {
     use super::*;
     use crate::keeping::search_index::made_up::{self, Tested};
+    use crate::search::SearchError;
     use std::time::Duration;
 
     /// Each result code of SQLite's that is an error, by its number, beside the codes for whom it failed.
@@ -312,7 +313,11 @@ mod tests {
             (SearchIndexError::Damaged { path: path(), source: sqlite(ffi::SQLITE_CORRUPT) }, false, false),
         ] {
             assert_eq!((error.may_pass(), error.is_a_lock()), (may_pass, is_a_lock), "{error}");
+            let of_a_search = SearchError::SearchIndex(error);
+            assert_eq!((of_a_search.may_pass(), of_a_search.is_a_lock()), (may_pass, is_a_lock), "{of_a_search}");
         }
+        let of_the_query = SearchError::NoWord;
+        assert!(!of_the_query.may_pass() && !of_the_query.is_a_lock());
     }
 
     /// As SQLite itself gives them, through a hand-in: a constraint, a file that another writes, and one that may

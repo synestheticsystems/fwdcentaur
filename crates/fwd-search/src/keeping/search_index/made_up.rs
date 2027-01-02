@@ -1,8 +1,10 @@
 //! Records a test makes up, and a search index in a folder of its own to hand them to.
 
 mod another_process;
+mod statements;
 
 pub(crate) use another_process::{another_connection, as_it_waits_at_a_lock, it_happened, just_before};
+pub(crate) use statements::statements_of;
 
 use super::handed_in::record::{RecordFields, VersionedRecord};
 use super::handed_in::relation::VersionedRelation;
@@ -34,6 +36,14 @@ impl Deref for Scratch {
 impl DerefMut for Scratch {
     fn deref_mut(&mut self) -> &mut SearchIndex {
         &mut self.index
+    }
+}
+
+impl Scratch {
+    /// Says that a relation of the kind `kind` from one record to another holds.
+    pub(crate) fn relate(&mut self, kind: &str, from: &str, to: &str) -> Tested {
+        self.index.hand_in_relation(&relation(&format!("{kind} {from} {to}"), kind, from, to))?;
+        Ok(())
     }
 }
 
@@ -87,6 +97,16 @@ pub(crate) fn governing<'a>(decision: VersionedRecord<'a>, scope: &'a str) -> Ve
     VersionedRecord { fields, ..decision }
 }
 
+/// A scope with a title and no purpose, at its first version.
+pub(crate) fn scope<'a>(id: &'a str, title: &'a str) -> VersionedRecord<'a> {
+    VersionedRecord { fields: RecordFields::Scope { title, purpose: "" }, ..task(id, title) }
+}
+
+/// An intention with a title and no description, at its first version.
+pub(crate) fn intention<'a>(id: &'a str, title: &'a str) -> VersionedRecord<'a> {
+    VersionedRecord { fields: RecordFields::Intention { title, description: "" }, ..task(id, title) }
+}
+
 /// A message with its text, about nothing.
 pub(crate) fn message(asks: bool, text: &str) -> RecordFields<'_> {
     RecordFields::Message { asks, text, task: None, decision: None, scope: None, thread: None, deleted: false }
@@ -95,6 +115,11 @@ pub(crate) fn message(asks: bool, text: &str) -> RecordFields<'_> {
 /// A comment with its text, about nothing, at its first version.
 pub(crate) fn comment<'a>(id: &'a str, text: &'a str) -> VersionedRecord<'a> {
     VersionedRecord { id, project: PROJECT, version: b"1", fields: message(false, text) }
+}
+
+/// A message that asks someone, about nothing, at its first version.
+pub(crate) fn question<'a>(id: &'a str, text: &'a str) -> VersionedRecord<'a> {
+    VersionedRecord { fields: message(true, text), ..comment(id, text) }
 }
 
 /// What a message is about and whose thread it is in.
@@ -132,6 +157,11 @@ pub(crate) fn deleted(message: VersionedRecord<'_>) -> VersionedRecord<'_> {
 /// An accepted relation of the kind fwd calls `kind`, at its first version.
 pub(crate) fn relation<'a>(id: &'a str, kind: &'a str, from: &'a str, to: &'a str) -> VersionedRelation<'a> {
     VersionedRelation { id, kind, from, to, status: "accepted", version: b"1" }
+}
+
+/// The record `record` is on.
+pub(crate) fn on(index: &SearchIndex, record: &str) -> Result<Option<String>, crate::SearchIndexError> {
+    Ok(index.indexed_record(record)?.and_then(|indexed| indexed.on_record))
 }
 
 /// What `record` is tied to beside its project, which every record is.

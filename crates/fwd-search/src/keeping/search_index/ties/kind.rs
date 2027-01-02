@@ -51,6 +51,12 @@ impl TieKind {
         TieKind::Mention,
     ];
 
+    /// The kinds of tie by which a message is on a thing: the task and the decision it is about, the message
+    /// that opens its thread, and what a comment concerns, as one on an intention does. A message can be on
+    /// several things so, and carries the ties of the first of them alone (`record.on_record`).
+    pub(in crate::keeping::search_index) const OF_A_MESSAGE_ON_A_THING: [TieKind; 4] =
+        [TieKind::Task, TieKind::Decision, TieKind::Thread, TieKind::Concerns];
+
     /// fwd's word for the field or the kind of relation.
     pub fn word(self) -> &'static str {
         match self {

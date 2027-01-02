@@ -12,13 +12,19 @@ pub(super) enum Address<'a> {
     StartOfAnId(&'a str),
 }
 
+/// Whether `query` holds a word, alone or in a phrase, so that there is something to search for. A
+/// record's address always does, since no one names a record by dashes and underscores alone.
+pub(crate) fn holds_a_word(query: &str) -> bool {
+    word::parts(query).next().is_some()
+}
+
 /// The words of `query` that may be the start of an id, each once, in the query's order: those that a search
 /// looks up as one. An ordinary word of six letters is among them, since an id has letters too, and a word in a
 /// phrase is not.
 ///
 /// A search looks a record up by the id it has. A store that keeps the ids its records had before is read by the
 /// search's caller, who looks for these words there and hands the search what it found, as `formerly`
-/// ([`SearchIndex::candidates_by_words`](crate::SearchIndex::candidates_by_words)).
+/// ([`SearchIndex::search`](crate::SearchIndex::search)).
 pub fn starts_of_ids(query: &str) -> Vec<&str> {
     let mut starts = Vec::new();
     for address in Query::of(query).addresses() {

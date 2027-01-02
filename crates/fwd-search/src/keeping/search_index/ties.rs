@@ -86,11 +86,32 @@ const RECORDS_CARRYING: &str = "
         WHERE record.id != ?1 AND (?2 IS NULL OR record.project = ?2)
     )";
 
+/// The messages that are on a thing, by any of the ties that say so. `?1` is the thing, `?2` to `?5` the
+/// words for those ties.
+const MESSAGES_ON: &str = "SELECT DISTINCT record FROM tie WHERE thing = ?1 AND kind IN (?2, ?3, ?4, ?5)";
+
 impl SearchIndex {
+    /// The messages that are on `thing`: the comments on a task or an intention, the replies in a
+    /// question's thread, whatever else they are on. A deleted comment is among them while its relation to what
+    /// it concerns stands, which does no harm where these are left out of an answer: none has a deleted comment.
+    pub(crate) fn messages_on(&self, thing: &str) -> Result<Vec<String>, SearchIndexError> {
+        let [task, decision, thread, concerns] = TieKind::OF_A_MESSAGE_ON_A_THING.map(TieKind::word);
+        self.reading(|conn| {
+            conn.prepare_cached(MESSAGES_ON)?
+                .query_map([thing, task, decision, thread, concerns], |row| row.get(0))?
+                .collect()
+        })
+    }
+
     /// The things of `record`: its project, its own ties and those of the record it is on, each once for
     /// each way it is attached, by thing. A record is not one of its own things.
     pub fn things_of(&self, record: &str) -> Result<Vec<Tie>, SearchIndexError> {
         self.ties(record, true)
+    }
+
+    /// The ties of `record` itself: neither its project nor what it carries of the record it is on.
+    pub(crate) fn own_ties_of(&self, record: &str) -> Result<Vec<Tie>, SearchIndexError> {
+        self.ties(record, false)
     }
 
     fn ties(&self, record: &str, with_what_it_carries: bool) -> Result<Vec<Tie>, SearchIndexError> {
@@ -131,6 +152,7 @@ mod tests {
         )?;
         let by = ["tie_thing", "named_decision_number", "record_project", "record_on_record"];
         made_up::assert_read_by_index(&scratch, RECORDS_CARRYING, &["tied", "(subquery"], &by)?;
+        made_up::assert_read_by_index(&scratch, MESSAGES_ON, &[], &["tie_thing"])?;
         Ok(())
     }
 
@@ -236,6 +258,30 @@ mod tests {
     }
 
     #[test]
+    fn a_message_is_on_the_question_whose_thread_it_is_in_and_on_the_intention_it_concerns() -> Tested {
+        let mut scratch = made_up::search_index()?;
+        let message = |id: &'static str, task, decision, thread| {
+            let about = About { task, decision, scope: Some("scope-quay"), thread };
+            made_up::about(made_up::comment(id, "Seven were dark"), about)
+        };
+        // fwd gives a reply its question's task and decision.
+        scratch.hand_in(&message("reply", Some("task-a"), Some("decision-a"), Some("question-a")))?;
+        scratch.hand_in(&message("on-an-intention", None, None, None))?;
+        scratch.hand_in_relation(&made_up::relation("relation-a", "concerns", "on-an-intention", "intention-a"))?;
+        scratch.hand_in_relation(&made_up::relation("relation-b", "mention", "on-an-intention", "task-a"))?;
+        for (thing, messages) in [
+            ("task-a", &["reply"][..]),
+            ("decision-a", &["reply"]),
+            ("question-a", &["reply"]),
+            ("intention-a", &["on-an-intention"]),
+            ("scope-quay", &[]),
+        ] {
+            assert_eq!(scratch.messages_on(thing)?, messages, "{thing}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_records_project_is_one_of_its_things_and_is_carried_by_every_record_of_it() -> Tested {
         let mut scratch = made_up::search_index()?;
         scratch.hand_in(&made_up::task("task-a", "Count the lanterns"))?;
@@ -252,6 +298,23 @@ mod tests {
         assert_eq!(scratch.records_carrying(PROJECT, here)?, 2);
         assert_eq!(scratch.records_carrying("project-b", here)?, 0);
         assert_eq!(scratch.records_carrying("project-b", here.widened())?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_record_is_not_one_of_its_own_things() -> Tested {
+        let mut scratch = made_up::search_index()?;
+        // A question about a decision that was ruled in that question's own context: the
+        // question is on the decision, and the decision cites the question.
+        scratch.hand_in(&made_up::decision("decision-7", 7, "Lanterns are counted at dusk"))?;
+        let on_it = About { decision: Some("decision-7"), thread: Some("question-a"), ..About::default() };
+        scratch.hand_in(&made_up::about(made_up::question("question-a", "When are the lanterns counted?"), on_it))?;
+        scratch.hand_in_relation(&made_up::relation("relation-a", "cites", "decision-7", "question-a"))?;
+
+        assert_eq!(made_up::ties_of(&scratch, "question-a")?, [tie("decision-7", TieKind::Decision)]);
+        assert_eq!(made_up::ties_of(&scratch, "decision-7")?, [tie("question-a", TieKind::Cites)]);
+        assert_eq!(scratch.records_carrying("question-a", SearchReach::of(PROJECT))?, 1, "the decision alone");
+        assert_eq!(made_up::on(&scratch, "question-a")?.as_deref(), Some("decision-7"));
         Ok(())
     }
 
