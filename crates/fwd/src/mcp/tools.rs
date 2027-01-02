@@ -456,6 +456,11 @@ mod tests {
         }
     }
 
+    /// The command of `cli` that `words` name.
+    fn command<'c>(cli: &'c clap::Command, words: &str) -> &'c clap::Command {
+        words.split(' ').fold(cli, |command, word| command.find_subcommand(word).expect("a command"))
+    }
+
     /// The first paragraph of the help of the commands on memories and of `session fading`, and of each of
     /// their arguments, holds for a tool as for a command line: what is true of a command line alone stands
     /// in a later paragraph. And what a tool says of it ends where a sentence does.
@@ -471,8 +476,7 @@ mod tests {
             "memory detach",
             "session fading",
         ] {
-            let command =
-                words.split(' ').fold(&cli, |command, word| command.find_subcommand(word).expect("a command"));
+            let command = command(&cli, words);
             let arguments = command.get_arguments().map(|a| (a.get_id().as_str(), a.get_help(), PROPERTY_CHARS));
             for (of, help, max) in std::iter::once(("the command", command.get_about(), TOOL_CHARS)).chain(arguments) {
                 let help = help.map(|h| h.to_string()).unwrap_or_default();
@@ -484,6 +488,65 @@ mod tests {
                 let said = short(help, max);
                 let left_out = first.strip_prefix(&said).expect("the paragraph's start");
                 assert!(["", "."].contains(&left_out) || left_out.starts_with(". "), "`fwd {words}`, {of}: {said}");
+            }
+        }
+    }
+
+    /// A tool says the first paragraph of a help alone, so a sentence moved out of one must stand in the rest:
+    /// those that the commands on memories and `session fading` leave to it, each in the help of the command
+    /// or of the argument it is about.
+    #[test]
+    fn the_full_help_says_what_the_first_paragraphs_leave_to_it() {
+        const FROM_STANDARD_INPUT: &[&str] = &["`-` reads it from standard input."];
+        const IDS_COME_LAST: &[&str] =
+            &["They come last: an id may start with `-`, so every word after the first id is read as another id."];
+        let left_to_it: [(&str, Option<&str>, &[&str]); 12] = [
+            ("memory create", Some("title"), FROM_STANDARD_INPUT),
+            ("memory create", Some("why"), FROM_STANDARD_INPUT),
+            ("memory create", Some("description"), FROM_STANDARD_INPUT),
+            (
+                "memory attach",
+                Some("ids"),
+                &["An id may start with `-`, so every word after the first id is read as another id."],
+            ),
+            ("memory touch", None, &["The memories come last, after --for."]),
+            ("memory touch", Some("occasion"), FROM_STANDARD_INPUT),
+            ("memory touch", Some("ids"), IDS_COME_LAST),
+            (
+                "memory detach",
+                None,
+                &[
+                    "All of them are detached or none, within one project.",
+                    "A person names whom to take them off with --from.",
+                    "The memories come last, after the flags.",
+                ],
+            ),
+            ("memory detach", Some("reason"), FROM_STANDARD_INPUT),
+            ("memory detach", Some("ids"), IDS_COME_LAST),
+            (
+                "session fading",
+                None,
+                &[
+                    "Nothing is hidden or ended for it.",
+                    "The age is some hours more where the last use is a mention, which weighs less than work or a touch and makes no thing stand.",
+                    "With it go the hours of the clock since that use, when the thing was last worked on, touched and mentioned, and how many things of each kind stand, fade and are forgotten.",
+                    "What could not be read is not known, and is counted so.",
+                    "No other command and no page goes by any of it.",
+                    "It writes the active hour that an agent's own run of it opens, where it names no session, and nothing else.",
+                ],
+            ),
+            ("session fading", Some("session"), &["It is named as `fwd session view` takes one."]),
+        ];
+        let cli = crate::Cli::command();
+        for (words, argument, sentences) in left_to_it {
+            let command = command(&cli, words);
+            let full = match argument {
+                None => command.get_long_about(),
+                Some(id) => command.get_arguments().find(|a| a.get_id() == id).expect("its argument").get_long_help(),
+            };
+            let full = full.map(|help| help.to_string()).unwrap_or_default();
+            for sentence in sentences {
+                assert!(full.contains(sentence), "`fwd {words}`, {argument:?}, leaves out {sentence:?}: {full}");
             }
         }
     }
