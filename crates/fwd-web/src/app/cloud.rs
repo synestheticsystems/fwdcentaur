@@ -14,6 +14,9 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use wasm_bindgen_futures::spawn_local;
 
+/// What the page calls its host in a sentence: "the server", which people sign in to.
+pub const HOST_NOUN: &str = "server";
+
 /// The session the page started with, for the header to say who is signed in.
 static SIGNED_IN: OnceLock<PersonSession> = OnceLock::new();
 

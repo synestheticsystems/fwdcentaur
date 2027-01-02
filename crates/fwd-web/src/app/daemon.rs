@@ -6,6 +6,9 @@ use crate::{fmt, session, store};
 use ankurah::EntityId;
 use leptos::prelude::*;
 
+/// What the page calls its host in a sentence: "the daemon".
+pub const HOST_NOUN: &str = "daemon";
+
 /// Boots the page's node, then shows the app, or the card that says why it cannot.
 pub async fn start() {
     match session::boot().await {
