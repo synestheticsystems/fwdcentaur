@@ -254,9 +254,14 @@ const COMMENT: Editor = Editor { placeholder: "comment on this highlight", send:
 /// Posts `text` as `me`'s comment on `anchor`, once the daemon has it.
 fn send_comment(me: EntityId, anchor: EntityId, text: String) -> Sending {
     Box::pin(async move {
-        let mc = MessageContext { anchor_id: Some(anchor), ..Default::default() };
+        let mc = comment_on(anchor);
         session::while_writing(ops::post_message(&graph(), me, &text, MessagePriority::Next, mc)).await
     })
+}
+
+/// What a comment on the highlight `anchor` is on, as its message says it.
+pub fn comment_on(anchor: EntityId) -> MessageContext {
+    MessageContext { anchor_id: Some(anchor), ..Default::default() }
 }
 
 fn open_anchor(id: EntityId) {

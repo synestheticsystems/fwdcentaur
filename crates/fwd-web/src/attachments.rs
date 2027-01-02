@@ -37,8 +37,7 @@
 
 use crate::lozenges::{self, Target};
 use crate::referents::{Mode, Models};
-use crate::thread::opened_in_place::OpenedInPlace;
-use crate::thread::{self, Hooks, Model, ReplyKeeper, RowAt, ThreadState};
+use crate::thread::{self, Hooks, Model, RowAt, ThreadState};
 use crate::{keys, modes, store};
 use ankurah::EntityId;
 use fwd_core::ops;
@@ -139,13 +138,10 @@ fn own_item(target: &web_sys::Element, list: &web_sys::Element) -> Option<web_sy
     None
 }
 
-/// The thing shown beneath the message `message`, opened in place: its embedded mode as a thread
-/// of its own for `me`, whose row leaves out the message's lozenge (the message shows just above
-/// it) and opens its box on demand.
+/// The thing shown beneath the message `message`, opened in place ([`Hooks::opened_in_place`]): its embedded
+/// mode as a thread of its own for `me`, whose row opens its box on demand.
 fn opened(me: EntityId, message: EntityId, id: EntityId, models: Models<Model>) -> AnyView {
-    OpenedInPlace::tell(id);
-    let hooks = Hooks { beneath: Some(message), reply_keeper: ReplyKeeper::given(), ..Hooks::default() };
-    thread::card_row(ThreadState::new(me), id, id, models, hooks)
+    thread::card_row(ThreadState::new(me), id, id, models, Hooks::opened_in_place(id, message))
 }
 
 #[component]

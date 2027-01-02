@@ -39,7 +39,8 @@ pub struct Answer {
 /// What was asked, by whom, and what of the session the search went by.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Asked {
-    /// The query's words as the full-text index was asked for them, in that index's own language.
+    /// The query's words, in the full-text index's own language. A line says by them whether its record holds one, and
+    /// an excerpt is cut around them. The common ones are among them only where the others found nothing.
     pub(crate) words_asked: Option<String>,
     /// The searcher's project, by its id.
     pub project: String,
@@ -157,7 +158,8 @@ pub struct AnswerLine {
     /// What it shares with what the searcher stands on, the rarest first, and last how else an active thing
     /// is tied to it.
     pub shares: Vec<Share>,
-    /// Whether a word of the query is in it, or in a record it covers.
+    /// Whether a word of the query is in it, or in a record it covers. A common word counts only where the others
+    /// found nothing.
     pub holds_a_word: bool,
     /// What the record that placed it is near, of all that leaned the query, when the lean brought that one
     /// nearer than the query alone has it.

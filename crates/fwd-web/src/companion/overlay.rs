@@ -41,8 +41,8 @@ use levels::{PanelLevel, PanelLevels, Words};
 use std::collections::HashMap;
 use thing::Thing;
 
-/// What the panel has open and mounted, which its parts share, and the page beneath for what it says of
-/// words left in it.
+/// What the panel has open and mounted. Its parts share it, and the page beneath asks it which closed things
+/// hold words that were left in them.
 #[derive(Clone, Copy)]
 pub struct Panel {
     /// The things open now, oldest first.

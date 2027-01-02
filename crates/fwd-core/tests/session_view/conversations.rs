@@ -129,7 +129,8 @@ async fn the_view_asked_for_by_a_recorded_conversations_full_name_is_its_session
     let held = session_view::read(&t.alpha, &name, Reader::Identity("tester")).await?;
     let names: Vec<&str> = held.records.holdings.iter().map(|holding| holding.handle.as_str()).collect();
     assert_eq!(names, ["lead-kim"]);
-    assert_eq!(held.document(PAGE).companion, Some(format!("{PAGE}#/sessions/claude-code:{app}")));
+    let alpha = held.records.holdings[0].project.uuid;
+    assert_eq!(held.document(PAGE).companion, Some(format!("{PAGE}?p={alpha}#/sessions/claude-code:{app}")));
     Ok(())
 }
 
@@ -160,9 +161,14 @@ async fn the_view_by_a_full_name_becomes_the_session_somebody_is_bound_under_wit
         });
         (held.document(PAGE).companion.expect("an address"), names, heard.collect::<BTreeSet<_>>())
     };
+    let projects = t.alpha.projects().await?;
+    let alpha = projects.iter().find(|project| project.name == "alpha").expect("alpha").uuid;
+    // The address names alpha, where each is bound, once somebody is.
     let is = |key: &str, names: &[&str], heard: &[&str]| {
         let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
-        (format!("{PAGE}#/sessions/zed9:{key}"), names, heard.iter().map(|id| under(id)).collect::<BTreeSet<_>>())
+        let query = if names.is_empty() { String::new() } else { format!("?p={alpha}") };
+        let address = format!("{PAGE}{query}#/sessions/zed9:{key}");
+        (address, names, heard.iter().map(|id| under(id)).collect::<BTreeSet<_>>())
     };
     let heard = |woke: Option<LiveRead>| match woke {
         Some(LiveRead::SessionPrincipals { subjects, .. }) => Some(subjects),

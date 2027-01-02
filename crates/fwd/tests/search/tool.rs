@@ -286,31 +286,27 @@ async fn a_search_opens_the_hour_of_the_session_whose_agent_it_carries_and_of_no
     let graph = &client.graph;
     task(graph, "Count the lanterns").await?;
     found(&hosted, &["lanterns"], "Count the lanterns").await?;
-    let thread = Thread::top("t-quay");
-    let in_its_shell = || -> Result<()> {
-        let Ran { code, said, .. } = typed_in_the_shell_of(&hosted, &thread, &[])?;
+    assert_eq!(at_work(graph).await?, BTreeSet::new(), "the person's own carries no agent");
+    let in_the_shell_of = |thread: &Thread| -> Result<()> {
+        let Ran { code, said, .. } = typed_in_the_shell_of(&hosted, thread, &[])?;
         assert_eq!(code, Some(0), "{said}");
         Ok(())
     };
-    in_its_shell()?;
-    assert_eq!(
-        at_work(graph).await?,
-        BTreeSet::new(),
-        "the person's, and one in the shell of a thread nobody is bound to"
-    );
-
+    // A thread's shell carries the thread, whoever is bound to it.
+    in_the_shell_of(&Thread::top("t-mole"))?;
     let stamp = [("FWD_CLAUDE_SESSION", "s1"), ("FWD_CLAUDE_AGENT", "main")];
     let Ran { code, said, .. } = Ran::of(search(&hosted, "text", &["lanterns"]).envs(stamp).output()?)?;
     assert_eq!(code, Some(0), "{said}");
     let endpoint = Endpoint::of(&hosted).await?;
     endpoint.searches(&Thread::top("t-new"), json!({"query": "lanterns"})).await?;
-    let unbound = ["claude-code:s1", "codex:t-new"].map(str::to_owned);
+    let unbound = ["claude-code:s1", "codex:t-mole", "codex:t-new"].map(str::to_owned);
     assert_eq!(at_work(graph).await?, BTreeSet::from(unbound), "of whom no principal is known");
 
+    let thread = Thread::top("t-quay");
     agent(graph, "quay-lead", &thread.subject()).await?;
     assert_eq!(Ran::of(search(&hosted, "text", &["lanterns", "--as", "quay-lead"]).output()?)?.code, Some(0));
     assert!(!at_work(graph).await?.contains("codex:t-quay"), "`--as` alone carries no agent");
-    in_its_shell()?;
+    in_the_shell_of(&thread)?;
     assert!(at_work(graph).await?.contains("codex:t-quay"));
     drop((endpoint, client));
     hosted.stop().await

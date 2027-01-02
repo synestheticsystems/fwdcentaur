@@ -151,11 +151,13 @@ fn how_to_name_itself() -> String {
 }
 
 /// The refusal of a command that writes, or that reads or marks the caller's own inbox or reads its
-/// own tasks, from the agent `subject` while no principal of the project is bound to it.
-pub fn unnamed(subject: &str) -> String {
+/// own tasks, from the agent `subject` while no principal of the project is bound to it. It ends with
+/// how the agent names itself: as `its_own_way` has it, where its harness's recognizer words that, else
+/// as an agent of any harness is told.
+pub fn unnamed(subject: &str, its_own_way: Option<String>) -> String {
     format!(
         "this command runs as {}, which has not named itself in this project, and an agent writes, and reads its own inbox and its own tasks, only as itself: {}",
         words(subject),
-        how_to_name_itself()
+        its_own_way.unwrap_or_else(how_to_name_itself)
     )
 }

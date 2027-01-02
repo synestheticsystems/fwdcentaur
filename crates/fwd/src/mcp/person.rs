@@ -71,16 +71,25 @@ impl Hosting for PersonHosting {
 }
 
 #[cfg(test)]
+#[path = "../../tests/common/read_only_tools.rs"]
+mod read_only_tools;
+#[cfg(test)]
+#[path = "../../tests/common/records.rs"]
+mod records;
+
+#[cfg(test)]
 mod tests {
+    use super::read_only_tools::{CallersOwn, MarkedToolArguments};
+    use super::records::{differing, records, Records};
     use super::*;
     use crate::mcp::caller::{Caller, Person};
     use crate::mcp::{Endpoint, NoWake, Operations, Outcome};
     use crate::on_a_worker;
     use ankurah::policy::DEFAULT_CONTEXT;
-    use ankurah_storage_sqlite::SqliteStorageEngine;
+    use ankurah_storage_sqlite::{SqliteConnectionManager, SqliteStorageEngine};
     use fwd_core::model::AgentRole;
-    use fwd_core::{ops, signed_in};
-    use serde_json::{json, Value};
+    use fwd_core::{ops, routing, signed_in};
+    use serde_json::{json, Map, Value};
     use std::sync::Arc;
 
     const PAGE: &str = "https://web.example.com/";
@@ -89,6 +98,7 @@ mod tests {
     /// write it: which principal a call acts as is tested here, and not what a policy lets through.
     struct Garden {
         _folder: tempfile::TempDir,
+        store: bb8::Pool<SqliteConnectionManager>,
         graph: ProjectGraph,
         hosting: PersonHosting,
         operations: Operations,
@@ -97,13 +107,15 @@ mod tests {
     impl Garden {
         async fn new() -> Result<Garden> {
             let folder = tempfile::tempdir()?;
-            let node = fwd_core::durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+            let engine = SqliteStorageEngine::open_in_memory().await?;
+            let store = engine.pool().clone();
+            let node = fwd_core::durable::open(engine).await?;
             let ctx = node.context_async(DEFAULT_CONTEXT).await?;
             let graph = ProjectGraph::ensure(ctx.clone(), Uuid::new_v4(), "garden").await?;
             let paths = Paths { runtime_dir: folder.path().join("run"), data_dir: folder.path().join("data") };
             let hosting = PersonHosting::open(ctx, paths, PAGE.into()).await?;
             let operations = Operations::new(Endpoint::Hosted, Arc::new(NoWake));
-            Ok(Garden { _folder: folder, graph, hosting, operations })
+            Ok(Garden { _folder: folder, store, graph, hosting, operations })
         }
 
         async fn call(&self, caller: &Caller, tool: &str, mut args: Value) -> Outcome {
@@ -114,6 +126,10 @@ mod tests {
         /// What the call answered, for one that is to succeed.
         async fn answer(&self, caller: &Caller, tool: &str, args: Value) -> Value {
             self.call(caller, tool, args).await.result.unwrap_or_else(|why| panic!("{tool}: {why}"))
+        }
+
+        async fn records(&self) -> Result<Records> {
+            Ok(self.store.get().await?.with_connection(|store| Ok(records(store)?)).await?)
         }
     }
 
@@ -222,6 +238,64 @@ mod tests {
         })
     }
 
+    /// Why a tool marked read-only answers a person nothing, by whether they have a principal, where it does so:
+    /// a memory is attached to an agent, and an agent alone has a session.
+    fn refused(tool: &str, arguments: &Map<String, Value>, has_principal: bool) -> Option<&'static str> {
+        match (tool, has_principal) {
+            ("session_fading", true) => Some("no session is known"),
+            ("memory_list", true) if arguments.contains_key("session") => Some("no session is known"),
+            ("session_fading", false) => Some("Entity not found"),
+            ("memory_list" | "memory_show", false) => Some("is no principal of a project the node holds"),
+            _ => None,
+        }
+    }
+
+    /// Each tool the hosted endpoint marks read-only is called by a person who has a principal, with something of
+    /// their own for the tool to find, whose stamp or whose notification would show, and by one who has none,
+    /// whose principal would: whether it answers or refuses them, no record of the store is changed, and none is made but a definition of the
+    /// database's own, an active hour no more than any other, since a person's call is of no agent's session.
+    #[test]
+    fn a_tool_marked_read_only_writes_nothing_for_a_person() -> Result<()> {
+        on_a_worker(async {
+            let garden = Garden::new().await?;
+            let ada = person("ada-record", "ada@example.com", None);
+            let bo = person("bo-record", "bo@example.com", None);
+            let graph = &garden.graph;
+            let lead = ops::add_principal(graph, "gardener", Some(AgentRole::Lead), None, None, None, None).await?;
+            let called_with = MarkedToolArguments::made(graph, "garden", lead).await?;
+            garden.answer(&bo, "task_create", json!({"title": "Plant beans"})).await;
+            let as_bo = signed_in::principal(graph, "bo-record").await?.expect("made by the first write").id();
+            let his = CallersOwn::made(graph, as_bo, lead).await?;
+            // A daemon's routing tells him of these, and no daemon runs here.
+            let asked = routing::plan_for_message(graph, &graph.get(his.asked_of_it).await?).await?;
+            let assigned = routing::plan_for_assignee(graph, &graph.get(his.task).await?, None, Some(lead)).await?;
+            routing::apply(graph, &[asked, assigned].concat()).await?;
+            assert_eq!(ops::inbox(graph, as_bo, true).await?.len(), 2);
+
+            let mut before = garden.records().await?;
+            let ids = called_with.ids();
+            assert!(ids.iter().all(|id| before.contains_key(*id)), "the store is not read: {} records", before.len());
+            let calls = called_with.calls(&garden.operations.tools());
+            for (caller, own) in [(&bo, Some(&his)), (&ada, None)] {
+                for call in &calls {
+                    let (tool, arguments) = (&call.tool, call.arguments(own));
+                    let answer = garden.operations.call(&garden.hosting, caller, tool, &arguments).await.result;
+                    match (refused(tool, &arguments, own.is_some()), answer) {
+                        (None, Ok(answer)) => call.assert_found(&answer, own),
+                        (Some(why), Err(refusal)) => assert!(refusal.contains(why), "{tool}: {refusal}"),
+                        (_, answer) => panic!("{tool} {} answered {answer:?}", json!(arguments)),
+                    }
+                    let after = garden.records().await?;
+                    let wrote = differing(&before, &after);
+                    let what = format!("{tool} {}, marked read-only, wrote these records", json!(arguments));
+                    assert_eq!(wrote, [""; 0], "{what}");
+                    before = after;
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// An inbox asked for by a principal's name is that principal's, for a person who has none too.
     #[tokio::test]
     async fn a_person_with_no_principal_reads_the_inbox_they_name() -> Result<()> {
@@ -266,6 +340,30 @@ mod tests {
         }
         assert!(signed_in::principal(&garden.graph, "ada-record").await?.is_none(), "what was refused made no one");
         Ok(())
+    }
+
+    /// The list of memories and the ages of a session fail for a person who has no principal, and make them
+    /// none; and the ages of a session that the person names are refused.
+    #[test]
+    fn a_person_with_no_principal_is_answered_no_memories_and_no_ages_and_is_made_no_one() -> Result<()> {
+        on_a_worker(async {
+            let garden = Garden::new().await?;
+            let ada = person("ada-record", "ada@example.com", None);
+            let reviewer = Some(AgentRole::Reviewer);
+            ops::add_principal(&garden.graph, "rev-zed", reviewer, None, None, None, Some("zed9:s1/main")).await?;
+            let no_principal = "is no principal of a project the node holds";
+            for (tool, args, why) in [
+                ("memory_list", json!({}), no_principal),
+                ("memory_list", json!({"all": true}), no_principal),
+                ("session_fading", json!({}), "Entity not found"),
+                ("session_fading", json!({"session": "zed9:s1"}), "takes no `session` here"),
+            ] {
+                let failed = garden.call(&ada, tool, args.clone()).await.result.expect_err("no answer");
+                assert!(failed.contains(why), "{tool} {args}: {failed}");
+            }
+            assert!(signed_in::principal(&garden.graph, "ada-record").await?.is_none(), "what failed made her one");
+            Ok(())
+        })
     }
 
     #[tokio::test]

@@ -5,7 +5,7 @@
 //! through each step that it lacks.
 
 use crate::keeping::derived_file::Mark;
-use rusqlite::{Connection, Transaction};
+use rusqlite::{Connection, ErrorCode, Transaction};
 
 /// Marks a SQLite file as fwd's table of vectors ([`Mark`]): the bytes of `fwdv`.
 const APPLICATION_ID: i32 = 0x6677_6476;
@@ -53,8 +53,32 @@ pub(super) enum NotCarriedOver {
     NoStep,
     #[error("it held {before} before and {after} after")]
     NotWhole { before: Counted, after: Counted },
+    /// A statement of a step cannot be run as it is written, whenever it is tried.
     #[error(transparent)]
-    Sqlite(#[from] rusqlite::Error),
+    Statement(rusqlite::Error),
+    /// What stopped it is no step's doing but the file's or the machine's, as a lock, a full disk or damage.
+    #[error(transparent)]
+    Sqlite(rusqlite::Error),
+}
+
+/// The codes that say a statement is wrong are named. Any other is taken for the file's, since nobody is to be told to
+/// delete every vector for what may pass.
+impl From<rusqlite::Error> for NotCarriedOver {
+    fn from(source: rusqlite::Error) -> NotCarriedOver {
+        match source.sqlite_error_code() {
+            Some(
+                ErrorCode::Unknown
+                | ErrorCode::ConstraintViolation
+                | ErrorCode::TypeMismatch
+                | ErrorCode::TooBig
+                | ErrorCode::ApiMisuse
+                | ErrorCode::ParameterOutOfRange,
+            ) => NotCarriedOver::Statement(source),
+            Some(_) => NotCarriedOver::Sqlite(source),
+            // The binding's own, as of a value that is not of the type it is read as.
+            None => NotCarriedOver::Statement(source),
+        }
+    }
 }
 
 /// How much a file holds, which is the same before and after it is carried over.
@@ -158,7 +182,7 @@ mod tests {
     /// What opening `scratch` as `layout` comes to, and nothing else of the open file.
     fn opened_as(scratch: &ScratchTable, layout: &Layout) -> Result<Opening, VectorTableError> {
         let opened = open_as(&scratch.path, &model("counts", 1), OpenedBy::ABuildWithTheModel, layout);
-        opened.map(|file| file.opening)
+        opened.map(|(file, _)| file.opening)
     }
 
     #[test]
@@ -194,6 +218,56 @@ mod tests {
             }
             assert!((scratch.bytes()?, scratch.in_the_file()?) == before, "no byte of the file is changed: {because}");
         }
+        Ok(())
+    }
+
+    /// Finds the disk full, which for SQLite is a file that may have no more pages.
+    fn finds_the_disk_full(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+        adds_a_column(tx)?;
+        let pages: i64 = tx.pragma_query_value(None, "page_count", |row| row.get(0))?;
+        tx.pragma_update_and_check(None, "max_page_count", pages, |_| Ok(()))?;
+        tx.execute_batch("CREATE TABLE next (n BLOB); INSERT INTO next VALUES (zeroblob(1000000))")
+    }
+
+    /// Meets a lock: another connection holds the file to write it, which is the one that carries the file over.
+    fn meets_a_lock(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+        adds_a_column(tx)?;
+        let another = Connection::open(tx.path().expect("a file has a path"))?;
+        another.busy_timeout(std::time::Duration::ZERO)?;
+        another.execute("DELETE FROM made_by", []).map(|_| ())
+    }
+
+    #[test]
+    fn a_full_disk_and_a_lock_that_stop_a_carrying_over_are_told_as_that_and_no_vector_is_to_be_deleted() -> Tested {
+        let stopped_by: [(&'static [Step], &str); 2] =
+            [(&[finds_the_disk_full], "database or disk is full"), (&[meets_a_lock], "database is locked")];
+        for (steps, what) in stopped_by {
+            let scratch = laid_out_by_this_build()?;
+            let before = (scratch.bytes()?, scratch.in_the_file()?);
+            let sentence = opened_as(&scratch, &next(steps)).unwrap_err().to_string();
+            let path = scratch.path.display();
+            assert_eq!(sentence, format!("the table of vectors {path} could not be read or written: {what}"));
+            assert!((scratch.bytes()?, scratch.in_the_file()?) == before, "no byte of the file is changed: {what}");
+        }
+        Ok(())
+    }
+
+    /// Takes the file from its path, as somebody may who tidies the folder. SQLite has it open and goes on.
+    fn is_moved_away_meanwhile(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+        let path = tx.path().expect("a file has a path");
+        std::fs::rename(path, format!("{path}.moved")).expect("the file is there to be moved");
+        adds_a_column(tx)
+    }
+
+    /// The connection by which the table is read opens the file by its path too.
+    #[test]
+    fn once_a_table_was_emptied_its_opening_does_not_fail_and_says_so() -> Tested {
+        let scratch = laid_out_by_this_build()?;
+        let layout = next(&[is_moved_away_meanwhile]);
+        let opened = open_as(&scratch.path, &model("later", 2), OpenedBy::ABuildWithTheModel, &layout);
+        let opening = opened.map(|(file, _)| file.opening)?;
+        let emptied_of = Some(model("counts", 1).fingerprint);
+        assert_eq!(opening, Opening { emptied_of, rows_dropped: 0 });
         Ok(())
     }
 

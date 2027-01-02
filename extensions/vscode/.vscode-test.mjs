@@ -28,9 +28,17 @@ process.env.FWD_DEV_RUNNER_DIR = path.join(T, 'dev-runner');
 // before it exists, no test has run.
 const STARTED = path.join(T, 'suite-started');
 process.env.FWD_SUITE_STARTED = STARTED;
-// Settings a caller's shell may carry that would point `fwd` at another project, principal,
-// scope or daemon binary.
-for (const name of ['FWD_PROJECT', 'FWD_AS', 'FWD_SCOPE', 'FWD_HANDLE', 'FWD_DAEMON_BIN', 'FWD_DEV_ORIGIN']) {
+// What a caller's shell may carry that would change whom or what `fwd` acts for here. The Rust suites
+// take the same names out (crates/fwd/tests/common/environment.rs), and a test there
+// (crates/fwd/tests/tools_run_as_no_agent.rs) fails when one of theirs is missing from this list.
+for (const name of [
+  // Settings that would point `fwd` at another project, principal, scope or daemon binary.
+  'FWD_PROJECT', 'FWD_AS', 'FWD_SCOPE', 'FWD_HANDLE', 'FWD_DAEMON_BIN', 'FWD_DEV_ORIGIN',
+  // What names an agent or its session, in Claude Code or in Codex: a run from an agent's shell must
+  // not be taken for that agent's, which is nobody in the scratch project.
+  'FWD_CLAUDE_SESSION', 'FWD_CLAUDE_AGENT', 'FWD_CLAUDE_APP_SESSION',
+  'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_HOST_SESSION_ID', 'CODEX_SESSION_ID', 'CODEX_THREAD_ID',
+]) {
   delete process.env[name];
 }
 

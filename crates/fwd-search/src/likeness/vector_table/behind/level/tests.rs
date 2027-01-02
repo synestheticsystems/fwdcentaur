@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 /// from the one that was put in its last bit.
 const READ_BACK_WITHIN: f32 = 1e-6;
 
-const NOTHING_TO_DO: Levelled = Levelled::Level { put: 0, changed: 0, taken_out: 0 };
+const NOTHING_TO_DO: Levelled = Levelled::Level { put: 0, changed: 0, taken_out: 0, damaged: 0 };
 
 fn table_of(rows: &[RecordVector]) -> Result<(ScratchTable, VectorTable), Box<dyn Error>> {
     let scratch = ScratchTable::new()?;
@@ -87,7 +87,7 @@ fn each_record_is_handled_once_at_the_most_and_one_that_is_level_not_at_all() ->
     ])?;
     let (_scratch, mut table) = table_of(&[blank, edited.clone(), level, missing?, moved, of_another_kind])?;
 
-    assert_eq!(table.level_index(&mut index)?, Levelled::Level { put: 2, changed: 2, taken_out: 1 });
+    assert_eq!(table.level_index(&mut index)?, Levelled::Level { put: 2, changed: 2, taken_out: 1, damaged: 0 });
     let handled = ["task-edited", "task-missing", "task-moved", "task-of-another-kind", "task-too-many"];
     assert_eq!(records_in(index.written()), handled);
     assert_eq!(by_record(index.held()?), by_record(table.held()?));
@@ -106,7 +106,7 @@ fn more_records_than_are_put_at_once_are_all_put() -> Tested {
     let (_scratch, mut table) = table_of(&rows)?;
     let mut index = SharedIndex::new("counts");
     let levelled = table.level_in_parts_of(3, &mut index)?;
-    assert_eq!(levelled, Levelled::Level { put: 7, changed: 0, taken_out: 0 });
+    assert_eq!(levelled, Levelled::Level { put: 7, changed: 0, taken_out: 0, damaged: 0 });
     let put: Vec<usize> = index
         .written()
         .iter()
@@ -164,13 +164,53 @@ fn an_index_of_another_model_is_refused_and_an_error_of_the_table_is_none_of_the
     Ok(())
 }
 
+/// Damages the numbers of `record` in the file, as a disk may while the table is open. The facts stand.
+fn damage_the_numbers_of(scratch: &ScratchTable, record: &str) -> Tested {
+    let damaged = "UPDATE vector SET numbers = x'00' WHERE record = ?1";
+    assert_eq!(scratch.another_connection()?.execute(damaged, [record])?, 1);
+    Ok(())
+}
+
 #[test]
-fn a_record_whose_numbers_were_damaged_after_the_opening_is_put_without_a_vector() -> Tested {
+fn a_record_whose_numbers_were_damaged_after_the_opening_is_not_put_and_is_counted() -> Tested {
     let (scratch, mut table) = table_of(&[task("task-a", &SOUND)?, task("task-b", &SOUND)?])?;
-    scratch.another_connection()?.execute("UPDATE vector SET numbers = x'00' WHERE record = 'task-a'", [])?;
+    damage_the_numbers_of(&scratch, "task-a")?;
     let mut index = SharedIndex::new("counts");
-    assert_eq!(table.level_index(&mut index)?, Levelled::Level { put: 2, changed: 0, taken_out: 0 });
-    assert_eq!(index.records(), [("task-a".to_owned(), false), ("task-b".to_owned(), true)]);
+    assert_eq!(table.level_index(&mut index)?, Levelled::Level { put: 1, changed: 0, taken_out: 0, damaged: 1 });
+    assert_eq!(index.records(), [("task-b".to_owned(), true)]);
+    Ok(())
+}
+
+#[test]
+fn a_vector_that_was_made_again_for_a_damaged_row_of_the_same_text_gets_into_the_index() -> Tested {
+    let rows = [task("task-a", &SOUND)?, task("task-b", &SOUND)?];
+    let (scratch, mut table) = table_of(&rows)?;
+    damage_the_numbers_of(&scratch, "task-a")?;
+    let mut index = SharedIndex::new("counts");
+    assert!(matches!(table.level_index(&mut index)?, Levelled::Level { .. }));
+
+    // The next opening drops the row, and the record gets its vector while no index stands behind the table.
+    drop(table);
+    let mut table = scratch.open(&model("counts", 1));
+    assert_eq!(table.opening().map_err(|why| why.to_string())?.rows_dropped, 1);
+    table.put(&rows[..1])?;
+    let mut index = index.opened_anew();
+    assert_eq!(table.level_index(&mut index)?, Levelled::Level { put: 1, changed: 0, taken_out: 0, damaged: 0 });
+    assert_eq!(index.records(), [("task-a".to_owned(), true), ("task-b".to_owned(), true)]);
+    Ok(())
+}
+
+#[test]
+fn an_older_vector_of_a_record_whose_numbers_are_damaged_is_taken_out_of_the_index() -> Tested {
+    let row = task("task-a", &SOUND)?;
+    let older = but(&row, |facts| {
+        (facts.text_hash, facts.project) = (TextHash([4; 32]), "project-b".to_owned());
+    });
+    let (scratch, mut table) = table_of(&[row])?;
+    damage_the_numbers_of(&scratch, "task-a")?;
+    let mut index = index_of(&[older])?;
+    assert_eq!(table.level_index(&mut index)?, Levelled::Level { put: 0, changed: 0, taken_out: 0, damaged: 1 });
+    assert_eq!(index.records(), [], "the table has no vector of it, and it may have left the project");
     Ok(())
 }
 
@@ -203,7 +243,7 @@ fn no_search_gets_to_an_index_that_is_brought_back_before_it_is_level_and_the_ol
     assert_may_not_be_asked(&asks, "once the old one is gone")?;
     let mut new = old.opened_anew();
     assert_may_not_be_asked(&asks, "once it is opened anew")?;
-    assert_eq!(table.level_index(&mut new)?, Levelled::Level { put: 1, changed: 0, taken_out: 0 });
+    assert_eq!(table.level_index(&mut new)?, Levelled::Level { put: 1, changed: 0, taken_out: 0, damaged: 0 });
     assert_may_not_be_asked(&asks, "once it is level")?;
     new.prepare()?;
     assert_may_not_be_asked(&asks, "once it is prepared")?;

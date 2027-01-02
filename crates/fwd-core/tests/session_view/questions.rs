@@ -4,6 +4,7 @@
 //! it is about, as the row carries it and as a view that stands follows it through each of its
 //! changes; and the records its text cites, named and never shown by id.
 
+use super::ages::in_utc;
 use super::relation_of_a_word::make_relation;
 use super::*;
 use ankurah_commons::property::Timestamp;
@@ -13,7 +14,7 @@ use fwd_core::ops::Amend;
 use fwd_core::project::Paths;
 use fwd_core::project_graph::ProjectRecord;
 use fwd_core::question_priority;
-use fwd_core::session_view::{Freshness, ListKind};
+use fwd_core::session_view::{Freshness, ListKind, RowAge};
 use fwd_core::task_move::{self, Destination, MoveLock};
 use fwd_core::working_set::Holder;
 
@@ -123,11 +124,11 @@ async fn a_question_asked_of_no_one_stands_among_the_active_tasks_of_the_session
     Ok(())
 }
 
-/// A question's row is dated by when it was last touched, and is as fresh as that makes it. Asked
-/// long ago and standing as it was asked, it is dated by the tag that says it was asked, and is
-/// old. Its text edited, it is dated by `touched`, the last of its tags, at the edit, and is fresh
-/// again, and the tag that says it was asked gives no time, so that the asking is not dated by the
-/// edit.
+/// A question's row is dated by when it was last touched, and its age is counted from then. Asked 25 active
+/// hours ago and standing as it was asked, it is dated by the tag that says it was asked, is 25 active hours
+/// old from that moment, and so is old. Its text edited, it is dated by `touched`, the last of its tags, at the
+/// edit, and is 0 active hours old from there, and so is fresh again; and the tag that says it was asked gives
+/// no time, so that the asking is not dated by the edit.
 #[tokio::test]
 async fn a_question_edited_since_it_was_asked_is_dated_by_the_edit_and_is_fresh_again() -> Result<()> {
     let t = two().await?;
@@ -139,26 +140,30 @@ async fn a_question_edited_since_it_was_asked_is_dated_by_the_edit_and_is_fresh_
     let placement: PlacementView = t.alpha.get(question).await?;
     trx.edit_part::<Created>(&placement).await?.created()?.set(&Timestamp::from_unix_millis(asked))?;
     trx.commit().await?;
-    // The tags of the question's row, each with the time it gives.
-    let tags = || async {
-        let json = view(&t.alpha, Reader::Identity("tester")).await?;
-        let tags = rows(&json, "waits_on_you")[0]["tags"].as_array().cloned().unwrap_or_default();
-        let dated = |tag: &Value| (tag["text"].as_str().map(str::to_string), tag["at"].as_str().map(str::to_string));
-        anyhow::Ok(tags.iter().map(dated).collect::<Vec<_>>())
+    for hour in 1..=25 {
+        opens_an_hour(&t.alpha, "claude-code:s1/main", asked + hour * HOUR).await?;
+    }
+    // The tags of the question's row, each with the time it gives, and its age.
+    let row = || async {
+        let document = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?.document(PAGE);
+        let row = document.section(ListKind::WaitsOnYou).expect("it waits").records[0].clone();
+        let tags: Vec<_> = row.tags.into_iter().map(|tag| (tag.text, tag.at)).collect();
+        anyhow::Ok((tags, row.age.expect("its age")))
     };
-    assert_eq!(tags().await?, [(Some("asked".to_string()), Some(asked_at.to_string()))]);
-    assert_eq!(Freshness::since(asked), Freshness::Old);
+    let (tags, age) = row().await?;
+    assert_eq!(tags, [("asked".to_string(), Some(asked_at.to_string()))]);
+    assert_eq!(age, RowAge { active_hours: 25, last_use: asked_at.to_string() });
+    assert_eq!(Freshness::of_age(age.active_hours), Freshness::Old);
 
     ops::edit_message(&t.alpha, t.lead, question, "Is the backoff doubled, or capped at two seconds?").await?;
-    let edited = t.alpha.component_of::<EditedView>(&placement).await?.expect("an edit says when it was made");
-    let edited = edited.edited()?.unix_millis();
-    let [asking, touched] = &tags().await?[..] else {
-        panic!("the tag that says it was asked, then when it was touched")
-    };
-    assert_eq!(asking, &(Some("asked".to_string()), None), "the asking is not dated by the edit");
-    assert_eq!(touched.0.as_deref(), Some(session_view::TOUCHED));
-    assert!(touched.1.as_deref() > Some(asked_at), "its edit, after its asking: {touched:?}");
-    assert_eq!(Freshness::since(edited), Freshness::Fresh);
+    let placement: PlacementView = t.alpha.get(question).await?;
+    let edited = t.alpha.component_of::<EditedView>(&placement).await?.expect("edited").edited()?.unix_millis();
+    let edited_at = in_utc(edited)?;
+    let (tags, age) = row().await?;
+    let touched = (session_view::TOUCHED.to_string(), Some(edited_at.clone()));
+    assert_eq!(tags, [("asked".to_string(), None), touched], "the asking is not dated by the edit");
+    assert_eq!(age, RowAge { active_hours: 0, last_use: edited_at });
+    assert_eq!(Freshness::of_age(age.active_hours), Freshness::Fresh);
     Ok(())
 }
 

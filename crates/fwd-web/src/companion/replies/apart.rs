@@ -46,12 +46,12 @@ pub fn RepliesApart(doc: Signal<Option<Document>>, panel: Panel) -> impl IntoVie
 
 /// The replies that stand beside the Answer of `question`.
 #[component]
-pub fn BesideAnswer(question: EntityId) -> impl IntoView {
+pub fn RepliesBesideAnswer(question: EntityId) -> impl IntoView {
     let replies = expect_context::<RwSignal<Replies>>();
     let beside = Memo::new(move |_| replies.with(|r| r.beside_answer(question)));
     view! {
         <For each=move || beside.get() key=|reply| *reply children=|reply| {
-            view! { <ReplyBeside reply=reply writing=is_writing()/> }
+            view! { <ReplyBesideBox reply=reply writing=is_writing()/> }
         }/>
     }
 }
@@ -70,9 +70,10 @@ fn ReplyApart(reply: SentReply, writing: Signal<bool>) -> impl IntoView {
 }
 
 /// The reply `reply`, beside the box it was sent from ([`kept_reply`]): the Answer of its question, whose row names
-/// that and has its "open", or a box in the panel, where that is open.
+/// that and has its "open", or a box of the thing open in the panel, or above what that shows where the box is not
+/// drawn.
 #[component]
-pub(super) fn ReplyBeside(reply: SentReply, writing: Signal<bool>) -> impl IntoView {
+pub(super) fn ReplyBesideBox(reply: SentReply, writing: Signal<bool>) -> impl IntoView {
     kept_reply(reply, writing, |_, became, words, choices| {
         view! {
             <article class="reply-apart reply-beside" role="status">
@@ -210,8 +211,10 @@ fn apart_article(named: NamedBy, became: AnyView, words: String, choices: AnyVie
 mod tests {
     use super::*;
     use crate::companion::this_page::tests::{id, page};
-    use crate::session::PageWrites;
+    use crate::session::{counted_as_writing, PageWrites};
     use anyhow::anyhow;
+    use futures::channel::oneshot;
+    use futures::FutureExt;
 
     /// What stands apart as typed says so, with its question, its words, the ways to copy and to dismiss
     /// them, and "open"; it cannot be sent from there.
@@ -307,7 +310,7 @@ mod tests {
             replies.end(reply, Err(anyhow!("nothing was sent")));
             provide_context(RwSignal::new(replies));
             provide_context(Connected(Signal::stored(true)));
-            view! { <BesideAnswer question=id(1)/> }.to_html()
+            view! { <RepliesBesideAnswer question=id(1)/> }.to_html()
         });
         let at = |said: &str| html.find(said).unwrap_or_else(|| panic!("no `{said}`: {html}"));
         let order = ["nothing was sent", "The bottom one.", ">Send again", ">Copy", ">Dismiss"].map(at);
@@ -315,13 +318,26 @@ mod tests {
         assert!(!html.contains("The top one.") && !html.contains("atlas") && !html.contains(">open<"), "{html}");
     }
 
-    /// What stands apart asks the page's count of its writes, whichever view made one.
+    /// "Send again" reads the message it answers, and then writes: the page is writing from the press until the
+    /// write has ended, the read included, and not before or after. What stands apart asks the page's one count,
+    /// whichever view made the write.
     #[test]
-    fn a_write_of_the_page_is_under_way_until_it_has_ended() {
-        let writes = PageWrites::hold();
+    fn the_page_is_writing_from_the_read_before_a_reply_is_written_until_the_write_has_ended() {
+        let _writes = PageWrites::hold();
         Owner::new().with(|| {
             let writing = is_writing();
-            assert!(writes.during_one(|| writing.get()) && !writing.get());
+            let (read, is_read) = oneshot::channel::<()>();
+            let (write, is_written) = oneshot::channel::<()>();
+            let mut sending = Box::pin(counted_as_writing(async {
+                is_read.await?;
+                counted_as_writing(async { Ok(is_written.await?) }).await
+            }));
+            assert!(!writing.get(), "before");
+            assert!(sending.as_mut().now_or_never().is_none() && writing.get(), "during the read");
+            read.send(()).unwrap();
+            assert!(sending.as_mut().now_or_never().is_none() && writing.get(), "during the write");
+            write.send(()).unwrap();
+            assert!(sending.now_or_never().is_some_and(|ended| ended.is_ok()) && !writing.get(), "after");
         });
     }
 

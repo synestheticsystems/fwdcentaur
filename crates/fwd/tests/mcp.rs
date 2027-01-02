@@ -2,7 +2,8 @@
 //! rmcp's Streamable HTTP client, against a scratch daemon of each test's own: the lead's and an
 //! implementer's work through it, each call attributed to the thread whose metadata it carries, and
 //! the same refusals the CLI gives, which the tests compare with the CLI's own where they can; and the
-//! active hour that a thread's first call opens for its session.
+//! active hour that a thread's first call of an hour opens for its session, the one record of fwd's that
+//! a tool marked read-only may write.
 
 #[path = "common/clock.rs"]
 mod clock;
@@ -12,7 +13,16 @@ mod codex_thread;
 #[path = "common/environment.rs"]
 mod environment;
 
-use anyhow::{anyhow, Result};
+#[path = "mcp/memories.rs"]
+mod memories;
+
+#[path = "common/read_only_tools.rs"]
+mod read_only_tools;
+
+#[path = "common/records.rs"]
+mod records;
+
+use anyhow::{anyhow, Context, Result};
 use clock::early_in_an_hour;
 use codex_thread::{meta, Thread};
 use fwd_core::anchoring::git;
@@ -20,10 +30,13 @@ use fwd_core::daemon::{self, Autostart};
 use fwd_core::model::{ActiveHourView, AgentRole, PrincipalView};
 use fwd_core::ops;
 use fwd_core::project::{NamedProject, Paths};
+use read_only_tools::{CallersOwn, MarkedToolArguments, COMMENT};
+use records::{differing, records};
 use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorCode, RequestMetaObject};
 use rmcp::service::{RunningService, ServiceError};
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::{RoleClient, ServiceExt};
+use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use std::process::Command;
@@ -945,5 +958,86 @@ async fn a_threads_first_call_of_an_hour_opens_it_for_its_session() -> Result<()
     let spawned = Thread::spawned("019f2d3a-0000-7000-8000-0000000000c2", &lead);
     ok(&client, &spawned, "task_create", json!({"title": "Retry on disconnect"})).await?;
     assert_eq!(sessions().await?, [format!("codex:{}", lead.session)]);
+    Ok(())
+}
+
+/// Each tool the daemon marks read-only is called by a thread that has a principal, with something of its own
+/// for the tool to find, whose stamp or whose notification would show, and by one that has none, whose principal
+/// would: each time by a session that has run nothing in the hour, and then by the same one again. No record of
+/// the store is changed, and beside a definition of the database's own one alone is made: the present hour as an
+/// active one of the calling thread's session, by the first call and not the second, and by what the endpoint
+/// answers of itself not even that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_marked_read_only_writes_nothing_but_its_sessions_active_hour() -> Result<()> {
+    let s = Scratch::new()?;
+    let client = s.client().await?;
+    let (project, paths) = s.project()?;
+    let joined = daemon::ensure_daemon(&paths, &project, Autostart::Never).await?;
+    let graph = &joined.graph;
+    let person = ops::principals(graph).await?.first().ok_or_else(|| anyhow!("no one made the project"))?.id();
+    let called_with = MarkedToolArguments::made(graph, "mcp", person).await?;
+    let calls = called_with.calls(&client.list_all_tools().await?);
+
+    // Made from here and not by their threads, whose first calls are still to come.
+    let mut callers = Vec::new();
+    for n in 0..calls.len() {
+        let named = Thread::top(&format!("019f2d3a-0000-7000-8000-0000000f{n:04}"));
+        let role = Some(AgentRole::Implementer);
+        let handle = format!("impl-{n}");
+        let id = ops::add_principal(graph, &handle, role, None, None, None, Some(&named.subject())).await?;
+        let unnamed = Thread::top(&format!("019f2d3a-0000-7000-8000-0000000e{n:04}"));
+        callers.push([(named, Some(CallersOwn::made(graph, id, person).await?)), (unnamed, None)]);
+    }
+    // The daemon writes the notifications these are owed, and is done once the last of them stands: two to each
+    // thread, and to the person one of each question asked of them.
+    let told = async || {
+        let mut told = vec![ops::inbox(graph, person, true).await?.len()];
+        for own in callers.iter().flatten().filter_map(|(_, own)| own.as_ref()) {
+            told.push(ops::inbox(graph, own.principal, true).await?.len());
+        }
+        Ok(json!(told))
+    };
+    let owed = json!([vec![calls.len()], vec![2; calls.len()]].concat());
+    until(told, |told| *told == owed).await?;
+    // And it takes what was made into its search index, the comment after the task it is on. The index is files
+    // beside the store, none of whose writes is one of a record.
+    let searched = async || Ok(json!(s.output(&["search", COMMENT, "--kind", "comment"])?.unwrap_or_else(|why| why)));
+    until(searched, |answer| answer.as_str().is_some_and(|lines| lines.contains(COMMENT))).await?;
+
+    let store = Connection::open(paths.store_path())?;
+    let mut before = records(&store)?;
+    assert!(
+        called_with.ids().iter().all(|id| before.contains_key(*id)),
+        "the store is not read: {} records",
+        before.len()
+    );
+    for (call, callers) in calls.iter().zip(&callers) {
+        let tool = &call.tool;
+        early_in_an_hour();
+        for (thread, own) in callers {
+            let arguments = call.arguments(own.as_ref());
+            for first in [true, false] {
+                let params = CallToolRequestParams::new(tool.clone()).with_arguments(arguments.clone());
+                let answer = client.call_tool(with_meta(params, thread.meta())).await?;
+                assert_ne!(answer.is_error, Some(true), "{tool} was refused: {:?}", answer.structured_content);
+                call.assert_found(&answer.structured_content.unwrap_or_default(), own.as_ref());
+                let after = records(&store)?;
+                let wrote = differing(&before, &after);
+                let what = format!("{tool} {}, marked read-only, wrote {wrote:?}", json!(arguments));
+                if first && !["project_list", "whoami", "help"].contains(&tool.as_str()) {
+                    let [hour] = wrote[..] else { panic!("{what}, and not its session's active hour alone") };
+                    assert!(!before.contains_key(hour), "{what}, which stood before");
+                    let hour: ActiveHourView = graph.get(hour.parse()?).await.with_context(|| what.clone())?;
+                    let now = fwd_core::now_ms();
+                    assert_eq!(hour.session()?, format!("codex:{}", thread.session), "{what}");
+                    assert_eq!(hour.hour()?, now - now.rem_euclid(3_600_000), "{what}");
+                    assert_eq!(hour.project()?.id(), graph.project().id(), "{what}");
+                } else {
+                    assert_eq!(wrote, [""; 0], "{what}");
+                }
+                before = after;
+            }
+        }
+    }
     Ok(())
 }

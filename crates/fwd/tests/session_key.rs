@@ -363,6 +363,28 @@ fn an_unbound_agent_is_told_what_fwd_knows_of_its_session() -> Result<()> {
     Ok(())
 }
 
+/// An agent whose principal retired in beta is told in alpha, where it has none, how it comes to hold work
+/// there by what fwd knows of its session, and then of beta's: in a session the app keys to name itself, and
+/// where the app's record does not list its conversation yet to wait.
+#[test]
+fn an_agent_retired_in_another_project_is_told_what_fwd_knows_of_its_session() -> Result<()> {
+    let s = Scratch::new()?;
+    let beta = s.alpha.with_file_name("beta");
+    s.app_lists(C1, &[])?;
+    let itself = "in any project; name yourself with `fwd principal add <name> --role <role>`; @impl-kept in beta";
+    let waits =
+        format!("in any project; this conversation runs inside the desktop session {X}, whose agents fwd knows");
+    for (conversation, name, first) in [(C1, "impl-kept", itself), (C2, "impl-new", waits.as_str())] {
+        let env = stamped(conversation, "main");
+        s.json(&beta, &env, &["principal", "add", name, "--role", "implementer"])?;
+        s.json(&beta, &env, &["principal", "retire", name])?;
+        let said = s.text(&s.alpha, &env, &["context", "--format", "text"])?;
+        let back = format!("; @{name} in beta is retired, and comes back with `fwd --project 'beta' principal add {name} --role implementer`, run as it\n");
+        assert!(said.contains(first) && said.ends_with(&back), "{said}");
+    }
+    Ok(())
+}
+
 /// `fwd context --session` says the same of a session no principal is bound to whether it is named
 /// by its key or by one of its conversations, alone or with its issuer, and names it by its key.
 #[test]

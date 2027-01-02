@@ -137,6 +137,24 @@ fn the_view_has_each_section_once_for_the_whole_session_what_waits_on_the_person
     Ok(())
 }
 
+/// The address of the session's page names the project the session works in: beta, where its own thread
+/// has a task, and not alpha, where that thread is bound too and holds nothing, though alpha comes first by
+/// name.
+#[test]
+fn the_address_of_the_sessions_page_names_the_project_the_session_works_in() -> Result<()> {
+    let s = Scratch::new()?;
+    for project in [&s.alpha, &s.beta] {
+        s.json(project, Some("main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
+    }
+    let task = s.made(&s.beta, None, &["task", "create", "Cap the backoff"])?;
+    s.json(&s.beta, None, &["task", "assign", &task, "lead-sam"])?;
+
+    let view = s.view()?;
+    let page = view["page"].as_str().ok_or_else(|| anyhow!("no page in {view}"))?;
+    assert_eq!(view["companion"], format!("{page}?p={}#/sessions/{SESSION}", s.project_id(&s.beta)?));
+    Ok(())
+}
+
 /// An implementer whose job ends before its work is merged puts its task on hold for the merge and
 /// retires, as its skill tells it to. The person's view of the session keeps the task, under On
 /// Hold with its reason and the implementer's name, until the lead, the work merged, marks the task

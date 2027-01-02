@@ -98,8 +98,8 @@ pub(super) fn in_the_session(command: App) -> App {
     App { session_key: Some(Key { id: "s1".into(), origin: Origin::App }), ..command }
 }
 
-/// `command` typed in the shell of the Codex thread `thread` of the session `t-quay`, where it does not carry the thread:
-/// a name was given to act as, or no principal at work is bound to the thread in the project.
+/// `command` typed in the shell of the Codex thread `thread` of the session `t-quay`. It carries the thread where it is
+/// [`stamped`] with it, which is where no name was given to act as.
 pub(super) fn in_the_shell_of(command: App, thread: &str) -> Result<App> {
     Ok(App { codex_thread: Some(codex::ISSUER.agent("t-quay", thread)?), ..command })
 }

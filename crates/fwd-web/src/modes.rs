@@ -13,7 +13,6 @@
 //! decision panels and a highlight's page are the full mode.
 
 use crate::referents::{Mode, Models, Registry};
-use crate::thread::opened_in_place::OpenedInPlace;
 use crate::thread::{self, Hooks, Model, ReplyKeeper, RowAt, ThreadState};
 use crate::{anchor_row, anchors, decision_row, decisions, fmt, lozenges, message_row, person, scope_row, session};
 use crate::{empty, store, task_row, tasks};
@@ -158,11 +157,11 @@ pub fn draw_beneath(
             let models = models.clone();
             (move || {
                 session::acting().get().map(|p| {
-                    if beneath.is_some() {
-                        OpenedInPlace::tell(id);
-                    }
-                    let (reply_box, reply_keeper) = (Some(Signal::derive(|| true)), ReplyKeeper::given());
-                    let hooks = Hooks { reply_box, reply_keeper, beneath, ..Hooks::default() };
+                    let hooks = match beneath {
+                        Some(above) => Hooks::opened_in_place(id, above),
+                        None => Hooks { reply_keeper: ReplyKeeper::given(), ..Hooks::default() },
+                    };
+                    let hooks = Hooks { reply_box: Some(Signal::derive(|| true)), ..hooks };
                     thread::card_row(ThreadState::new(p.id()), id, id, models.clone(), hooks)
                 })
             })

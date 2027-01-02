@@ -33,7 +33,7 @@ pub(super) fn own_thread(in_project: u8) -> SessionPrincipal {
 }
 
 /// A subagent's principal `id(n)`, in the project `in_project`; `id(30)` is `impl-sam` ([`held`]).
-fn subagent(n: u8, in_project: u8) -> SessionPrincipal {
+pub(super) fn subagent(n: u8, in_project: u8) -> SessionPrincipal {
     SessionPrincipal { id: id(n), project: project(in_project), own_thread: false }
 }
 

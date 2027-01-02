@@ -18,9 +18,27 @@ pub struct FoundByWords {
     pub candidates: Vec<Candidate>,
     /// Whether more records hold its words than the bounds let be brought forward.
     pub more_match: bool,
-    /// The words that were asked, in the full-text index's own language, and none for a query without one.
-    /// Where the query was asked twice, it is as it was asked last.
+    /// The query's words, in the full-text index's own language, and none for a query without one. Its common words
+    /// are among them where the others found nothing. They were then asked for too, or were not because likeness
+    /// brought records, which may hold one all the same.
     pub(crate) words_asked: Option<String>,
+}
+
+/// What the words of a query find before its common words have been asked for.
+pub(crate) struct FoundByRarerWords {
+    pub(crate) found: FoundByWords,
+    /// The query with its common words, where they may still be asked for: it has some, and nothing was found without
+    /// them.
+    with_common: Option<String>,
+}
+
+impl FoundByRarerWords {
+    /// What was found, where the common words are not asked for since records were found in another way.
+    pub(crate) fn with_common_words_unasked(self) -> FoundByWords {
+        let FoundByRarerWords { mut found, with_common } = self;
+        found.words_asked = with_common.or(found.words_asked);
+        found
+    }
 }
 
 /// The records of `kinds` that hold a word of the query, the best first: `bm25` scores a record
@@ -63,6 +81,20 @@ impl SearchIndex {
         formerly: &[(&str, &str)],
         bounds: CandidateBounds<'_>,
     ) -> Result<FoundByWords, SearchIndexError> {
+        self.reading_one_state(|| {
+            let by_rarer_words = self.candidates_by_rarer_words(query, formerly, bounds)?;
+            self.or_by_common_words(by_rarer_words, bounds)
+        })
+    }
+
+    /// The first step of [`Self::candidates_by_words`], which asks for no common word. Whoever finds records in
+    /// another way too looks there before the second, [`Self::or_by_common_words`].
+    pub(crate) fn candidates_by_rarer_words(
+        &self,
+        query: &str,
+        formerly: &[(&str, &str)],
+        bounds: CandidateBounds<'_>,
+    ) -> Result<FoundByRarerWords, SearchIndexError> {
         let query = Query::of(query);
         self.reading(|conn| {
             let (mut looked_up, mut naming) = (Vec::<LookedUp>::new(), Vec::new());
@@ -83,22 +115,34 @@ impl SearchIndex {
                 is_common(conn, word, half)
             };
             let WordsToAsk { without_common, with_common } = query.words_to_ask(&naming, is_common)?;
-            let ask = |words: &Option<String>| match words {
-                Some(words) => holding_one_of(conn, words, bounds, &looked_up),
-                None => Ok((Vec::new(), false)),
+            let (candidates, more_match) = match &without_common {
+                Some(words) => holding_one_of(conn, words, bounds, &looked_up)?,
+                None => (Vec::new(), false),
             };
-            let mut words_asked = without_common;
-            let (mut candidates, mut more_match) = ask(&words_asked)?;
-            // Common words are left out to keep noise down, which must never be why nothing is found. Whether
-            // anything was is known only here, within the bounds. A record that the query names is found, and what
-            // holds a common word would be noise after it. Its name is never common, however many records hold it.
+            // Whether anything was found is known only here, within the bounds. A record that the query names is
+            // found, and what holds a common word would be noise after it. Its name is never common, however many
+            // records hold it.
             let nothing_found = candidates.is_empty() && !lookup::one_is_of(conn, &looked_up, bounds.kinds)?;
-            if nothing_found && with_common.is_some() {
-                words_asked = with_common;
-                (candidates, more_match) = ask(&words_asked)?;
-            }
-            Ok(FoundByWords { looked_up, candidates, more_match, words_asked })
+            let found = FoundByWords { looked_up, candidates, more_match, words_asked: without_common };
+            Ok(FoundByRarerWords { found, with_common: with_common.filter(|_| nothing_found) })
         })
+    }
+
+    /// The second step: asks the query again with its common words, where it has some and found nothing without them.
+    /// They are left out to keep noise down, which must never be why nothing is found. So where something was found in
+    /// another way, this step is not taken ([`FoundByRarerWords::with_common_words_unasked`]).
+    pub(crate) fn or_by_common_words(
+        &self,
+        by_rarer_words: FoundByRarerWords,
+        bounds: CandidateBounds<'_>,
+    ) -> Result<FoundByWords, SearchIndexError> {
+        let FoundByRarerWords { mut found, with_common } = by_rarer_words;
+        if let Some(words) = with_common {
+            (found.candidates, found.more_match) =
+                self.reading(|conn| holding_one_of(conn, &words, bounds, &found.looked_up))?;
+            found.words_asked = Some(words);
+        }
+        Ok(found)
     }
 
     /// Which of `records` hold one of `words_asked`, however far down the list of candidates they would

@@ -52,6 +52,30 @@ jobs:
       - run: cargo build --workspace
       - run: bash scripts/smoke-roles.sh   # the fixed roles through the CLI against a scratch workspace; checks the served UI
       - run: bash scripts/check-no-order-by.sh   # no read carries an ORDER BY, which in the browser's storage engine leaves out a record that lacks the property
+  # The embedding model's crate, which the rust job compiles empty: what runs the model is behind the
+  # crate's own feature. It runs on a Mac's graphics processor, so it is built on macOS alone. The
+  # model's files are not here, so the tests that need them are ignored.
+  search-model:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      # The toolchain rust-toolchain.toml pins, read from the file as the rust job reads it.
+      - id: pin
+        run: echo "channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.pin.outputs.channel }}
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # No build of the whole workspace compiles what runs the model: each library that the feature brings is asked
+      # for by its name, and `tokenizers` by its version too, since the lock holds two of them.
+      - run: |
+          for library in candle-core candle-metal-kernels candle-nn fastembed memmap2 tokenizers@1.0.0; do
+            bash scripts/check-not-in-the-everyday-build.sh "$library" fwd-search-qwen3 model
+          done
+      - run: cargo clippy -p fwd-search-qwen3 --features model --all-targets -- -D warnings
+      - run: cargo test -p fwd-search-qwen3 --features model
   # The vector index's crate with its database, which the rust job compiles empty: all of it is behind the
   # crate's own feature `edge`. The tests are two steps, because they answer two questions.
   #
@@ -100,7 +124,7 @@ jobs:
       # It keeps a cache for each job and each system.
       - uses: Swatinem/rust-cache@v2
       - name: No everyday build holds the database
-        run: bash scripts/check-no-vector-database.sh
+        run: bash scripts/check-not-in-the-everyday-build.sh qdrant-edge fwd-search-edge edge
       - run: cargo clippy --locked -p fwd-search-edge --features edge --all-targets -- -D warnings
       - run: cargo test --locked -p fwd-search-edge --features edge
       - run: cargo test --locked -p fwd -p fwd-core -p fwd-search -p fwd-search-edge --features fwd-search-edge/edge --no-fail-fast

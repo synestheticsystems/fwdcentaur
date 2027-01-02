@@ -5,7 +5,7 @@
 
 use crate::App;
 use anyhow::Result;
-use fwd_core::subject::{self, Session};
+use fwd_core::subject::Session;
 use fwd_core::working_set::active::{self, ActiveFor, ActiveKind, ActiveWork, HowActive};
 use fwd_search::search::searcher::{self, ActiveThing, ComesBy, Searcher};
 use fwd_search::SearchedKind;
@@ -47,8 +47,8 @@ struct Active {
 /// anything in a search.
 pub(super) async fn who_searches(app: &App) -> Result<WhoSearches> {
     let graph = app.graph();
-    let (agent, session) = (agent_who_searches(app).await?, app.unstamped_session());
-    let (work, name) = match whom(app, agent.as_ref(), session.as_ref()) {
+    let session = app.unstamped_session();
+    let (work, name) = match whom(app, session.as_ref()) {
         Some((whose, name)) => {
             let work = active::read(graph, whose).await?;
             // A command says which session it runs in, so that is known also where no agent of it is bound anywhere.
@@ -77,44 +77,25 @@ pub(super) async fn who_searches(app: &App) -> Result<WhoSearches> {
     })
 }
 
-/// An agent as a search goes by it.
-struct AgentWhoSearches {
-    subject: String,
-    /// The name of the principal bound to it in the project, a retired one's too, and none where none is.
-    name: Option<String>,
-}
-
-/// The agent that searches: the one the command carries, or the Codex thread in whose shell it was typed where the
-/// person only stands in, since no principal at work is bound to the thread in the project. It is that thread's search
-/// all the same, as it is when the thread calls the tool.
-async fn agent_who_searches(app: &App) -> Result<Option<AgentWhoSearches>> {
-    if let Some(subject) = app.subject.clone() {
-        return Ok(Some(AgentWhoSearches { subject, name: app.acting.map(|_| app.me_handle.clone()) }));
-    }
-    let Some(thread) = app.codex_thread.as_ref().filter(|_| app.person_stands_in) else { return Ok(None) };
-    let subject = thread.to_string();
-    let bound = subject::principal_of(app.graph(), &subject).await?;
-    Ok(Some(AgentWhoSearches { subject, name: bound.map(|principal| principal.handle()).transpose()? }))
-}
-
-/// Whom what is active is read for, and the name of the searcher where it is known, `agent` being the one that searches
-/// ([`agent_who_searches`]) and `session` the one that a command without an agent's stamp runs in. None for a command of
-/// which neither an agent, a principal nor a session is known.
+/// Whom what is active is read for, and the name of the searcher where it is known, `session` being the one that a
+/// command without an agent's stamp runs in. None for a command of which neither an agent, a principal nor a session is
+/// known.
+///
+/// A command that carries an agent is that agent's search, by the name of the principal bound to it in the project, a
+/// retired one's too, and by none where none is, as it is when a thread calls the tool.
 ///
 /// What the person has in hand would bias the search of an agent of theirs. So a command that acts as no one is never
 /// taken for its `me`, which is the person then, or nobody at all. And where the person only stands in for a caller
-/// that nothing names, an agent or a session that is known comes before them, since an agent of it may be the one that
-/// asks.
-fn whom<'a>(
-    app: &'a App,
-    agent: Option<&'a AgentWhoSearches>,
-    session: Option<&'a Session>,
-) -> Option<(ActiveFor<'a>, Option<&'a str>)> {
-    let named = app.acting.filter(|_| !(app.person_stands_in && (agent.is_some() || session.is_some())));
-    match (agent, named) {
-        (Some(agent), _) => Some((ActiveFor::Agent(&agent.subject), agent.name.as_deref())),
-        (None, Some(principal)) => Some((ActiveFor::Principal(principal), Some(&app.me_handle))),
-        (None, None) => session.map(|session| (ActiveFor::Session(session), None)),
+/// that nothing names, a session that is known comes before them, since an agent of it may be the one that asks.
+fn whom<'a>(app: &'a App, session: Option<&'a Session>) -> Option<(ActiveFor<'a>, Option<&'a str>)> {
+    let name = || app.me_handle.as_str();
+    if let Some(agent) = &app.subject {
+        return Some((ActiveFor::Agent(agent), app.acting.map(|_| name())));
+    }
+    match (app.acting, session) {
+        (Some(_), Some(session)) if app.person_stands_in => Some((ActiveFor::Session(session), None)),
+        (Some(principal), _) => Some((ActiveFor::Principal(principal), Some(name()))),
+        (None, session) => session.map(|session| (ActiveFor::Session(session), None)),
     }
 }
 
