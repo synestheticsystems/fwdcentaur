@@ -52,6 +52,58 @@ jobs:
       - run: cargo build --workspace
       - run: bash scripts/smoke-roles.sh   # the fixed roles through the CLI against a scratch workspace; checks the served UI
       - run: bash scripts/check-no-order-by.sh   # no read carries an ORDER BY, which in the browser's storage engine leaves out a record that lacks the property
+  # The vector index's crate with its database, which the rust job compiles empty: all of it is behind the
+  # crate's own feature `edge`. The tests are two steps, because they answer two questions.
+  #
+  # The crate's own tests come first and alone. They show that the database builds, links and runs on this
+  # machine, whatever comes of fwd's.
+  #
+  # fwd's own tests come after them, in one build with the database, and show that they pass with the
+  # features it turns on in crates that fwd uses already. Those reach whatever is built beside it: a map of
+  # serde_json keeps the order it was filled in, and a lock of parking_lot keeps books on who waits for
+  # whom. A program that holds the index has them too. The step goes on past a failure, so that one run
+  # names every test that does not bear them.
+  #
+  # The packages are named one by one, and never `--workspace`. Cargo joins features over all that one
+  # command builds, and the two tools for the store's format (crates/fwd-store-convert-0-10 and
+  # crates/fwd-store-judge-0-10) go by the sorted order of a JSON map. No program holds them and the index
+  # both, and the rust job tests them without the database.
+  search-index:
+    strategy:
+      # Each machine shows something of its own, so neither ends the other's run.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    # A guard against a test that waits for good. The rust job takes up to an hour, and this one runs the same
+    # tests of fwd and compiles more than 150 crates beyond those, so it has the same two hours.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      # The toolchain rust-toolchain.toml pins, read from the file as the rust job reads it.
+      - id: pin
+        run: echo "channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.pin.outputs.channel }}
+          components: clippy
+      # The database has code of its own for each kind of processor, so what this run proves depends on the
+      # machine. The run on Linux is the one that shows it on x86_64, and fails on anything else.
+      - name: Which machine this is
+        run: |
+          uname -m
+          rustc -vV
+          if [ "$RUNNER_OS" = Linux ]; then
+            grep -m 1 '^flags' /proc/cpuinfo
+            test "$(uname -m)" = x86_64
+          fi
+      # It keeps a cache for each job and each system.
+      - uses: Swatinem/rust-cache@v2
+      - name: No everyday build holds the database
+        run: bash scripts/check-no-vector-database.sh
+      - run: cargo clippy --locked -p fwd-search-edge --features edge --all-targets -- -D warnings
+      - run: cargo test --locked -p fwd-search-edge --features edge
+      - run: cargo test --locked -p fwd -p fwd-core -p fwd-search -p fwd-search-edge --features fwd-search-edge/edge --no-fail-fast
   # The script that switches a machine's fwd over (scripts/cutover.py), on stand-in programs and
   # scratch folders. It exchanges two folders by a call that macOS alone has, so elsewhere its tests
   # are skipped, and say so.
