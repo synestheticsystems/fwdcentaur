@@ -13,15 +13,16 @@
 
 use crate::session::{self, graph};
 use fwd_core::live_read::{Listening, LiveRead};
+use fwd_core::project_graph::ProjectGraph;
 use fwd_core::session_view::{self, Document, Held, Reader};
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 use send_wrapper::SendWrapper;
 use std::cell::RefCell;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use wasm_bindgen_futures::spawn_local;
 
 /// The wait before a read that failed is tried again, doubled after each failure up to
 /// [`MAX_RETRY_MS`].
@@ -34,6 +35,8 @@ const MAX_RETRY_MS: i32 = 30_000;
 pub struct Follow(Rc<State>);
 
 struct State {
+    /// What the view is read from.
+    graph: ProjectGraph,
     session: String,
     /// The principal the page acts as, by its id, which names the person the view is read for.
     reader: String,
@@ -66,10 +69,16 @@ impl Follow {
     /// as: the first read starts at once.
     pub fn start(session: String) -> Follow {
         let reader = session::me().map(|me| me.to_base64()).unwrap_or_default();
+        Follow::on(graph(), session, reader, session::page_address())
+    }
+
+    /// Follows the view of `session` in `graph` for the principal `reader`, as the page at `page` does.
+    pub(super) fn on(graph: ProjectGraph, session: String, reader: String, page: String) -> Follow {
         let state = State {
+            graph,
             session,
             reader,
-            page: session::page_address(),
+            page,
             shown: ArcRwSignal::new(None),
             count: ArcRwSignal::new(ReadCount::default()),
             inner: RefCell::new(Inner { reads: Reads::default(), listening: BTreeMap::new(), stopped: false }),
@@ -130,7 +139,7 @@ impl Follow {
                 count.started += 1;
                 count.started
             });
-            let read = session_view::read(&graph(), &self.0.session, Reader::Named(&self.0.reader)).await;
+            let read = session_view::read(&self.0.graph, &self.0.session, Reader::Named(&self.0.reader)).await;
             if self.0.inner.borrow().stopped {
                 return;
             }
@@ -169,7 +178,7 @@ impl Follow {
         inner.listening.retain(|read, _| wanted.contains(read));
         for read in wanted {
             if let Entry::Vacant(vacant) = inner.listening.entry(read) {
-                let opened = vacant.key().listen(&graph(), self.listener())?;
+                let opened = vacant.key().listen(&self.0.graph, self.listener())?;
                 vacant.insert(opened);
             }
         }
