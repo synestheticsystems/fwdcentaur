@@ -6,7 +6,7 @@
 //!
 //! The database links near vectors in a graph, and a search walks the links. What is put waits outside the graph until
 //! the next building, and every search compares with all that waits. Whether a search may be answered yet, whether it
-//! compares with a whole set or walks (`vector_index/question.rs`), and when the database is asked to build, is decided
+//! compares with a whole set or walks (`vector_index/in_reach.rs`), and when the database is asked to build, is decided
 //! here by counts of this module's own (`vector_index/held.rs`), since the database says neither how many wait nor,
 //! exactly, how many vectors most sets hold.
 //!

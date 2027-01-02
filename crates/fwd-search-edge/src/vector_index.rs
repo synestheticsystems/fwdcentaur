@@ -29,7 +29,7 @@ use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 mod asking;
 mod filling;
 mod held;
-pub(crate) mod question;
+mod in_reach;
 
 pub use asking::AskedIndex;
 pub use filling::FilledIndex;

@@ -1,11 +1,10 @@
 //! How a set is asked for, read from the question alone. What the database makes of it is asked in `asking/tests.rs`.
 
 use super::*;
+use crate::database::settings::Walk;
 use crate::database::store::Building;
-use crate::made_up::{a_row, a_vector, bounds, without_a_vector, NUMBERS};
+use crate::made_up::{a_row, bounds, without_a_vector};
 use fwd_core::search_contract::modules::vector_index::RecordVector;
-use qdrant_edge::external::serde_json::{json, to_value};
-use std::error::Error;
 use SearchedKind::{Comment, Decision, Task};
 
 const HERE: &str = "project-a";
@@ -155,41 +154,4 @@ fn no_more_are_asked_for_than_a_list_may_hold() {
         let within = CandidateBounds { at_most, ..bounds(None, EVERY_KIND) };
         assert_eq!(InReach::of(&held, &within, &[]).question.map(|question| question.at_most), Some(asked_for));
     }
-}
-
-#[test]
-fn the_database_is_asked_just_what_the_question_says() -> Result<(), Box<dyn Error>> {
-    let to = a_vector(NUMBERS, 0).ok_or("it has numbers")?;
-    let (project, kind) = (json!({"key": "project", "match": {"value": HERE}}), "kind");
-    let any = |fact: &str, values: &[&str]| json!({"key": fact, "match": {"any": values}});
-    for (by, without, how, filter) in [
-        (By::Nothing, vec![], How::ComparedWhole, json!(null)),
-        (By::Nothing, vec![7], How::ComparedWhole, json!({"must_not": [{"has_id": [7]}]})),
-        (
-            By::ProjectAndKind(vec!["project-a/task".to_owned(), "project-a/scope".to_owned()]),
-            vec![7],
-            How::ComparedWhole,
-            json!({"must": [any("project_and_kind", &["project-a/task", "project-a/scope"])], "must_not": [{"has_id": [7]}]}),
-        ),
-        (By::Project(HERE), vec![], PLAIN, json!({"must": [project]})),
-        (By::Kinds(vec![Task, Comment]), vec![], LOOKING_PAST, json!({"must": [any(kind, &["task", "comment"])]})),
-        (
-            By::ProjectThenKinds(HERE, vec![Task]),
-            vec![],
-            LOOKING_PAST,
-            json!({"must": [project, any(kind, &["task"])]}),
-        ),
-    ] {
-        let request = Question { by, without, how, at_most: 9 }.request(&to)?;
-        assert_eq!((to_value(&request.filter)?, request.limit), (filter, 9));
-        let params = request.params.ok_or("it says how")?;
-        assert_eq!(params.exact, how == How::ComparedWhole);
-        let looks_past = params.acorn.map(|acorn| (acorn.enable, acorn.max_selectivity.map(|share| share.0)));
-        let expected = match how {
-            How::ComparedWhole => (None, None),
-            How::Walked(walk) => (Some(walk.width), walk.looks_past.then_some((true, Some(1.0)))),
-        };
-        assert_eq!((params.hnsw_ef, looks_past), expected);
-    }
-    Ok(())
 }

@@ -4,8 +4,8 @@
 //! made and closed, damaged in one file, and opened here by the database's own call.
 
 use super::*;
+use crate::database::question::{By, How};
 use crate::made_up::{a_vector, opened_in, tasks, MadeUpFolder, NUMBERS};
-use crate::vector_index::question::{By, How};
 use fwd_core::search_contract::modules::vector_index::FillVectorIndex;
 use std::error::Error;
 use std::fs;

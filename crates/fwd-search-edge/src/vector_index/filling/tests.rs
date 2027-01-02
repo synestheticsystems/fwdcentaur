@@ -1,8 +1,8 @@
 use super::*;
 use crate::database::facts::project_and_kind;
+use crate::database::question::{By, How, Question};
 use crate::made_up::{a_row, opened_in, tasks, without_a_vector, MadeUpFolder};
 use crate::opening::{open_anew, Opened};
-use crate::vector_index::question::{By, How, Question};
 use std::error::Error;
 
 #[cfg(debug_assertions)]

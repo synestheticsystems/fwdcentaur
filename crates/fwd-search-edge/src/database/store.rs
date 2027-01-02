@@ -10,11 +10,11 @@
 //! it has ended.
 
 use crate::database::facts;
+use crate::database::question::Question;
 use crate::database::reason;
 use crate::database::settings;
 #[cfg(debug_assertions)]
 use crate::database::staged::{self, Place};
-use crate::vector_index::question::Question;
 use fwd_core::search_contract::bounds::SearchedKind;
 use fwd_core::search_contract::modules::vector::Vector;
 use fwd_core::search_contract::modules::vector_index::{NotGiven, VectorFacts, VectorIndexError};
