@@ -15,7 +15,8 @@
 //! Likeness brings records forward too. An embedding model turns the opening of a record's text into
 //! a vector, and a vector index says which vectors are nearest to a query's. Each is a module of
 //! another crate, which this one knows by the contract it keeps (`fwd_core::search_contract`), and each is
-//! held by one process. One piece of logic keeps the two indexes level with the store
+//! held by one process. So whatever needs a vector is done there (`likeness::nearest_records`), and a search, which may
+//! run in any, asks for it once and gets ids. One piece of logic keeps the two indexes level with the store
 //! (`keeping::filling`).
 //!
 //! fwd's index is this machine's list of projects (`fwd_core::project::Index`), so the one here is the

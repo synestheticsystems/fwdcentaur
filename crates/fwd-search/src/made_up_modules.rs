@@ -11,6 +11,17 @@ use fwd_core::search_contract::modules::vector_index::{
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
+/// Tasks that two queries order alike at first: the query is of lanterns, and the tasks are of lanterns and of
+/// one other thing. Which of the others a session works on decides which of them are near its work.
+pub(crate) const LANTERNS_AND: [(&str, &str); 6] = [
+    ("lantern", "lantern"),
+    ("lantern-sail", "lantern sail sail"),
+    ("lantern-rope", "lantern rope rope"),
+    ("work-sail", "sail sail sail lantern"),
+    ("work-rope", "rope rope rope lantern"),
+    ("oil", "oil"),
+];
+
 /// The words a [`CountsWords`] knows, one for each number it gives.
 const KNOWN: [&str; 8] = ["lantern", "quay", "sail", "rope", "net", "oil", "crate", "dusk"];
 
@@ -133,6 +144,15 @@ impl ComparesAll {
             is_broken: Cell::new(false),
             breaks_after: Cell::new(None),
         }
+    }
+
+    /// One that holds the vector of a task for each of `tasks`, an id and a title.
+    pub(crate) fn holding(tasks: &[(&str, &str)]) -> Result<ComparesAll, Box<dyn std::error::Error>> {
+        let vectors = ComparesAll::new("counts");
+        for (id, title) in tasks {
+            vectors.hold(id, SearchedKind::Task, counted(title))?;
+        }
+        Ok(vectors)
     }
 
     /// Holds a vector of `numbers` for `record`, of the project the tests are in, and may be asked for it.
