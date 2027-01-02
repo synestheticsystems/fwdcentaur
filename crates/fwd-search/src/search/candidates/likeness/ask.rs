@@ -26,7 +26,7 @@ pub(super) fn of(
         query: query.to_owned(),
         project: searcher.project.to_owned(),
         every_project: options.every_project,
-        kinds: options.kinds.to_vec(),
+        kinds: options.kinds_each_once(),
         at_most: options.candidates,
         left_out: the_first(MOST_LEFT_OUT, looked_up.iter().map(|up| up.record.as_str())),
         lean: options.lean,
@@ -53,6 +53,7 @@ mod tests {
     use super::*;
     use crate::search::made_up::{by_number, holds, lead};
     use crate::search::searcher::{ActiveThing, ComesBy};
+    use crate::SearchedKind;
 
     /// `count` ids that begin with `start`, in the order of the ids.
     fn ids(start: &str, count: usize) -> Vec<String> {
@@ -85,6 +86,15 @@ mod tests {
         assert_eq!(ask.lean_toward, [&["scope-quay".to_owned()][..], &mine, &waited_for[..49]].concat());
         let held_then_on_it = [&mine[..], &["scope-quay".to_owned()], &on_it[..949]].concat();
         assert_eq!(ask.left_out_of_the_leaning, held_then_on_it);
+    }
+
+    #[test]
+    fn a_kind_that_a_caller_chose_twice_is_named_once() {
+        let kinds = [SearchedKind::Scope, SearchedKind::Task, SearchedKind::Scope];
+        let options = SearchOptions { kinds: &kinds, ..SearchOptions::default() };
+        let ask = of("lantern", &lead(&[], &[]), &options, &[], &HashSet::new());
+        assert_eq!(ask.kinds, [SearchedKind::Task, SearchedKind::Scope]);
+        assert_eq!(ask.check(), Ok(()));
     }
 
     #[test]

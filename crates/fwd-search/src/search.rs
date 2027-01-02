@@ -158,11 +158,15 @@ impl SearchOptions<'_> {
         Ok(())
     }
 
+    /// The kinds it asks for, each once. Its caller may have chosen one twice.
+    fn kinds_each_once(&self) -> Vec<SearchedKind> {
+        SearchedKind::ALL.into_iter().filter(|kind| self.kinds.contains(kind)).collect()
+    }
+
     /// The kinds it is narrowed to, each once, and nothing when it asks for them all.
     fn narrowed_to(&self) -> Vec<SearchedKind> {
-        let (asked_for, others): (Vec<_>, Vec<_>) =
-            SearchedKind::ALL.into_iter().partition(|kind| self.kinds.contains(kind));
-        if others.is_empty() {
+        let asked_for = self.kinds_each_once();
+        if asked_for.len() == SearchedKind::ALL.len() {
             Vec::new()
         } else {
             asked_for
