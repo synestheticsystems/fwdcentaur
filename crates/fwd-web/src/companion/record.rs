@@ -227,8 +227,7 @@ fn Tags(tags: Signal<Vec<Shown>>) -> impl IntoView {
 /// `tag` among a row's tags, with what joins it to the next where it is `joined`: the word for a
 /// priority, for the eye alone, since a screen reader has it from the row's mark; the agent's name,
 /// or how many agents a memory is attached to, in a small muted lozenge, and on hover how the row is
-/// theirs, in the document's words; or a tag's words and, in the place of the last that dates the row, the
-/// row's age.
+/// theirs, in the document's words; or a tag's words, the row's age, or the one and then the other.
 fn view_of_tag(tag: &Shown, joined: bool) -> impl IntoView {
     // A line the tags are broken over ends with the dot and never begins with it.
     const JOIN: &str = "\u{a0}· ";
@@ -311,7 +310,7 @@ enum Shown {
     /// Whose row it is: the agent, or how many a memory is attached to.
     Agent(RowAgent),
     /// A tag of the document's: its words, unless the heading or the age says them, and the row's age,
-    /// where it stands in this tag's place.
+    /// where it stands in this tag's place; or the age by itself, after the tags, where none gives a time.
     Tag { text: Option<String>, age: Option<ShownAge> },
 }
 
@@ -323,10 +322,11 @@ enum Shown {
 /// Then the document's tags, less what the section's heading says already and what an age says by
 /// itself: under Waiting On You, that a question waits on the person; under Active Tasks and under
 /// Backlog, a task's usual state there, in progress and open; and of the tag that says when a row was
-/// last touched, its words. The row's age is one, whatever its tags date, and stands once, in the place
-/// of the last that gives a time; `day_and_time` gives the words for the moment it is counted from. A tag left
-/// with neither words nor the age, as in a row whose age is not known, is not shown, so that no tag
-/// before it is joined to nothing.
+/// last touched, its words. The row's age is one, whatever its tags date, and stands once: in the place
+/// of the last that gives a time, or after them all where none gives one, so that no age the document
+/// gives is left out. `day_and_time` gives the words for the moment it is counted from. A tag left with
+/// neither words nor the age, as in a row whose age is not known, is not shown, so that no tag before it
+/// is joined to nothing.
 fn shown_tags(section: ListKind, row: &Row, day_and_time: impl Fn(&str) -> Option<String>) -> Vec<Shown> {
     let usual = match (section, row.kind) {
         (ListKind::ActiveTasks, RowKind::Task) => Some(status_words(TaskStatus::InProgress)),
@@ -337,20 +337,22 @@ fn shown_tags(section: ListKind, row: &Row, day_and_time: impl Fn(&str) -> Optio
     // what the mark means.
     let priority = row.priority.map(|priority| Shown::Priority(fmt::question_priority_label(priority)));
     let last_dated = row.tags.iter().rposition(|tag| tag.at.is_some());
-    let age = row.age.as_ref().map(|age| ShownAge::of(age, day_and_time));
-    let tags = row
+    let mut age = row.age.as_ref().map(|age| ShownAge::of(age, day_and_time));
+    let tags: Vec<Shown> = row
         .tags
         .iter()
         .enumerate()
         .filter(|(_, tag)| usual.as_ref() != Some(&tag.text) || tag.at.is_some())
         .map(|(place, tag): (usize, &Tag)| {
             let waits_on_you = section == ListKind::WaitsOnYou && tag.tone == Some(Tone::Attention);
-            let age_alone = waits_on_you || (tag.at.is_some() && tag.text == TOUCHED);
-            let age = age.clone().filter(|_| last_dated == Some(place));
-            Shown::Tag { text: (!age_alone).then(|| tag.text.clone()), age }
+            let words_left_out = waits_on_you || (tag.at.is_some() && tag.text == TOUCHED);
+            let text = (!words_left_out).then(|| tag.text.clone());
+            Shown::Tag { text, age: age.take_if(|_| last_dated == Some(place)) }
         })
-        .filter(|shown| *shown != Shown::Tag { text: None, age: None });
-    priority.into_iter().chain(row.agent.clone().map(Shown::Agent)).chain(tags).collect()
+        .filter(|shown| *shown != Shown::Tag { text: None, age: None })
+        .collect();
+    let undated = age.map(|age| Shown::Tag { text: None, age: Some(age) });
+    priority.into_iter().chain(row.agent.clone().map(Shown::Agent)).chain(tags).chain(undated).collect()
 }
 
 #[cfg(test)]
@@ -580,6 +582,22 @@ mod tests {
         let on_hover = "Last used 2026-11-15T09:30:00Z. 6 active hours of the session have begun since.";
         assert!(html.contains(&format!("title=\"{on_hover}\" class=\"fresh\">6 active h</time>")), "{html}");
         assert_eq!(html.matches("<time").count(), 1, "{html}");
+    }
+
+    /// An age that no tag of its row dates is drawn all the same, once: after the tags the row shows, and by
+    /// itself in a row with none.
+    #[test]
+    fn an_age_that_no_tag_dates_stands_once_after_the_rows_last_tag() {
+        let asked = tag("asked", Some(Tone::Attention), None);
+        let (in_beta, age) = (shown(Some("in beta"), false), shown(None, true));
+        for (tags, expected) in
+            [(vec![asked, tag("in beta", None, None)], vec![in_beta, age.clone()]), (Vec::new(), vec![age])]
+        {
+            let question = row(RowKind::Ask, tags);
+            assert_eq!(tags_shown_in(ListKind::WaitsOnYou, &question), expected);
+            let html = tags_drawn_in(ListKind::WaitsOnYou, &question);
+            assert_eq!(html.matches(">6 active h</time>").count(), 1, "{html}");
+        }
     }
 
     /// A row whose age is not known is drawn with no age and in no tone, and never as old: a tag keeps its
