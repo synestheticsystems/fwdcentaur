@@ -71,6 +71,7 @@ mod tests {
     use crate::mcp::{Endpoint, NoWake, Operations, Outcome};
     use ankurah::policy::DEFAULT_CONTEXT;
     use ankurah_storage_sqlite::SqliteStorageEngine;
+    use fwd_core::model::AgentRole;
     use fwd_core::{ops, signed_in};
     use serde_json::{json, Value};
     use std::sync::Arc;
@@ -201,6 +202,25 @@ mod tests {
         let nobody = garden.call(&ada, "inbox", json!({"for": "nobody"})).await;
         assert!(nobody.result.is_err_and(|why| why.contains("nobody")));
         assert!(signed_in::principal(&garden.graph, "ada-record").await?.is_none());
+        Ok(())
+    }
+
+    /// Whether or not an agent is bound to the session it names: the refusal says nothing of that.
+    #[tokio::test]
+    async fn a_person_names_no_session_to_context() -> Result<()> {
+        let garden = Garden::new().await?;
+        let (ada, bo) = (person("ada-record", "ada@example.com", None), person("bo-record", "bo@example.com", None));
+        garden.answer(&bo, "task_create", json!({"title": "Plant beans"})).await;
+        let reviewer = Some(AgentRole::Reviewer);
+        ops::add_principal(&garden.graph, "rev-zed", reviewer, None, None, None, Some("zed9:s1/main")).await?;
+        for caller in [&ada, &bo] {
+            for session in ["s1", "zed9:s1", "s2"] {
+                let named = garden.call(caller, "context", json!({"session": session})).await;
+                let refused = "`context` takes no `session` here, where it reads what you hold yourself";
+                assert_eq!(named.result, Err(refused.to_string()), "{session}");
+            }
+        }
+        assert!(signed_in::principal(&garden.graph, "ada-record").await?.is_none(), "what was refused made no one");
         Ok(())
     }
 

@@ -20,20 +20,43 @@ pub(super) const HELP: &str = "help";
 /// here when any call of it makes a principal: `context` too, though with `session` it only reads.
 const CALLER_READS: &[&str] = &["inbox", "inbox pop", "context", "task next", "task list"];
 
-/// The commands that write only when given an argument, and the argument, which the hosted endpoint
-/// leaves out, so that there they only read: a tool is annotated one way for all its calls, and a
-/// person claims a task with `task_start` instead of `task_next`'s `claim`.
-const READS_ONLY_FOR_PEOPLE: &[(&str, &str)] = &[("task next", "claim")];
-
-/// The argument the hosted endpoint leaves out of the command `words`, when it leaves one out.
-pub(super) fn left_out_for_people(words: &str) -> Option<&'static str> {
-    READS_ONLY_FOR_PEOPLE.iter().find(|(command, _)| *command == words).map(|(_, argument)| *argument)
+/// An argument that the daemon's tool takes and the hosted endpoint's does not.
+pub(super) struct LeftOutForPeople {
+    /// The command of the tool, by its words.
+    words: &'static str,
+    pub(super) argument: &'static str,
+    /// What the tool does there without it, which a call that gives it is refused with.
+    pub(super) instead: &'static str,
 }
 
-/// Whether the command `words` writes, as the CLI counts writes.
-fn writes(words: &str) -> bool {
-    crate::JOINING.iter().any(|(line, w)| *line == words && *w != crate::Writes::No)
-        || crate::WRITES_TOO.contains(&words)
+/// What the hosted endpoint leaves out:
+///
+/// - `task_next`'s `claim`, the one argument with which it writes, so that there it only reads: a tool
+///   is annotated one way for all its calls, and a person claims a task with `task_start`;
+/// - `context`'s `session`: what a person may read of another's session is the hosted node's policy's to
+///   say, and the endpoint offers no such read before the policy says it.
+const LEFT_OUT_FOR_PEOPLE: &[LeftOutForPeople] = &[
+    LeftOutForPeople { words: "task next", argument: "claim", instead: "it only reads; claim a task with task_start" },
+    LeftOutForPeople { words: "context", argument: "session", instead: "it reads what you hold yourself" },
+];
+
+/// What `endpoint` leaves out of the tool of the command `words`, when it leaves an argument out.
+pub(super) fn left_out_for_people(endpoint: Endpoint, words: &str) -> Option<&'static LeftOutForPeople> {
+    match endpoint {
+        Endpoint::Daemon => None,
+        Endpoint::Hosted => LEFT_OUT_FOR_PEOPLE.iter().find(|left_out| left_out.words == words),
+    }
+}
+
+/// Whether a call of the command `words` may write, as the CLI counts writes, where its tool takes every
+/// argument but `left_out`.
+fn writes(words: &str, left_out: Option<&str>) -> bool {
+    let joins = |writes: &crate::Writes| match writes {
+        crate::Writes::Yes => true,
+        crate::Writes::No => false,
+        crate::Writes::With(argument) => left_out != Some(argument),
+    };
+    crate::JOINING.iter().any(|(line, writes)| *line == words && joins(writes)) || crate::WRITES_TOO.contains(&words)
 }
 
 /// Every tool, as `tools/list` gives it: the three of the endpoint's own, which describe the caller
@@ -49,7 +72,7 @@ pub(super) fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
         Endpoint::Hosted => (
             "Your projects in fwd, by name and id. Every other tool but whoami and help takes one as `project`, and an optional `scope` (a scope's id or its first six characters or more; none without it). Makes no principal.",
             "Who you are to fwd: the signed-in person, and given a project your principal there, or the one your first write there would make. Every call acts as you, from the sign-in; no tool takes an actor. Makes no principal.",
-            "--as, --format, file arguments, context's --timeout, inbox pop's --hook-event and task next's --claim",
+            "--as, --format, file arguments, context's --timeout and --session, inbox pop's --hook-event and task next's --claim",
         ),
     };
     let mut out = vec![
@@ -88,16 +111,12 @@ pub(super) fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
         // the caller's. Only a read-only tool is annotated, which is all the annotation says: a write keeps
         // MCP's defaults (not read-only, possibly destructive), claiming nothing it cannot keep.
         let mut schema = spec.schema.clone();
-        let writes = match (endpoint, left_out_for_people(spec.words)) {
-            (Endpoint::Daemon, _) => writes(spec.words) || CALLER_READS.contains(&spec.words),
-            (Endpoint::Hosted, Some(argument)) => {
-                if let Some(Value::Object(properties)) = schema.get_mut("properties") {
-                    properties.remove(argument);
-                }
-                false
-            }
-            (Endpoint::Hosted, None) => writes(spec.words),
-        };
+        let left_out = left_out_for_people(endpoint, spec.words).map(|left_out| left_out.argument);
+        if let (Some(argument), Some(Value::Object(properties))) = (left_out, schema.get_mut("properties")) {
+            properties.remove(argument);
+        }
+        let writes =
+            writes(spec.words, left_out) || (endpoint == Endpoint::Daemon && CALLER_READS.contains(&spec.words));
         let tool = Tool::new(spec.name.clone(), spec.description.clone(), object(Value::Object(schema)));
         out.push(if writes { tool } else { tool.with_annotations(ToolAnnotations::new().read_only(true)) });
     }
@@ -178,15 +197,17 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_hosted_catalog_offers_task_next_without_its_claim() {
-        let takes_claim = |endpoint: Endpoint| {
+    fn the_hosted_catalog_offers_task_next_without_its_claim_and_context_without_its_session() {
+        let taking = |endpoint: Endpoint, argument: &str| {
             catalog(&tools::specs(), endpoint)
                 .iter()
-                .filter(|t| t.input_schema["properties"].as_object().is_some_and(|p| p.contains_key("claim")))
+                .filter(|t| t.input_schema["properties"].as_object().is_some_and(|p| p.contains_key(argument)))
                 .map(|t| t.name.to_string())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(takes_claim(Endpoint::Daemon), ["task_next"]);
-        assert!(takes_claim(Endpoint::Hosted).is_empty());
+        for (argument, tool) in [("claim", "task_next"), ("session", "context")] {
+            assert_eq!(taking(Endpoint::Daemon, argument), [tool]);
+            assert!(taking(Endpoint::Hosted, argument).is_empty(), "{argument}");
+        }
     }
 }
