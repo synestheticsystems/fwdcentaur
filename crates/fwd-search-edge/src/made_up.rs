@@ -12,12 +12,11 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-#[cfg(debug_assertions)]
 use std::time::Duration;
 use tempfile::TempDir;
 
-/// For how long a thread may take to come to a place where it is held, or to give an answer.
-#[cfg(debug_assertions)]
+/// For how long a thread may take to come to a place where it is held, or to give an answer, and a disk to give back what
+/// was removed from it.
 pub(crate) const LONG_ENOUGH: Duration = Duration::from_secs(60);
 
 /// How many numbers a made-up vector has.

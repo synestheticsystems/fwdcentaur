@@ -2757,6 +2757,7 @@ dependencies = [
  "ankurah",
  "ankurah-commons",
  "ankurah-storage-sqlite",
+ "fs4 0.13.1",
  "fwd-core",
  "qdrant-edge",
  "serde_json",

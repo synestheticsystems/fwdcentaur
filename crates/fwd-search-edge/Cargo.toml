@@ -27,6 +27,8 @@ tracing = { workspace = true }
 # `test-support` brings the suite of tests that every vector index runs.
 fwd-core = { path = "../fwd-core", features = ["test-support"] }
 tempfile = { workspace = true }
+# How large a volume is, for the test that fills a small one and never another (src/opening/tests/on_a_small_volume.rs).
+fs4 = { workspace = true }
 # What fwd's own store is opened, written and read with, for the test that holds it and the index in one process
 # (tests/beside_fwds_store.rs).
 ankurah = { workspace = true }

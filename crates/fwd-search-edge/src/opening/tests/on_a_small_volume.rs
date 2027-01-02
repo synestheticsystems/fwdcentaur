@@ -3,31 +3,49 @@
 //! No other test has the database meet one: they stage its error, or hold its words as they were once read.
 
 use super::*;
-use crate::made_up::a_vector;
+use crate::made_up::{a_vector, LONG_ENOUGH};
 use fwd_core::search_contract::bounds::SearchedKind;
 use fwd_core::search_contract::modules::vector::Vector;
 use fwd_core::search_contract::modules::vector_index::{RecordVector, VectorIndexError};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Names the folder at the top of a volume of about 160 MB that holds nothing else.
 const SMALL_VOLUME: &str = "FWD_TEST_SMALL_VOLUME";
 
 const MEGABYTE: usize = 1 << 20;
 
+/// The size of the largest volume that is ever filled up. A larger one is somebody's disk.
+const LARGEST_SMALL_VOLUME: u64 = 512 * MEGABYTE as u64;
+
 /// As many as a model gives, so that few records fill much.
 const MANY_NUMBERS: usize = 1_024;
 
-/// Files that take up the room of a volume.
+fn refuse_if_large(volume: &Path) -> io::Result<()> {
+    let holds = fs4::total_space(volume)?;
+    if holds <= LARGEST_SMALL_VOLUME {
+        return Ok(());
+    }
+    Err(io::Error::other(format!("{} is on a volume of {holds} bytes, which is not filled up", volume.display())))
+}
+
+/// Files that take up the room of a volume, in a folder that is made for them and goes with them.
 struct Ballast(PathBuf);
 
 impl Ballast {
+    /// None yet. A folder that stands there already is not its own, and is left alone.
+    fn none_in(volume: &Path) -> io::Result<Ballast> {
+        let folder = volume.join("ballast");
+        fs::create_dir(&folder)?;
+        Ok(Ballast(folder))
+    }
+
     /// Takes up all the room there is but for about `megabytes`.
     fn all_but(volume: &Path, megabytes: usize) -> io::Result<Ballast> {
-        let ballast = Ballast(volume.join("ballast"));
-        fs::create_dir_all(&ballast.0)?;
+        refuse_if_large(volume)?;
+        let ballast = Ballast::none_in(volume)?;
         let set_aside = ballast.0.join("set-aside");
         fs::write(&set_aside, vec![1; megabytes * MEGABYTE])?;
         File::open(&set_aside)?.sync_all()?;
@@ -51,6 +69,19 @@ impl Drop for Ballast {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.0).expect("the ballast can be taken away again");
     }
+}
+
+/// Whether a file of so many `megabytes` can be written, for which a volume has room only a little after as much was
+/// removed.
+fn is_written_in_time(file: &Path, megabytes: usize) -> bool {
+    let began = Instant::now();
+    while fs::write(file, vec![1; megabytes * MEGABYTE]).is_err() {
+        if began.elapsed() > LONG_ENOUGH {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    true
 }
 
 fn many_numbers(which: std::ops::Range<usize>) -> Vec<RecordVector> {
@@ -102,7 +133,8 @@ fn each_call_that_finds_the_disk_full_says_that_there_is_no_room() -> Result<(),
     drop(filled);
     drop(ballast);
 
-    let mut filled = filled_with(64)?;
+    // So many that the store takes more room than is asked for at the end.
+    let mut filled = filled_with(1_000)?;
     let _ballast = Ballast::all_but(&volume, 0)?;
     // The disk takes some of the first, in room that the store had set aside.
     let mut puts = (0..200).map(|round| filled.put(&many_numbers(1_000 + round * 64..1_064 + round * 64)));
@@ -114,6 +146,26 @@ fn each_call_that_finds_the_disk_full_says_that_there_is_no_room() -> Result<(),
     drop(puts);
     drop(filled);
     empty_folder(&folder)?;
-    fs::write(volume.join("a file"), vec![1; 4 * MEGABYTE])?;
+    assert!(is_written_in_time(&volume.join("a file"), 4), "the room of the store is not given back");
+    Ok(())
+}
+
+/// It asks for the refusal alone, since a mistake in that would otherwise fill the disk that this test runs on.
+#[test]
+fn a_volume_that_is_not_small_is_refused() -> Result<(), Box<dyn Error>> {
+    let place = tempfile::tempdir()?;
+    let refused = refuse_if_large(place.path()).err().ok_or("it would be filled up")?;
+    assert!(refused.to_string().contains("is not filled up"), "{refused}");
+    Ok(())
+}
+
+#[test]
+fn a_folder_that_was_there_before_the_ballast_is_left_alone() -> Result<(), Box<dyn Error>> {
+    let place = tempfile::tempdir()?;
+    let theirs = place.path().join("ballast/theirs");
+    fs::create_dir(place.path().join("ballast"))?;
+    fs::write(&theirs, "kept")?;
+    assert!(Ballast::none_in(place.path()).is_err());
+    assert_eq!(fs::read_to_string(theirs)?, "kept");
     Ok(())
 }
