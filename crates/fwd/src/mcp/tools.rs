@@ -19,7 +19,7 @@
 //!   (`view`), which a pane reads;
 //! - `principal bind`: taking over a principal that exists already is the thread's own step from its
 //!   shell, or the person's (`fwd admin bind`);
-//! - not offered yet: `memory` and `session fading`.
+//! - not offered yet: the other commands of `memory`, and `session fading`.
 //!
 //! No tool takes `--as`: the caller is whom the endpoint admits, the thread that calls the daemon's or the
 //! person signed in to a hosted one. `context` takes `session`, which names whose context is read and not
@@ -107,6 +107,7 @@ pub const OFFERED: &[&str] = &[
     "intention assign",
     "intention unassign",
     "cite",
+    "memory detach",
     "inbox",
     "inbox pop",
     "read",
@@ -128,7 +129,8 @@ enum LeftOutOf {
 
 /// The arguments no tool takes, by their names in the grammar: of any command, those that read a file
 /// in a checkout, which the daemon has none of; of `inbox pop`, the name of the hook that prints its
-/// answer; and of `context`, its deadline, the daemon answering a call itself. Nor does a tool take an
+/// answer; of `context`, its deadline, the daemon answering a call itself; and of `memory detach`, whom a
+/// person names to take memories off, since a call takes them off its own caller. Nor does a tool take an
 /// argument the CLI hides from its own help. Every other argument of an offered command is a property
 /// of its tool, and a test holds the whole list of what is left out of each.
 const LEFT_OUT: &[(LeftOutOf, &str)] = &[
@@ -138,6 +140,7 @@ const LEFT_OUT: &[(LeftOutOf, &str)] = &[
     (LeftOutOf::AnyCommand, "side"),
     (LeftOutOf::Command("inbox pop"), "hook_event"),
     (LeftOutOf::Command("context"), "timeout"),
+    (LeftOutOf::Command("memory detach"), "from"),
 ];
 
 /// Whether the tool of the command `words` leaves out its argument `arg`.
@@ -487,6 +490,11 @@ mod tests {
             }
             assert!(properties.contains_key(PROJECT) && properties.contains_key(SCOPE), "{}", spec.name);
         }
+        // Whom `memory detach` takes memories off is a person's to name, where the `from` of `task create`
+        // is the work that a task came out of.
+        for (words, taken) in [("memory detach", false), ("task create", true)] {
+            assert_eq!(tool(words).schema["properties"].as_object().unwrap().contains_key("from"), taken, "{words}");
+        }
     }
 
     /// Whether `spec` has a property of `arg`, an argument that the grammar declares at the tool's word
@@ -514,6 +522,8 @@ mod tests {
             (("inbox pop", "inbox pop"), &["hook_event", "heartbeat"][..]),
             // A call has no process of its own to end.
             (("context", "context"), &["timeout"]),
+            // A person's: a call takes memories off its own caller.
+            (("memory detach", "memory detach"), &["from"]),
         ]);
         let root = crate::Cli::command();
         for spec in specs() {
