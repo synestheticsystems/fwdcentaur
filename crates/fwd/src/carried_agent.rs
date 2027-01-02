@@ -81,10 +81,11 @@ impl CarriedAgent {
 
     /// The agent, whose subject is `subject`, as the command `cli` carries it in the project of
     /// `client`'s graph: none where the command runs there as one that carries no agent, as a Codex
-    /// thread's given a name to act as does ([`codex::shell::here`]) and a Claude Code agent's never does. Only a Claude Code
-    /// agent's principal is first moved to it from a conversation of its session ([`bound_here`]), and
-    /// not for `principal bind`, which asks for the one that is bound as the graph has it. A Codex thread's
-    /// refusal gives a command with `project_flag` in it (`App::project_flag_if_needed`).
+    /// thread's given a name to act as does ([`codex::shell::here`]) and a Claude Code agent's never
+    /// does. Only a Claude Code agent's principal is first moved to it from a conversation of its
+    /// session ([`bound_here`]), and not for `principal bind`, which asks for the one that is bound as
+    /// the graph has it. A Codex thread's refusal gives a command with `project_flag` in it
+    /// (`App::project_flag_if_needed`).
     pub async fn here(
         &self,
         client: &Client,

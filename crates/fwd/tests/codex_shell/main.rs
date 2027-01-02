@@ -686,8 +686,8 @@ async fn a_threads_command_moves_no_principal_to_it() -> Result<()> {
 
 /// Whom a thread's command acts as is found in the project the command runs in: as the thread's
 /// principal where one is bound to it, and as no one where none is. Where the directory is no project's it
-/// fails as any shell's does, but for `fwd context` (context.rs). A command on a record of another project runs there, whichever directory it
-/// is typed in.
+/// fails as any shell's does, but for `fwd context` (context.rs). A command on a record of another project
+/// runs there, whichever directory it is typed in.
 #[test]
 fn a_thread_bound_in_one_project_is_its_principal_there_alone() -> Result<()> {
     let s = Scratch::new()?;

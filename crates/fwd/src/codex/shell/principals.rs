@@ -159,7 +159,11 @@ pub(super) async fn refuse_add(
     }
     let name = naming::bare(adds.name);
     let named = naming::principal_named(graph, name, None).await?;
-    if let Some(person) = named.as_ref().filter(|p| p.kind().is_ok_and(|kind| kind == PrincipalKind::Human)) {
+    let person = match &named {
+        Some(named) if named.kind()? == PrincipalKind::Human => Some(named),
+        _ => None,
+    };
+    if let Some(person) = person {
         let way = match own {
             None => format!(", and a thread names itself, {}", naming_command(project_flag)),
             Some(own) if !at_work => {
