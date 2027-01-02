@@ -173,7 +173,8 @@ impl Held {
         if !self.are_too_many_to_compare() {
             return None;
         }
-        if !self.a_graph_stands {
+        // The database has its graph though every vector that it was made of may be gone or have left it since.
+        if !self.a_graph_stands || self.may_wait >= self.with_a_vector.in_all {
             return Some("is being made".to_owned());
         }
         (self.may_wait > MOST_WAITING).then(|| "is taking in many vectors that were just written".to_owned())
@@ -278,6 +279,25 @@ mod tests {
         held.change_facts("task-19", "project-b", SearchedKind::Task);
         assert_eq!(held.may_wait(), 320);
         assert!(held.not_ready().is_some());
+    }
+
+    #[test]
+    fn it_is_being_made_where_as_many_may_wait_as_are_held_though_a_graph_stands() {
+        let mut held = Held::default();
+        put_tasks(&mut held, 0, 400);
+        held.built(Building { built: true, in_a_graph: 400 });
+        let all: Vec<String> = (0..400).map(|number| format!("task-{number}")).collect();
+        held.take_out(&all.iter().map(String::as_str).collect::<Vec<_>>());
+        for round in 0..3 {
+            put_tasks(&mut held, 1_000 + round * 64, 64);
+            assert_eq!((held.not_ready(), held.is_due_to_be_built()), (None, false), "few are compared whole");
+        }
+        put_tasks(&mut held, 2_000, 64);
+        assert_eq!((held.may_wait(), held.not_ready().as_deref()), (256, Some("is being made")));
+        assert!(held.is_due_to_be_built());
+        // One of them in the graph is enough for a walk to begin.
+        held.built(Building { built: true, in_a_graph: 255 });
+        assert_eq!((held.may_wait(), held.not_ready()), (255, None));
     }
 
     #[test]

@@ -69,13 +69,13 @@ pub const MOST_BEFORE_PREPARING: usize = 64;
 
 /// Filling the vector index.
 ///
-/// A list that is handed to it may have any length: a sweep takes everything that is gone out in one
-/// call. An index that could be asked before facts were changed or records were taken out can be asked
-/// after it. All the same [`Self::prepare`] is called after each round that wrote anything, changes of facts
-/// among them, and while the index may be asked never after more than [`MOST_BEFORE_PREPARING`] vectors and
-/// changes of facts together. What was written since the last call can wait beside what the database has built,
-/// and every search then compares with all that waits. An index that nobody may ask yet is filled in lists of any
-/// length.
+/// A list that is handed to it may have any length: a sweep takes everything that is gone out in one call. An
+/// index that could be asked before facts were changed or records were taken out can be asked after it, unless
+/// it holds too many to compare them all and every one of them may then wait. All the same [`Self::prepare`] is
+/// called after each round that wrote anything, changes of facts among them, and while the index may be asked
+/// never after more than [`MOST_BEFORE_PREPARING`] vectors and changes of facts together. What was written
+/// since the last call can wait beside what the database has built, and every search then compares with all
+/// that waits. An index that nobody may ask yet is filled in lists of any length.
 pub trait FillVectorIndex {
     /// Whose vectors it holds: those that it was opened to hold, or, where whoever opened it can make none, those
     /// that it held already.

@@ -84,6 +84,7 @@ impl Watched {
         let asked = &self.opened.asked;
         if self.is_ready()? && self.is_too_many() {
             assert!(self.can_wait <= MOST_WAITING, "it may be asked while {} can wait", self.can_wait);
+            assert!(self.can_wait < self.records.len(), "it may be asked while all {} can wait", self.can_wait);
             assert!(asked.index.read()?.open()?.0.in_a_graph()? > 0, "it may be asked with no graph");
         }
         for (project, kinds) in ALL_BOUNDS {
@@ -160,7 +161,14 @@ fn no_search_compares_with_more_than_it_may_while_anything_is_written() -> Check
         }
         index.prepare()?;
     }
-    // Everything anew, in long lists with no preparing between.
+    // Everything anew in rounds, beside a graph of which nothing is held any more.
+    index.take_all_out()?;
+    index.prepare()?;
+    for round in 0..8 {
+        index.put(&mixed(3_000 + round * 64..3_064 + round * 64))?;
+        index.prepare()?;
+    }
+    // And in long lists with no preparing between.
     index.take_all_out()?;
     for list in 0..3 {
         index.put(&mixed(list * 500..(list + 1) * 500))?;
