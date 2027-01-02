@@ -74,6 +74,14 @@ pub(super) fn relations_at_any(end: &str, ids: &BTreeSet<EntityId>, kind: Relati
     selecting(Predicate::And(Box::new(of_kind), Box::new(among(end, ids))))
 }
 
+/// The relations of any of `kinds` from any of `records`, whichever project made them; none for no record.
+/// Every relation has both properties it compares, so neither is guarded.
+pub(super) fn relations_of_kinds_from_any(records: &BTreeSet<EntityId>, kinds: &[RelationKind]) -> Selection<Parsed> {
+    let of_kind = kinds.iter().map(|kind| equals("kind", Value::String(kind.to_string())));
+    let of_any_kind = of_kind.reduce(|any, kind| Predicate::Or(Box::new(any), Box::new(kind)));
+    selecting(Predicate::And(Box::new(of_any_kind.unwrap_or(Predicate::False)), Box::new(among("from_id", records))))
+}
+
 /// The tasks assigned to `principal` that are not done, cancelled or rejected, of every project: what
 /// [`ProjectGraph::unfinished_tasks_assigned_to`](super::ProjectGraph::unfinished_tasks_assigned_to)
 /// reads, and its live form.
