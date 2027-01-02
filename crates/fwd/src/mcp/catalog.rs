@@ -22,22 +22,22 @@ pub(super) const HELP: &str = "help";
 const CALLER_READS: &[&str] =
     &["inbox", "inbox pop", "context", "task next", "task list", "memory list", "session fading"];
 
-/// The commands the hosted endpoint offers no tool for: its host keeps no search index (`super::person`), and a
-/// tool that an agent is told to use before it files anything, and that can only refuse, costs each of them a
-/// call. A call that names one all the same is refused in the command's own words. The tool is offered there once the
-/// hosted server keeps a search index (task D88UDB5o).
-const NOT_FOR_PEOPLE: &[&str] = &["search"];
+/// The commands that go by a search index, which the hosted endpoint offers no tool for: its host keeps none
+/// (`super::person`), and a tool that an agent is told to use before it files anything, and that can only refuse,
+/// costs each of them a call. A call that names one all the same is refused in the command's own words. The tool is
+/// offered there once the hosted server keeps a search index (task D88UDB5o).
+const NEED_A_SEARCH_INDEX: &[&str] = &["search"];
 
 /// Whether `endpoint` offers the tool of the command `words`.
 fn offers(endpoint: Endpoint, words: &str) -> bool {
     match endpoint {
         Endpoint::Daemon => true,
-        Endpoint::Hosted => !NOT_FOR_PEOPLE.contains(&words),
+        Endpoint::Hosted => !NEED_A_SEARCH_INDEX.contains(&words),
     }
 }
 
 /// An argument that the daemon's tool takes and the hosted endpoint's does not.
-pub(super) struct LeftOutForPeople {
+pub(super) struct LeftOutHosted {
     /// The command of the tool, by its words.
     words: &'static str,
     pub(super) argument: &'static str,
@@ -45,24 +45,30 @@ pub(super) struct LeftOutForPeople {
     pub(super) instead: &'static str,
 }
 
-/// What the hosted endpoint leaves out of the tools it offers:
-///
-/// - `task_next`'s `claim`, the one argument with which it writes, so that there it only reads: a tool
-///   is annotated one way for all its calls, and a person claims a task with `task_start`;
-/// - the `session` of `context` and of `session_fading`, which names a session, the caller's own or another's:
-///   what a person may read of another's is the hosted node's policy's to say, and the endpoint offers no such
-///   read before the policy says it. `memory_list`'s stays: it is a switch, for the caller's own, and names none.
-const LEFT_OUT_FOR_PEOPLE: &[LeftOutForPeople] = &[
-    LeftOutForPeople { words: "task next", argument: "claim", instead: "it only reads; claim a task with task_start" },
-    LeftOutForPeople { words: "context", argument: "session", instead: "it reads what you hold yourself" },
-    LeftOutForPeople { words: "session fading", argument: "session", instead: "it reads your own session" },
+/// What the hosted endpoint leaves out so that the tool only reads there and is used unasked: `task_next`'s
+/// `claim`, the one argument with which it writes. A client of that endpoint asks its user before every tool that is
+/// not marked read-only, and a mark is a tool's for all its calls. An assistant claims a task with `task_start`.
+const LEFT_OUT_TO_READ_UNASKED: &[LeftOutHosted] =
+    &[LeftOutHosted { words: "task next", argument: "claim", instead: "it only reads; claim a task with task_start" }];
+
+/// What the hosted endpoint leaves out until the hosted node's policy allows it: the `session` of `context` and of
+/// `session_fading`, which names a session, the caller's own or another's. What may be read of another's is the
+/// policy's to say. `memory_list`'s stays: it is a switch, for the caller's own, and names none.
+const LEFT_OUT_UNTIL_THE_POLICY_ALLOWS: &[LeftOutHosted] = &[
+    LeftOutHosted { words: "context", argument: "session", instead: "it reads what you hold yourself" },
+    LeftOutHosted { words: "session fading", argument: "session", instead: "it reads your own session" },
 ];
 
+/// Everything the hosted endpoint leaves out of the tools it offers, for either reason.
+fn all_left_out_hosted() -> impl Iterator<Item = &'static LeftOutHosted> {
+    LEFT_OUT_TO_READ_UNASKED.iter().chain(LEFT_OUT_UNTIL_THE_POLICY_ALLOWS)
+}
+
 /// What `endpoint` leaves out of the tool of the command `words`, when it leaves an argument out.
-pub(super) fn left_out_for_people(endpoint: Endpoint, words: &str) -> Option<&'static LeftOutForPeople> {
+pub(super) fn left_out_at(endpoint: Endpoint, words: &str) -> Option<&'static LeftOutHosted> {
     match endpoint {
         Endpoint::Daemon => None,
-        Endpoint::Hosted => LEFT_OUT_FOR_PEOPLE.iter().find(|left_out| left_out.words == words),
+        Endpoint::Hosted => all_left_out_hosted().find(|left_out| left_out.words == words),
     }
 }
 
@@ -78,7 +84,7 @@ fn writes(words: &str, left_out: Option<&str>) -> bool {
 }
 
 /// Every tool, as `tools/list` gives it: the three of the endpoint's own, which describe the caller
-/// `endpoint` serves, and one per offered command (`tools::specs`) but those it has none for ([`NOT_FOR_PEOPLE`]).
+/// `endpoint` serves, and one per offered command (`tools::specs`) but those it has none for ([`offers`]).
 pub(super) fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
     let object = |v: Value| Arc::new(v.as_object().cloned().unwrap_or_default());
     let (projects, whoami, not_taken) = match endpoint {
@@ -88,8 +94,8 @@ pub(super) fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
             "--as, --format, file arguments, context's --timeout, inbox pop's --hook-event and memory detach's --from",
         ),
         Endpoint::Hosted => (
-            "Your projects in fwd, by name and id. Every other tool but whoami and help takes one as `project`, and an optional `scope` (a scope's id or its first six characters or more; none without it). Makes no principal.",
-            "Who you are to fwd: the signed-in person, and given a project your principal there, or the one your first write there would make. Every call acts as you, from the sign-in; no tool takes an actor. Makes no principal.",
+            "The projects of the person who signed in, by name and id. Every other tool but whoami and help takes one as `project`, and an optional `scope` (a scope's id or its first six characters or more; none without it). Makes no principal.",
+            "Who you are to fwd: an agent of your own, which acts for the person who signed in, in every chat; and given a project the principal you act as there, or the one your first write there would make, an implementer unless principal_add names it first. What you write is yours and not the person's. No tool takes an actor. Makes no principal.",
             "--as, --format, file arguments, context's --timeout, context's --session, session fading's --session, inbox pop's --hook-event, memory detach's --from and task next's --claim",
         ),
     };
@@ -123,7 +129,7 @@ pub(super) fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
     ];
     for spec in specs.iter().filter(|spec| offers(endpoint, spec.words)) {
         // On the daemon's endpoint a read of what is the caller's own makes the caller's principal on its first
-        // call, so it is not read-only either; on the hosted one it makes no one. A tool marked read-only
+        // call, so it is not read-only either; on the hosted one a first write alone makes one. A tool marked read-only
         // may still record the present hour, once, as an active one of the calling agent's session, and writes
         // no other record of fwd's; the database may write its own definition of a kind of record the first time
         // a store meets that kind. The hour is fwd's own account that a session was at work, which the caller
@@ -132,7 +138,7 @@ pub(super) fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
         // the annotation says: a write keeps MCP's defaults (not read-only, possibly destructive), claiming
         // nothing it cannot keep.
         let mut schema = spec.schema.clone();
-        let left_out = left_out_for_people(endpoint, spec.words).map(|left_out| left_out.argument);
+        let left_out = left_out_at(endpoint, spec.words).map(|left_out| left_out.argument);
         if let (Some(argument), Some(Value::Object(properties))) = (left_out, schema.get_mut("properties")) {
             properties.remove(argument);
         }
@@ -187,15 +193,32 @@ pub(super) mod tests {
         }
     }
 
+    /// `whoami` is how a caller learns who it is to fwd, and `project_list` whose projects it works in.
     #[test]
-    fn a_persons_reads_of_their_own_work_are_annotated_read_only_and_a_threads_are_not() {
+    fn each_endpoint_tells_its_caller_who_it_is() {
+        let said = |endpoint: Endpoint, name: &str| {
+            let tool = catalog(&tools::specs(), endpoint).into_iter().find(|t| t.name == name).expect("offered");
+            tool.description.expect("described").to_string()
+        };
+        let (to_a_thread, to_an_assistant) = (said(Endpoint::Daemon, WHOAMI), said(Endpoint::Hosted, WHOAMI));
+        assert!(to_a_thread.starts_with("Who this thread is to fwd"), "{to_a_thread}");
+        for part in ["an agent of your own, which acts for the person who signed in", "yours and not the person's"] {
+            assert!(to_an_assistant.contains(part), "{to_an_assistant}");
+        }
+        assert!(!to_an_assistant.contains("thread"), "{to_an_assistant}");
+        let projects = said(Endpoint::Hosted, PROJECT_LIST);
+        assert!(projects.starts_with("The projects of the person who signed in"), "{projects}");
+    }
+
+    #[test]
+    fn an_assistants_reads_of_its_own_work_are_annotated_read_only_and_a_threads_are_not() {
         let offered = |endpoint: Endpoint, name: &str| {
             let tool = catalog(&tools::specs(), endpoint).into_iter().find(|t| t.name == name).expect("offered");
             let read_only = tool.annotations.as_ref().and_then(|a| a.read_only_hint) == Some(true);
             (read_only, tool.input_schema["properties"].as_object().expect("properties").contains_key("claim"))
         };
         for name in ["task_list", "task_next", "inbox", "context"] {
-            assert!(offered(Endpoint::Hosted, name).0, "{name} only reads for a person");
+            assert!(offered(Endpoint::Hosted, name).0, "{name} only reads for an assistant");
             assert!(!offered(Endpoint::Daemon, name).0, "{name} makes a thread's principal");
         }
         for name in ["inbox_pop", "task_create", "task_start", "read"] {
@@ -234,7 +257,7 @@ pub(super) mod tests {
         }
     }
 
-    /// The tools on memories and on a session's ages, each as a thread's endpoint marks it and as a person's
+    /// The tools on memories and on a session's ages, each as a thread's endpoint marks it and as an assistant's
     /// does, where a read of what is the caller's own makes no principal. One that is not marked carries no
     /// annotation at all, so that MCP's defaults hold for it.
     #[test]
@@ -242,8 +265,8 @@ pub(super) mod tests {
         let marks = |endpoint: Endpoint| -> BTreeMap<String, Option<ToolAnnotations>> {
             catalog(&tools::specs(), endpoint).into_iter().map(|t| (t.name.to_string(), t.annotations)).collect()
         };
-        let (for_a_thread, for_a_person) = (marks(Endpoint::Daemon), marks(Endpoint::Hosted));
-        for (name, (marked_for_a_thread, marked_for_a_person)) in [
+        let (for_a_thread, for_an_assistant) = (marks(Endpoint::Daemon), marks(Endpoint::Hosted));
+        for (name, (marked_for_a_thread, marked_for_an_assistant)) in [
             ("memory_create", (false, false)),
             ("memory_list", (false, true)),
             ("memory_show", (true, true)),
@@ -254,7 +277,7 @@ pub(super) mod tests {
         ] {
             let annotated = |marked: bool| marked.then(|| ToolAnnotations::new().read_only(true));
             assert_eq!(for_a_thread[name], annotated(marked_for_a_thread), "{name}, for a thread");
-            assert_eq!(for_a_person[name], annotated(marked_for_a_person), "{name}, for a person");
+            assert_eq!(for_an_assistant[name], annotated(marked_for_an_assistant), "{name}, for an assistant");
         }
     }
 
@@ -343,7 +366,7 @@ pub(super) mod tests {
                 tools::LeftOutOf::Command(words) => Some(flag(words, argument)),
             }));
             if endpoint == Endpoint::Hosted {
-                left_out.extend(LEFT_OUT_FOR_PEOPLE.iter().map(|one| flag(one.words, one.argument)));
+                left_out.extend(all_left_out_hosted().map(|one| flag(one.words, one.argument)));
             }
             assert_eq!(named, left_out, "{endpoint:?}");
         }

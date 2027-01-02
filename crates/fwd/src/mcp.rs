@@ -33,7 +33,7 @@ use crate::{codex, runs_in, App, Captured, Command, Format, Output, PrincipalCom
 use ankurah::EntityId;
 use anyhow::{anyhow, bail, Context as _, Result};
 use caller::Caller;
-use catalog::{catalog, left_out_for_people, HELP, PROJECT_LIST, WHOAMI};
+use catalog::{catalog, left_out_at, HELP, PROJECT_LIST, WHOAMI};
 use clap::{CommandFactory, FromArgMatches};
 use fwd_core::model::PrincipalView;
 use fwd_core::ops;
@@ -242,7 +242,7 @@ impl Operations {
         out: &mut Captured,
     ) -> Result<()> {
         let (started_in, start) = project_named(hosting, args.get(tools::PROJECT).unwrap_or(&Value::Null))?;
-        if let Some(left_out) = left_out_for_people(self.endpoint, spec.words) {
+        if let Some(left_out) = left_out_at(self.endpoint, spec.words) {
             if args.contains_key(left_out.argument) {
                 bail!("`{}` takes no `{}` here, where {}", spec.name, left_out.argument, left_out.instead);
             }
