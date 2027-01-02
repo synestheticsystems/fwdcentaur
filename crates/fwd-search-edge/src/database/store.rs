@@ -112,7 +112,12 @@ impl From<Fault> for VectorIndexError {
 /// Calls the database for `call`, and turns an error and a panic into a [`Fault`].
 ///
 /// That it may go on after a panic is asserted, and not known: whoever gets a fault that is a panic closes the store.
-fn guarded<T, E: Display>(folder: &Path, call: Call, calls: impl FnOnce() -> Result<T, E>) -> Result<T, Fault> {
+/// The folder serves only to find what a test staged for it, and a build without that has no use for it.
+fn guarded<T, E: Display>(
+    #[cfg_attr(not(debug_assertions), expect(unused_variables))] folder: &Path,
+    call: Call,
+    calls: impl FnOnce() -> Result<T, E>,
+) -> Result<T, Fault> {
     let calls = || {
         #[cfg(debug_assertions)]
         staged::come_by(folder, Place::Before(call))?;
