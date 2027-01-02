@@ -6,12 +6,15 @@ use crate::staged::{at_next, hold_at_next, Call, Happens, Place};
 use std::path::Path;
 use std::sync::mpsc;
 
-/// The two calls that ask the database, each with the place where it does.
-type Ask = fn(&AskedIndex) -> Result<(), VectorIndexError>;
-const BOTH_ASKS: [(Call, Ask); 2] = [
-    (Call::Ask, |asked| nearest(asked, bounds(None, EVERY_KIND), &[]).map(drop)),
-    (Call::Read, |asked| asked.vector_of("task-0000", &made_by()).map(drop)),
-];
+/// A call that asks the database, with the place where it does.
+type Ask = (Call, fn(&AskedIndex) -> Result<(), VectorIndexError>);
+const NEAREST: Ask = (Call::Ask, |asked| nearest(asked, bounds(None, EVERY_KIND), &[]).map(drop));
+const VECTOR_OF: Ask = (Call::Read, |asked| asked.vector_of("task-0000", &made_by()).map(drop));
+const READ_BACK: Ask = (Call::Read, |asked| asked.read_back(&["task-0000"], &made_by()).map(drop));
+
+const EVERY_ASK: [Ask; 3] = [NEAREST, VECTOR_OF, READ_BACK];
+/// To read vectors back does not end at an error of the database of one of them (`read_back.rs`).
+const ASKS_THAT_END_AT_ANY_ERROR: [Ask; 2] = [NEAREST, VECTOR_OF];
 
 fn with_three_tasks(folder: &Path) -> Result<Opened, Box<dyn Error>> {
     let mut opened = opened_in(folder)?;
@@ -26,13 +29,13 @@ fn is_told_that_it_is_closed<T>(came_to: Result<T, VectorIndexError>) -> bool {
 
 #[test]
 fn after_a_panic_in_an_ask_the_index_is_not_ready_until_it_is_opened_anew() -> Checked {
-    for (call, ask) in BOTH_ASKS {
+    for (call, ask) in EVERY_ASK {
         let folder = MadeUpFolder::new()?;
         let Opened { mut filled, asked } = with_three_tasks(folder.path())?;
         at_next(folder.path(), Place::Before(call), Happens::Panics);
         assert!(says_the_staged_fault(ask(&asked)), "{call:?}");
         assert_eq!(asked.state()?.not_ready.as_deref(), Some(CLOSED));
-        for (_, ask) in BOTH_ASKS {
+        for (_, ask) in EVERY_ASK {
             assert!(is_told_that_it_is_closed(ask(&asked)), "{call:?}");
         }
         assert!(matches!(filled.put(&tasks(3..4)), Err(VectorIndexError::Failed { .. })), "{call:?}");
@@ -54,7 +57,7 @@ fn nothing_gets_in_between_a_panic_in_an_ask_and_the_closing() -> Checked {
         let panics = threads.spawn(|| nearest(&asked, bounds(None, EVERY_KIND), &[]));
         assert!(hold.is_reached_within(LONG_ENOUGH));
         assert_eq!(asked.state()?.not_ready.as_deref(), Some(CLOSED));
-        for (call, ask) in BOTH_ASKS {
+        for (call, ask) in EVERY_ASK {
             assert!(is_told_that_it_is_closed(ask(&asked)), "{call:?}");
         }
         assert!(matches!(filled.put(&tasks(3..4)), Err(VectorIndexError::Failed { cause: None, .. })));
@@ -144,7 +147,7 @@ fn an_ask_under_way_as_a_building_fails_is_answered_and_one_that_comes_later_is_
 fn an_ask_that_fails_is_an_error_and_the_next_one_is_answered() -> Checked {
     let folder = MadeUpFolder::new()?;
     let Opened { filled, asked } = with_three_tasks(folder.path())?;
-    for (call, ask) in BOTH_ASKS {
+    for (call, ask) in ASKS_THAT_END_AT_ANY_ERROR {
         at_next(folder.path(), Place::Before(call), Happens::Fails);
         assert!(says_the_staged_fault(ask(&asked)), "{call:?}");
         at_next(folder.path(), Place::Before(call), Happens::FindsNoRoom);
@@ -163,7 +166,7 @@ fn the_database_is_not_asked_where_an_ask_is_refused_or_nothing_is_in_reach() ->
     let folder = MadeUpFolder::new()?;
     let Opened { mut filled, asked } = with_three_tasks(folder.path())?;
     let everything = bounds(None, EVERY_KIND);
-    for (call, _) in BOTH_ASKS {
+    for (call, _) in ASKS_THAT_END_AT_ANY_ERROR {
         at_next(folder.path(), Place::Before(call), Happens::Fails);
     }
 
@@ -184,7 +187,7 @@ fn the_database_is_not_asked_where_an_ask_is_refused_or_nothing_is_in_reach() ->
     assert_eq!(asked.vector_of("not held", &made_by())?, None);
 
     // Nothing met the staged faults until now, and no refusal closed the index.
-    for (call, ask) in BOTH_ASKS {
+    for (call, ask) in ASKS_THAT_END_AT_ANY_ERROR {
         assert!(says_the_staged_fault(ask(&asked)), "{call:?}");
         ask(&asked)?;
     }

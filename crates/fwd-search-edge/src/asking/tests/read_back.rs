@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::made_up::without_a_vector;
-use crate::store::{Point, Store};
+use crate::store::Store;
 use fwd_core::search_contract::modules::vector_index::ReadBack;
 
 /// Has the database hold `row` under the number of its record, behind the index's back.

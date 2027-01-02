@@ -81,6 +81,11 @@ pub(crate) struct Fault {
 }
 
 impl Fault {
+    /// The database gave an answer that cannot come of what this module put there.
+    pub fn of_an_answer(during: Call, says: &str) -> Fault {
+        Fault { during, is_panic: false, said: says.to_owned() }
+    }
+
     /// What it kept from being done, as a sentence.
     pub fn what(&self) -> String {
         format!("the vector index {}", self.during.failed())
@@ -92,17 +97,6 @@ impl Fault {
             true => Reason::Unknown,
             false => Reason::told_by(&self.said),
         }
-    }
-}
-
-/// What the database gave back of a record is not there, or is none of what this module put there.
-#[derive(Debug, Clone, Copy, thiserror::Error)]
-#[error("a record is held whose {0} is missing or damaged")]
-struct Damaged(&'static str);
-
-impl From<Damaged> for Fault {
-    fn from(damaged: Damaged) -> Fault {
-        Fault { during: Call::Read, is_panic: false, said: damaged.to_string() }
     }
 }
 
@@ -258,13 +252,13 @@ impl Store {
     /// The numbers of the points that `question` asks for whose vectors are nearest to `to`, the nearest first.
     pub fn nearest(&self, to: &Vector, question: &Question<'_>) -> Result<Vec<u64>, Fault> {
         let found = self.call(Call::Ask, |shard| shard.query(question.request(to)?))?;
-        Ok(found.into_iter().map(|point| number(point.id)).collect::<Result<_, _>>()?)
+        found.into_iter().map(|point| number(point.id)).collect()
     }
 
     /// The vector of a point that has one.
     pub fn vector_of(&self, number: u64) -> Result<Vector, Fault> {
         let held = self.numbers_of(number)?.and_then(|numbers| Vector::of(numbers).ok().flatten());
-        Ok(held.ok_or(Damaged("vector"))?)
+        held.ok_or_else(|| Fault::of_an_answer(Call::Read, "a record is held whose vector is missing or damaged"))
     }
 
     /// The numbers that stand as the vector of a point, whatever they are, and nothing where none stand there.
@@ -300,10 +294,10 @@ impl Drop for Store {
 }
 
 /// The number that this module gave a point.
-fn number(id: PointId) -> Result<u64, Damaged> {
+fn number(id: PointId) -> Result<u64, Fault> {
     match id {
         PointId::NumId(number) => Ok(number),
-        PointId::Uuid(_) => Err(Damaged("number")),
+        PointId::Uuid(_) => Err(Fault::of_an_answer(Call::Ask, "it found a point that has no number")),
     }
 }
 

@@ -3,6 +3,7 @@ use crate::made_up::{a_row_at, a_vector, bounds, made_by, opened_in, tasks, Made
 use crate::opening::{open_anew, Opened};
 use crate::question::{How, Question};
 use crate::settings::{WALK_FOR_EVERY_KIND, WALK_FOR_SOME_KINDS};
+use crate::store::Point;
 use fwd_core::search_contract::bounds::SearchedKind;
 use fwd_core::search_contract::modules::vector_index::{FillVectorIndex, RecordVector};
 use std::collections::HashSet;
@@ -117,6 +118,23 @@ fn an_ask_for_several_kinds_within_a_project_finds_each_of_them_and_no_other() -
         assert!(tasks > 0 && of_the_decisions > 0, "{found:?}");
         assert_eq!(tasks + of_the_decisions, found.candidates.len(), "{found:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_point_that_stands_in_the_database_and_in_no_list_of_what_is_held_is_a_failure_of_the_ask() -> Checked {
+    let folder = MadeUpFolder::new()?;
+    let Opened { mut filled, asked } = opened_in(folder.path())?;
+    let rows = tasks(0..3);
+    filled.put(&rows[..2])?;
+    let unknown = Point { number: 7, facts: &rows[2].facts, vector: rows[2].vector.as_ref() };
+    asked.index.ask(|store, _| Ok(store.put(&[unknown])?))?;
+    let failed = nearest(&asked, bounds(None, EVERY_KIND), &[]);
+    let Err(VectorIndexError::Failed { what, cause: Some(cause) }) = failed else {
+        return Err(format!("it came to {failed:?}").into());
+    };
+    assert_eq!(what, "the vector index could not be searched");
+    assert_eq!(cause.to_string(), "it found a point whose record is not held");
     Ok(())
 }
 

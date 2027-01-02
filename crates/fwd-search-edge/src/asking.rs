@@ -2,6 +2,7 @@
 
 use crate::question::InReach;
 use crate::reason::Reason;
+use crate::store::{Call, Fault};
 use crate::vector_index::{VectorIndex, CLOSED};
 use fwd_core::search_contract::bounds::{Candidate, CandidateBounds};
 use fwd_core::search_contract::modules::embedder::Fingerprint;
@@ -60,10 +61,7 @@ impl NearestVectors for AskedIndex {
             let may_come = found.into_iter().filter(|number| left_out.binary_search(number).is_err());
             let as_a_candidate = |(rank, number)| match held.of_number(number) {
                 Some(record) => Ok(Candidate { record: record.to_owned(), rank }),
-                None => Err(VectorIndexError::Failed {
-                    what: "the vector index found a record that is not among those it holds".to_owned(),
-                    cause: None,
-                }),
+                None => Err(Fault::of_an_answer(Call::Ask, "it found a point whose record is not held")),
             };
             let candidates = (1..).zip(may_come).map(as_a_candidate).collect::<Result<_, _>>()?;
             Ok(Nearest { candidates, in_reach: count })
