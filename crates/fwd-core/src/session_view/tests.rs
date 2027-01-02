@@ -117,6 +117,11 @@ fn holding(n: u8, handle: &str, agent: &str, sections: Vec<Section>) -> Holding 
     }
 }
 
+/// `holding` as one of a principal of beta.
+fn in_beta(holding: Holding) -> Holding {
+    Holding { project: project(1), ..holding }
+}
+
 /// The one session under the key `s1`, asked for by that key alone, as a node that holds Claude
 /// Code's subjects alone gives it.
 fn session() -> NamedSession {

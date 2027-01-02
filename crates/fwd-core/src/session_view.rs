@@ -49,16 +49,17 @@ pub use text::one_line;
 use crate::active_hours;
 use crate::live_read::LiveRead;
 use crate::project_graph::{ProjectGraph, ProjectGraphError, ProjectRecord};
-use crate::route::Route;
+use crate::route::{page_path, Route};
 use crate::session_key;
 use crate::subject::{NamedSession, Session, SessionFound, SessionName, SessionSubjects};
-use crate::working_set::{Holding, Known};
+use crate::working_set::{Holding, Known, Record};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
 use anyhow::Result;
 use intention::IntentionRow;
 use memory::AttachedMemory;
 use serde::Serialize;
+use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap};
 use text::{plain, Cited, LINE_LIMIT};
 
@@ -106,8 +107,9 @@ pub struct Document {
     pub title: String,
     /// The page's address, which each row's `path` follows; none while the daemon is out of reach.
     pub page: Option<String>,
-    /// The address of this session's companion view, the page's route for it after `page`; none
-    /// while the daemon is out of reach.
+    /// The address of this session's companion view: after `page`, the project the page opens on,
+    /// where an active principal is bound to the session, and the page's route for the session
+    /// ([`Held::companion`]); none while the daemon is out of reach.
     pub companion: Option<String>,
     /// What is said of the whole view: that no principal is bound to the session yet, that those
     /// bound to it have all retired, or that the key it was asked for by is several sessions', that
@@ -351,11 +353,58 @@ impl Held {
         if let Some(which) = which {
             lines.insert(0, which);
         }
+        let listed = self.records.listed();
+        let companion = Some(self.companion(page, &self.records.listed_of_active(&listed)));
         let mut sections = vec![self.active_intentions()];
-        sections.extend(self.sections(page));
+        sections.extend(self.sections(listed, page));
         sections.extend(self.attached_memories(page));
-        let companion = Some(format!("{page}{}", Route::session(self.session.name.to_string()).hash()));
         Document { title: TITLE.into(), page: Some(page.into()), companion, lines, sections }
+    }
+
+    /// The address of the session's companion view after `page`, the page's address, on the project
+    /// [`Held::project_opened_on`] gives for `held`; it names none where that gives none.
+    fn companion(&self, page: &str, held: &[&Record]) -> String {
+        let route = Route::session(self.session.name.to_string());
+        let path = match self.project_opened_on(held) {
+            Some(project) => page_path(project.uuid, &route),
+            None => route.hash(),
+        };
+        format!("{page}{path}")
+    }
+
+    /// The project the session's page opens on. The page opens a question or a task with everything that
+    /// can be done to it only in the project it runs on, so this is the one with the most of `held`, those
+    /// the session's active principals hold ([`HeldRecords::listed_of_active`]); a principal that holds
+    /// nothing, as a session's own thread may in a project it has left off, does not draw the page there.
+    /// What else the page lists opens alike in any project, so it decides only where they hold no question
+    /// or task: then it is the project with the most of the session's intentions, which active principals of
+    /// its own thread hold, and of the memories attached to an active principal. Where there is none of those
+    /// either, it is the project of the first active principal, the own thread's first; with none active,
+    /// none.
+    fn project_opened_on<'a>(&'a self, held: &[&'a Record]) -> Option<&'a ProjectRecord> {
+        let of_active = |m: &&AttachedMemory| m.to.iter().any(|p| self.records.is_active(p.id));
+        let memories = self.memories.iter().filter(of_active).map(|m| &m.project);
+        let others = self.intentions.iter().map(|i| &i.project).chain(memories);
+        self.project_of_most(held.iter().map(|r| &r.project))
+            .or_else(|| self.project_of_most(others))
+            .or_else(|| self.records.holdings.first().map(|first| &first.project))
+    }
+
+    /// The project that `of_rows`, the project of each of some rows, names the most; of several named as
+    /// often, one the session's own thread has a principal in before one it has none in, then the first by
+    /// name. None where there are no rows.
+    fn project_of_most<'a>(&self, of_rows: impl Iterator<Item = &'a ProjectRecord>) -> Option<&'a ProjectRecord> {
+        let mut rows: HashMap<EntityId, (usize, &ProjectRecord)> = HashMap::new();
+        for project in of_rows {
+            rows.entry(project.record).or_insert((0, project)).0 += 1;
+        }
+        let has_own_thread = |project: &ProjectRecord| {
+            self.records.holdings.iter().any(|h| h.is_own_thread() && h.project.record == project.record)
+        };
+        let most = rows
+            .into_values()
+            .min_by_key(|&(count, project)| (Reverse(count), !has_own_thread(project), &project.name, project.uuid));
+        most.map(|(_, project)| project)
     }
 
     /// The section of the session's active intentions, shown whether or not it holds any: its rows,

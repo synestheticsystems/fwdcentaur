@@ -118,12 +118,15 @@ pub(super) fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
         .with_annotations(ToolAnnotations::new().read_only(true)),
     ];
     for spec in specs.iter().filter(|spec| offers(endpoint, spec.words)) {
-        // On the daemon's endpoint a read of the caller's own inbox or tasks makes the caller's
-        // principal on its first call, so it is not read-only either; on the hosted one it makes no
-        // one. That a thread's first command of an hour in a project also records the hour as an active one of its
-        // session (`crate::active_hours`) makes no read a write: the record is fwd's own, and no work of
-        // the caller's. Only a read-only tool is annotated, which is all the annotation says: a write keeps
-        // MCP's defaults (not read-only, possibly destructive), claiming nothing it cannot keep.
+        // On the daemon's endpoint a read of the caller's own inbox or tasks makes the caller's principal on its
+        // first call, so it is not read-only either; on the hosted one it makes no one. A tool marked read-only
+        // may still record the present hour, once, as an active one of the calling agent's session, and writes
+        // no other record of fwd's; the database may write its own definition of a kind of record the first time
+        // a store meets that kind. The hour is fwd's own account that a session was at work, which the caller
+        // did not ask for and which changes nothing of the person's, and it is an exception to the strict words
+        // of the hint, by which a marked tool writes nothing. Only a read-only tool is annotated, which is all
+        // the annotation says: a write keeps MCP's defaults (not read-only, possibly destructive), claiming
+        // nothing it cannot keep.
         let mut schema = spec.schema.clone();
         let left_out = left_out_for_people(endpoint, spec.words).map(|left_out| left_out.argument);
         if let (Some(argument), Some(Value::Object(properties))) = (left_out, schema.get_mut("properties")) {
