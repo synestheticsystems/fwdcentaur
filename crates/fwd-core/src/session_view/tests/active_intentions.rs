@@ -3,6 +3,28 @@
 
 use super::*;
 
+/// The row of the intention `id(n)`, placed in the project `in_project`.
+pub(super) fn intention(n: u8, in_project: u8) -> IntentionRow {
+    let row = Row {
+        id: id(n),
+        kind: RowKind::Intention,
+        title: format!("Intention {n}"),
+        title_is_cut: false,
+        priority: None,
+        about: None,
+        agent: None,
+        hold_reason: None,
+        tags: Vec::new(),
+        age: None,
+        lines: Vec::new(),
+        attribution: None,
+        holders: Some(vec!["lead-sam".into()]),
+        path: None,
+        actions: Vec::new(),
+    };
+    IntentionRow { row, project: project(in_project), touched: Some(0) }
+}
+
 /// The session's active intentions stand first in the document, above everything else; with none
 /// assigned the section is there all the same, saying so, and what could not be read is said by
 /// count.
