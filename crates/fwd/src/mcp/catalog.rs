@@ -20,6 +20,20 @@ pub(super) const HELP: &str = "help";
 /// here when any call of it makes a principal: `context` too, though with `session` it only reads.
 const CALLER_READS: &[&str] = &["inbox", "inbox pop", "context", "task next", "task list"];
 
+/// The commands the hosted endpoint offers no tool for: its host keeps no search index (`super::person`), and a
+/// tool that an agent is told to use before it files anything, and that can only refuse, costs each of them a
+/// call. A call that names one all the same is refused in the command's own words. The tool is offered there once the
+/// hosted server keeps a search index (task D88UDB5o).
+const NOT_FOR_PEOPLE: &[&str] = &["search"];
+
+/// Whether `endpoint` offers the tool of the command `words`.
+fn offers(endpoint: Endpoint, words: &str) -> bool {
+    match endpoint {
+        Endpoint::Daemon => true,
+        Endpoint::Hosted => !NOT_FOR_PEOPLE.contains(&words),
+    }
+}
+
 /// An argument that the daemon's tool takes and the hosted endpoint's does not.
 pub(super) struct LeftOutForPeople {
     /// The command of the tool, by its words.
@@ -29,7 +43,7 @@ pub(super) struct LeftOutForPeople {
     pub(super) instead: &'static str,
 }
 
-/// What the hosted endpoint leaves out:
+/// What the hosted endpoint leaves out of the tools it offers:
 ///
 /// - `task_next`'s `claim`, the one argument with which it writes, so that there it only reads: a tool
 ///   is annotated one way for all its calls, and a person claims a task with `task_start`;
@@ -60,7 +74,7 @@ fn writes(words: &str, left_out: Option<&str>) -> bool {
 }
 
 /// Every tool, as `tools/list` gives it: the three of the endpoint's own, which describe the caller
-/// `endpoint` serves, and one per offered command (`tools::specs`).
+/// `endpoint` serves, and one per offered command (`tools::specs`) but those it has none for ([`NOT_FOR_PEOPLE`]).
 pub(super) fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
     let object = |v: Value| Arc::new(v.as_object().cloned().unwrap_or_default());
     let (projects, whoami, not_taken) = match endpoint {
@@ -103,7 +117,7 @@ pub(super) fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
         )
         .with_annotations(ToolAnnotations::new().read_only(true)),
     ];
-    for spec in specs {
+    for spec in specs.iter().filter(|spec| offers(endpoint, spec.words)) {
         // On the daemon's endpoint a read of the caller's own inbox or tasks makes the caller's principal on its
         // first call, so it is not read-only either; on the hosted one it makes no one. A tool marked read-only
         // may still record the present hour, once, as an active one of the calling agent's session, and writes
@@ -212,6 +226,16 @@ pub(super) mod tests {
                 "{endpoint:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_hosted_catalog_offers_every_tool_of_the_daemons_but_search() {
+        let names = |endpoint: Endpoint| -> Vec<String> {
+            catalog(&tools::specs(), endpoint).iter().map(|tool| tool.name.to_string()).collect()
+        };
+        let (daemons, hosted) = (names(Endpoint::Daemon), names(Endpoint::Hosted));
+        assert!(daemons.iter().any(|name| name == "search"));
+        assert_eq!(hosted, daemons.into_iter().filter(|name| name != "search").collect::<Vec<_>>());
     }
 
     #[test]

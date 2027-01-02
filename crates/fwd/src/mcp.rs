@@ -38,6 +38,7 @@ use fwd_core::model::PrincipalView;
 use fwd_core::ops;
 use fwd_core::project::{NamedProject, Paths};
 use fwd_core::project_graph::{ProjectGraph, Whose};
+use fwd_core::search_contract::health::search_health::SearchHealth;
 use fwd_core::signed_in;
 use fwd_core::subject;
 use rmcp::model::Tool;
@@ -59,6 +60,20 @@ pub trait Hosting: Send + Sync {
     fn projects(&self) -> Vec<(Uuid, String, Option<String>)>;
     /// The project with this id, and its graph, when it is open.
     fn open(&self, id: Uuid) -> Option<(NamedProject, ProjectGraph)>;
+    /// The search index that this host keeps of its projects, and none where it keeps none: a search is refused there.
+    fn search_index(&self) -> Option<KeptSearchIndex>;
+}
+
+/// The search index of a host, as a search that the host runs itself goes by it. The search reads the file that the
+/// host keeps in its data folder ([`Hosting::paths`]), as a command of the CLI does.
+#[derive(Clone)]
+pub struct KeptSearchIndex {
+    /// The id of the daemon that keeps it, which stands in the file.
+    pub instance_id: String,
+    /// The port that the daemon listens on.
+    pub port: u16,
+    /// Says how the daemon's search stands whenever it is called. A search that waited for the file asks anew.
+    pub stands: Arc<dyn Fn() -> SearchHealth + Send + Sync>,
 }
 
 /// What the daemon does for a caller it attributed a call to, beyond the graph: the place where
@@ -322,6 +337,7 @@ impl Operations {
                 checkout: None,
                 graph: graph.clone(),
                 client: None,
+                kept_search_index: hosting.search_index(),
                 daemon_port: None,
                 page: hosting.page(),
                 out: Output::Captured(Default::default()),
@@ -334,6 +350,7 @@ impl Operations {
                 me: acting.unwrap_or_else(EntityId::random),
                 me_handle,
                 acting,
+                person_stands_in: false,
                 subject: match caller {
                     Caller::Thread(thread) => Some(thread.subject.clone()),
                     Caller::Person(_) => None,

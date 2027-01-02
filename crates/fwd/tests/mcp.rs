@@ -8,6 +8,8 @@
 #[path = "common/clock.rs"]
 mod clock;
 
+#[path = "common/codex_thread.rs"]
+mod codex_thread;
 #[path = "common/environment.rs"]
 mod environment;
 
@@ -19,6 +21,7 @@ mod records;
 
 use anyhow::{anyhow, Context, Result};
 use clock::early_in_an_hour;
+use codex_thread::{meta, Thread};
 use fwd_core::anchoring::git;
 use fwd_core::daemon::{self, Autostart};
 use fwd_core::model::{ActiveHourView, AgentRole, PrincipalView};
@@ -118,49 +121,6 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = self.run(&["daemon", "stop"]);
     }
-}
-
-/// A Codex thread as the endpoint sees it: the metadata Codex attaches to each of its calls.
-#[derive(Clone)]
-struct Thread {
-    thread: String,
-    session: String,
-    parent: Option<String>,
-}
-
-impl Thread {
-    /// A thread no other spawned: its session is its own.
-    fn top(id: &str) -> Thread {
-        Thread { thread: id.into(), session: id.into(), parent: None }
-    }
-
-    /// A subagent `id` that `parent` spawned, in `parent`'s session.
-    fn spawned(id: &str, parent: &Thread) -> Thread {
-        Thread { thread: id.into(), session: parent.session.clone(), parent: Some(parent.thread.clone()) }
-    }
-
-    fn subject(&self) -> String {
-        format!("codex:{}/{}", self.session, self.thread)
-    }
-
-    /// The `_meta` of a call this thread's model makes, as Codex 0.159.2 sends it.
-    fn meta(&self) -> RequestMetaObject {
-        let mut turn =
-            json!({"thread_id": self.thread, "session_id": self.session, "turn_id": "turn-1", "model": "fake"});
-        if let Some(parent) = &self.parent {
-            turn["parent_thread_id"] = json!(parent);
-            turn["subagent_kind"] = json!("thread_spawn");
-        }
-        meta(json!({"threadId": self.thread, "sessionId": self.session, "x-codex-turn-metadata": turn}))
-    }
-}
-
-fn meta(v: Value) -> RequestMetaObject {
-    let mut meta = RequestMetaObject::new();
-    for (k, v) in v.as_object().cloned().unwrap_or_default() {
-        meta.insert(k, v);
-    }
-    meta
 }
 
 fn with_meta(mut params: CallToolRequestParams, meta: RequestMetaObject) -> CallToolRequestParams {
