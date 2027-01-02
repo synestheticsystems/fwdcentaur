@@ -53,6 +53,74 @@ async fn each_section_stands_once_whichever_project_the_view_is_read_through() -
     Ok(())
 }
 
+/// The address of a session's view names the project where its principals hold the most, whichever
+/// project the view is read through: with an open task in beta alone, beta, though its own thread has a
+/// principal in alpha too; with as many in alpha, alpha, the first by name; and with one more in beta,
+/// beta again.
+#[tokio::test]
+async fn the_address_of_the_view_names_the_project_where_the_session_holds_the_most() -> Result<()> {
+    let t = two().await?;
+    let projects = t.alpha.projects().await?;
+    for (graph, person, holder, name) in [
+        (&t.beta, t.their_tester, t.their_lead, "beta"),
+        (&t.alpha, t.tester, t.lead, "alpha"),
+        (&t.beta, t.their_tester, t.their_lead, "beta"),
+    ] {
+        let spec = CreateTask { title: "Draw the panel".into(), ..Default::default() };
+        let task = ops::create_task(graph, person, spec).await?;
+        ops::assign(graph, person, task, Some(holder)).await?;
+        let uuid = projects.iter().find(|p| p.name == name).expect("a project of the store").uuid;
+        for graph in [&t.alpha, &t.beta] {
+            let json = view(graph, Reader::Identity("tester")).await?;
+            assert_eq!(json["companion"], format!("{PAGE}?p={uuid}#/sessions/s1"));
+        }
+    }
+    Ok(())
+}
+
+/// Where a session holds no question and no task, the address of its view names the project its intentions
+/// are placed in, whichever project the view is read through: beta's intention, though the own thread's
+/// principal of alpha alone holds it.
+#[tokio::test]
+async fn the_address_of_the_view_names_the_project_the_intentions_are_placed_in() -> Result<()> {
+    let t = two().await?;
+    let theirs = intentions::create(&t.beta, t.their_tester, "Builds stay under a minute", String::new(), None).await?;
+    intentions::assign(&t.alpha, t.lead, &theirs, t.lead).await?;
+    let projects = t.alpha.projects().await?;
+    let beta = projects.iter().find(|p| p.name == "beta").expect("a project of the store").uuid;
+    for graph in [&t.alpha, &t.beta] {
+        let json = view(graph, Reader::Identity("tester")).await?;
+        assert_eq!(json["companion"], format!("{PAGE}?p={beta}#/sessions/s1"));
+    }
+    Ok(())
+}
+
+/// Where the principals of a session hold nothing, the address of its view names the project of its own
+/// thread's, the first by name where it has one in each of two; and once that one has retired, the
+/// other's, though a subagent is still bound in the first. With the own thread's all retired it names
+/// the subagent's, and with no active principal, none.
+#[tokio::test]
+async fn the_address_of_the_view_of_a_session_that_holds_nothing_goes_by_its_principals() -> Result<()> {
+    let t = two().await?;
+    let projects = t.alpha.projects().await?;
+    let uuid_of = |name: &str| projects.iter().find(|p| p.name == name).expect("a project of the store").uuid;
+    for (retiring, query) in [
+        (vec![], format!("?p={}", uuid_of("alpha"))),
+        (vec![(&t.alpha, "lead-sam")], format!("?p={}", uuid_of("beta"))),
+        (vec![(&t.beta, "lead-sam")], format!("?p={}", uuid_of("alpha"))),
+        (vec![(&t.alpha, "impl-sam")], String::new()),
+    ] {
+        for (graph, name) in retiring {
+            ops::retire_principal(graph, name).await?;
+        }
+        for graph in [&t.alpha, &t.beta] {
+            let json = view(graph, Reader::Identity("tester")).await?;
+            assert_eq!(json["companion"], format!("{PAGE}{query}#/sessions/s1"));
+        }
+    }
+    Ok(())
+}
+
 /// A session whose agents have all retired is not a session nobody ever named themselves in. An
 /// implementer puts its task on hold for a merge and retires, and then the session's own agent
 /// retires, in each project: the view says that every principal bound to the session has retired,

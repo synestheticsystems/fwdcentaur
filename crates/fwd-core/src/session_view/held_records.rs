@@ -94,6 +94,11 @@ impl HeldRecords {
         asked_by.chain(self.holdings.iter().flat_map(Holding::asked_of).map(|(r, _)| r.id)).collect()
     }
 
+    /// Whether `principal` is an active principal of the session.
+    pub(super) fn is_active(&self, principal: EntityId) -> bool {
+        self.holdings.iter().any(|h| h.principal == principal)
+    }
+
     /// Every principal of the session, active or retired.
     pub(super) fn principals(&self) -> BTreeSet<EntityId> {
         self.holdings.iter().map(|h| h.principal).chain(self.retired.iter().copied()).collect()
