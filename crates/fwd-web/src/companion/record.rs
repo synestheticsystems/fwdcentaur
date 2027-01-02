@@ -31,7 +31,7 @@ use super::mark::row_mark;
 use super::markdown;
 use super::this_page::{OpenLink, ThisPage};
 use crate::fmt::{self, CopyId};
-use age::{day_and_time, Age, ShownAge};
+use age::{moment_with_its_day, Age, ShownAge};
 use ankurah::EntityId;
 use fwd_core::model::TaskStatus;
 use fwd_core::session_view::{
@@ -141,8 +141,9 @@ pub(super) fn Head(row: Memo<Option<Row>>, section: ListKind, #[prop(into)] hidd
     let about = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.about.clone())));
     let priority = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.priority)));
     let title = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.title.clone()).unwrap_or_default()));
-    let tags =
-        Memo::new(move |_| row.with(|r| r.as_ref().map(|r| shown_tags(section, r, day_and_time)).unwrap_or_default()));
+    let tags = Memo::new(move |_| {
+        row.with(|r| r.as_ref().map(|r| shown_tags(section, r, moment_with_its_day)).unwrap_or_default())
+    });
     let reason = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.hold_reason.clone())));
     let cut = Memo::new(move |_| row.with(|r| r.as_ref().is_some_and(|r| r.title_is_cut)));
     // The first line takes the title's place once the record opens, where it holds the title's text.
@@ -324,10 +325,10 @@ enum Shown {
 /// Backlog, a task's usual state there, in progress and open; and of the tag that says when a row was
 /// last touched, its words. The row's age is one, whatever its tags date, and stands once: in the place
 /// of the last that gives a time, or after them all where none gives one, so that no age the document
-/// gives is left out. `day_and_time` gives the words for the moment it is counted from. A tag left with
+/// gives is left out. `moment_with_its_day` gives the words for the moment it is counted from. A tag left with
 /// neither words nor the age, as in a row whose age is not known, is not shown, so that no tag before it
 /// is joined to nothing.
-fn shown_tags(section: ListKind, row: &Row, day_and_time: impl Fn(&str) -> Option<String>) -> Vec<Shown> {
+fn shown_tags(section: ListKind, row: &Row, moment_with_its_day: impl Fn(&str) -> Option<String>) -> Vec<Shown> {
     let usual = match (section, row.kind) {
         (ListKind::ActiveTasks, RowKind::Task) => Some(status_words(TaskStatus::InProgress)),
         (ListKind::Backlog, RowKind::Task) => Some(status_words(TaskStatus::Open)),
@@ -337,7 +338,7 @@ fn shown_tags(section: ListKind, row: &Row, day_and_time: impl Fn(&str) -> Optio
     // what the mark means.
     let priority = row.priority.map(|priority| Shown::Priority(fmt::question_priority_label(priority)));
     let last_dated = row.tags.iter().rposition(|tag| tag.at.is_some());
-    let mut age = row.age.as_ref().map(|age| ShownAge::of(age, day_and_time));
+    let mut age = row.age.as_ref().map(|age| ShownAge::of(age, moment_with_its_day));
     let tags: Vec<Shown> = row
         .tags
         .iter()
@@ -424,8 +425,9 @@ mod tests {
     }
 
     /// A question waiting on the person keeps its age and loses "asked", which its heading says,
-    /// and one edited since it was asked, whose "asked" gives no time, shows the age of its last
-    /// touch alone; a task in progress under Active Tasks says nothing of its state, nor an open
+    /// and one edited since it was asked, whose "asked" gives no time, shows its age alone, in the
+    /// place of the tag of its last touch, though a later reply may be what the age is counted
+    /// from; a task in progress under Active Tasks says nothing of its state, nor an open
     /// one under Backlog, and one in another state says it; a row's last touch shows as its age
     /// alone; every other tag stands as it is, a project's name that happens to be the word of a
     /// last touch among them.

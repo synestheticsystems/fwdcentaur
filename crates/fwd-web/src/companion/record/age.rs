@@ -17,9 +17,9 @@ pub(super) struct ShownAge {
 }
 
 impl ShownAge {
-    /// `age`, with the words that `day_and_time` gives for its moment.
-    pub(super) fn of(age: &RowAge, day_and_time: impl Fn(&str) -> Option<String>) -> ShownAge {
-        ShownAge { active_hours: age.active_hours, last_use: day_and_time(&age.last_use) }
+    /// `age`, with the words that `moment_with_its_day` gives for its moment.
+    pub(super) fn of(age: &RowAge, moment_with_its_day: impl Fn(&str) -> Option<String>) -> ShownAge {
+        ShownAge { active_hours: age.active_hours, last_use: moment_with_its_day(&age.last_use) }
     }
 
     /// The age in full words, after the use it is counted from; none where that use has no words.
@@ -42,16 +42,15 @@ pub(super) fn Age(age: ShownAge) -> impl IntoView {
     view! { <time class=freshness title=age.on_hover()>{in_words(age.active_hours)}</time> }
 }
 
-/// An age in words that nobody can take for how long ago something was. 0 is the age of what the session
-/// used in its latest active hour or since, however long ago that is by the clock, and so its words say
-/// nothing of the present.
+/// An age in few words: how many, and of what. 0 is the age of what the session used in its latest active
+/// hour or since, however long ago that is by the clock, and so its words say nothing of the present.
 fn in_words(active_hours: usize) -> String {
     format!("{active_hours} active h")
 }
 
-/// The words for the moment `at`, which the document gives in UTC (`2026-11-13T21:52:49Z`), always with
-/// its day (`fmt::day_and_time`); none for one the browser cannot read.
-pub(super) fn day_and_time(at: &str) -> Option<String> {
+/// Reads the moment `at`, which the document gives in UTC (`2026-11-13T21:52:49Z`), and gives the words for
+/// it, always with its day (`fmt::day_and_time`); none for one the browser cannot read.
+pub(super) fn moment_with_its_day(at: &str) -> Option<String> {
     let ms = js_sys::Date::parse(at);
     ms.is_finite().then(|| fmt::day_and_time(ms as i64))
 }
