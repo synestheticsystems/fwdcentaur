@@ -27,7 +27,7 @@ pub(super) fn touch(r: &RelationView, handle: &str) -> Result<Value> {
 
 impl Printer<'_> {
     /// A memory: its texts, who wrote it down and when, how it ended where it did, whether it is attached
-    /// to the actor, to whom it is attached and from whom it was detached, the last first, as far as
+    /// to the reader, to whom it is attached and from whom it was detached, the last first, as far as
     /// `standing` was read, and its project when that is another.
     pub(super) async fn memory_json(
         &self,
@@ -46,7 +46,7 @@ impl Printer<'_> {
             "created_by": writer.to_base64(),
             "created_by_handle": self.handle(writer).await?,
             "created": created.created()?.unix_millis(),
-            "attached_to_you": self.attached_to_actor(&standing.attached)?,
+            "attached_to_you": self.attached_to_reader(&standing.attached)?,
             "attached_to": self.attachments_json(&standing.attached).await?,
         });
         if let Some((_, closed)) = &standing.ended {

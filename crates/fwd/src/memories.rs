@@ -4,12 +4,14 @@
 
 mod as_json;
 mod as_text;
+#[cfg(test)]
+mod no_principal_yet;
 mod print;
 
 use crate::{after_the_flags, given_text, given_texts, principal_anywhere, App};
 use anyhow::{anyhow, bail, Error, Result};
 use clap::Subcommand;
-use fwd_core::memories::{self, Actor, NewMemory, Occasion, PlacedMemory};
+use fwd_core::memories::{self, Actor, Attachees, NewMemory, Occasion, PlacedMemory};
 use fwd_core::model::{MemoryView, PlacementView};
 use fwd_core::ops::{self, Kind, NamesNothing};
 use fwd_core::project_graph::Followed;
@@ -122,45 +124,55 @@ fn memory_to_detach(typed: &str) -> std::result::Result<String, String> {
     after_the_flags(typed, ("memory", "memories"), &["--reason", "--from"], DETACH)
 }
 
+/// Runs `command`. `list` and `show` go by whose the memories are, and not by whom the command acts as,
+/// since a caller that has no principal yet reads too, and holds none. Every other command writes, as the
+/// [`Actor`] it is run by.
 pub(crate) async fn memory(app: &App, command: MemoryCommand) -> Result<()> {
     let graph = app.graph();
-    let actor = Actor::read(graph, app.me, app.holder()).await?;
-    let printer = Printer { app, actor: &actor };
     match command {
         MemoryCommand::Create { mut title, mut why, mut description } => {
+            let actor = actor(app).await?;
             given_texts(app, [Some(&mut title), Some(&mut why), Some(&mut description)])?;
             let new = NewMemory { title: &title, why: &why, description: &description };
-            printer.made(&memories::create(graph, &actor, new).await?).await
+            Printer { app, whose: actor.whose() }.made(&memories::create(graph, &actor, new).await?).await
         }
-        MemoryCommand::List { all: true, .. } => printer.project(memories::of_project(graph).await?).await,
-        MemoryCommand::List { session: true, .. } => {
-            let Some(session) = actor.session() else {
-                bail!("refused: no session is known for whoever runs this command, so there is none to list the memories of; `fwd memory list` lists those attached to you, and `--all` every one of this project");
+        MemoryCommand::List { session, all } => {
+            let whose = Attachees::read(graph, app.holder()).await?;
+            let printer = Printer { app, whose: &whose };
+            if all {
+                return printer.project(memories::of_project(graph).await?).await;
+            }
+            let (principals, whom) = match (session, whose.session()) {
+                (false, _) => (whose.principals(), "you"),
+                (true, Some(principals)) => (principals, "your session"),
+                (true, None) => bail!("refused: no session is known for whoever runs this command, so there is none to list the memories of; `fwd memory list` lists those attached to you, and `--all` every one of this project"),
             };
-            printer.attached(memories::attached_to_any(graph, session).await?, "your session").await
-        }
-        MemoryCommand::List { .. } => {
-            printer.attached(memories::attached_to_any(graph, actor.principals()).await?, "you").await
+            printer.attached(memories::attached_to_any(graph, principals).await?, whom).await
         }
         MemoryCommand::Show { id } => {
-            let memory = followed(app, &id).await?;
-            printer.shown(&memory).await
+            let whose = Attachees::read(graph, app.holder()).await?;
+            Printer { app, whose: &whose }.shown(&followed(app, &id).await?).await
         }
         MemoryCommand::Attach { ids } => {
+            let actor = actor(app).await?;
             let memories = all_followed(app, &ids).await?;
             // What an act answers with is read before the act writes, so that no read that fails afterwards
             // has an act that was done answer that it was not.
             let titles = Titles::read(&memories)?;
-            printer.attached_now(&titles, &memories::attach(graph, &actor, &memories).await?)
+            let attached = memories::attach(graph, &actor, &memories).await?;
+            Printer { app, whose: actor.whose() }.attached_now(&titles, &attached)
         }
         MemoryCommand::Touch { occasion, ids } => {
+            let actor = actor(app).await?;
             let occasion = given_text(app, occasion)?;
             let memories = all_followed(app, &ids).await?;
             let occasion = Occasion { words: &occasion, scope: app.scope, at: fwd_core::now_ms() };
             let (titles, names) = (Titles::read(&memories)?, Names::of_actor(graph, &actor).await?);
-            printer.touched(&titles, &names, &memories::touch(graph, &actor, &memories, occasion).await?)
+            let touches = memories::touch(graph, &actor, &memories, occasion).await?;
+            Printer { app, whose: actor.whose() }.touched(&titles, &names, &touches)
         }
         MemoryCommand::Detach { reason, from, ids } => {
+            let actor = actor(app).await?;
             let reason = given_text(app, reason)?;
             let mut whom = Vec::with_capacity(from.len());
             for named in &from {
@@ -168,9 +180,15 @@ pub(crate) async fn memory(app: &App, command: MemoryCommand) -> Result<()> {
             }
             let memories = all_followed(app, &ids).await?;
             let (titles, names) = (Titles::read(&memories)?, Names::of_attached(graph, &memories).await?);
-            printer.detached(&titles, &names, &memories::detach(graph, &actor, &memories, &whom, &reason).await?)
+            let detached = memories::detach(graph, &actor, &memories, &whom, &reason).await?;
+            Printer { app, whose: actor.whose() }.detached(&titles, &names, &detached)
         }
     }
+}
+
+/// Whoever runs `app`'s command, which writes.
+async fn actor(app: &App) -> Result<Actor> {
+    Actor::read(app.graph(), app.me, app.holder()).await
 }
 
 /// The memory `typed` names, wherever it is: one is attached, touched and detached from whichever

@@ -35,7 +35,7 @@ fn in_quotes(text: &str) -> String {
 
 impl Printer<'_> {
     /// A memory as one line of a list: its short id; where it stands, unless it is attached to the
-    /// actor; its sentence, and its project where that is another.
+    /// reader; its sentence, and its project where that is another.
     pub(super) async fn row_text(
         &self,
         (placement, (_, title, ..)): &PlacedMemory,
@@ -44,14 +44,14 @@ impl Printer<'_> {
     ) -> Result<String> {
         let title = ops::in_project(title.title()?, project);
         let id = short_id(&placement.id());
-        if standing.ended.is_none() && self.attached_to_actor(&standing.attached)? {
+        if standing.ended.is_none() && self.attached_to_reader(&standing.attached)? {
             return Ok(format!("{id} {title}"));
         }
         Ok(format!("{id} {}: {title}", self.stands(standing).await?))
     }
 
     /// A memory whole: on the first line where it stands, with the guidance where it is not attached to
-    /// the actor; then its sentence, why it was written down, what the sentence could not carry, who
+    /// the reader; then its sentence, why it was written down, what the sentence could not carry, who
     /// wrote it down, its last touches, and who let it go and why.
     pub(super) async fn memory_text(
         &self,
@@ -60,7 +60,7 @@ impl Printer<'_> {
         touches: &[RelationView],
     ) -> Result<String> {
         let graph = self.app.graph();
-        let guidance = match self.attached_to_actor(&standing.attached)? {
+        let guidance = match self.attached_to_reader(&standing.attached)? {
             true => String::new(),
             false => format!("; {GUIDANCE}"),
         };
@@ -108,7 +108,7 @@ impl Printer<'_> {
     }
 
     /// Where a memory stands, as the words after its id: how it ended, where it did; then that it is
-    /// attached to the actor, and since when, or that it is not; then to whom else it is attached, or
+    /// attached to the reader, and since when, or that it is not; then to whom else it is attached, or
     /// from whom it was detached last and why, where it is attached to no one.
     async fn stands(&self, standing: &Standing) -> Result<String> {
         let mut words = String::new();
@@ -120,7 +120,7 @@ impl Printer<'_> {
         let mut named = Vec::new();
         for r in &standing.attached {
             let (principal, since) = (r.to_id()?, date(r.created()?));
-            if self.is_actor(principal) {
+            if self.is_reader(principal) {
                 own.get_or_insert(since);
             } else if !named.contains(&principal) {
                 named.push(principal);

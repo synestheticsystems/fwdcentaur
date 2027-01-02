@@ -1,4 +1,5 @@
 use super::*;
+use fwd_core::memories::Attachees;
 use fwd_core::messages::MessageParts;
 
 /// The titles and whom each is attached to, of `principals`, in the order listed.
@@ -98,6 +99,21 @@ async fn a_sessions_memories_are_those_of_its_own_thread_and_its_subagents_the_r
         assert_eq!(listed(&w, &session).await?, expected);
     }
     assert_eq!(w.omar().await?.session(), None, "a person's command is of no session");
+    Ok(())
+}
+
+/// An agent that has written nothing yet, in any project, has no principal a memory could be attached to:
+/// it has none, nor has its session, which is known, and a list for either is empty and not refused.
+#[tokio::test]
+async fn an_agent_no_principal_is_bound_to_has_no_memories_and_is_refused_no_list() -> Result<()> {
+    let w = world().await?;
+    attached_at(&w, "the lead's", &[(w.lead, 10)]).await?;
+    let whose = Attachees::read(&w.widgets, Holder::Agent("codex:s9/s9")).await?;
+    let session = whose.session().expect("the agent's session");
+    assert_eq!((whose.principals(), session), (&BTreeSet::new(), &BTreeSet::new()));
+    for principals in [whose.principals(), session] {
+        assert_eq!(listed(&w, principals).await?, []);
+    }
     Ok(())
 }
 

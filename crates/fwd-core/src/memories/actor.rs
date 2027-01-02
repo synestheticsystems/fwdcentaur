@@ -33,7 +33,13 @@ struct AttachedSession {
 }
 
 impl Attachees {
-    /// Those of `holder`, among the principals `known` holds.
+    /// Those of `holder`, among the principals of every project of `graph`'s node.
+    pub async fn read(graph: &ProjectGraph, holder: Holder<'_>) -> Result<Attachees> {
+        Attachees::of(&Known::read(graph).await?, holder)
+    }
+
+    /// Those of `holder`, among the principals `known` holds. An agent no principal is bound to has none,
+    /// and is refused nothing, since it may read before it has one.
     pub fn of(known: &Known, holder: Holder<'_>) -> Result<Attachees> {
         let among = |select: &dyn Fn(&[PrincipalView]) -> Vec<&PrincipalView>| -> BTreeSet<EntityId> {
             known.projects.iter().flat_map(|(_, principals)| select(principals)).map(|p| p.id()).collect()
@@ -96,8 +102,13 @@ impl Actor {
     /// the agent it carries or that principal.
     pub async fn read(graph: &ProjectGraph, me: EntityId, holder: Holder<'_>) -> Result<Actor> {
         let acting: PrincipalView = graph.get(me).await?;
-        let whose = Attachees::of(&Known::read(graph).await?, holder)?;
+        let whose = Attachees::read(graph, holder).await?;
         Ok(Actor { me, kind: acting.kind()?, whose })
+    }
+
+    /// Whom memories are attached to for the actor.
+    pub fn whose(&self) -> &Attachees {
+        &self.whose
     }
 
     /// The actor's own principals.
@@ -110,11 +121,6 @@ impl Actor {
         self.whose.session()
     }
 
-    /// Whether the actor is its session's own thread.
-    pub fn is_own_thread(&self) -> bool {
-        self.whose.is_own_thread()
-    }
-
     /// The principals of the actor's session, or its own where no session is known for it.
     pub(super) fn session_or_self(&self) -> &BTreeSet<EntityId> {
         self.session().unwrap_or(self.principals())
@@ -123,7 +129,7 @@ impl Actor {
     /// Whom the actor takes a memory off: the whole session for its own thread, so that it can let
     /// go what a finished subagent left; itself for a subagent.
     pub(super) fn lets_go_for(&self) -> &BTreeSet<EntityId> {
-        if self.is_own_thread() {
+        if self.whose.is_own_thread() {
             self.session_or_self()
         } else {
             self.principals()
