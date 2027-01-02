@@ -107,11 +107,13 @@ pub(super) fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
         // On the daemon's endpoint a read of the caller's own inbox or tasks makes the caller's
         // principal on its first call, so it is not read-only either; on the hosted one it makes no
         // one. A tool marked read-only may still write its session's active hour (`crate::active_hours`), and
-        // nothing else. That makes no read a write: the hour is fwd's own account that a session was at work,
-        // which the caller did not ask for and which changes nothing of the person's, as a server's log of a
-        // read does not. It is an exception to the strict words of the hint, by which a marked tool writes
-        // nothing. Only a read-only tool is annotated, which is all the annotation says: a write keeps
-        // MCP's defaults (not read-only, possibly destructive), claiming nothing it cannot keep.
+        // nothing else of fwd's; the database's own definition of a kind of record, written once for a store
+        // when that kind is first met there, is none of a tool's. The hour makes no read a write: it is fwd's
+        // own account that a session was at work, which the caller did not ask for and which changes nothing
+        // of the person's, as a server's log of a read does not. It is an exception to the strict words of the
+        // hint, by which a marked tool writes nothing. Only a read-only tool is annotated, which is all the
+        // annotation says: a write keeps MCP's defaults (not read-only, possibly destructive), claiming nothing
+        // it cannot keep.
         let mut schema = spec.schema.clone();
         let left_out = left_out_for_people(endpoint, spec.words).map(|left_out| left_out.argument);
         if let (Some(argument), Some(Value::Object(properties))) = (left_out, schema.get_mut("properties")) {
