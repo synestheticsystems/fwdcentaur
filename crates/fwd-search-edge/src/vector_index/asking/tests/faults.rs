@@ -141,6 +141,36 @@ fn an_ask_under_way_as_a_building_fails_is_answered_and_one_that_comes_later_is_
     Ok(())
 }
 
+/// The store that it was to go on with is as the panic left it, though nobody asks that any more.
+#[test]
+fn a_building_goes_no_further_once_an_ask_beside_it_panicked() -> Checked {
+    for (stands_at, comes_next) in
+        [(Place::Built, Place::Before(Call::Flush)), (Place::Before(Call::Flush), Place::Before(Call::Read))]
+    {
+        let folder = MadeUpFolder::new()?;
+        let Opened { mut filled, asked } = opened_in(folder.path())?;
+        filled.put(&tasks(0..300))?;
+        filled.prepare()?;
+        // Enough that it is due to be built again, and no more than may wait while it is asked.
+        filled.put(&tasks(300..556))?;
+        std::thread::scope(|threads| {
+            let hold = hold_at_next(folder.path(), stands_at);
+            let building = threads.spawn(|| filled.prepare());
+            assert!(hold.is_reached_within(LONG_ENOUGH));
+            at_next(folder.path(), Place::Before(Call::Ask), Happens::Panics);
+            assert!(says_the_staged_fault(nearest(&asked, bounds(None, EVERY_KIND), &[])));
+            // The building would meet this if it went on.
+            at_next(folder.path(), comes_next, Happens::Fails);
+            drop(hold);
+            let came_to = building.join().expect("a building does not panic");
+            let is_closed =
+                matches!(&came_to, Err(VectorIndexError::Failed { what, cause: None }) if what.contains(CLOSED));
+            assert!(is_closed, "from {stands_at:?} on it came to {came_to:?}");
+        });
+    }
+    Ok(())
+}
+
 #[test]
 fn an_ask_that_fails_is_an_error_and_the_next_one_is_answered() -> Checked {
     let folder = MadeUpFolder::new()?;

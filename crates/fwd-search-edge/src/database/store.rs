@@ -219,16 +219,23 @@ impl Store {
     }
 
     /// Has the database take what waits into the graph, where enough waits, and writes what it built to the disk.
-    /// Searches go on meanwhile.
-    pub fn build(&self) -> Result<Building, Fault> {
+    /// Searches go on meanwhile. One of them may end the store by a panic, and the building then goes no further than the
+    /// call that it is in, and came to nothing.
+    pub fn build(&self) -> Result<Option<Building>, Fault> {
         let built = self.call(Call::Build, |shard| {
             let built = shard.optimize().map_err(|error| error.to_string())?;
             #[cfg(debug_assertions)]
             staged::come_by(&self.folder, Place::Built)?;
             Ok::<bool, String>(built)
         })?;
+        if self.has_ended() {
+            return Ok(None);
+        }
         self.flush()?;
-        Ok(Building { built, in_a_graph: self.in_a_graph()? })
+        if self.has_ended() {
+            return Ok(None);
+        }
+        Ok(Some(Building { built, in_a_graph: self.in_a_graph()? }))
     }
 
     /// How many vectors the graph was made of, and nothing where none stands.

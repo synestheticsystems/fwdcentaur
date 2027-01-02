@@ -11,10 +11,10 @@
 //! it comes, since nobody knows then what the store's memory is worth. An error of an ask does not: an ask writes
 //! nothing.
 //!
-//! **Nothing reads the store after that.** A write has the lock to itself and closes the index before it gives it up. An
-//! ask and a building do not, and others can come before them to the lock that closing takes. So these say first that
-//! the store has ended, which every call looks at once it has the lock. An ask that had begun by then ends on what it
-//! has.
+//! **No call begins on the store after that.** A write has the lock to itself and closes the index before it gives it
+//! up. An ask and a building do not, and others can come before them to the lock that closing takes. So these say first
+//! that the store has ended, which every call looks at once it has the lock. An ask that had begun by then goes on to
+//! its end. A building looks again between its calls to the database, and stops there.
 
 #[cfg(debug_assertions)]
 use crate::database::staged::{self, Place};
@@ -154,9 +154,11 @@ impl VectorIndex {
             Arc::clone(store)
         };
         match store.build() {
-            Ok(building) => {
+            // An ask beside it met a panic, which closes the index.
+            Ok(None) => Err(refused_since_it_is_closed()),
+            Ok(Some(building)) => {
                 let mut kept = self.kept.write().map_err(half_written)?;
-                // An ask beside it may have met a panic meanwhile, and the index is closed.
+                // That may have come after the building's last look at the store too.
                 let (_, held) = kept.open_to_write()?;
                 held.built(building);
                 Ok(())
