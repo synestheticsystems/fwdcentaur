@@ -129,19 +129,15 @@ jobs:
       - run: cargo clippy --locked -p fwd-search-edge --features edge --all-targets -- -D warnings
       - run: cargo test --locked -p fwd-search-edge --features edge
       # What the database says when the disk is full is told in one case by its words alone, and a later version may
-      # word it otherwise. Only a disk that is full has the database say them. So one test fills a volume up, a disk
-      # image that is made here for it and is attached for no longer than it takes. The device is noted as soon as
-      # there is one, for the step that detaches it.
+      # word it otherwise. Only a disk with less room free than twice what is built has the database say them. So one
+      # test fills a volume up, a disk image that is made here for it and is attached for no longer than it takes.
       - name: Make a small volume
-        id: small-volume
         if: runner.os == 'macOS'
         shell: bash
         run: |
           image="$RUNNER_TEMP/small-volume.dmg"
           hdiutil create -size 160m -fs APFS -volname fwd-small-volume "$image"
-          attached="$(hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/small-volume" "$image")"
-          echo "$attached"
-          echo "device=$(awk 'NR == 1 { print $1 }' <<< "$attached")" >> "$GITHUB_OUTPUT"
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/small-volume" "$image"
       # A filter that fits no test passes, so the step also asks that one test ran.
       - name: The index on a disk that is full
         if: runner.os == 'macOS'
@@ -151,12 +147,15 @@ jobs:
         run: |
           cargo test --locked -p fwd-search-edge --features edge --lib -- --ignored --nocapture each_call_that_finds_the_disk_full | tee "$RUNNER_TEMP/small-volume.log"
           grep '^test result: ok\. 1 passed' "$RUNNER_TEMP/small-volume.log"
+      # By the place where it is mounted, whatever came of the steps before, and nothing where none was mounted.
       - name: Detach the small volume
-        if: always() && steps.small-volume.outputs.device != ''
+        if: always() && runner.os == 'macOS'
         shell: bash
-        env:
-          DEVICE: ${{ steps.small-volume.outputs.device }}
-        run: hdiutil detach "$DEVICE" || { sleep 5; hdiutil detach -force "$DEVICE"; }
+        run: |
+          volume="$RUNNER_TEMP/small-volume"
+          if mount | grep -F " on $volume ("; then
+            hdiutil detach "$volume" || { sleep 5; hdiutil detach -force "$volume"; }
+          fi
       - run: cargo test --locked -p fwd -p fwd-core -p fwd-search -p fwd-search-edge --features fwd-search-edge/edge --no-fail-fast
   # The script that switches a machine's fwd over (scripts/cutover.py), on stand-in programs and
   # scratch folders. It exchanges two folders by a call that macOS alone has, so elsewhere its tests

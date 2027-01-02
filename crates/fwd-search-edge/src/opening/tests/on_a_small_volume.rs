@@ -1,5 +1,5 @@
-//! What a disk that is really full makes the database say, each time in words of its own, and that the folder is emptied
-//! on one.
+//! What a disk that is really full makes the database say, each time in words of its own, and that the folder is
+//! emptied on one.
 //!
 //! No other test has the database meet one: they stage its error, or hold its words as they were once read.
 
@@ -13,7 +13,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// Names the folder at the top of a volume of about 160 MB that holds nothing else.
+/// Names a folder on a volume of about 160 MB whose room nobody else needs meanwhile. What stands there is left alone.
 const SMALL_VOLUME: &str = "FWD_TEST_SMALL_VOLUME";
 
 const MEGABYTE: usize = 1 << 20;
@@ -107,23 +107,25 @@ fn said_for_want_of_room(came_to: Result<(), VectorIndexError>) -> String {
 }
 
 #[test]
-#[ignore = "needs a small volume of its own, whose folder FWD_TEST_SMALL_VOLUME names"]
+#[ignore = "fills up a small volume, on which FWD_TEST_SMALL_VOLUME names a folder"]
 fn each_call_that_finds_the_disk_full_says_that_there_is_no_room_and_the_folder_is_emptied_without_any(
 ) -> Result<(), Box<dyn Error>> {
-    let volume = PathBuf::from(std::env::var(SMALL_VOLUME)?);
-    let (folder, holds) = (volume.join("index"), Fingerprint::of_model("made-up", "1", MANY_NUMBERS));
+    // All that is written stands in a folder that is made for it, and goes with it.
+    let made_here = tempfile::tempdir_in(std::env::var(SMALL_VOLUME)?)?;
+    let place = made_here.path();
+    let (folder, holds) = (place.join("index"), Fingerprint::of_model("made-up", "1", MANY_NUMBERS));
     let filled_with = |records: usize| -> Result<FilledIndex, Box<dyn Error>> {
         let mut filled = open_anew(&folder, &holds)?.filled;
         filled.put(&many_numbers(0..records))?;
         Ok(filled)
     };
-    let ballast = Ballast::all_but(&volume, 0)?;
+    let ballast = Ballast::all_but(place, 0)?;
     let refused = open_anew(&folder, &holds).err().ok_or("a store was made without room")?;
     println!("an opening: {}", said_for_want_of_room(Err(refused.into())));
     drop(ballast);
 
     let mut filled = filled_with(1_000)?;
-    let ballast = Ballast::all_but(&volume, 2)?;
+    let ballast = Ballast::all_but(place, 2)?;
     let building = said_for_want_of_room(filled.prepare());
     assert!(building.contains("Not enough space available for optimization"), "{building}");
     drop(ballast);
@@ -133,7 +135,7 @@ fn each_call_that_finds_the_disk_full_says_that_there_is_no_room_and_the_folder_
     // Made anew, it is built once there is room.
     let mut filled = filled_with(700)?;
     filled.prepare()?;
-    let ballast = Ballast::all_but(&volume, 0)?;
+    let ballast = Ballast::all_but(place, 0)?;
     // The first change brings a vector out of the graph into a file that the store does not have yet.
     let mut changes =
         (0..50).map(|record| filled.change_facts(&format!("task-{record:04}"), "project-b", SearchedKind::Task));
@@ -144,7 +146,7 @@ fn each_call_that_finds_the_disk_full_says_that_there_is_no_room_and_the_folder_
 
     // So many that the store takes more room than is asked for at the end.
     let mut filled = filled_with(1_000)?;
-    let ballast = Ballast::all_but(&volume, 0)?;
+    let ballast = Ballast::all_but(place, 0)?;
     // The disk takes some of the first, in room that the store had set aside.
     let mut puts = (0..200).map(|round| filled.put(&many_numbers(1_000 + round * 64..1_064 + round * 64)));
     let put = said_for_want_of_room(puts.find(Result::is_err).ok_or("every put found room")?);
@@ -156,7 +158,7 @@ fn each_call_that_finds_the_disk_full_says_that_there_is_no_room_and_the_folder_
     drop(filled);
     ballast.take_up_the_rest()?;
     empty_folder(&folder)?;
-    assert!(is_written_in_time(&volume.join("a file"), 4), "the room of the store is not given back");
+    assert!(is_written_in_time(&place.join("a file"), 4), "the room of the store is not given back");
     Ok(())
 }
 
