@@ -1,0 +1,22 @@
+//! Search over fwd's records, by which one is found when no one has its id: by its words, by its likeness to
+//! what was asked, and from where its searcher works.
+//!
+//! The search index, a file beside the store, says which records hold which words and what each record is
+//! tied to: its scope, the task a comment is on, a decision it cites. It is derived data, as the anchors'
+//! store is (`fwd_core::sidecar`): one machine works it out from the store, it is never synced, and
+//! nothing in it is needed for correctness, so a file laid out by an older build is emptied and
+//! filled again. It holds the words of a record's text, each by its stem and its place, and not the
+//! text as it was written. What a search prints of a record is read from the store at that moment,
+//! so an answer never shows words a record no longer has.
+//!
+//! The crate takes from `fwd-core` the rules by which fwd reads a decision's number and the start of an id. Where a
+//! rule there takes a typed value that is only a text here, the crate has the rule for the text, and a test holds the
+//! two level. It is plain synchronous code, which whoever keeps the index current runs on a thread of its own, while a
+//! command that searches opens the search index to read only. An id is fwd's base64 text, which the crate compares and
+//! never decodes.
+
+pub mod keeping;
+mod word;
+
+pub use fwd_core::search_contract::bounds::{SearchReach, SearchedKind};
+pub use keeping::search_index::{Keeper, SearchIndex, SearchIndexError};

@@ -1697,6 +1697,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fwd-search"
+version = "0.0.1"
+dependencies = [
+ "fwd-core",
+ "rusqlite",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "fwd-store-convert-0-10"
 version = "0.0.1"
 dependencies = [
