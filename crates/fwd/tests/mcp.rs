@@ -346,15 +346,17 @@ async fn a_call_that_names_a_session_is_told_nothing_its_agent_is_to_do() -> Res
     };
     let reader = Thread::top("019f2d3a-0000-7000-8000-0000000000d5");
     ok(&client, &reader, "principal_add", json!({"handle": "impl-hal", "role": "implementer"})).await?;
-    for (id, name, role, told) in [
-        ("019f2d3a-0000-7000-8000-0000000000d6", "lead-ida", "lead", "no triage agent answers"),
-        ("019f2d3a-0000-7000-8000-0000000000d7", "triage-jo", "triage", "holds triage and serves no scope"),
-    ] {
-        let agent = Thread::top(id);
-        ok(&client, &agent, "principal_add", json!({"handle": name, "role": role})).await?;
-        let own = notes(&agent, json!({})).await?;
-        assert!(own.to_string().contains(told), "{name} is told: {own}");
-        assert_eq!(notes(&reader, json!({"session": agent.session})).await?, json!([]), "{name}'s session");
+    let lead = Thread::top("019f2d3a-0000-7000-8000-0000000000d6");
+    ok(&client, &lead, "principal_add", json!({"handle": "lead-ida", "role": "lead"})).await?;
+    let triage = Thread::top("019f2d3a-0000-7000-8000-0000000000d7");
+    let named = json!({"handle": "triage-jo", "role": "triage", "project_wide": true});
+    ok(&client, &triage, "principal_add", named).await?;
+    // It serves nothing once it no longer serves the project.
+    ok(&client, &triage, "principal_scope_project_wide", json!({"withdraw": true})).await?;
+    for (agent, told) in [(&lead, "no triage agent answers"), (&triage, "holds triage and serves no scope")] {
+        let own = notes(agent, json!({})).await?;
+        assert!(own.to_string().contains(told), "{own}");
+        assert_eq!(notes(&reader, json!({"session": agent.session})).await?, json!([]), "{told}");
     }
     Ok(())
 }
