@@ -3020,8 +3020,11 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
     // A hook that acts for no one prints nothing, and so does the hook of a retired principal, which
     // marks nothing read either, so that what a retired agent left unread still reaches whoever comes
     // after it, as a question a retired triage agent never heard of reaches the next one (task
-    // Wbkkwpyq; docs/design/agents-and-inbox.md, rule 5 of the routing rules).
-    if hook {
+    // Wbkkwpyq; docs/design/agents-and-inbox.md, rule 5 of the routing rules). A Codex thread's own command
+    // given `--format hook` is a hook's too, which must fail no turn of a thread that has not named itself;
+    // the one that names the thread runs, since nothing else would say that it did not.
+    let threads_own = app.codex_thread.is_some() && app.subject.is_some() && !names_its_agent(&cli.command);
+    if hook || (format == Format::Hook && threads_own) {
         let active = match app.acting {
             Some(me) => app.graph().get::<PrincipalView>(me).await?.active()?,
             None => false,
@@ -3571,6 +3574,12 @@ fn reads_about_caller(command: &Command) -> bool {
     }
 }
 
+/// Whether `command` is one by which the agent that runs it gets its principal: it names itself, or takes
+/// over a principal no agent is bound to.
+fn names_its_agent(command: &Command) -> bool {
+    matches!(command, Command::Principal { command: PrincipalCommand::Add { .. } | PrincipalCommand::Bind { .. } })
+}
+
 /// Whether `command`, which is run as its caller, names the session it reads of, as `fwd session fading` with
 /// a session does and no other such command yet. It is then no command of that session's own, whoever runs
 /// it, so it opens no hour, as `fwd context --session` opens none.
@@ -3594,11 +3603,7 @@ fn names_a_session(command: &Command) -> bool {
 pub(crate) async fn refuse_by_identity(app: &App, command: &Command, writes: bool) -> Result<()> {
     match &app.subject {
         Some(subject) if app.acting.is_none() => {
-            let names_itself = matches!(
-                command,
-                Command::Principal { command: PrincipalCommand::Add { .. } | PrincipalCommand::Bind { .. } }
-            );
-            if (writes && !names_itself) || reads_about_caller(command) {
+            if (writes && !names_its_agent(command)) || reads_about_caller(command) {
                 // Inside a desktop session fwd knows whose record does not list the conversation yet,
                 // the agent waits rather than naming itself, as `fwd context` tells it.
                 match app.session_key.as_ref().and_then(|key| key.origin.awaiting_the_app()) {

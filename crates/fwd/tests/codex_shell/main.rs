@@ -4,13 +4,15 @@
 //! command is given a name to act as, or is no thread's, it is held to answer, to the byte, as the same
 //! command run from a shell without the variables, but for what the thread is told of itself (told.rs).
 //! What a command given no name meets while the thread is no principal at work is in bare.rs, and what a
-//! thread's own `fwd context` shows in context.rs. Each test runs the CLI against a scratch daemon of its own, which hosts two projects, alpha and beta, that the person
+//! thread's own `fwd context` shows in context.rs, and what its command given `--format hook` does in
+//! hook.rs. Each test runs the CLI against a scratch daemon of its own, which hosts two projects, alpha and beta, that the person
 //! `tester` made. The same threads at the daemon's MCP endpoint are in mcp.rs.
 
 mod bare;
 mod context;
 #[path = "../common/environment.rs"]
 mod environment;
+mod hook;
 mod told;
 
 use anyhow::{anyhow, Result};
@@ -65,7 +67,10 @@ struct Ended {
 impl Ended {
     /// Runs `command`, with nothing on its standard input.
     fn of(mut command: Command) -> Result<Ended> {
-        let out = command.stdin(Stdio::null()).output()?;
+        Ended::from(command.stdin(Stdio::null()).output()?)
+    }
+
+    fn from(out: std::process::Output) -> Result<Ended> {
         Ok(Ended {
             status: out.status.code(),
             out: String::from_utf8(out.stdout)?,
@@ -138,6 +143,16 @@ impl Scratch {
 
     fn ended(&self, dir: &Path, format: &str, env: &[(&str, &str)], args: &[&str]) -> Result<Ended> {
         Ended::of(self.command(dir, format, env, args))
+    }
+
+    /// How `fwd --format hook <args>` ends in alpha as a hook of the own thread of the Claude Code session
+    /// `session` runs it, which hands it the session on standard input, with `env`.
+    fn claudes_hook(&self, session: &str, env: &[(&str, &str)], args: &[&str]) -> Result<Ended> {
+        let mut command = self.command(&self.alpha, "hook", env, args);
+        let mut hook = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        let input = json!({"session_id": session, "hook_event_name": "PostToolBatch"});
+        hook.stdin.take().ok_or_else(|| anyhow!("no stdin"))?.write_all(input.to_string().as_bytes())?;
+        Ended::from(hook.wait_with_output()?)
     }
 
     /// How the command line `printed`, which fwd printed for its reader to run, ends when it is typed in a
@@ -563,17 +578,12 @@ fn claude_codes_stamp_and_hooks_come_before_the_thread() -> Result<()> {
     assert!(refused.contains("an agent acts only as itself"), "{refused}");
 
     s.json(&s.alpha, &[], &["ask", "Which port?", "--to", "lead-zed"])?;
-    let mut hook = s
-        .command(&s.alpha, "hook", &thread, &["inbox", "pop", "--hook-event", "PostToolBatch"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let input = json!({"session_id": "c-2", "hook_event_name": "PostToolBatch"});
-    hook.stdin.take().ok_or_else(|| anyhow!("no stdin"))?.write_all(input.to_string().as_bytes())?;
-    let out = hook.wait_with_output()?;
-    assert!(out.status.success(), "{out:?}");
-    assert_eq!(String::from_utf8(out.stdout)?, "", "a hook of an agent nobody is bound to prints nothing");
+    let popped = s.claudes_hook("c-2", &thread, &["inbox", "pop", "--hook-event", "PostToolBatch"])?;
+    assert_eq!(
+        (popped.status, popped.out.as_str()),
+        (Some(0), ""),
+        "a hook of an agent nobody is bound to: {popped:?}"
+    );
     let unread = s.json(&s.alpha, &thread, &["inbox", "--unread"])?;
     assert_eq!(unread.as_array().map(Vec::len), Some(1), "the other agent's hook took none of them: {unread}");
     Ok(())
