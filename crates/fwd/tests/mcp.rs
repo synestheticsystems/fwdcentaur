@@ -78,6 +78,13 @@ impl Scratch {
         Ok(serde_json::from_str(&self.run(&[&["--format", "json"][..], args].concat())?)?)
     }
 
+    /// The project, and the folders by which a client of this test's own joins the daemon.
+    fn project(&self) -> Result<(NamedProject, Paths)> {
+        let id = serde_json::from_value(self.json(&["project", "show"])?["id"].clone())?;
+        let paths = Paths { runtime_dir: self.dir.path().join("run"), data_dir: self.dir.path().join("data") };
+        Ok((NamedProject { id, name: "mcp".into() }, paths))
+    }
+
     /// The URL of this daemon's MCP endpoint.
     fn url(&self) -> Result<String> {
         let status = self.json(&["daemon", "status"])?;
@@ -283,6 +290,46 @@ async fn a_client_initializes_lists_the_tools_and_finds_the_project_without_bein
     assert_eq!(whoami["principal"], Value::Null);
     assert_eq!(whoami["first_write_makes"]["role"], "implementer", "a top-level thread is not taken for a lead");
     assert!(s.bound_to(&t.subject())?.is_empty(), "discovery made no one");
+    Ok(())
+}
+
+/// `context` with `session` answers with what the own thread of that session holds, whichever agent's it
+/// is, as `fwd context --session` prints it, and only reads: the thread that calls is made no principal, and
+/// nothing of the session's is marked. Without `session` it reads for the thread that calls, which the same
+/// call makes a principal.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_reads_another_sessions_context_and_is_made_no_one() -> Result<()> {
+    let s = Scratch::new()?;
+    let client = s.client().await?;
+    let lead = Thread::top("019f2d3a-0000-7000-8000-0000000000d1");
+    ok(&client, &lead, "principal_add", json!({"handle": "lead-dee", "role": "lead"})).await?;
+    let task = made(&ok(&client, &lead, "task_create", json!({"title": "Retry on disconnect"})).await?);
+    ok(&client, &lead, "task_start", json!({"id": task})).await?;
+    s.run(&["--as", "tester", "ask", "Which backoff?", "--to", "lead-dee"])?;
+    // An agent of a harness no source names.
+    let (project, paths) = s.project()?;
+    let joined = daemon::ensure_daemon(&paths, &project, Autostart::Never).await?;
+    let reviewer = Some(AgentRole::Reviewer);
+    let other = ops::add_principal(&joined.graph, "rev-zed", reviewer, None, None, None, Some("zed9:s1/main"));
+    joined.while_writing(other).await?;
+
+    let reader = Thread::top("019f2d3a-0000-7000-8000-0000000000d2");
+    let before = s.json(&["principal", "list", "--all"])?;
+    for (session, name) in [(lead.session.as_str(), "lead-dee"), ("s1", "rev-zed"), ("zed9:s1", "rev-zed")] {
+        let read = ok(&client, &reader, "context", json!({"session": session})).await?;
+        assert_eq!(read["principals"][0]["name"], name, "{session}: {read}");
+        assert_eq!(read, s.json(&["context", "--session", session])?, "{session}");
+    }
+    let held = ok(&client, &reader, "context", json!({"session": lead.session, "include": ["assigned"]})).await?;
+    assert_eq!(held["principals"][0]["sections"][0]["records"][0]["id"], json!(task), "{held}");
+    let unknown = ok(&client, &reader, "context", json!({"session": "s2"})).await?;
+    assert_eq!(unknown["state"], "unbound", "{unknown}");
+    assert_eq!(unknown, s.json(&["context", "--session", "s2"])?);
+    assert_eq!(s.json(&["principal", "list", "--all"])?, before, "the reads made and stamped no principal");
+    assert_eq!(s.json(&["--as", "lead-dee", "inbox", "--unread"])?.as_array().map(Vec::len), Some(1));
+
+    let own = ok(&client, &reader, "context", json!({})).await?;
+    assert_eq!(own["principals"][0]["name"], s.bound_to(&reader.subject())?[0]["handle"], "{own}");
     Ok(())
 }
 
@@ -771,9 +818,7 @@ async fn a_threads_first_call_of_an_hour_opens_it_for_its_session() -> Result<()
     early_in_an_hour();
     let s = Scratch::new()?;
     let client = s.client().await?;
-    let shown = s.json(&["project", "show"])?;
-    let project = NamedProject { id: serde_json::from_value(shown["id"].clone())?, name: "mcp".into() };
-    let paths = Paths { runtime_dir: s.dir.path().join("run"), data_dir: s.dir.path().join("data") };
+    let (project, paths) = s.project()?;
     let joined = daemon::ensure_daemon(&paths, &project, Autostart::Never).await?;
     let sessions = async || {
         let hours = joined.graph.all::<ActiveHourView>().await?;
@@ -783,6 +828,8 @@ async fn a_threads_first_call_of_an_hour_opens_it_for_its_session() -> Result<()
     let lead = Thread::top("019f2d3a-0000-7000-8000-0000000000c1");
     ok(&client, &lead, "whoami", json!({})).await?;
     assert_eq!(sessions().await?, [""; 0]);
+    ok(&client, &lead, "context", json!({"session": lead.session})).await?;
+    assert_eq!(sessions().await?, [""; 0], "a read that names a session is none of that session's own");
     ok(&client, &lead, "task_list", json!({})).await?;
     assert!(s.bound_to(&lead.subject())?.is_empty(), "the read made a principal");
     assert_eq!(sessions().await?, [format!("codex:{}", lead.session)]);

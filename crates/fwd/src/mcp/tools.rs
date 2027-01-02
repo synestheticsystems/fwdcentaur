@@ -12,8 +12,7 @@
 //! commands and arguments that read a file in a checkout (`anchor`, `scope attach-dir`, `--path`,
 //! `--lines`, `--against`, `--side`), the watch, which never ends by itself, the hooks' commands
 //! (`session`), `capabilities`, and `principal bind`, which takes over another principal and is the
-//! person's (`fwd admin bind`). No tool takes `--as`, nor the `--session` of `fwd context`: the
-//! caller is the thread that calls.
+//! person's (`fwd admin bind`). No tool takes `--as`: the caller is the thread that calls.
 
 use clap::{ArgAction, CommandFactory};
 use serde_json::{json, Map, Value};
@@ -96,11 +95,41 @@ pub const OFFERED: &[&str] = &[
     "graph",
 ];
 
-/// The arguments no tool takes: those that read a file in a checkout, which the daemon has none
-/// of, the hook's, and the session of `fwd context`, a call being the calling thread's, and its
-/// deadline, the daemon answering a call itself. Every other argument of an offered command is a
-/// property of its tool.
-const LEFT_OUT: &[&str] = &["path", "lines", "against", "side", "hook_event", "heartbeat", "session", "timeout"];
+/// Which commands an argument is left out of ([`LEFT_OUT`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Of {
+    /// Every command that has an argument of this name, for what an argument of that name is.
+    AnyCommand,
+    /// The command of these words alone: another command's argument of the same name is a property
+    /// of its tool.
+    Command(&'static str),
+}
+
+/// The arguments no tool takes, by their names in the grammar: of any command, those that read a file
+/// in a checkout, which the daemon has none of; of `inbox pop`, the name of the hook that prints its
+/// answer; and of `context`, its deadline, the daemon answering a call itself. Nor does a tool take an
+/// argument the CLI hides from its own help. Every other argument of an offered command is a property
+/// of its tool, and a test holds the whole list of what is left out of each.
+const LEFT_OUT: &[(Of, &str)] = &[
+    (Of::AnyCommand, "path"),
+    (Of::AnyCommand, "lines"),
+    (Of::AnyCommand, "against"),
+    (Of::AnyCommand, "side"),
+    (Of::Command("inbox pop"), "hook_event"),
+    (Of::Command("context"), "timeout"),
+];
+
+/// Whether the tool of the command `words` leaves out its argument `arg`.
+fn leaves_out(words: &str, arg: &clap::Arg) -> bool {
+    arg.is_hide_set()
+        || LEFT_OUT.iter().any(|(of, name)| {
+            *name == arg.get_id().as_str()
+                && match of {
+                    Of::AnyCommand => true,
+                    Of::Command(one) => *one == words,
+                }
+        })
+}
 
 /// The arguments every project tool takes besides its command's, which the CLI takes as global
 /// flags: which project, and the scope the call works in.
@@ -191,7 +220,7 @@ fn spec(root: &clap::Command, words: &'static str) -> Spec {
     let args = cmds.iter().enumerate().flat_map(|(after, c)| c.get_arguments().map(move |a| (after, a)));
     for (after, arg) in args {
         let id = arg.get_id().as_str();
-        if arg.is_global_set() || arg.is_hide_set() || LEFT_OUT.contains(&id) {
+        if leaves_out(words, arg) {
             continue;
         }
         // A parent's positional would have to come before the subcommand's word; no offered
@@ -248,15 +277,18 @@ fn spec(root: &clap::Command, words: &'static str) -> Spec {
         if arg.is_required_set() {
             required.push(Value::String(name.clone()));
         }
-        schema_properties.insert(name.clone(), property);
+        let named_before = schema_properties.insert(name.clone(), property);
+        assert!(named_before.is_none(), "`fwd {words}`: two arguments are named `{name}`");
         // Positionals by the order the grammar declares them, which is the order clap reads them
         // in: an unbuilt command numbers none.
         let index = if long.is_some() { 0 } else { properties.iter().filter(|p: &&Property| p.long.is_none()).count() };
         properties.push(Property { name, long, index, shape, after });
     }
     // Said once, in `project_list`'s description, rather than in each of the tools that take them.
-    schema_properties.insert(PROJECT.into(), json!({"type": "string"}));
-    schema_properties.insert(SCOPE.into(), json!({"type": "string"}));
+    for every_tools in [PROJECT, SCOPE] {
+        let the_commands = schema_properties.insert(every_tools.into(), json!({"type": "string"}));
+        assert!(the_commands.is_none(), "`fwd {words}`: an argument of its own is named `{every_tools}`");
+    }
     required.insert(0, Value::String(PROJECT.into()));
     // The command's short help, its doc comment's first paragraph; a command with none, whose
     // words say what it does (`task start` has a long help alone), takes its long help's first
@@ -398,6 +430,7 @@ fn scalar(name: &str, v: &Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     fn tool(words: &str) -> Spec {
         specs().into_iter().find(|s| s.words == words).expect("offered")
@@ -424,22 +457,58 @@ mod tests {
     fn no_tool_takes_an_actor_or_a_file() {
         for spec in specs() {
             let properties = spec.schema["properties"].as_object().unwrap();
-            for left_out in [
-                "as",
-                "act_as",
-                "format",
-                "no_autostart",
-                "path",
-                "lines",
-                "against",
-                "side",
-                "hook_event",
-                "session",
-                "timeout",
-            ] {
+            for left_out in ["as", "act_as", "format", "no_autostart", "path", "lines", "against", "side"] {
                 assert!(!properties.contains_key(left_out), "{} takes {left_out}", spec.name);
             }
             assert!(properties.contains_key(PROJECT) && properties.contains_key(SCOPE), "{}", spec.name);
+        }
+    }
+
+    /// Every argument of an offered command that its tool does not take, so that none is lost unsaid: a
+    /// new argument that is left out fails here until it is written in the table.
+    #[test]
+    fn a_tool_leaves_out_of_its_command_what_the_table_says_and_nothing_else() {
+        const A_FILE_IN_A_CHECKOUT: &[&str] = &["path", "lines", "against", "side"];
+        let table: BTreeMap<&str, &[&str]> = BTreeMap::from([
+            ("step add", A_FILE_IN_A_CHECKOUT),
+            ("comment", A_FILE_IN_A_CHECKOUT),
+            ("ask", A_FILE_IN_A_CHECKOUT),
+            // The hook that prints the answer, and a flag the command line hides and refuses.
+            ("inbox pop", &["hook_event", "heartbeat"]),
+            // A call has no process of its own to end.
+            ("context", &["timeout"]),
+        ]);
+        let root = crate::Cli::command();
+        for spec in specs() {
+            let properties = spec.schema["properties"].as_object().unwrap();
+            let (mut cmd, mut left_out) = (&root, Vec::new());
+            for word in spec.words.split(' ') {
+                cmd = cmd.find_subcommand(word).expect("an offered command");
+                let ids = cmd.get_arguments().map(|arg| {
+                    (arg.get_long().map_or(arg.get_id().to_string(), |long| long.replace('-', "_")), arg.get_id())
+                });
+                left_out.extend(ids.filter(|(name, _)| !properties.contains_key(name)).map(|(_, id)| id.as_str()));
+            }
+            let expected = table.get(spec.words).copied().unwrap_or_default();
+            assert_eq!(left_out, expected, "what the tool of `fwd {}` leaves out", spec.words);
+        }
+        for (of, name) in LEFT_OUT {
+            let left_out_somewhere = match of {
+                Of::AnyCommand => table.values().any(|left_out| left_out.contains(name)),
+                Of::Command(words) => table.get(words).is_some_and(|left_out| left_out.contains(name)),
+            };
+            assert!(left_out_somewhere, "no tool has `{name}` of {of:?} to leave out");
+        }
+    }
+
+    /// What is left out of one command is that command's alone: the grammar has other commands with a
+    /// `--timeout` and a `--session`, and a tool made of either takes it.
+    #[test]
+    fn what_is_left_out_of_one_command_is_a_property_of_another_that_has_it() {
+        let root = crate::Cli::command();
+        for (words, name) in [("watch", "timeout"), ("memory list", "session"), ("context", "session")] {
+            let made = spec(&root, words);
+            assert!(made.schema["properties"].as_object().unwrap().contains_key(name), "{words}: {name}");
         }
     }
 

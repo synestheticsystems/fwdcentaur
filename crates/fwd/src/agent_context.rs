@@ -157,18 +157,9 @@ pub(crate) async fn for_agent(
             (Some(subject), Some(key), read_for, None)
         }
         ContextOf::Session(name) => {
-            let find = async {
-                let known = Known::read(&client.graph).await?;
-                anyhow::Ok((name.find(&client.graph, &known).await?, known))
-            };
-            let (named, known) = client.while_connected(find).await?;
-            let (subject, ever_bound) = match OwnThread::find(&named, &known)? {
-                OwnThread::AtWork(subject) => (Some(subject), true),
-                OwnThread::AllRetired => (None, true),
-                OwnThread::NeverBound => (None, false),
-            };
-            let session = named.name.to_string();
-            (subject, None, ReadFor::OwnThreadOf { session: named.name, ever_bound }, Some(session))
+            let (subject, session, ever_bound) = client.while_connected(own_thread_of(&client.graph, &name)).await?;
+            let named = session.to_string();
+            (subject, None, ReadFor::OwnThreadOf { session, ever_bound }, Some(named))
         }
     };
     let read = async {
@@ -231,23 +222,69 @@ pub(crate) async fn for_agent(
     Ok(())
 }
 
+/// The own thread of the session `name` names, found in every project `graph` reaches: its subject,
+/// none where nobody at work is bound to it; the session's name by its key; and whether a principal was
+/// ever bound to it.
+async fn own_thread_of(graph: &ProjectGraph, name: &SessionName) -> Result<(Option<String>, SessionName, bool)> {
+    let known = Known::read(graph).await?;
+    let named = name.find(graph, &known).await?;
+    let (subject, ever_bound) = match OwnThread::find(&named, &known)? {
+        OwnThread::AtWork(subject) => (Some(subject), true),
+        OwnThread::AllRetired => (None, true),
+        OwnThread::NeverBound => (None, false),
+    };
+    Ok((subject, named.name, ever_bound))
+}
+
 /// `fwd context` run as the principal `app` acts as: the person, the principal `--as` names, or the
 /// Codex thread an MCP call comes from or a command carries, which is an agent and is read as one. For
 /// a caller that acts as no one ([`App::about`]) it says that nothing is held, and where the page is.
-pub(crate) async fn for_app(app: &App, max_chars: Option<usize>, include: &[Section]) -> Result<()> {
-    let Some(caller) = app.about(None).await? else {
-        return app.print(json!({"state": "empty", "page": app.page}));
-    };
+/// With `session`, which only an MCP call brings here, it reads for the own thread of the session of
+/// that name, whoever calls, as [`for_agent`] does for the command line.
+pub(crate) async fn for_app(
+    app: &App,
+    session: Option<&str>,
+    max_chars: Option<usize>,
+    include: &[Section],
+) -> Result<()> {
     let graph = app.graph();
-    let held = Held::read(graph, app.holder(), include, Some(graph.record())).await?;
-    let notices = Notices::to(graph, caller, app.scope).await?;
+    let here = graph.record();
+    // Whom it reads for, what they hold, and their principal here, which the notices are for.
+    let (read_for, held, principal) = match session {
+        Some(name) => {
+            let (subject, session, ever_bound) = own_thread_of(graph, &SessionName::parse(name)?).await?;
+            let held = match &subject {
+                Some(subject) => Held::read(graph, Holder::Agent(subject), include, Some(here)).await?,
+                None => Held::default(),
+            };
+            let principal = held.holdings.iter().find(|h| h.project.record == here).map(|h| h.principal);
+            (Some(ReadFor::OwnThreadOf { session, ever_bound }), held, principal)
+        }
+        None => {
+            let Some(caller) = app.about(None).await? else {
+                return app.print(json!({"state": "empty", "page": app.page}));
+            };
+            (None, Held::read(graph, app.holder(), include, Some(here)).await?, Some(caller))
+        }
+    };
+    let notices = match principal {
+        Some(principal) => Notices::to(graph, principal, app.scope).await?,
+        None => Notices::default(),
+    };
     // An MCP call runs in the daemon, whose directory is no caller's.
     let directory = match app.out {
         Output::Captured(_) => None,
         Output::Stdout => directory_project(&app.paths),
     };
-    let whole = whole_command(Some((app.project.id, &app.project.name)), directory, app.typed_as.as_deref(), None);
-    let contents = Contents::new(graph, app.format, held, None, directory, app.scope, app.page.clone(), whole).await?;
+    let named = match &read_for {
+        Some(ReadFor::OwnThreadOf { session, .. }) => Some(session.to_string()),
+        _ => None,
+    };
+    let project = Some((app.project.id, app.project.name.as_str()));
+    let whole = whole_command(project, directory, app.typed_as.as_deref(), named.as_deref());
+    let contents =
+        Contents::new(graph, app.format, held, read_for.as_ref(), directory, app.scope, app.page.clone(), whole)
+            .await?;
     match (contents.answer(max_chars, &notices.lines()), &app.out) {
         (Answer::Text(text), _) => write_answer(&text)?,
         (Answer::Json(value, cut), Output::Captured(_)) => {
@@ -259,10 +296,12 @@ pub(crate) async fn for_app(app: &App, max_chars: Option<usize>, include: &[Sect
             cut.iter().for_each(|cut| say(cut));
         }
     }
-    // The notice of a triage agent that serves nothing is said after every command
-    // (`say_unbound`); the lead's guidance only here.
-    if let (Some(guidance), false) = (notices.guidance, app.format == Format::Hook) {
-        app.note(format!("fwd: {guidance}"));
+    // The notice of a triage agent that serves nothing is said to the caller after every command
+    // (`say_unbound`), so here only where it is of a session the caller named; the lead's guidance only
+    // here.
+    let unbound = notices.unbound.filter(|_| read_for.is_some());
+    if app.format != Format::Hook {
+        notices.guidance.iter().chain(&unbound).for_each(|line| app.note(format!("fwd: {line}")));
     }
     Ok(())
 }

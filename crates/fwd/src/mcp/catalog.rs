@@ -15,7 +15,9 @@ pub(super) const WHOAMI: &str = "whoami";
 pub(super) const HELP: &str = "help";
 
 /// The commands that read the caller's own inbox or tasks (`crate::reads_about_caller`), and so
-/// make the caller's principal on a thread's first call: `task list` with `mine`, the rest always.
+/// make the caller's principal on a thread's first call: `task list` with `mine`, `context` but where it
+/// names a session, the rest always. A tool is annotated one way for all its calls, so a command stands
+/// here when any call of it makes a principal: `context` too, though with `session` it only reads.
 const CALLER_READS: &[&str] = &["inbox", "inbox pop", "context", "task next", "task list"];
 
 /// The commands that write only when given an argument, and the argument, which the hosted endpoint

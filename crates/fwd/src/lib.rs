@@ -484,11 +484,12 @@ enum Command {
     // The name it had before is read as it, and listed nowhere (`agent_context::old_name`).
     #[command(alias = agent_context::old_name::NAME)]
     Context {
-        /// A session, by its key, by the id of any of its recorded conversations, or by its full id,
-        /// `<issuer>:<key>`, as `fwd session view` takes one: read for the session's own thread, whoever
-        /// runs the command, stamped or not, for a command nothing stamps, such as one a skill runs as it
-        /// loads. A key that several sessions have is refused, with each one's full id. Only this command
-        /// takes it, and it only reads.
+        /// Read for the own thread of this session, whoever asks: its key, the id of any of its
+        /// recorded conversations, or its full id, `<issuer>:<key>`. It then only reads.
+        ///
+        /// It is the name `fwd session view` takes, given to a command stamped or not, and made for one
+        /// that nothing stamps, such as one a skill runs as it loads. A key that several sessions have is
+        /// refused, with each one's full id.
         #[arg(long)]
         session: Option<String>,
         /// A budget of characters for the whole output, a guard for when the agent holds more than
@@ -3550,15 +3551,17 @@ fn stamps(joining: bool, words: &str) -> bool {
 
 /// Whether `command` reads about the principal it acts as, which a command that acts as no one is
 /// refused rather than run for the person (task JFASz_E2): `inbox` and `watch` for no one else
-/// (`--for` naming no one, or `me`), `context`, `session stop-check`, `session fading` that names no
+/// (`--for` naming no one, or `me`), `session stop-check`, `context` and `session fading` that name no
 /// session, `task list --mine`, `task next`, which offers the caller's own tasks first, and `memory
 /// list` but for `--all`. `--for` naming someone says whose inbox it reads, so that read runs.
 fn reads_about_caller(command: &Command) -> bool {
     let own = |whose: &Option<String>| whose.as_deref().is_none_or(|w| w == "me");
     match command {
         Command::Inbox { for_handle, .. } | Command::Watch { for_handle, .. } => own(for_handle),
-        Command::Context { .. } | Command::Session { command: SessionCommand::StopCheck } => true,
-        Command::Session { command: SessionCommand::Fading { session } } => session.is_none(),
+        Command::Session { command: SessionCommand::StopCheck } => true,
+        Command::Context { session, .. } | Command::Session { command: SessionCommand::Fading { session } } => {
+            session.is_none()
+        }
         Command::Task { command: TaskCommand::List { mine, .. } } => *mine,
         Command::Task { command: TaskCommand::Next { .. } } => true,
         Command::Memory { command: memories::MemoryCommand::List { all, .. } } => !all,
@@ -3566,11 +3569,16 @@ fn reads_about_caller(command: &Command) -> bool {
     }
 }
 
-/// Whether `command`, which is run as its caller, names the session it reads of, as `fwd session fading` with
-/// a session does and no other such command yet. It is then no command of that session's own, whoever runs
-/// it, so it opens no hour, as `fwd context --session` opens none.
+/// Whether `command`, which is run as its caller, names the session it reads of, as `session fading` and
+/// `context` can: `context` comes here so from an MCP call alone, since on the command line it runs before a
+/// caller is found ([`agent_context::for_agent`]). It is then no command of that session's own, whoever runs
+/// it, so it opens no hour.
 fn names_a_session(command: &Command) -> bool {
-    matches!(command, Command::Session { command: SessionCommand::Fading { session: Some(_) } })
+    matches!(
+        command,
+        Command::Context { session: Some(_), .. }
+            | Command::Session { command: SessionCommand::Fading { session: Some(_) } }
+    )
 }
 
 /// Refuses what the command may not do as whoever it runs as (docs/design/agents-and-inbox.md, "An
@@ -6520,7 +6528,9 @@ async fn run(app: &App, command: Command) -> Result<()> {
             });
             relations::print(app, answer, &passed_over)
         }
-        Command::Context { max_chars, include, .. } => agent_context::for_app(app, max_chars, &include).await,
+        Command::Context { session, max_chars, include, .. } => {
+            agent_context::for_app(app, session.as_deref(), max_chars, &include).await
+        }
         Command::Session { command } => match command {
             SessionCommand::StopCheck => {
                 let unread = ops::inbox(graph, app.me, true).await?;
@@ -7154,12 +7164,12 @@ mod tests {
     /// own: the grammar reads it, with every argument, as `context`, so that whatever tells a
     /// command by its words (`JOINING`, `WRITES_TOO`, `stamps`) or by what it parsed to
     /// (`reads_about_caller`, the dispatch) gives the old name the answers the command gets: it
-    /// writes nothing, stamps no one, and reads about its caller.
+    /// writes nothing, stamps no one, and reads about its caller unless it names a session.
     #[test]
     fn the_name_context_had_before_is_read_as_context_with_every_argument() {
         let flags = ["--session", "s1", "--max-chars", "200", "--include", "questions,ready", "--timeout", "3"];
-        let read = |name: &str| {
-            let argv = ["fwd", name].into_iter().chain(flags);
+        let read = |name: &str, flags: &[&'static str]| {
+            let argv = ["fwd", name].into_iter().chain(flags.iter().copied());
             let matches = Cli::command().try_get_matches_from(argv).unwrap_or_else(|e| panic!("{name}: {e}"));
             let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| panic!("{name}: {e}"));
             let words = command_words(&matches).0;
@@ -7167,14 +7177,17 @@ mod tests {
             let stamping = stamps(joins(&matches), &words);
             (words, writes, stamping, reads_about_caller(&cli.command), format!("{:?}", cli.command))
         };
-        let (words, writes, stamping, about_caller, parsed) = read("context");
-        assert_eq!((words.as_str(), writes, stamping, about_caller), ("context", false, false, true));
+        let (words, writes, stamping, about_caller, parsed) = read("context", &flags);
+        assert_eq!((words.as_str(), writes, stamping, about_caller), ("context", false, false, false));
         for given in
             ["session: Some(\"s1\")", "max_chars: Some(200)", "include: [Questions, Ready]", "timeout: Some(3)"]
         {
             assert!(parsed.contains(given), "{given}: {parsed}");
         }
-        assert_eq!(read(agent_context::old_name::NAME), (words, writes, stamping, about_caller, parsed));
+        assert_eq!(read(agent_context::old_name::NAME, &flags), (words, writes, stamping, about_caller, parsed));
+        for name in ["context", agent_context::old_name::NAME] {
+            assert!(read(name, &[]).3, "{name} that names no session reads about its caller");
+        }
     }
 
     /// A command that writes work into the project or changes a principal records that the
