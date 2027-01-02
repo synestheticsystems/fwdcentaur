@@ -34,11 +34,11 @@ const ANSWERS: [Fading; 4] = [Fading::Stands, Fading::Fades, Fading::Forgotten, 
 /// Prints what the session `typed` names holds, or, where none is typed, the session of whoever `app` runs
 /// the command for.
 pub(crate) async fn print(app: &App, typed: Option<&str>) -> Result<()> {
-    let name = match typed {
-        Some(typed) => SessionName::parse(typed)?,
-        None => callers_session(app).await?,
+    let (name, is_callers_own) = match typed {
+        Some(typed) => (SessionName::parse(typed)?, false),
+        None => (callers_session(app).await?, true),
     };
-    let held = HeldBySession::read(app.graph(), &name).await?;
+    let held = HeldBySession::read(app.graph(), &name, is_callers_own).await?;
     // Read once for the whole answer, so that two things last used at one moment are as old by the clock.
     let now = fwd_core::now_ms();
     match app.format {
@@ -74,13 +74,13 @@ struct HeldBySession {
 impl HeldBySession {
     /// What the session that `name` names holds. Refused where it names no one session, or one no principal
     /// was ever bound to an agent of, so that a name mistyped is not answered as a session that holds nothing.
-    async fn read(graph: &ProjectGraph, name: &SessionName) -> Result<HeldBySession> {
+    /// The caller's own (`is_callers_own`) nobody typed, so it is read whether or not anyone was bound to it.
+    async fn read(graph: &ProjectGraph, name: &SessionName, is_callers_own: bool) -> Result<HeldBySession> {
         let known = Known::read(graph).await?;
         let named = name.find(graph, &known).await?;
+        let ever_bound = |session: &Session| known.projects.iter().any(|(_, all)| !session.principals(all).is_empty());
         let session = match named.found {
-            SessionFound::One(session) if known.projects.iter().any(|(_, all)| !session.principals(all).is_empty()) => {
-                session
-            }
+            SessionFound::One(session) if is_callers_own || ever_bound(&session) => session,
             SessionFound::One(_) | SessionFound::NoOne => {
                 bail!("no fwd principal was ever bound to an agent of the session {}", named.name)
             }

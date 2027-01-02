@@ -1,7 +1,7 @@
 //! fwd's MCP endpoint: fwd's commands as Model Context Protocol tools, served over Streamable HTTP
 //! at `/mcp`: by the daemon on its own listener (crates/fwd/src/serve.rs), so that a Codex thread
-//! works in the intention graph without a shell, and by a hosted server, so that a signed-in
-//! person's chat app works in that person's projects. It is the CLI by another door, not a second
+//! works in the intention graph without a shell, and by a hosted server, so that the assistant of a
+//! signed-in person's chat app works in that person's projects. It is the CLI by another door, not a second
 //! fwd API: each tool is a CLI command (`tools`), whose arguments are parsed by the CLI's own parser
 //! and run by the CLI's own dispatcher (`crate::run`) over the node the endpoint serves, with the
 //! CLI's refusals before it (`crate::refuse_by_identity`) and its bookkeeping after it
@@ -13,14 +13,15 @@
 //! login, under the same local trust as the rest of the daemon; a hosted server's checks the token
 //! each request carries. A call fwd cannot attribute is refused.
 //!
-//! A caller acts as one principal in each project. A thread's first call that needs an actor there, a
-//! write or a read of its own inbox or tasks, makes the agent bound to it, once, however many such
-//! calls arrive together ([`Operations::attach`]); a thread that names itself first with
-//! `principal_add` is made as it says. A person has their own principal from the first in a project made
-//! for them; in one that has none for them, as an older one may, their first write makes it. Their reads
-//! make no one. Calls that discover projects (`project_list`) or say who calls (`whoami`) make no one
+//! A caller is an agent, and acts as one principal in each project, which its first call that needs an actor
+//! there makes, once, however many such calls arrive together ([`Operations::attach`]); one that names itself
+//! first with `principal_add` is made as it says. A thread's call needs one to write, and to read its own
+//! inbox or tasks. An assistant's needs one to write alone: a chat app asks its user before every tool that
+//! is not marked read-only, so a read of its own is to stay one, makes no one, and answers that nothing is held
+//! while it has none. Calls that discover projects (`project_list`) or say who calls (`whoami`) make no one
 //! either.
 
+pub mod assistant;
 pub mod caller;
 mod catalog;
 pub mod person;
@@ -31,7 +32,7 @@ use crate::carried_agent::with_its_own_way_out;
 use crate::{codex, runs_in, App, Captured, Command, Format, Output, PrincipalCommand};
 use ankurah::EntityId;
 use anyhow::{anyhow, bail, Context as _, Result};
-use caller::{Caller, Thread};
+use caller::Caller;
 use catalog::{catalog, left_out_for_people, HELP, PROJECT_LIST, WHOAMI};
 use clap::{CommandFactory, FromArgMatches};
 use fwd_core::model::PrincipalView;
@@ -39,7 +40,6 @@ use fwd_core::ops;
 use fwd_core::project::{NamedProject, Paths};
 use fwd_core::project_graph::{ProjectGraph, Whose};
 use fwd_core::search_contract::health::search_health::SearchHealth;
-use fwd_core::signed_in;
 use fwd_core::subject;
 use rmcp::model::Tool;
 use serde_json::{json, Map, Value};
@@ -49,8 +49,8 @@ use uuid::Uuid;
 
 /// What one call works in, which its [`Admission`] gives it: the folders whose runtime folder holds
 /// the node's move lock (`task_move::MoveLock`), and the projects it may work in, each by its graph
-/// over the node. The daemon gives every project it hosts (serve.rs); a hosted server gives the
-/// signed-in person's ([`person::PersonHosting`]).
+/// over the node. The daemon gives every project it hosts (serve.rs); a hosted server gives those of the
+/// person who signed in ([`person::PersonHosting`]).
 pub trait Hosting: Send + Sync {
     fn paths(&self) -> &Paths;
     /// The address of the web page where a person sees these projects, which `context` names.
@@ -94,7 +94,7 @@ impl Seen for NoWake {}
 pub enum Endpoint {
     /// The daemon's, on this machine, called by Codex threads ([`caller::Thread`]).
     Daemon,
-    /// A hosted server's, called by signed-in people ([`caller::Person`]).
+    /// A hosted server's, called by the assistants people signed in with ([`assistant::Assistant`]).
     Hosted,
 }
 
@@ -193,12 +193,15 @@ impl Operations {
                 "main_thread": thread.is_own_thread(),
                 "principal": null,
             }),
-            Caller::Person(person) => json!({
-                "person": person.id,
-                "email": person.email,
-                "name": person.name,
-                "principal": null,
-            }),
+            Caller::Assistant(assistant) => {
+                let person = assistant.person();
+                json!({
+                    "subject": caller.subject(),
+                    "session": assistant.agent().session().to_string(),
+                    "person": {"id": person.id, "email": person.email, "name": person.name},
+                    "principal": null,
+                })
+            }
         };
         if let Some(key) = args.keys().find(|k| *k != tools::PROJECT) {
             bail!("`{WHOAMI}` takes no argument `{key}`; it takes project");
@@ -206,20 +209,18 @@ impl Operations {
         let Some(project) = args.get(tools::PROJECT) else { return Ok(v) };
         let (project, graph) = project_named(hosting, project)?;
         v["project"] = json!({"id": project.id.to_string(), "name": project.name});
-        match (principal_of(&graph, caller).await?, caller) {
-            (Some(p), _) => v["principal"] = crate::principal_json(&graph, &p).await?,
-            (None, Caller::Person(person)) => {
-                v["first_write_makes"] = json!({"handle": person.handle(), "display_name": person.display_name()});
-            }
-            (None, Caller::Thread(thread)) => {
-                v["first_write_makes"] =
-                    json!({"handle": free_handle(&graph, thread).await?, "role": thread.default_role().to_string()});
-                v["bind_instead"] = json!(format!(
-                    "a principal this thread worked as by --as, which no agent is bound to, is carried over to it by the thread itself, from its shell, in a Codex not started inside a Claude Code session: fwd --as <its name> {project} principal bind <its name>; or, where it is a lead, by a person in a terminal: fwd admin bind <its name> --subject {} {project}. Bind it before this thread's first call that writes or reads its own inbox or tasks, even one that is refused, which makes the thread a principal of its own; if that happened, retire that one first (fwd principal retire <its id>), and only the person's command then binds",
-                    thread.subject,
-                    project = runs_in::project_flag(&project.name)
-                ));
-            }
+        if let Some(p) = principal_of(&graph, caller).await? {
+            v["principal"] = crate::principal_json(&graph, &p).await?;
+            return Ok(v);
+        }
+        v["first_write_makes"] =
+            json!({"handle": free_handle(&graph, caller).await?, "role": caller.default_role().to_string()});
+        if let Caller::Thread(thread) = caller {
+            v["bind_instead"] = json!(format!(
+                "a principal this thread worked as by --as, which no agent is bound to, is carried over to it by the thread itself, from its shell, in a Codex not started inside a Claude Code session: fwd --as <its name> {project} principal bind <its name>; or, where it is a lead, by a person in a terminal: fwd admin bind <its name> --subject {} {project}. Bind it before this thread's first call that writes or reads its own inbox or tasks, even one that is refused, which makes the thread a principal of its own; if that happened, retire that one first (fwd principal retire <its id>), and only the person's command then binds",
+                thread.subject,
+                project = runs_in::project_flag(&project.name)
+            ));
         }
         Ok(v)
     }
@@ -298,24 +299,21 @@ impl Operations {
             }
             // An agent that names itself, or names itself as another's successor, is made by its own
             // command with the name and role it gives, as the CLI makes it, and no principal is made
-            // for it first; `principal succeed` from a thread with none is refused as the CLI refuses
-            // it. A person is no agent, and names none but others.
-            let names_itself = matches!(caller, Caller::Thread(_))
-                && matches!(
-                    command,
-                    Command::Principal { command: PrincipalCommand::Add { .. } | PrincipalCommand::Succeed { .. } }
-                );
+            // for it first; `principal succeed` from a caller with none is refused as the CLI refuses
+            // it.
+            let names_itself = matches!(
+                command,
+                Command::Principal { command: PrincipalCommand::Add { .. } | PrincipalCommand::Succeed { .. } }
+            );
             // Any other command that writes acts as the caller's principal, made on the first such
-            // call where there is none. A thread's is made for a read of its own inbox or tasks too, so
-            // that what is sent to it from then on finds it; a person's is not, so that every read of
-            // theirs only reads: a project made for them has theirs from the first, and in one that has
-            // none for them nothing is assigned to them or waits for them until they write.
-            let needs_actor = match caller {
-                Caller::Thread(_) => (writes && !names_itself) || crate::reads_about_caller(&command),
-                Caller::Person(_) => writes,
-            };
+            // call where there is none. At the daemon's endpoint it is made for a read of the caller's own
+            // inbox or tasks too, so that what is sent to it from then on finds it. At a hosted one it is
+            // not, so that every read there only reads ([`App::made_by_first_write`]).
+            let made_by_first_write = self.endpoint == Endpoint::Hosted;
+            let needs_actor =
+                (writes && !names_itself) || (!made_by_first_write && crate::reads_about_caller(&command));
             let bound = principal_of(&graph, caller).await?;
-            // Two first `principal_add`s of one thread arriving together make one principal: the
+            // Two first `principal_add`s of one caller arriving together make one principal: the
             // second runs once the first has bound it, and is refused as a second name.
             let _naming = match (&bound, names_itself) {
                 (None, true) => Some(self.attaching.lock().await),
@@ -344,17 +342,15 @@ impl Operations {
                 // A call that acts as no principal has no one to attribute anything to. The CLI would
                 // put the person here; the endpoint acts as no one but its caller, so it puts an id no
                 // principal has: nothing is assigned to it, and a command that would read its record
-                // fails loudly. None does: the CLI's refusals keep every write from running, and a
-                // thread's reads about itself ([`crate::refuse_by_identity`]), and a person's ask
-                // whom they are about ([`App::about`]).
+                // fails loudly. None does: the CLI's refusals keep every write from running
+                // ([`crate::refuse_by_identity`]), and a read about the caller goes by its subject
+                // ([`App::holder`]) or asks whom it is about ([`App::about`]).
                 me: acting.unwrap_or_else(EntityId::random),
                 me_handle,
                 acting,
                 person_stands_in: false,
-                subject: match caller {
-                    Caller::Thread(thread) => Some(thread.subject.clone()),
-                    Caller::Person(_) => None,
-                },
+                subject: Some(caller.subject()),
+                made_by_first_write,
                 codex_thread: None,
                 session_key: None,
                 typed_as: None,
@@ -392,49 +388,37 @@ impl Operations {
         ran.map_err(|error| ran_in.failure(error))
     }
 
-    /// The principal of the project that acts for `caller`, made now when there is none: for a thread,
-    /// an agent with the first of the thread's names no principal has ([`Thread::handles`]) and its
-    /// default role ([`Thread::default_role`]), as `fwd principal add` makes one
-    /// (`ops::add_principal`), bound to the thread's subject; for a person, their own
-    /// (`signed_in::ensure_principal`). Made under [`Operations::attaching`], so that one caller's
-    /// first calls arriving together make one principal.
+    /// The principal of the project that acts for `caller`, made now when there is none: an agent with
+    /// the first of the caller's names no principal has ([`Caller::handles`]) and its default role
+    /// ([`Caller::default_role`]), as `fwd principal add` makes one (`ops::add_principal`), bound to the
+    /// caller's subject. Made under [`Operations::attaching`], so that one caller's first calls arriving
+    /// together make one principal.
     async fn attach(&self, graph: &ProjectGraph, caller: &Caller) -> Result<EntityId> {
         let _attaching = self.attaching.lock().await;
         if let Some(p) = principal_of(graph, caller).await? {
             return Ok(p.id());
         }
-        match caller {
-            Caller::Thread(thread) => {
-                let handle = free_handle(graph, thread).await?;
-                let role = Some(thread.default_role());
-                let id = ops::add_principal(graph, &handle, role, None, None, None, Some(&thread.subject)).await?;
-                tracing::info!("attached {} as @{handle}", thread.subject);
-                Ok(id)
-            }
-            Caller::Person(person) => {
-                Ok(signed_in::ensure_principal(graph, &person.id, &person.handle(), &person.display_name()).await?.id())
-            }
-        }
+        let (subject, handle) = (caller.subject(), free_handle(graph, caller).await?);
+        let role = Some(caller.default_role());
+        let id = ops::add_principal(graph, &handle, role, None, None, None, Some(&subject)).await?;
+        tracing::info!("attached {subject} as @{handle}");
+        Ok(id)
     }
 }
 
-/// The principal of the project that acts for `caller`, when there is one: the one bound to a
-/// thread's subject, or a person's own.
+/// The principal of the project that acts for `caller`, when there is one: the one bound to its subject.
 async fn principal_of(graph: &ProjectGraph, caller: &Caller) -> Result<Option<PrincipalView>> {
-    match caller {
-        Caller::Thread(thread) => subject::principal_of(graph, &thread.subject).await.map_err(with_its_own_way_out),
-        Caller::Person(person) => signed_in::principal(graph, &person.id).await,
-    }
+    subject::principal_of(graph, &caller.subject()).await.map_err(with_its_own_way_out)
 }
 
-/// The first of `thread`'s names no principal of the project has, or is named by.
-async fn free_handle(graph: &ProjectGraph, thread: &Thread) -> Result<String> {
-    for handle in thread.handles() {
+/// The first of `caller`'s names no principal of the project has, or is named by.
+async fn free_handle(graph: &ProjectGraph, caller: &Caller) -> Result<String> {
+    for handle in caller.handles() {
         if fwd_core::naming::principal_named(graph, &handle, None).await.ok().flatten().is_none() {
             return Ok(handle);
         }
     }
-    bail!("every name fwd gives {} is taken in this project", subject::words(&thread.subject))
+    bail!("every name fwd gives {} is taken in this project", subject::words(&caller.subject()))
 }
 
 /// The discovery tool: the projects the call may work in, by id and name.

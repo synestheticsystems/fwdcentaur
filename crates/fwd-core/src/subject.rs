@@ -56,9 +56,15 @@ fn parts(subject: &str) -> Option<(&str, &str, &str)> {
 
 /// The word in front of a subject, which the recognizer of a harness gives and no other module
 /// reads: what is offered here compares two issuers, or makes from one the sessions and the agents
-/// it is in front of.
+/// it is in front of. Displayed, it is its word, for the names and the sentences that say it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Issuer(Cow<'static, str>);
+
+impl fmt::Display for Issuer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 impl Issuer {
     /// The issuer whose word is `word`, as its recognizer names it.
@@ -103,7 +109,7 @@ pub struct Session {
 
 impl fmt::Display for Session {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}", self.issuer.0, self.key)
+        write!(f, "{}:{}", self.issuer, self.key)
     }
 }
 

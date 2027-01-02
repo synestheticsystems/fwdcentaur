@@ -174,7 +174,7 @@ async fn what_a_session_holds_is_read_on_a_store_too_large_to_read_whole() -> Re
     ops::add_step(&graph, omar, task, said).await?;
     cap.lower().await?;
 
-    let read = async |name: &str| HeldBySession::read(&graph, &SessionName::parse(name)?).await;
+    let read = async |name: &str| HeldBySession::read(&graph, &SessionName::parse(name)?, false).await;
     let answers = |held: &HeldBySession| held.things.iter().map(|t| (t.kind, t.fading())).collect::<Vec<_>>();
     let stand = [(HeldKind::Question, Fading::Stands), (HeldKind::ActiveTask, Fading::Stands)];
     assert_eq!(answers(&read("s1").await?), stand);

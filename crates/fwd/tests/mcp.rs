@@ -22,7 +22,7 @@ mod read_only_tools;
 #[path = "common/records.rs"]
 mod records;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 use clock::early_in_an_hour;
 use codex_thread::{meta, Thread};
 use fwd_core::anchoring::git;
@@ -30,8 +30,8 @@ use fwd_core::daemon::{self, Autostart};
 use fwd_core::model::{ActiveHourView, AgentRole, PrincipalView};
 use fwd_core::ops;
 use fwd_core::project::{NamedProject, Paths};
-use read_only_tools::{CallersOwn, MarkedToolArguments, COMMENT};
-use records::{differing, records};
+use read_only_tools::{assert_wrote_its_hour_alone, CallersOwn, MarkedToolArguments, COMMENT};
+use records::records;
 use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorCode, RequestMetaObject};
 use rmcp::service::{RunningService, ServiceError};
 use rmcp::transport::StreamableHttpClientTransport;
@@ -1022,19 +1022,8 @@ async fn a_tool_marked_read_only_writes_nothing_but_its_sessions_active_hour() -
                 assert_ne!(answer.is_error, Some(true), "{tool} was refused: {:?}", answer.structured_content);
                 call.assert_found(&answer.structured_content.unwrap_or_default(), own.as_ref());
                 let after = records(&store)?;
-                let wrote = differing(&before, &after);
-                let what = format!("{tool} {}, marked read-only, wrote {wrote:?}", json!(arguments));
-                if first && !["project_list", "whoami", "help"].contains(&tool.as_str()) {
-                    let [hour] = wrote[..] else { panic!("{what}, and not its session's active hour alone") };
-                    assert!(!before.contains_key(hour), "{what}, which stood before");
-                    let hour: ActiveHourView = graph.get(hour.parse()?).await.with_context(|| what.clone())?;
-                    let now = fwd_core::now_ms();
-                    assert_eq!(hour.session()?, format!("codex:{}", thread.session), "{what}");
-                    assert_eq!(hour.hour()?, now - now.rem_euclid(3_600_000), "{what}");
-                    assert_eq!(hour.project()?.id(), graph.project().id(), "{what}");
-                } else {
-                    assert_eq!(wrote, [""; 0], "{what}");
-                }
+                let (what, session) = (format!("{tool} {}", json!(arguments)), format!("codex:{}", thread.session));
+                assert_wrote_its_hour_alone(graph, (tool, &what, first), &session, &before, &after).await?;
                 before = after;
             }
         }

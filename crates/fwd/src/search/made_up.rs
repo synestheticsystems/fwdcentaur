@@ -52,6 +52,7 @@ pub(crate) async fn command(graph: &ProjectGraph, person: EntityId) -> Result<Ap
         acting: None,
         person_stands_in: false,
         subject: None,
+        made_by_first_write: false,
         codex_thread: None,
         session_key: None,
         typed_as: None,

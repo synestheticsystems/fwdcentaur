@@ -3,7 +3,9 @@
 //! that thread, and not to the person or to its lead. The operation layer (`super::Operations`)
 //! takes a [`Caller`] and never reads a transport: the daemon's endpoint makes a [`Thread`] from the
 //! metadata the Codex host attaches to every tool call ([`Thread::from_codex_meta`]), and a hosted
-//! endpoint a [`Person`] from the token it checked.
+//! endpoint an [`Assistant`] from the token it checked ([`Assistant::signed_in`]). Either is an agent, and
+//! what the operations need of it they ask of the caller, whichever it is: its subject, and the name and
+//! the role a principal made for it has.
 //!
 //! Local metadata is attribution under local trust, not a security boundary: a process running as
 //! the same user can send any metadata it likes, as it can run `fwd --as` (docs/design/daemon.md).
@@ -11,10 +13,10 @@
 //! request's `_meta`, which the model's arguments cannot reach, and an accidental caller that sends
 //! no such metadata, which is refused rather than taken for anyone.
 
+use super::assistant::Assistant;
 use crate::codex::ISSUER;
 use anyhow::{bail, Result};
 use fwd_core::model::AgentRole;
-use fwd_core::signed_in;
 use fwd_core::subject::Agent;
 use serde_json::{Map, Value};
 
@@ -30,9 +32,49 @@ pub const TURN_METADATA: &str = "x-codex-turn-metadata";
 pub enum Caller {
     /// A Codex thread, which acts as the agent principal bound to its subject in each project.
     Thread(Thread),
-    /// A person signed in to a hosted endpoint, who acts as their own person principal in each
-    /// project.
-    Person(Person),
+    /// An assistant that a person signed in with, which acts as the agent principal bound to its subject in
+    /// each of the person's projects.
+    Assistant(Assistant),
+}
+
+impl Caller {
+    /// The subject the principal acting for this caller is bound to (`fwd_core::subject`).
+    pub fn subject(&self) -> String {
+        match self {
+            Caller::Thread(thread) => thread.subject.clone(),
+            Caller::Assistant(assistant) => assistant.agent().to_string(),
+        }
+    }
+
+    /// The role a principal made for this caller takes: implementer, whatever the caller's place in its
+    /// session, since a session's own thread is as often a worker or a reviewer that a lead started as it is
+    /// a lead. A caller selects another with `principal_role`, or names itself with its role before its first
+    /// write with `principal_add`.
+    pub fn default_role(&self) -> AgentRole {
+        AgentRole::Implementer
+    }
+
+    /// The names a principal made for this caller tries, in order, the first no principal of the project
+    /// has: the word of its issuer, `codex-` or `chatgpt-`, and the last 8 letters and digits of its id, then
+    /// 12, then 16, then all of them. The end of a Codex thread id is its random part (its start is a
+    /// timestamp, which threads spawned together share), and an assistant's id, a record's, is as random
+    /// there, so the name is the same for the caller every time and another for each caller.
+    pub fn handles(&self) -> Vec<String> {
+        let (issuer, id) = match self {
+            Caller::Thread(thread) => (&ISSUER, thread.thread.as_str()),
+            Caller::Assistant(assistant) => (assistant.agent().session().issuer(), assistant.agent().id()),
+        };
+        let plain: Vec<char> = id.chars().filter(char::is_ascii_alphanumeric).collect();
+        let mut out: Vec<String> = Vec::new();
+        for n in [8, 12, 16, plain.len()] {
+            let tail: String = plain[plain.len().saturating_sub(n)..].iter().collect::<String>().to_ascii_lowercase();
+            let handle = format!("{issuer}-{tail}");
+            if !out.contains(&handle) {
+                out.push(handle);
+            }
+        }
+        out
+    }
 }
 
 /// A Codex thread that calls the daemon's endpoint, as the metadata Codex attaches names it.
@@ -84,59 +126,6 @@ impl Thread {
     pub fn is_own_thread(&self) -> bool {
         Agent::read(&self.subject).is_some_and(|agent| agent.is_own_thread())
     }
-
-    /// The role an agent made for this thread on its first call takes: implementer, whatever the
-    /// thread's place in its session tree, since a top-level thread is as often a worker or a
-    /// reviewer that a lead started as it is a lead. A thread selects another with
-    /// `principal_role`, or names itself with its role before its first write with `principal_add`.
-    pub fn default_role(&self) -> AgentRole {
-        AgentRole::Implementer
-    }
-
-    /// The names an agent made for this thread tries, in order, the first no principal of the
-    /// project has: `codex-` and the last 8 letters and digits of the thread's id, then 12, then 16,
-    /// then all of them. The end of a Codex thread id is its random part (its start is a timestamp,
-    /// which threads spawned together share), so the name is the same for the thread every time and
-    /// another for each thread.
-    pub fn handles(&self) -> Vec<String> {
-        let plain: Vec<char> = self.thread.chars().filter(char::is_ascii_alphanumeric).collect();
-        let mut out: Vec<String> = Vec::new();
-        for n in [8, 12, 16, plain.len()] {
-            let tail: String = plain[plain.len().saturating_sub(n)..].iter().collect::<String>().to_ascii_lowercase();
-            let handle = format!("codex-{tail}");
-            if !out.contains(&handle) {
-                out.push(handle);
-            }
-        }
-        out
-    }
-}
-
-/// A person signed in to a hosted endpoint, as the token the endpoint checked names them.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Person {
-    /// The id of the person's record on the hosted node, which their principal in each project
-    /// carries as its `auth_subject` (`fwd_core::signed_in`).
-    pub id: String,
-    pub email: String,
-    /// What the person is called, when their sign-in said.
-    pub name: Option<String>,
-}
-
-impl Person {
-    /// The handle the person's principal is made with in a project where they have none
-    /// (`signed_in::handle`).
-    pub fn handle(&self) -> String {
-        signed_in::handle(&self.email)
-    }
-
-    /// The display name the person's principal is made with: their name, else their handle.
-    pub fn display_name(&self) -> String {
-        match self.name.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
-            Some(name) => name.to_string(),
-            None => self.handle(),
-        }
-    }
 }
 
 /// The refusal of a call fwd cannot attribute to a thread.
@@ -165,13 +154,14 @@ mod tests {
         assert_eq!(caller.subject, "codex:019a-root/019a-child");
         assert_eq!(caller.parent.as_deref(), Some("019a-root"));
         assert!(!caller.is_own_thread());
-        assert_eq!(caller.default_role(), AgentRole::Implementer);
+        assert_eq!(Caller::Thread(caller).default_role(), AgentRole::Implementer);
         let caller = Thread::from_codex_meta(&meta(
             json!({"threadId": "s1", "sessionId": "s1", TURN_METADATA: {"thread_id": "s1", "session_id": "s1"}}),
         ))
         .unwrap();
         assert!(caller.is_own_thread());
-        assert_eq!(caller.default_role(), AgentRole::Implementer, "a top-level thread is not taken for a lead");
+        let role = Caller::Thread(caller).default_role();
+        assert_eq!(role, AgentRole::Implementer, "a top-level thread is not taken for a lead");
     }
 
     #[test]
@@ -197,12 +187,12 @@ mod tests {
 
     #[test]
     fn a_threads_name_is_the_end_of_its_id_and_longer_on_a_clash() {
-        let caller = Thread {
+        let caller = Caller::Thread(Thread {
             subject: "codex:x/x".into(),
             thread: "019A3B2C-7D4E-7F00-8A1B-C2D3E4F5A6B7".into(),
             session: "x".into(),
             parent: None,
-        };
+        });
         assert_eq!(
             caller.handles(),
             [

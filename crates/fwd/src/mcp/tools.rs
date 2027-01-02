@@ -21,7 +21,7 @@
 //!   shell, or the person's (`fwd admin bind`).
 //!
 //! No tool takes `--as`: the caller is whom the endpoint admits, the thread that calls the daemon's or the
-//! person signed in to a hosted one. `context` and `session fading` take `session`, which names the session
+//! assistant that calls a hosted one. `context` and `session fading` take `session`, which names the session
 //! that is read and not who reads it, at the daemon's endpoint alone (`super::catalog`).
 
 use clap::{ArgAction, CommandFactory};

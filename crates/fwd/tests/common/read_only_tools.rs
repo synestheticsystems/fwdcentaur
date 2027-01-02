@@ -1,12 +1,13 @@
-//! What the tools that an MCP endpoint marks read-only are called with, and what they are to find: what the
-//! test of what a marked tool of the daemon's endpoint writes (tests/mcp.rs) shares with the one of a hosted
-//! endpoint (src/mcp/person.rs).
+//! What the tools that an MCP endpoint marks read-only are called with, what they are to find, and the one
+//! record they may write: what the test of what a marked tool of the daemon's endpoint writes (tests/mcp.rs)
+//! shares with the one of a hosted endpoint (src/mcp/assistant/tests/marked_read_only.rs).
 
+use super::records::{differing, Records};
 use ankurah::EntityId;
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use fwd_core::intentions;
 use fwd_core::memories::{self, Actor, NewMemory};
-use fwd_core::model::{AgentRole, MessagePriority, PrincipalKind, PrincipalView, ScopeStatus};
+use fwd_core::model::{ActiveHourView, AgentRole, MessagePriority, ScopeStatus};
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::working_set::Holder;
@@ -49,13 +50,12 @@ pub struct CallersOwn {
     /// Asked by the caller of that other.
     asked_by_it: EntityId,
     intention: EntityId,
-    /// Attached to the caller, where that is an agent: a person holds none.
-    memory: Option<EntityId>,
+    /// Attached to the caller.
+    memory: EntityId,
 }
 
 /// What an answer that holds one of the things that are a caller's own has in it: the id of the thing, for most.
-/// None where the caller has no such thing.
-type Own = fn(&CallersOwn) -> Option<String>;
+type Own = fn(&CallersOwn) -> String;
 
 /// A memory that the agent `writer` wrote down, which is attached to it. Its sentence names the writer, since a
 /// project takes each sentence once.
@@ -77,6 +77,32 @@ pub struct MarkedToolCall {
     shows_own: Vec<Own>,
 }
 
+/// Holds what the call `what` of the marked `tool` wrote between `before` and `after`, in `graph`'s project: the
+/// present hour as an active one of the caller's `session`, where the call is the `first` of that session in the
+/// hour and the tool is a command's, and nothing otherwise. What the endpoint answers of itself opens none.
+pub async fn assert_wrote_its_hour_alone(
+    graph: &ProjectGraph,
+    (tool, what, first): (&str, &str, bool),
+    session: &str,
+    before: &Records,
+    after: &Records,
+) -> Result<()> {
+    let wrote = differing(before, after);
+    let what = format!("{what}, marked read-only, wrote {wrote:?}");
+    if !first || ["project_list", "whoami", "help"].contains(&tool) {
+        assert_eq!(wrote, [""; 0], "{what}");
+        return Ok(());
+    }
+    let [hour] = wrote[..] else { panic!("{what}, and not its session's active hour alone") };
+    assert!(!before.contains_key(hour), "{what}, which stood before");
+    let hour: ActiveHourView = graph.get(hour.parse()?).await.with_context(|| what.clone())?;
+    let now = fwd_core::now_ms();
+    assert_eq!(hour.session()?, session, "{what}");
+    assert_eq!(hour.hour()?, now - now.rem_euclid(3_600_000), "{what}");
+    assert_eq!(hour.project()?.id(), graph.project().id(), "{what}");
+    Ok(())
+}
+
 impl CallersOwn {
     /// Makes what is to be the own of `principal`, which `by`, another, has to do with.
     pub async fn made(graph: &ProjectGraph, principal: EntityId, by: EntityId) -> Result<CallersOwn> {
@@ -88,10 +114,7 @@ impl CallersOwn {
         let asked_by_it = ops::post_message(graph, principal, "Which reader?", MessagePriority::Next, to(by)).await?;
         let intention = intentions::create(graph, principal, "No reader waits", String::new(), None).await?;
         intentions::assign(graph, principal, &intention, principal).await?;
-        let memory = match graph.get::<PrincipalView>(principal).await?.kind()? {
-            PrincipalKind::Agent => Some(learned(graph, principal).await?),
-            PrincipalKind::Human => None,
-        };
+        let memory = learned(graph, principal).await?;
         Ok(CallersOwn { principal, task, asked_of_it, asked_by_it, intention: intention.0.id(), memory })
     }
 }
@@ -114,7 +137,7 @@ impl MarkedToolCall {
     /// The arguments for a caller with `own` of its own, or for one that has nothing.
     pub fn arguments(&self, own: Option<&CallersOwn>) -> Map<String, Value> {
         let mut arguments = self.arguments.clone();
-        if let Some(id) = self.names_own.zip(own).and_then(|(names, own)| names(own)) {
+        if let Some(id) = self.names_own.zip(own).map(|(names, own)| names(own)) {
             arguments.insert("id".into(), json!(id));
         }
         arguments
@@ -124,7 +147,7 @@ impl MarkedToolCall {
     /// nothing: a call that returned early on nothing did not come to what it might have written.
     pub fn assert_found(&self, answer: &Value, own: Option<&CallersOwn>) {
         let answer = answer.to_string();
-        let shows_own = own.into_iter().flat_map(|own| self.shows_own.iter().filter_map(|one| one(own)));
+        let shows_own = own.into_iter().flat_map(|own| self.shows_own.iter().map(|one| one(own)));
         for shown in self.shows.iter().cloned().chain(shows_own) {
             assert!(answer.contains(&shown), "{} did not come to {shown}: {answer}", self.tool);
         }
@@ -194,17 +217,17 @@ impl MarkedToolArguments {
 
     fn calls_of(&self, tool: &str) -> Option<Vec<MarkedToolCall>> {
         let MarkedToolArguments { project, task, message, scope, decision, intention, memory, by } = self;
-        const PRINCIPAL: Own = |own| Some(own.principal.to_base64());
-        const TASK: Own = |own| Some(own.task.to_base64());
-        const ASKED_OF_IT: Own = |own| Some(own.asked_of_it.to_base64());
-        const ASKED_BY_IT: Own = |own| Some(own.asked_by_it.to_base64());
-        const INTENTION: Own = |own| Some(own.intention.to_base64());
-        const MEMORY: Own = |own| own.memory.map(|id| id.to_base64());
-        const ATTACHED: Own = |own| own.memory.map(|_| r#""attached_to_you":true"#.into());
+        const PRINCIPAL: Own = |own| own.principal.to_base64();
+        const TASK: Own = |own| own.task.to_base64();
+        const ASKED_OF_IT: Own = |own| own.asked_of_it.to_base64();
+        const ASKED_BY_IT: Own = |own| own.asked_by_it.to_base64();
+        const INTENTION: Own = |own| own.intention.to_base64();
+        const MEMORY: Own = |own| own.memory.to_base64();
+        const ATTACHED: Own = |_| r#""attached_to_you":true"#.into();
         // A notification, which the context lists by its words.
-        const TOLD: Own = |_| Some(format!("asked you “{QUESTION}”"));
+        const TOLD: Own = |_| format!("asked you “{QUESTION}”");
         // What a search says it goes by of the caller's own: the questions it has and the intention it holds.
-        const ACTIVE: Own = |_| Some("with 2 questions and 1 intention active in your session".into());
+        const ACTIVE: Own = |_| "with 2 questions and 1 intention active in your session".into();
         // Every tool but these two takes the project the call works in.
         let in_project = !["project_list", "help"].contains(&tool);
         let with = |arguments: Value| {
