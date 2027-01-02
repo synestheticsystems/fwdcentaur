@@ -85,12 +85,12 @@ pub(super) fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
         Endpoint::Daemon => (
             "The projects the daemon hosts, by name and id (`fwd project list`). Every other tool but whoami and help takes one as `project`, and an optional `scope` (a scope's id or its first six characters or more: the CLI's --scope; none without it). Makes no principal.",
             "Who this thread is to fwd (`fwd whoami`): its subject and ids, and given a project the principal it acts as there, or the one its first call that writes or reads its own inbox or tasks would make, an implementer named after its thread unless principal_add names it first. Every call acts as the calling thread, from the ids the host attaches; no tool takes an actor. Makes no principal.",
-            "--as, --format, file arguments, context's --timeout and inbox pop's --hook-event",
+            "--as, --format, file arguments, context's --timeout, inbox pop's --hook-event and memory detach's --from",
         ),
         Endpoint::Hosted => (
             "Your projects in fwd, by name and id. Every other tool but whoami and help takes one as `project`, and an optional `scope` (a scope's id or its first six characters or more; none without it). Makes no principal.",
             "Who you are to fwd: the signed-in person, and given a project your principal there, or the one your first write there would make. Every call acts as you, from the sign-in; no tool takes an actor. Makes no principal.",
-            "--as, --format, file arguments, context's --timeout and --session, inbox pop's --hook-event and task next's --claim",
+            "--as, --format, file arguments, context's --timeout, context's --session, session fading's --session, inbox pop's --hook-event, memory detach's --from and task next's --claim",
         ),
     };
     let mut out = vec![
@@ -321,6 +321,30 @@ pub(super) mod tests {
         let (daemons, hosted) = (names(Endpoint::Daemon), names(Endpoint::Hosted));
         assert!(daemons.iter().any(|name| name == "search"));
         assert_eq!(hosted, daemons.into_iter().filter(|name| name != "search").collect::<Vec<_>>());
+    }
+
+    /// What `help` says is not taken is the whole of what the tools leave out of their commands: what is left out
+    /// of one command by that command, and what is left out of any as the file arguments it is.
+    #[test]
+    fn help_names_every_argument_that_a_tool_leaves_out_and_no_other() {
+        let flag = |words: &str, argument: &str| format!("{words}'s --{}", argument.replace('_', "-"));
+        for endpoint in [Endpoint::Daemon, Endpoint::Hosted] {
+            let tools = catalog(&tools::specs(), endpoint);
+            let said = tools.iter().find(|tool| tool.name == HELP).and_then(|help| help.description.as_deref());
+            let not_taken = said.and_then(|said| said.rsplit_once("the same name; ")).expect("help's list").1;
+            let named = not_taken.strip_suffix(" are not taken.").expect("its end").replace(" and ", ", ");
+            let named: BTreeSet<String> = named.split(", ").map(str::to_string).collect();
+
+            let mut left_out = BTreeSet::from(["--as", "--format", "file arguments"].map(str::to_string));
+            left_out.extend(tools::LEFT_OUT.iter().filter_map(|(left_out_of, argument)| match left_out_of {
+                tools::LeftOutOf::AnyCommand => None,
+                tools::LeftOutOf::Command(words) => Some(flag(words, argument)),
+            }));
+            if endpoint == Endpoint::Hosted {
+                left_out.extend(LEFT_OUT_FOR_PEOPLE.iter().map(|one| flag(one.words, one.argument)));
+            }
+            assert_eq!(named, left_out, "{endpoint:?}");
+        }
     }
 
     #[test]

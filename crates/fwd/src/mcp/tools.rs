@@ -125,7 +125,7 @@ pub const OFFERED: &[&str] = &[
 
 /// Which commands an argument is left out of ([`LEFT_OUT`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LeftOutOf {
+pub(super) enum LeftOutOf {
     /// Every command that has an argument of this name, for what an argument of that name is.
     AnyCommand,
     /// The command of these words alone: another command's argument of the same name is a property
@@ -139,7 +139,7 @@ enum LeftOutOf {
 /// person names to take memories off, since a call takes them off its own caller. Nor does a tool take an
 /// argument the CLI hides from its own help. Every other argument of an offered command is a property
 /// of its tool, and a test holds the whole list of what is left out of each.
-const LEFT_OUT: &[(LeftOutOf, &str)] = &[
+pub(super) const LEFT_OUT: &[(LeftOutOf, &str)] = &[
     (LeftOutOf::AnyCommand, "path"),
     (LeftOutOf::AnyCommand, "lines"),
     (LeftOutOf::AnyCommand, "against"),
