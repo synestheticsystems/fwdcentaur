@@ -1,10 +1,11 @@
 //! What `fwd context` tells an agent that runs it while no principal at work is bound to it in any
-//! project, where what the agent is told turns on the principals of each. An agent is bound project by
-//! project, so it is told project by project: how it names itself in the one it works in, and where its own
+//! project: how it comes to hold work, by what fwd knows of its session ([`ItsOwnWayIn`]), and where what it
+//! is told turns on the principals of each project, that ([`word_nothing_to_show`]). An agent is bound project
+//! by project, so it is told project by project: how it names itself in the one it works in, and where its own
 //! principal has retired, which one and the command that brings it back. What a Codex thread is told is
 //! worded by its recognizer (`codex::shell::none_at_work::told`).
 
-use super::{ContextOf, NAME_YOURSELF, SUCCEED};
+use super::{NAME_YOURSELF, SUCCEED};
 use crate::retired::{come_back_command, succession, unless_its_role_is_held};
 use crate::{codex, runs_in};
 use ankurah::EntityId;
@@ -12,7 +13,7 @@ use anyhow::Result;
 use fwd_core::model::PrincipalView;
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::session_key::{NotVouched, Origin};
-use fwd_core::subject;
+use fwd_core::subject::{self, Agent};
 use fwd_core::working_set::Known;
 use uuid::Uuid;
 
@@ -133,6 +134,25 @@ impl NothingToShow {
     }
 }
 
+/// What the harness of an agent that runs `fwd context` says of it, as far as what it is told turns on that.
+#[derive(Debug, Clone)]
+pub(super) enum ByHarness {
+    /// It is this Codex thread, whose session has no key.
+    Codex(Agent),
+    /// It is an agent of Claude Code's, whose session's key comes from there.
+    ClaudeCode(Origin),
+}
+
+impl ByHarness {
+    /// Where the key of the agent's session comes from: nowhere where it has none.
+    pub(super) fn origin(&self) -> Option<&Origin> {
+        match self {
+            ByHarness::Codex(_) => None,
+            ByHarness::ClaudeCode(origin) => Some(origin),
+        }
+    }
+}
+
 /// How an agent that runs `fwd context` and is no principal comes to hold work, by what fwd knows of its
 /// session.
 #[derive(Debug, PartialEq, Eq)]
@@ -192,40 +212,29 @@ impl ItsOwnWayIn {
     }
 }
 
-/// What the agent `subject`, which `context_of` names and no principal at work is bound to, is told where
-/// that turns on the principals of each project, which `known` holds: what Codex's recognizer words for a
-/// thread, and for an agent of Claude Code's that its own have retired, and how it names itself elsewhere, by
-/// the `origin` of its session's key. None where the rest of what fwd knows of the agent says what it is told
-/// ([`ItsOwnWayIn`]).
+/// What the agent `subject`, which no principal at work is bound to, is told where that turns on the
+/// principals of each project, which `known` holds: what Codex's recognizer words for a thread, and for an
+/// agent of Claude Code's that its own have retired, and how it names itself elsewhere. None where the rest
+/// of what fwd knows of the agent says what it is told ([`ItsOwnWayIn`]).
 pub(super) async fn word_nothing_to_show(
     graph: &ProjectGraph,
     known: Known,
-    context_of: &ContextOf,
     subject: &str,
+    by_harness: &ByHarness,
     here: Option<EntityId>,
     directory: Option<Uuid>,
-    origin: Option<&Origin>,
 ) -> Result<Option<NothingToShow>> {
-    Ok(match context_of {
-        ContextOf::Session(_) => None,
-        ContextOf::Thread(thread) => {
-            let projects = InProject::each(graph, known, subject, here, directory).await?;
-            Some(codex::shell::none_at_work::told(thread, &projects)?)
-        }
-        ContextOf::Agent(_) => {
-            let projects = InProject::each(graph, known, subject, here, directory).await?;
-            let mut held = Vec::new();
-            for project in &projects {
-                held.extend(project.comes_back()?.map(|words| HeldBack {
-                    here: project.here,
-                    words,
-                    names_the_agent: false,
-                }));
-            }
-            (!held.is_empty()).then(|| {
-                let itself = ItsOwnWayIn::of(origin).in_a_project_with_none(&projects);
-                NothingToShow::where_held_back(subject, &projects, &held, itself)
-            })
-        }
-    })
+    let projects = InProject::each(graph, known, subject, here, directory).await?;
+    let origin = match by_harness {
+        ByHarness::Codex(thread) => return Ok(Some(codex::shell::none_at_work::told(thread, &projects)?)),
+        ByHarness::ClaudeCode(origin) => origin,
+    };
+    let mut held = Vec::new();
+    for project in &projects {
+        held.extend(project.comes_back()?.map(|words| HeldBack { here: project.here, words, names_the_agent: false }));
+    }
+    Ok((!held.is_empty()).then(|| {
+        let itself = ItsOwnWayIn::of(Some(origin)).in_a_project_with_none(&projects);
+        NothingToShow::where_held_back(subject, &projects, &held, itself)
+    }))
 }

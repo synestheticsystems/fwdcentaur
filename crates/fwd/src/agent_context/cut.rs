@@ -442,7 +442,7 @@ mod words_and_records;
 mod tests {
     use super::super::memories::tests::{memories, of_a_session_with};
     use super::super::tests::{contents, holding, of_sections};
-    use super::super::{pretty, Answer, Contents, Format, Printed, PrintedIntention, ReadFor};
+    use super::super::{pretty, Answer, ByHarness, Contents, Format, Printed, PrintedIntention, ReadFor};
     use super::{Budget, Section, Shown, START_UNITS};
     use ankurah::EntityId;
     use fwd_core::memories::ATTACHED_TO_SESSION_THRESHOLD;
@@ -899,7 +899,10 @@ mod tests {
         );
 
         // The one line for an agent no principal is bound to says so too.
-        let agent = Some(ReadFor::Itself { subject: "claude-code:s1/main".into(), origin: Some(Origin::Conversation) });
+        let agent = Some(ReadFor::Itself {
+            subject: "claude-code:s1/main".into(),
+            by_harness: ByHarness::ClaudeCode(Origin::Conversation),
+        });
         let unbound = Contents { holdings: Vec::new(), agent, ..contents(Vec::new()) };
         let Answer::Text(text) = unbound.answer(Some(30), &[]) else { panic!("text") };
         let length = text.chars().count() + 1;

@@ -35,12 +35,11 @@ use fwd_core::project::{self, NamedProject, Paths};
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
 use fwd_core::route::page_path;
 use fwd_core::rules::{short_id, ListedAs, ScopeHere};
-use fwd_core::session_key::Origin;
 use fwd_core::session_view::COMES_TO_BE_BOUND;
 use fwd_core::subject::{self, Agent, SessionName};
 use fwd_core::working_set::{self, Addressee, Asking, Extent, Holder, Holding, Known, Record, RecordKind, SectionKind};
 use memories::{Memories, MemoriesNotRead};
-use none_at_work::{word_nothing_to_show, ItsOwnWayIn, NothingToShow};
+use none_at_work::{word_nothing_to_show, ByHarness, ItsOwnWayIn, NothingToShow};
 use own_thread::{NamedOwnThread, OwnThread};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -83,9 +82,8 @@ pub(crate) enum ContextOf {
 /// what that line goes by to say how it comes to hold work ([`WayIn`]).
 #[derive(Debug, Clone)]
 enum ReadFor {
-    /// The agent that runs the command, by its subject, and where its session's key comes from: none
-    /// for a Codex thread, whose session has no key.
-    Itself { subject: String, origin: Option<Origin> },
+    /// The agent that runs the command, by its subject, with what its harness says of it.
+    Itself { subject: String, by_harness: ByHarness },
     /// The own thread of the session `--session` names.
     OwnThreadOf(NamedOwnThread),
 }
@@ -155,9 +153,11 @@ pub(crate) async fn for_agent(
             if resolved.is_some() {
                 bound_here(&client, &subject, true).await?;
             }
-            (ReadFor::Itself { subject, origin: Some(key.origin.clone()) }, Some(key))
+            (ReadFor::Itself { subject, by_harness: ByHarness::ClaudeCode(key.origin.clone()) }, Some(key))
         }
-        ContextOf::Thread(thread) => (ReadFor::Itself { subject: thread.to_string(), origin: None }, None),
+        ContextOf::Thread(thread) => {
+            (ReadFor::Itself { subject: thread.to_string(), by_harness: ByHarness::Codex(thread.clone()) }, None)
+        }
         ContextOf::Session(name) => {
             (ReadFor::OwnThreadOf(client.while_connected(NamedOwnThread::find(&client.graph, name)).await?), None)
         }
@@ -170,7 +170,7 @@ pub(crate) async fn for_agent(
         let here = resolved.as_ref().map(|_| graph.record());
         let held = match &read_for {
             ReadFor::OwnThreadOf(named) => Held::of_named(graph, named, include, here).await?,
-            ReadFor::Itself { subject, origin } => {
+            ReadFor::Itself { subject, by_harness } => {
                 // An agent at work opens the hour for its session, in the project this joined the daemon
                 // through where it runs in none; a command that names a session is none of that session's.
                 if let Some(not_opened) = active_hours::open(graph, subject).await {
@@ -188,9 +188,8 @@ pub(crate) async fn for_agent(
                     }
                 }
                 if held.holdings.is_empty() && !silent_where_unbound {
-                    let origin = origin.as_ref();
                     held.nothing_to_show =
-                        word_nothing_to_show(graph, known, &context_of, subject, here, directory, origin).await?;
+                        word_nothing_to_show(graph, known, subject, by_harness, here, directory).await?;
                 }
                 held
             }
@@ -850,7 +849,7 @@ impl Contents {
                 WayIn::AsItsViewSays
             }
             Some(ReadFor::OwnThreadOf(_)) => WayIn::ComeBack,
-            Some(ReadFor::Itself { origin, .. }) => WayIn::Itself(ItsOwnWayIn::of(origin.as_ref())),
+            Some(ReadFor::Itself { by_harness, .. }) => WayIn::Itself(ItsOwnWayIn::of(by_harness.origin())),
             None => WayIn::Itself(ItsOwnWayIn::of(None)),
         }
     }
@@ -1167,7 +1166,7 @@ mod tests {
     use fwd_core::model::TaskStatus;
     use fwd_core::project_graph::ProjectRecord;
     use fwd_core::route::Route;
-    use fwd_core::session_key::NotVouched;
+    use fwd_core::session_key::{NotVouched, Origin};
     use fwd_core::working_set::{Party, Section};
 
     pub(super) fn project(n: u8) -> ProjectRecord {
@@ -1260,7 +1259,7 @@ mod tests {
     #[test]
     fn an_unbound_agent_is_told_how_it_comes_to_hold_work_by_what_fwd_knows_of_its_session() {
         let unbound = |subject: &str, origin: Origin, format: Format| {
-            let agent = Some(ReadFor::Itself { subject: subject.into(), origin: Some(origin) });
+            let agent = Some(ReadFor::Itself { subject: subject.into(), by_harness: ByHarness::ClaudeCode(origin) });
             Contents { holdings: Vec::new(), agent, format, ..contents(Vec::new()) }
         };
         let text = |read: Contents| match read.answer(None, &[]) {
