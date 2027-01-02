@@ -1,9 +1,10 @@
 //! What `fwd context` tells an agent that runs it while no principal at work is bound to it in any
-//! project, where what the agent is told turns on the principals of each: that its own have retired, and
-//! the command that brings each back. What a Codex thread is told is worded by its recognizer
-//! (`codex::shell::holds_nothing::told`).
+//! project, where what the agent is told turns on the principals of each. An agent is bound project by
+//! project, so it is told project by project: how it names itself in the one it works in, and where its own
+//! principal has retired, which one and the command that brings it back. What a Codex thread is told is
+//! worded by its recognizer (`codex::shell::holds_nothing::told`).
 
-use crate::{come_back_command, runs_in, succession};
+use crate::{come_back_command, runs_in, succession, unless_its_role_is_held};
 use ankurah::EntityId;
 use anyhow::Result;
 use fwd_core::model::PrincipalView;
@@ -74,22 +75,50 @@ impl InProject {
         Ok(each)
     }
 
-    /// That the agent's own principal here is retired, and the command that brings it back: none where the
-    /// agent has none here.
+    /// That the agent's own principal here is retired, and the command that brings it back, with what may
+    /// keep it from coming back: none where the agent has none here.
     pub(crate) fn comes_back(&self) -> Result<Option<String>> {
         let Some(Retired { principal, succession }) = &self.retired else { return Ok(None) };
         let (handle, name) = (principal.handle()?, &self.name);
         let command = come_back_command(principal, &self.project_flag)?;
-        Ok(Some(format!("@{handle} in {name} is retired{succession}, and comes back with {command}, run as it")))
+        let unless = match unless_its_role_is_held(principal) {
+            "" => String::new(),
+            unless => format!(",{unless}"),
+        };
+        Ok(Some(format!(
+            "@{handle} in {name} is retired{succession}, and comes back with {command}, run as it{unless}"
+        )))
     }
 }
 
+/// What keeps an agent from naming itself in a project, in words, with what lets it be a principal there.
+pub(crate) struct HeldBack {
+    /// Whether that is the project the command runs in.
+    pub here: bool,
+    pub words: String,
+    /// Whether the words say themselves which agent they are about.
+    pub names_the_agent: bool,
+}
+
 impl Told {
-    /// What the agent `subject` is told whose own principals in `projects` have retired, where
-    /// `come_back` says of each that it has and how it comes back.
-    pub(crate) fn of_retired(subject: &str, come_back: &[String]) -> Told {
-        let fix = come_back.join("; ");
+    /// What the agent `subject` is told whom `held` keeps from naming itself in some of `projects`, the one
+    /// its command runs in first where it is among them, and who names itself in any other as `names_itself`
+    /// has it. That comes first where the command runs in such a project, since it is what the agent does
+    /// there, and last where it runs in none.
+    pub(crate) fn of_held(subject: &str, projects: &[InProject], held: &[HeldBack], names_itself: String) -> Told {
+        let of_each = held.iter().map(|held| held.words.as_str()).collect::<Vec<_>>().join("; ");
         let agent = subject::words(subject);
-        Told { line: format!("no principal at work is bound to {agent} in any project: {fix}"), fix }
+        let nobody = format!("no principal at work is bound to {agent} in any project");
+        let held_here = held.iter().any(|held| held.here);
+        if !held_here && projects.iter().any(|project| project.here) {
+            let fix = format!("{names_itself}; {of_each}");
+            return Told { line: format!("{nobody}; {fix}"), fix };
+        }
+        let fix = if held_here { of_each } else { format!("{of_each}; {names_itself}") };
+        let line = match held.first() {
+            Some(first) if first.names_the_agent => fix.clone(),
+            _ => format!("{nobody}: {fix}"),
+        };
+        Told { line, fix }
     }
 }

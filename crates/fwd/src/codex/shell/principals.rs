@@ -18,7 +18,7 @@
 //! itself ([`RETIRES_ONE_BY_ITSELF`]); nor on what the core refuses any agent, such as a second lead.
 
 use crate::codex::split_refusal;
-use crate::{come_back_command, App, Command, PrincipalCommand, WayBack};
+use crate::{come_back_command, unless_its_role_is_held, App, Command, PrincipalCommand, WayBack};
 use anyhow::{bail, Result};
 use fwd_core::model::{AgentRole, PrincipalKind, PrincipalView};
 use fwd_core::project_graph::ProjectGraph;
@@ -28,18 +28,6 @@ use fwd_core::{naming, ops};
 /// What ends the refusal of a command given neither `--as` nor FWD_AS, for whoever is not the thread, where
 /// the head of this file says.
 pub(crate) const A_PERSON_HERE: &str = "; a person typing in this shell gives `--as <their name>`";
-
-/// What ends a sentence that gives the command by which the principal `p` comes back, where another may
-/// hold its role by then, which refuses that command. A principal that holds no role takes one as it
-/// comes back.
-pub(super) fn unless_its_role_is_held(p: &PrincipalView) -> &'static str {
-    match ops::role_of(p) {
-        Some(AgentRole::Implementer | AgentRole::Reviewer) => "",
-        Some(AgentRole::Lead | AgentRole::Triage) | None => {
-            " unless another holds its role (the lead of this thread's session, or the triage agent of what it serves)"
-        }
-    }
-}
 
 /// That `own`, the principal of a thread, is retired, and the command that brings it back.
 fn comes_back(own: &PrincipalView, project_flag: &str) -> Result<String> {

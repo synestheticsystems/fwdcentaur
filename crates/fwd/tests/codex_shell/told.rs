@@ -388,7 +388,7 @@ fn a_thread_that_binds_a_retired_lead_is_told_what_keeps_it_from_coming_back() -
     s.unbound("lead-old", "lead")?;
     s.json(&s.alpha, &[], &["principal", "retire", "lead-old"])?;
     let bound = s.ended(&s.alpha, "json", &env, &["--as", "lead-old", "principal", "bind", "lead-old"])?;
-    let told = format!("fwd: @lead-old is bound to this thread ({thread}) and is retired still: `fwd principal add lead-old`, given neither `--as` nor FWD_AS, brings it back unless another holds its role (the lead of this thread's session, or the triage agent of what it serves), and until then the thread's commands that give neither are refused their writes\n");
+    let told = format!("fwd: @lead-old is bound to this thread ({thread}) and is retired still: `fwd principal add lead-old`, given neither `--as` nor FWD_AS, brings it back unless another holds its role (the lead of its session, or the triage agent of what it serves), and until then the thread's commands that give neither are refused their writes\n");
     assert_eq!((bound.status, bound.err.as_str()), (Some(0), told.as_str()));
 
     let come_back = printed(&told, "principal add")?;

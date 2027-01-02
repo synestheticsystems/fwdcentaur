@@ -190,7 +190,7 @@ fn a_thread_whose_lead_retired_is_told_what_keeps_it_from_coming_back() -> Resul
     s.json(&s.alpha, &env, &["principal", "retire", "lead-gone"])?;
     s.json(&s.alpha, &shell(ROOT, ROOT), &["principal", "add", "lead-zed", "--role", "lead"])?;
     let refused = s.refusal(&env, &["task", "create", "A task"])?;
-    let told = format!("`fwd principal add lead-gone --role lead`, run as it; it comes back unless another holds its role (the lead of this thread's session, or the triage agent of what it serves){A_PERSON}");
+    let told = format!("`fwd principal add lead-gone --role lead`, run as it; it comes back unless another holds its role (the lead of its session, or the triage agent of what it serves){A_PERSON}");
     assert!(refused.ends_with(&told), "{refused}");
     let come_back = printed(&refused, "principal add")?;
     let held = s.typed(&s.alpha, &env, come_back)?;

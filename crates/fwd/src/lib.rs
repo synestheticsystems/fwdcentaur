@@ -4201,6 +4201,18 @@ fn come_back_command(p: &PrincipalView, options: &str) -> Result<String> {
     Ok(format!("`fwd {options}principal add {}{role}`", p.handle()?))
 }
 
+/// What ends a sentence that gives the command by which the retired principal `p` comes back, where another
+/// may hold its role by then, which refuses that command. A principal that holds no role takes one as it
+/// comes back.
+fn unless_its_role_is_held(p: &PrincipalView) -> &'static str {
+    match ops::role_of(p) {
+        Some(AgentRole::Implementer | AgentRole::Reviewer) => "",
+        Some(AgentRole::Lead | AgentRole::Triage) | None => {
+            " unless another holds its role (the lead of its session, or the triage agent of what it serves)"
+        }
+    }
+}
+
 /// What is said of the retired principal `p` of `graph`'s project where another succeeded it, after that it
 /// is retired: empty where none did.
 async fn succession(graph: &ProjectGraph, p: &PrincipalView) -> Result<String> {
