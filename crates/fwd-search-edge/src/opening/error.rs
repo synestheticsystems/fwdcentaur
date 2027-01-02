@@ -20,7 +20,8 @@ pub enum OpeningError {
     #[error("{} does not end in the name of a folder, so no vector index can be kept there", .0.display())]
     NamesNoFolder(PathBuf),
 
-    /// By this process or by another. One that was dropped counts until its last handle is gone.
+    /// By this process or by another. One that was dropped counts until its last handle is gone and its store is closed,
+    /// which begins only as that handle goes. So right after that this is nobody's mistake, and means: try again shortly.
     #[error("the vector index in {} is open already", .0.display())]
     OpenElsewhere(PathBuf),
 
@@ -55,7 +56,8 @@ pub enum OpeningError {
 /// Whose doing it is that an index did not open, and with that what can help.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WhoseDoing {
-    /// It opened a wrong place, or one that is open. Trying again changes nothing until that does.
+    /// It opened a wrong place, or one that is open. Trying again changes nothing until that does. An index whose last
+    /// handle has just gone is closed by itself a moment later ([`OpeningError::OpenElsewhere`]).
     TheCallers,
     /// The system's. It may open once the system gives what it refused.
     TheSystems,
