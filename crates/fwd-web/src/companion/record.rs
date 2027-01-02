@@ -22,18 +22,20 @@
 //! never in the list, which stays titles alone, for the person to name the record to an agent or to
 //! the CLI.
 
+mod age;
+
 use super::answer::Answer;
 use super::follow::ReadCount;
 use super::intention::{Intention, RemovalReceipt, Removals};
 use super::mark::row_mark;
 use super::markdown;
 use super::this_page::{OpenLink, ThisPage};
-use super::Minute;
 use crate::fmt::{self, CopyId};
+use age::{moment_on_hover, Age, ShownAge};
 use ankurah::EntityId;
 use fwd_core::model::TaskStatus;
 use fwd_core::session_view::{
-    status_words, About, Act, Byline, Document, Freshness, Input, ListKind, Row, RowAgent, RowKind, Tag, Tone, TOUCHED,
+    status_words, About, Act, Byline, Document, Input, ListKind, Row, RowAgent, RowKind, Tag, Tone, TOUCHED,
 };
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -139,8 +141,9 @@ pub(super) fn Head(row: Memo<Option<Row>>, section: ListKind, #[prop(into)] hidd
     let about = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.about.clone())));
     let priority = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.priority)));
     let title = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.title.clone()).unwrap_or_default()));
-    let tags =
-        Memo::new(move |_| row.with(|r| r.as_ref().map(|r| shown_tags(section, r, instant_ms)).unwrap_or_default()));
+    let tags = Memo::new(move |_| {
+        row.with(|r| r.as_ref().map(|r| shown_tags(section, r, moment_on_hover)).unwrap_or_default())
+    });
     let reason = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.hold_reason.clone())));
     let cut = Memo::new(move |_| row.with(|r| r.as_ref().is_some_and(|r| r.title_is_cut)));
     // The first line takes the title's place once the record opens, where it holds the title's text.
@@ -225,8 +228,8 @@ fn Tags(tags: Signal<Vec<Shown>>) -> impl IntoView {
 /// `tag` among a row's tags, with what joins it to the next where it is `joined`: the word for a
 /// priority, for the eye alone, since a screen reader has it from the row's mark; the agent's name,
 /// or how many agents a memory is attached to, in a small muted lozenge, and on hover how the row is
-/// theirs, in the document's words; or a tag's words and, for one that dates something, how long
-/// ago, by this page's clock, the time itself on hover.
+/// theirs, in the document's words; or a tag's words and, in the place of the last that dates the row, the
+/// row's age.
 fn view_of_tag(tag: &Shown, joined: bool) -> impl IntoView {
     // A line the tags are broken over ends with the dot and never begins with it.
     const JOIN: &str = "\u{a0}· ";
@@ -238,9 +241,9 @@ fn view_of_tag(tag: &Shown, joined: bool) -> impl IntoView {
         Shown::Agent(agent) => {
             view! { <span class="row-agent" title=agent.whose.clone()>{agent.name.clone()}</span> }.into_any()
         }
-        Shown::Tag { text, at } => {
-            let dated = (text.is_some() && at.is_some()).then_some(JOIN);
-            view! { {text.clone()}{dated}{at.map(|ms| view! { <Age ms=ms/> })}{join} }.into_any()
+        Shown::Tag { text, age } => {
+            let aged = (text.is_some() && age.is_some()).then_some(JOIN);
+            view! { {text.clone()}{aged}{age.clone().map(|age| view! { <Age age=age/> })}{join} }.into_any()
         }
     }
 }
@@ -255,29 +258,6 @@ fn joined_to_the_next(tags: &[Shown]) -> bool {
 /// not draw that word, has no tag to draw.
 fn priority_alone(tags: &[Shown]) -> bool {
     matches!(tags, [Shown::Priority(_)])
-}
-
-/// How long ago `ms` was, with the time itself on hover, in the colour of how fresh that makes
-/// its row, the step the view's one rule gives (`Freshness::since`); both kept current by the
-/// page's minute.
-#[component]
-fn Age(ms: i64) -> impl IntoView {
-    let Minute(minute) = expect_context::<Minute>();
-    let freshness = {
-        let minute = minute.clone();
-        move || {
-            minute.track();
-            Freshness::since(ms).to_string()
-        }
-    };
-    view! {
-        <time class=freshness title=fmt::clock(ms)>
-            {move || {
-                minute.track();
-                fmt::ago(ms)
-            }}
-        </time>
-    }
 }
 
 /// Whose words an intention holds and when they were last written down, or who wrote a memory down and
@@ -323,13 +303,6 @@ fn keep_selection(ev: web_sys::MouseEvent) {
     }
 }
 
-/// The instant a tag dates, in milliseconds since the epoch, as the document writes it in UTC
-/// (`2026-11-13T21:52:49Z`); none for one the browser cannot read.
-fn instant_ms(at: &str) -> Option<i64> {
-    let ms = js_sys::Date::parse(at);
-    ms.is_finite().then_some(ms as i64)
-}
-
 /// One of what a row shows among its tags.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Shown {
@@ -338,9 +311,9 @@ enum Shown {
     Priority(&'static str),
     /// Whose row it is: the agent, or how many a memory is attached to.
     Agent(RowAgent),
-    /// A tag of the document's: its words, unless the heading says them, and the instant it dates,
-    /// in milliseconds since the epoch, unless the browser cannot read it.
-    Tag { text: Option<String>, at: Option<i64> },
+    /// A tag of the document's: its words, unless the heading or the age says them, and the row's age,
+    /// where it stands in this tag's place.
+    Tag { text: Option<String>, age: Option<ShownAge> },
 }
 
 /// What `row` shows among its tags in the section `section`, in order. First the word for its
@@ -349,12 +322,13 @@ enum Shown {
 /// Current Session page Waiting On You and Working On are top-level sections: questions are listed
 /// by priority with a muted lozenge for who asks, and only Working On may be divided by agent").
 /// Then the document's tags, less what the section's heading says already and what an age says by
-/// itself: under Waiting On You, that a question waits on the person, whose time stays where it
-/// gives one, as it does until the question's text is edited; under Active Tasks and under Backlog,
-/// a task's usual state there, in progress and open; and of the tag that says when a row was last
-/// touched, its words. `instant` reads the time a tag gives; a tag left with neither words nor a
-/// time it could read is not shown, so that no tag before it is joined to nothing.
-fn shown_tags(section: ListKind, row: &Row, instant: impl Fn(&str) -> Option<i64>) -> Vec<Shown> {
+/// itself: under Waiting On You, that a question waits on the person; under Active Tasks and under
+/// Backlog, a task's usual state there, in progress and open; and of the tag that says when a row was
+/// last touched, its words. The row's age is one, whatever its tags date, and stands once, in the place
+/// of the last that gives a time; `on_hover` gives the words for the moment it is counted from. A tag left
+/// with neither words nor the age, as in a row whose age is not known, is not shown, so that no tag
+/// before it is joined to nothing.
+fn shown_tags(section: ListKind, row: &Row, on_hover: impl Fn(&str) -> Option<String>) -> Vec<Shown> {
     let usual = match (section, row.kind) {
         (ListKind::ActiveTasks, RowKind::Task) => Some(status_words(TaskStatus::InProgress)),
         (ListKind::Backlog, RowKind::Task) => Some(status_words(TaskStatus::Open)),
@@ -363,16 +337,20 @@ fn shown_tags(section: ListKind, row: &Row, instant: impl Fn(&str) -> Option<i64
     // The word beside the row's mark: who reads the page by touch, with nothing to hover, learns from it
     // what the mark means.
     let priority = row.priority.map(|priority| Shown::Priority(fmt::question_priority_label(priority)));
+    let last_dated = row.tags.iter().rposition(|tag| tag.at.is_some());
+    let age = row.age.as_ref().map(|age| ShownAge::of(age, on_hover));
     let tags = row
         .tags
         .iter()
-        .filter(|tag| usual.as_ref() != Some(&tag.text) || tag.at.is_some())
-        .map(|tag: &Tag| {
+        .enumerate()
+        .filter(|(_, tag)| usual.as_ref() != Some(&tag.text) || tag.at.is_some())
+        .map(|(place, tag): (usize, &Tag)| {
             let waits_on_you = section == ListKind::WaitsOnYou && tag.tone == Some(Tone::Attention);
             let age_alone = waits_on_you || (tag.at.is_some() && tag.text == TOUCHED);
-            Shown::Tag { text: (!age_alone).then(|| tag.text.clone()), at: tag.at.as_deref().and_then(&instant) }
+            let age = age.clone().filter(|_| last_dated == Some(place));
+            Shown::Tag { text: (!age_alone).then(|| tag.text.clone()), age }
         })
-        .filter(|shown| *shown != Shown::Tag { text: None, at: None });
+        .filter(|shown| *shown != Shown::Tag { text: None, age: None });
     priority.into_iter().chain(row.agent.clone().map(Shown::Agent)).chain(tags).collect()
 }
 
@@ -381,7 +359,7 @@ mod tests {
     use super::*;
     use crate::companion::this_page::tests::{id, page};
     use fwd_core::model::MessagePriority;
-    use fwd_core::session_view::{Action, AgentWork, List, Prominence, WAITING_THRESHOLD};
+    use fwd_core::session_view::{Action, AgentWork, List, Prominence, RowAge, WAITING_THRESHOLD};
 
     fn tag(text: &str, tone: Option<Tone>, at: Option<&str>) -> Tag {
         Tag { text: text.into(), tone, at: at.map(str::to_string) }
@@ -398,7 +376,7 @@ mod tests {
             agent: None,
             hold_reason: None,
             tags,
-            age: None,
+            age: Some(age()),
             lines: Vec::new(),
             attribution: None,
             holders: None,
@@ -407,20 +385,27 @@ mod tests {
         }
     }
 
-    fn shown(text: Option<&str>, at: Option<&str>) -> Shown {
-        Shown::Tag { text: text.map(str::to_string), at: at.and_then(instant) }
-    }
-
     const AT: &str = "2026-11-13T21:52:49Z";
 
-    /// Reads [`AT`] and no other time, in the browser's place.
-    fn instant(at: &str) -> Option<i64> {
-        (at == AT).then_some(1_794_606_769_000)
+    /// An age counted from a later use than the one a tag dates at [`AT`], as a question's is that the
+    /// session replied to since.
+    fn age() -> RowAge {
+        RowAge { active_hours: 6, last_use: "2026-11-15T09:30:00Z".into() }
     }
 
-    /// The tags `row` shows in the section `section`, their times read by [`instant`].
+    /// The words for a moment in the browser's place: as the document writes it.
+    fn as_written(at: &str) -> Option<String> {
+        Some(at.to_string())
+    }
+
+    /// A tag that shows `text` where it has any, and the row's age ([`age`]) where it is `aged`.
+    fn shown(text: Option<&str>, aged: bool) -> Shown {
+        Shown::Tag { text: text.map(str::to_string), age: aged.then(|| ShownAge::of(&age(), as_written)) }
+    }
+
+    /// The tags `row` shows in the section `section`.
     fn tags_shown_in(section: ListKind, row: &Row) -> Vec<Shown> {
-        super::shown_tags(section, row, instant)
+        super::shown_tags(section, row, as_written)
     }
 
     /// An opened memory names every agent that its line only counts; one whose line names no agent, and
@@ -437,7 +422,7 @@ mod tests {
         assert_eq!(attached_to(&of_agents(RowKind::Ask)), None);
     }
 
-    /// A question waiting on the person keeps its time and loses "asked", which its heading says,
+    /// A question waiting on the person keeps its age and loses "asked", which its heading says,
     /// and one edited since it was asked, whose "asked" gives no time, shows the age of its last
     /// touch alone; a task in progress under Active Tasks says nothing of its state, nor an open
     /// one under Backlog, and one in another state says it; a row's last touch shows as its age
@@ -446,41 +431,41 @@ mod tests {
     #[test]
     fn no_tag_says_again_what_its_heading_says_and_a_last_touch_is_its_age_alone() {
         let asked = row(RowKind::Ask, vec![tag("asked", Some(Tone::Attention), Some(AT)), tag("in beta", None, None)]);
-        assert_eq!(tags_shown_in(ListKind::WaitsOnYou, &asked), [shown(None, Some(AT)), shown(Some("in beta"), None)]);
+        assert_eq!(tags_shown_in(ListKind::WaitsOnYou, &asked), [shown(None, true), shown(Some("in beta"), false)]);
         let touched = || tag(TOUCHED, None, Some(AT));
         let edited = row(RowKind::Ask, vec![tag("asked", Some(Tone::Attention), None), touched()]);
-        assert_eq!(tags_shown_in(ListKind::WaitsOnYou, &edited), [shown(None, Some(AT))]);
+        assert_eq!(tags_shown_in(ListKind::WaitsOnYou, &edited), [shown(None, true)]);
         let edited = row(RowKind::Ask, vec![tag("to impl-sam", None, None), touched()]);
         assert_eq!(
             tags_shown_in(ListKind::WaitsOnOthers, &edited),
-            [shown(Some("to impl-sam"), None), shown(None, Some(AT))]
+            [shown(Some("to impl-sam"), false), shown(None, true)]
         );
         let task = |state| row(RowKind::Task, vec![tag(state, None, None), tag("in beta", None, None), touched()]);
-        let (elsewhere, age) = (shown(Some("in beta"), None), shown(None, Some(AT)));
+        let (elsewhere, age) = (shown(Some("in beta"), false), shown(None, true));
         assert_eq!(tags_shown_in(ListKind::ActiveTasks, &task("in progress")), [elsewhere.clone(), age.clone()]);
         assert_eq!(
             tags_shown_in(ListKind::ActiveTasks, &task("in review")),
-            [shown(Some("in review"), None), elsewhere.clone(), age.clone()]
+            [shown(Some("in review"), false), elsewhere.clone(), age.clone()]
         );
         assert_eq!(tags_shown_in(ListKind::Backlog, &task("open")), [elsewhere.clone(), age.clone()]);
         assert_eq!(
             tags_shown_in(ListKind::Backlog, &task("proposed")),
-            [shown(Some("proposed"), None), elsewhere.clone(), age.clone()]
+            [shown(Some("proposed"), false), elsewhere.clone(), age.clone()]
         );
         let intention = row(RowKind::Intention, vec![tag("fulfilled", Some(Tone::Ended), None), touched()]);
         assert_eq!(
             tags_shown_in(ListKind::ActiveIntentions, &intention),
-            [shown(Some("fulfilled"), None), age.clone()]
+            [shown(Some("fulfilled"), false), age.clone()]
         );
         // A project that happens to be named by the word is a project's name: it dates nothing.
         let of_touched = row(RowKind::Intention, vec![tag(TOUCHED, None, None), touched()]);
-        assert_eq!(tags_shown_in(ListKind::ActiveIntentions, &of_touched), [shown(Some(TOUCHED), None), age.clone()]);
+        assert_eq!(tags_shown_in(ListKind::ActiveIntentions, &of_touched), [shown(Some(TOUCHED), false), age.clone()]);
         let memory = row(RowKind::Memory, vec![tag("in beta", None, None), touched()]);
         assert_eq!(tags_shown_in(ListKind::Memories, &memory), [elsewhere, age]);
         let from = row(RowKind::Ask, vec![tag("from lead-sam", None, Some(AT))]);
-        assert_eq!(tags_shown_in(ListKind::ActiveTasks, &from), [shown(Some("from lead-sam"), Some(AT))]);
+        assert_eq!(tags_shown_in(ListKind::ActiveTasks, &from), [shown(Some("from lead-sam"), true)]);
         let to = row(RowKind::Ask, vec![tag("to no one in particular", None, Some(AT))]);
-        assert_eq!(tags_shown_in(ListKind::WaitsOnOthers, &to), [shown(Some("to no one in particular"), Some(AT))]);
+        assert_eq!(tags_shown_in(ListKind::WaitsOnOthers, &to), [shown(Some("to no one in particular"), true)]);
     }
 
     /// A record is found in its section by its id whether the section is one list or is divided by
@@ -559,12 +544,12 @@ mod tests {
         let asked = tag("asked", Some(Tone::Attention), Some(AT));
         let mut waits = Row { priority: Some(MessagePriority::Next), ..row(RowKind::Ask, vec![asked]) };
         let alone = tags_shown_in(ListKind::WaitsOnYou, &waits);
-        assert_eq!(alone, [Shown::Priority("Soon"), shown(None, Some(AT))]);
+        assert_eq!(alone, [Shown::Priority("Soon"), shown(None, true)]);
         assert!(joined_to_the_next(&alone));
         let agent = RowAgent { name: "impl-sam".into(), whose: "asked by impl-sam".into() };
         waits.agent = Some(agent.clone());
         let beside_the_asker = tags_shown_in(ListKind::WaitsOnYou, &waits);
-        assert_eq!(beside_the_asker, [Shown::Priority("Soon"), Shown::Agent(agent), shown(None, Some(AT))]);
+        assert_eq!(beside_the_asker, [Shown::Priority("Soon"), Shown::Agent(agent), shown(None, true)]);
         assert!(!joined_to_the_next(&beside_the_asker) && !joined_to_the_next(&beside_the_asker[1..]));
         let styles = include_str!("../app.css");
         assert!(styles.contains("\n.priority-word { display: none;"));
@@ -574,20 +559,49 @@ mod tests {
     /// Two tags that stand side by side are joined by a dot, and the last tag is joined to nothing.
     #[test]
     fn a_dot_joins_a_tag_to_the_tag_after_it() {
-        let tags = [shown(Some("in lead-mira's words"), None), shown(None, Some(AT))];
+        let tags = [shown(Some("in lead-mira's words"), false), shown(None, true)];
         assert!(joined_to_the_next(&tags) && !joined_to_the_next(&tags[1..]));
     }
 
-    /// A time the browser cannot read, such as one after the year 9999, is not shown: a tag keeps
-    /// its words without it, and one that shows its age alone goes, so that nothing is joined to it.
+    /// What a row in `section` draws of its tags, as HTML.
+    fn tags_drawn_in(section: ListKind, row: &Row) -> String {
+        let tags = Signal::stored(tags_shown_in(section, row));
+        Owner::new().with(|| view! { <Tags tags=tags/> }.to_html())
+    }
+
+    /// A row has one age, whatever moments its tags give: it stands in the place of the last tag that gives
+    /// one, with the moment the age is counted from, and a tag before that keeps its words alone.
     #[test]
-    fn a_tag_whose_time_cannot_be_read_shows_its_words_or_is_not_shown() {
-        let unreadable = Some("10000-01-01T00:00:00Z");
-        let to = row(RowKind::Ask, vec![tag("to impl-sam", None, unreadable)]);
-        assert_eq!(tags_shown_in(ListKind::WaitsOnOthers, &to), [shown(Some("to impl-sam"), None)]);
-        let asked = tag("asked", Some(Tone::Attention), unreadable);
-        let waits = Row { priority: Some(MessagePriority::Next), ..row(RowKind::Ask, vec![asked]) };
+    fn a_rows_age_stands_once_in_the_place_of_its_last_dated_tag() {
+        let from = || tag("from lead-sam", None, Some(AT));
+        let twice_dated = row(RowKind::Ask, vec![from(), tag("in beta", None, None), tag(TOUCHED, None, Some(AT))]);
+        let (words, elsewhere) = (shown(Some("from lead-sam"), false), shown(Some("in beta"), false));
+        assert_eq!(tags_shown_in(ListKind::ActiveTasks, &twice_dated), [words, elsewhere, shown(None, true)]);
+        let html = tags_drawn_in(ListKind::ActiveTasks, &row(RowKind::Ask, vec![from()]));
+        assert!(html.contains("title=\"2026-11-15T09:30:00Z\" class=\"fresh\">6 active hours</time>"), "{html}");
+        assert_eq!(html.matches("<time").count(), 1, "{html}");
+    }
+
+    /// A row whose age is not known is drawn with no age and in no tone, and never as old: a tag keeps its
+    /// words, and one that would show the age alone is not drawn, nor the dot that would join it to the tag
+    /// before.
+    #[test]
+    fn a_row_whose_age_is_not_known_draws_no_age_and_no_dot_before_one() {
+        let of_no_age = |kind, tags| Row { age: None, ..row(kind, tags) };
+        let touched = || tag(TOUCHED, None, Some(AT));
+        let intention = of_no_age(RowKind::Intention, vec![touched()]);
+        assert_eq!(tags_shown_in(ListKind::ActiveIntentions, &intention), []);
+        let asked = of_no_age(RowKind::Ask, vec![tag("asked", Some(Tone::Attention), Some(AT))]);
+        let waits = Row { priority: Some(MessagePriority::Next), ..asked };
         assert_eq!(tags_shown_in(ListKind::WaitsOnYou, &waits), [Shown::Priority("Soon")]);
+        let memory = of_no_age(RowKind::Memory, vec![tag("in beta", None, None), touched()]);
+        let from = of_no_age(RowKind::Ask, vec![tag("from lead-sam", None, Some(AT))]);
+        for (section, row, words) in
+            [(ListKind::Memories, &memory, "in beta"), (ListKind::ActiveTasks, &from, "from lead-sam")]
+        {
+            let html = tags_drawn_in(section, row);
+            assert!(html.contains(words) && !html.contains('·') && !html.contains("<time"), "{html}");
+        }
     }
 
     /// Tags that hold a priority's word alone take no room in a closed row, which does not draw the
@@ -597,8 +611,8 @@ mod tests {
         let agent = Shown::Agent(RowAgent { name: "impl-sam".into(), whose: "asked by impl-sam".into() });
         assert!(priority_alone(&[Shown::Priority("Soon")]));
         assert!(!priority_alone(&[Shown::Priority("Soon"), agent]));
-        assert!(!priority_alone(&[Shown::Priority("Soon"), shown(None, Some(AT))]));
-        assert!(!priority_alone(&[shown(None, Some(AT))]));
+        assert!(!priority_alone(&[Shown::Priority("Soon"), shown(None, true)]));
+        assert!(!priority_alone(&[shown(None, true)]));
         let styles = include_str!("../app.css");
         assert!(styles.contains("\ndetails:not([open]) > summary > .row-tags.priority-alone { display: none; }"));
     }

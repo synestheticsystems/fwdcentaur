@@ -7,7 +7,7 @@
 use super::relation_of_a_word::make_relation;
 use super::*;
 use ankurah_commons::property::Timestamp;
-use ankurah_commons::records::{Created, EditedView};
+use ankurah_commons::records::Created;
 use fwd_core::memories::{self, Actor, NewMemory, Occasion, Touch};
 use fwd_core::ops::Amend;
 use fwd_core::project::Paths;
@@ -123,9 +123,9 @@ async fn a_question_asked_of_no_one_stands_among_the_active_tasks_of_the_session
     Ok(())
 }
 
-/// A question's row is dated by when it was last touched, and is as fresh as that makes it. Asked
-/// long ago and standing as it was asked, it is dated by the tag that says it was asked, and is
-/// old. Its text edited, it is dated by `touched`, the last of its tags, at the edit, and is fresh
+/// A question's row is dated by when it was last touched, and is as fresh as its age from then makes it.
+/// Asked 25 active hours ago and standing as it was asked, it is dated by the tag that says it was asked,
+/// and is old. Its text edited, it is dated by `touched`, the last of its tags, at the edit, and is fresh
 /// again, and the tag that says it was asked gives no time, so that the asking is not dated by the
 /// edit.
 #[tokio::test]
@@ -139,26 +139,25 @@ async fn a_question_edited_since_it_was_asked_is_dated_by_the_edit_and_is_fresh_
     let placement: PlacementView = t.alpha.get(question).await?;
     trx.edit_part::<Created>(&placement).await?.created()?.set(&Timestamp::from_unix_millis(asked))?;
     trx.commit().await?;
-    // The tags of the question's row, each with the time it gives.
-    let tags = || async {
-        let json = view(&t.alpha, Reader::Identity("tester")).await?;
-        let tags = rows(&json, "waits_on_you")[0]["tags"].as_array().cloned().unwrap_or_default();
-        let dated = |tag: &Value| (tag["text"].as_str().map(str::to_string), tag["at"].as_str().map(str::to_string));
-        anyhow::Ok(tags.iter().map(dated).collect::<Vec<_>>())
+    for hour in 1..=25 {
+        opens_an_hour(&t.alpha, "claude-code:s1/main", asked + hour * HOUR).await?;
+    }
+    // The tags of the question's row, each with the time it gives, and how fresh its age makes it.
+    let row = || async {
+        let document = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?.document(PAGE);
+        let row = document.section(ListKind::WaitsOnYou).expect("it waits").records[0].clone();
+        let tags: Vec<_> = row.tags.into_iter().map(|tag| (tag.text, tag.at)).collect();
+        anyhow::Ok((tags, Freshness::of_age(row.age.expect("its age").active_hours)))
     };
-    assert_eq!(tags().await?, [(Some("asked".to_string()), Some(asked_at.to_string()))]);
-    assert_eq!(Freshness::since(asked), Freshness::Old);
+    assert_eq!(row().await?, (vec![("asked".to_string(), Some(asked_at.to_string()))], Freshness::Old));
 
     ops::edit_message(&t.alpha, t.lead, question, "Is the backoff doubled, or capped at two seconds?").await?;
-    let edited = t.alpha.component_of::<EditedView>(&placement).await?.expect("an edit says when it was made");
-    let edited = edited.edited()?.unix_millis();
-    let [asking, touched] = &tags().await?[..] else {
-        panic!("the tag that says it was asked, then when it was touched")
-    };
-    assert_eq!(asking, &(Some("asked".to_string()), None), "the asking is not dated by the edit");
-    assert_eq!(touched.0.as_deref(), Some(session_view::TOUCHED));
+    let (tags, freshness) = row().await?;
+    let [asking, touched] = &tags[..] else { panic!("the tag that says it was asked, then when it was touched") };
+    assert_eq!(asking, &("asked".to_string(), None), "the asking is not dated by the edit");
+    assert_eq!(touched.0, session_view::TOUCHED);
     assert!(touched.1.as_deref() > Some(asked_at), "its edit, after its asking: {touched:?}");
-    assert_eq!(Freshness::since(edited), Freshness::Fresh);
+    assert_eq!(freshness, Freshness::Fresh);
     Ok(())
 }
 

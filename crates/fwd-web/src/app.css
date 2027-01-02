@@ -972,11 +972,11 @@ details[open] > summary > .hold-reason { display: none; }
   .hold-reason { -webkit-line-clamp: 1; line-clamp: 1; }
 }
 /* How fresh a row is (fwd_core::session_view::Freshness), as a subtle difference in the colour of
-   its age, a fresher row's standing out the more: one touched within a day in the ink colour, one
-   that has stood for seven days or longer in the muted colour of the tags beside it, and one
-   between them halfway between the two (--age-fresh, --age-old, --age-recent). Each step is an
-   opaque colour with a light and a dark value, and none is below 4.5 to 1 against the view's
-   ground or a row's under the pointer, so that the oldest age still reads. */
+   its age, a fresher row's standing out the more: a fresh row's in the ink colour, an old one's in
+   the muted colour of the tags beside it, and a recent one's halfway between the two (--age-fresh,
+   --age-old, --age-recent). Each step is an opaque colour with a light and a dark value, and none
+   is below 4.5 to 1 against the view's ground or a row's under the pointer, so that the oldest age
+   still reads. */
 .row-tags time.fresh { color: var(--age-fresh); }
 .row-tags time.recent { color: var(--age-recent); }
 .row-tags time.old { color: var(--age-old); }
