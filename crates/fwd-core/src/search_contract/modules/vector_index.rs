@@ -153,8 +153,9 @@ pub struct Nearest {
     pub in_reach: usize,
 }
 
-/// What a vector index holds as the vector of one record.
-#[derive(Debug, Clone, PartialEq)]
+/// What a vector index holds as the vector of one record. Two are equal where their numbers are to the last bit, so 0 is
+/// not -0 here.
+#[derive(Debug, Clone)]
 pub enum ReadBack {
     /// The numbers as the index holds them. Where nothing has changed them they are those that were put, to the last bit:
     /// they are not brought to length one again, as [`Vector::of`] would, since that could hide a difference or make one.
@@ -164,6 +165,20 @@ pub enum ReadBack {
     /// It is to hold one, and cannot give it or gives something that is no vector, for this reason.
     CannotBeRead(String),
 }
+
+impl PartialEq for ReadBack {
+    fn eq(&self, other: &ReadBack) -> bool {
+        let bits = |numbers: &[f32]| -> Vec<u32> { numbers.iter().map(|number| number.to_bits()).collect() };
+        match (self, other) {
+            (ReadBack::Numbers(one), ReadBack::Numbers(other)) => bits(one) == bits(other),
+            (ReadBack::CannotBeRead(one), ReadBack::CannotBeRead(other)) => one == other,
+            (ReadBack::NotHeld, ReadBack::NotHeld) => true,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for ReadBack {}
 
 impl ReadBack {
     /// What an index that is to hold the vectors of `holds` read as one.
@@ -279,6 +294,8 @@ mod tests {
         let read = |numbers: &[f32]| ReadBack::of(numbers.to_vec(), &holds);
         // Of no length but one, as after a bit was turned.
         assert_eq!(read(&[3.0, 4.0]), ReadBack::Numbers(vec![3.0, 4.0]));
+        assert_eq!(read(&[3.0, -0.0]), ReadBack::Numbers(vec![3.0, -0.0]));
+        assert_ne!(read(&[3.0, -0.0]), ReadBack::Numbers(vec![3.0, 0.0]), "-0 is another number");
         for (numbers, says) in [
             (&[1.0][..], "it has 1 numbers"),
             (&[0.0, 0.0], "all nothing"),

@@ -30,14 +30,12 @@ fn a_vector_that_was_changed_or_lost_in_the_database_is_told_from_one_that_is_no
     behind_its_back(&asked, &without_a_vector("task-0002", HERE, Task))?;
 
     let read_back = asked.read_back(&["task-0000", "task-0001", "task-0002", "blank", "not held"], &made_by())?;
-    let as_numbers = |vector: &Option<Vector>| vector.as_ref().map(|vector| vector.numbers().to_vec());
-    let [ReadBack::Numbers(whole), ReadBack::Numbers(changed), ReadBack::CannotBeRead(why), blank, not_held] =
-        &read_back[..]
-    else {
+    let as_put = |vector: &Option<Vector>| vector.as_ref().map(|vector| ReadBack::Numbers(vector.numbers().to_vec()));
+    let [whole, changed @ ReadBack::Numbers(_), ReadBack::CannotBeRead(why), blank, not_held] = &read_back[..] else {
         return Err(format!("{read_back:?}").into());
     };
-    assert_eq!(Some(whole), as_numbers(&rows[0].vector).as_ref());
-    assert_ne!(Some(changed), as_numbers(&rows[1].vector).as_ref());
+    assert_eq!(Some(whole), as_put(&rows[0].vector).as_ref());
+    assert_ne!(Some(changed), as_put(&rows[1].vector).as_ref());
     assert_eq!(why, "its database has none");
     assert_eq!((blank, not_held), (&ReadBack::NotHeld, &ReadBack::NotHeld));
     Ok(())

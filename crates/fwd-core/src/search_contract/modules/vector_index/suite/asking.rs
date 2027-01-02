@@ -4,6 +4,7 @@
 use super::{on_the_asked, row, steps_away, without_a_vector, Checked, LendsAsked, ELSEWHERE, HERE, NUMBERS};
 use crate::search_contract::bounds::{CandidateBounds, SearchReach, SearchedKind, MOST_CANDIDATES};
 use crate::search_contract::modules::embedder::Fingerprint;
+use crate::search_contract::modules::vector::Vector;
 use crate::search_contract::modules::vector_index::{
     FillVectorIndex, Nearest, NearestVectors, ReadBack, RecordVector, VectorIndexError, COMPARED_WHOLE_BELOW,
 };
@@ -246,6 +247,8 @@ pub fn the_vector_of_a_record_is_the_one_that_was_put(lends: LendsAsked<'_>) -> 
 pub fn the_numbers_that_are_read_back_are_those_that_were_put_to_the_last_bit(lends: LendsAsked<'_>) -> Checked {
     on_the_asked(lends, |made_by, index, asks| {
         let mut rows = many(300)?;
+        // Some of its numbers are -0, which an index can lose though every likeness stays the same.
+        rows[7].vector = Vector::of(vec![3.0, -0.0, 4.0, 0.0, -0.0, 0.0, -0.0, 0.0])?;
         rows.push(without_a_vector("task-blank", HERE, SearchedKind::Task, 2));
         index.put(&rows)?;
         // Not in the order in which they were put, one of them twice, and with one that is not held among them.
