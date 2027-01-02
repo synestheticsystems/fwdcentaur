@@ -61,7 +61,7 @@ fn a_folder_that_is_open_already_stays_as_it_is() -> Result<(), Box<dyn Error>> 
 #[cfg(debug_assertions)]
 #[test]
 fn a_folder_whose_store_could_not_be_made_opens_the_next_time() -> Result<(), Box<dyn Error>> {
-    use crate::staged::{at_next, Call, Happens, Place};
+    use crate::database::staged::{at_next, Call, Happens, Place};
     use fwd_core::search_contract::modules::vector_index::VectorIndexError;
     let (failed, no_room, refused_by_the_system) =
         ("", ", since there is no room for it on the disk", ", since the system refused it");

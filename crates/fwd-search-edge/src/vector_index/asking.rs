@@ -1,7 +1,7 @@
 //! Asking the index: the half of the contract that any number of searches share, by one handle.
 
-use crate::question::InReach;
-use crate::store::{Call, Fault};
+use crate::database::store::{Call, Fault};
+use crate::vector_index::question::InReach;
 use crate::vector_index::{VectorIndex, CLOSED};
 use fwd_core::search_contract::bounds::{Candidate, CandidateBounds};
 use fwd_core::search_contract::modules::embedder::Fingerprint;

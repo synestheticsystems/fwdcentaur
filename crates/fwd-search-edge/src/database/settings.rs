@@ -1,7 +1,7 @@
 //! What the database is told of how it keeps vectors, links them and walks the links, each number with its reason.
 //! With another number here a search compares more or finds less.
 
-use crate::facts::{path, KIND, PROJECT, PROJECT_AND_KIND};
+use crate::database::facts::{path, KIND, PROJECT, PROJECT_AND_KIND};
 use fwd_core::search_contract::modules::vector_index::COMPARED_WHOLE_BELOW;
 use qdrant_edge::{
     CreateIndex, Distance, EdgeConfig, EdgeConfigBuilder, EdgeOptimizersConfig, EdgeShard, EdgeVectorParamsBuilder,

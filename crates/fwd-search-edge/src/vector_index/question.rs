@@ -6,9 +6,9 @@
 //! what is held, which takes in both and leaves out what the caller leaves out. The decision is a plain value, the
 //! [`Question`], and the request to the database is made from that value and from nothing else.
 
-use crate::facts::{path, project_and_kind, KIND, PROJECT, PROJECT_AND_KIND};
-use crate::held::{Held, HeldRecord};
-use crate::settings::{Walk, LOOKS_PAST_UP_TO, WALK_FOR_EVERY_KIND, WALK_FOR_SOME_KINDS};
+use crate::database::facts::{path, project_and_kind, KIND, PROJECT, PROJECT_AND_KIND};
+use crate::database::settings::{Walk, LOOKS_PAST_UP_TO, WALK_FOR_EVERY_KIND, WALK_FOR_SOME_KINDS};
+use crate::vector_index::held::{Held, HeldRecord};
 use fwd_core::search_contract::bounds::{CandidateBounds, SearchedKind, MOST_CANDIDATES};
 use fwd_core::search_contract::modules::vector::Vector;
 use fwd_core::search_contract::modules::vector_index::COMPARED_WHOLE_BELOW;

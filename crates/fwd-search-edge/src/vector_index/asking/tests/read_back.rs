@@ -1,8 +1,8 @@
 //! Reading vectors back: what is told of one that stands in the database as something else than was put, or not at all.
 
 use super::*;
+use crate::database::store::Store;
 use crate::made_up::without_a_vector;
-use crate::store::Store;
 use fwd_core::search_contract::modules::vector_index::ReadBack;
 
 /// Writes to the database by the number of a record's vector, behind the index's back.
@@ -45,8 +45,8 @@ fn a_vector_that_was_changed_or_lost_in_the_database_is_told_from_one_that_is_no
 #[cfg(debug_assertions)]
 #[test]
 fn an_error_of_one_vector_is_said_of_its_record_and_what_the_system_refuses_is_an_error_of_the_call() -> Checked {
+    use crate::database::staged::{at_next, Call, Happens, Place, SAID};
     use crate::made_up::{says_the_staged_fault, says_the_staged_refusal, says_the_staged_want_of_room};
-    use crate::staged::{at_next, Call, Happens, Place, SAID};
     let folder = MadeUpFolder::new()?;
     let Opened { mut filled, asked } = opened_in(folder.path())?;
     filled.put(&tasks(0..2))?;

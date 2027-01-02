@@ -10,7 +10,7 @@
 //! The list changes in the same step as the database's points, from the same change, and only after the database's
 //! call held (`vector_index.rs`), so that a count of the list is a count of what the database holds.
 
-use crate::store::{Building, Point};
+use crate::database::store::{Building, Point};
 use fwd_core::search_contract::bounds::{CandidateBounds, SearchedKind};
 use fwd_core::search_contract::modules::vector_index::{
     RecordVector, VectorFacts, COMPARED_WHOLE_BELOW, MOST_BEFORE_PREPARING,

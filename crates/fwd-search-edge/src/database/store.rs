@@ -9,12 +9,12 @@
 //! What a fault leaves behind is dealt with by whoever holds the store (`vector_index.rs`), which says to the store when
 //! it has ended.
 
-use crate::facts;
-use crate::question::Question;
-use crate::reason;
-use crate::settings;
+use crate::database::facts;
+use crate::database::reason;
+use crate::database::settings;
 #[cfg(debug_assertions)]
-use crate::staged::{self, Place};
+use crate::database::staged::{self, Place};
+use crate::vector_index::question::Question;
 use fwd_core::search_contract::bounds::SearchedKind;
 use fwd_core::search_contract::modules::vector::Vector;
 use fwd_core::search_contract::modules::vector_index::{NotGiven, VectorFacts, VectorIndexError};
@@ -305,7 +305,7 @@ mod tests {
     #[cfg(debug_assertions)]
     #[test]
     fn a_panic_in_a_call_is_caught_and_told_from_an_error() -> Result<(), Box<dyn Error>> {
-        use crate::staged::{at_next, Happens, SAID};
+        use crate::database::staged::{at_next, Happens, SAID};
         let folder = tempfile::tempdir()?;
         let store = made_in(folder.path())?;
         for (happens, is_panic) in [(Happens::Fails, false), (Happens::Panics, true)] {

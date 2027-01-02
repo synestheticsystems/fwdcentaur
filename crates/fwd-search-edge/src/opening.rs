@@ -1,15 +1,14 @@
 //! Opening a vector index, which is no call of the contract, since where one is kept is its module's to say.
 
-use crate::asking::AskedIndex;
-use crate::filling::FilledIndex;
-use crate::folder::Folder;
-use crate::store::Store;
-use crate::vector_index::VectorIndex;
+use crate::database::store::Store;
+use crate::vector_index::{AskedIndex, FilledIndex, VectorIndex};
+use folder::Folder;
 use fwd_core::search_contract::modules::embedder::Fingerprint;
 use std::path::Path;
 use std::sync::Arc;
 
 mod error;
+pub(crate) mod folder;
 
 pub use error::{OpeningError, WhoseDoing};
 

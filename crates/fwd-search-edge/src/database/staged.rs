@@ -5,7 +5,7 @@
 //! What is staged happens once. All of this stands only in a build with `debug_assertions`, as a test's is, and
 //! a build without them has nothing of it.
 
-pub use crate::store::Call;
+pub use crate::database::store::Call;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};

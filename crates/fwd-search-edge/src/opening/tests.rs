@@ -68,7 +68,7 @@ fn a_folder_with_the_mark_opens_empty_though_the_mark_does_not_read_or_is_a_newe
 #[cfg(debug_assertions)]
 #[test]
 fn a_folder_opens_again_only_when_its_store_is_closed() -> Result<(), Box<dyn Error>> {
-    use crate::staged::{hold_at_next, Call, Place};
+    use crate::database::staged::{hold_at_next, Call, Place};
     let folder = MadeUpFolder::new()?;
     let opened = opened_in(folder.path())?;
     std::thread::scope(|threads| {

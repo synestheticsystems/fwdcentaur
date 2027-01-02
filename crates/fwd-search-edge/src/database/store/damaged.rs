@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::made_up::{a_vector, opened_in, tasks, MadeUpFolder, NUMBERS};
-use crate::question::{By, How};
+use crate::vector_index::question::{By, How};
 use fwd_core::search_contract::modules::vector_index::FillVectorIndex;
 use std::error::Error;
 use std::fs;

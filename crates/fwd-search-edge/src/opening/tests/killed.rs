@@ -3,8 +3,8 @@
 //! It is this test's own program, started once more for one test of it alone, and killed where the opening stands.
 
 use super::*;
+use crate::database::staged::{hold_at_next, Call, Place};
 use crate::made_up::LONG_ENOUGH;
-use crate::staged::{hold_at_next, Call, Place};
 use std::env;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;

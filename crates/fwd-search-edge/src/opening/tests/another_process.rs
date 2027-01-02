@@ -3,8 +3,8 @@
 //! It is this test's own program, started once more for one test of it alone, which ends by itself.
 
 use super::*;
+use crate::database::staged::{hold_at_next, Place};
 use crate::made_up::everything_in;
-use crate::staged::{hold_at_next, Place};
 use fwd_core::search_contract::modules::vector_index::NearestVectors;
 use std::env;
 use std::process::Command;

@@ -1,10 +1,10 @@
 //! What an ask comes to that meets a fault of the database, which a test stages, and what the asks beside it come to.
 
 use super::*;
+use crate::database::staged::{at_next, hold_at_next, Call, Happens, Place};
 use crate::made_up::{
     says_the_staged_fault, says_the_staged_refusal, says_the_staged_want_of_room, without_a_vector, LONG_ENOUGH,
 };
-use crate::staged::{at_next, hold_at_next, Call, Happens, Place};
 use std::path::Path;
 use std::sync::mpsc;
 

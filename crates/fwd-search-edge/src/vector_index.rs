@@ -15,15 +15,23 @@
 //! the store has ended, which every call looks at once it has the lock. An ask that had begun by then ends on what it
 //! has.
 
-use crate::folder::Folder;
-use crate::held::Held;
 #[cfg(debug_assertions)]
-use crate::staged::{self, Place};
-use crate::store::{Fault, Store};
+use crate::database::staged::{self, Place};
+use crate::database::store::{Fault, Store};
+use crate::opening::folder::Folder;
 use fwd_core::search_contract::modules::embedder::Fingerprint;
 use fwd_core::search_contract::modules::vector_index::VectorIndexError;
+use held::Held;
 use std::mem;
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
+
+mod asking;
+mod filling;
+mod held;
+pub(crate) mod question;
+
+pub use asking::AskedIndex;
+pub use filling::FilledIndex;
 
 /// What an index says of itself once it is closed, as words that follow "the vector index".
 pub(crate) const CLOSED: &str = "was closed after a fault in its database, and has to be opened anew";

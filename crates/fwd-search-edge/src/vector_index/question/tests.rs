@@ -1,8 +1,8 @@
 //! How a set is asked for, read from the question alone. What the database makes of it is asked in `asking/tests.rs`.
 
 use super::*;
+use crate::database::store::Building;
 use crate::made_up::{a_row, a_vector, bounds, without_a_vector, NUMBERS};
-use crate::store::Building;
 use fwd_core::search_contract::modules::vector_index::RecordVector;
 use qdrant_edge::external::serde_json::{json, to_value};
 use std::error::Error;

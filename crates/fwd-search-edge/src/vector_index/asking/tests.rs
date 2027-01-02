@@ -1,9 +1,9 @@
 use super::*;
+use crate::database::settings::{WALK_FOR_EVERY_KIND, WALK_FOR_SOME_KINDS};
+use crate::database::store::Point;
 use crate::made_up::{a_row_at, a_vector, bounds, made_by, opened_in, tasks, MadeUpFolder, NUMBERS};
 use crate::opening::{open_anew, Opened};
-use crate::question::{How, Question};
-use crate::settings::{WALK_FOR_EVERY_KIND, WALK_FOR_SOME_KINDS};
-use crate::store::Point;
+use crate::vector_index::question::{How, Question};
 use fwd_core::search_contract::bounds::SearchedKind;
 use fwd_core::search_contract::modules::vector_index::{FillVectorIndex, RecordVector};
 use std::collections::HashSet;

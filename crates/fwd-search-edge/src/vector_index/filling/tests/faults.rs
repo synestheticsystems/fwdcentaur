@@ -1,11 +1,11 @@
 //! What a fault of the database does to a write and to a building, which a test stages.
 
 use super::*;
+use crate::database::staged::{at_next, hold_at_next, Call, Happens, Place};
 use crate::made_up::{
     a_vector, made_by, says_the_staged_fault, says_the_staged_refusal, says_the_staged_want_of_room, LONG_ENOUGH,
     NUMBERS,
 };
-use crate::staged::{at_next, hold_at_next, Call, Happens, Place};
 use crate::vector_index::CLOSED;
 use crate::OpeningError;
 use fwd_core::search_contract::modules::vector_index::NearestVectors;

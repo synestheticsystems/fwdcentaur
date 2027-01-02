@@ -3,7 +3,7 @@
 //! An opening empties its folder and makes a new store in it. So it never meets an error of a store that an earlier run
 //! left, and none of these errors says that the folder is damaged.
 
-use crate::store::Fault;
+use crate::database::store::Fault;
 use fwd_core::search_contract::modules::vector_index::{NotGiven, VectorIndexError};
 use std::error::Error;
 use std::path::PathBuf;
