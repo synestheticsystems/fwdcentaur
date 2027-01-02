@@ -3,6 +3,7 @@
 //! through.
 
 mod at_work;
+mod first_writes;
 mod marked_read_only;
 mod nothing_yet;
 mod principal;
@@ -21,7 +22,7 @@ use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::EntityId;
 use ankurah_storage_sqlite::{SqliteConnectionManager, SqliteStorageEngine};
 use anyhow::Result;
-use fwd_core::model::{ActiveHourView, PrincipalView};
+use fwd_core::model::{ActiveHourView, PrincipalView, TaskView};
 use fwd_core::project::Paths;
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::subject::{self, Issuer};
@@ -78,6 +79,12 @@ impl Hosted {
         subject::principal_of(&self.garden, &caller.subject()).await
     }
 
+    /// The principal that made the task of `garden` whose id an answer gave as `id`.
+    async fn maker_of_task(&self, id: &Value) -> Result<EntityId> {
+        let task: TaskView = self.garden.get(id.as_str().expect("an id").parse()?).await?;
+        Ok(task.created_by()?.id()?)
+    }
+
     /// The session of each active hour of the store.
     async fn sessions_at_work(&self) -> Result<Vec<String>> {
         let hours = self.garden.all::<ActiveHourView>().await?;
@@ -115,8 +122,12 @@ fn an_assistant_is_one_agent_for_each_person_and_client() -> Result<()> {
 fn a_persons_record_id_is_an_id_a_subject_holds() {
     let id = EntityId::random().to_base64();
     assert_eq!(assistant(&id).subject(), format!("chatgpt:{id}/{id}"));
-    let refused = signed_in(&CHATGPT, "ada/1").expect_err("a slash ends a session's key").to_string();
-    assert!(refused.contains("`ada/1` is not a session's key"), "{refused}");
+    for (no_id, why) in
+        [("ada/1", "a slash ends a session's key"), ("ada:1", "a colon ends an issuer"), ("", "an id is not empty")]
+    {
+        let refused = signed_in(&CHATGPT, no_id).expect_err(why).to_string();
+        assert!(refused.contains(&format!("`{no_id}` is not a session's key")), "{refused}");
+    }
 }
 
 #[test]

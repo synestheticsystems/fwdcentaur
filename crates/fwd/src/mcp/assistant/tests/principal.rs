@@ -4,11 +4,9 @@ use super::{assistant, Hosted};
 use crate::mcp::free_handle;
 use crate::on_a_worker;
 use anyhow::Result;
-use fwd_core::model::{AgentRole, Principal, PrincipalKind, TaskView};
+use fwd_core::model::{AgentRole, Principal, PrincipalKind};
 use fwd_core::{ops, signed_in};
 use serde_json::json;
-use std::sync::Arc;
-use tokio::task::JoinSet;
 
 #[test]
 fn an_assistant_acts_as_an_agent_of_its_own_made_once_and_another_persons_as_theirs() -> Result<()> {
@@ -41,24 +39,6 @@ fn an_assistant_acts_as_an_agent_of_its_own_made_once_and_another_persons_as_the
     })
 }
 
-/// First writes of one assistant at once, as a chat app that calls several tools together makes them, each on a
-/// worker of its own as a server runs them.
-#[test]
-fn an_assistants_first_writes_at_once_make_one_principal() -> Result<()> {
-    on_a_worker(async {
-        let hosted = Arc::new(Hosted::new().await?);
-        let mut writes = JoinSet::new();
-        for n in 0..8 {
-            let hosted = hosted.clone();
-            let args = json!({"title": format!("Plant row {n}")});
-            writes.spawn(async move { hosted.answer(&assistant("ada-1"), "task_create", args).await });
-        }
-        assert_eq!(writes.join_all().await.len(), 8);
-        assert_eq!(ops::principals(&hosted.garden).await?.len(), 1);
-        Ok(())
-    })
-}
-
 #[test]
 fn an_assistant_that_names_itself_first_is_made_as_it_says() -> Result<()> {
     on_a_worker(async {
@@ -68,9 +48,10 @@ fn an_assistant_that_names_itself_first_is_made_as_it_says() -> Result<()> {
         let named = hosted.principal_of(&adas).await?.expect("bound to the principal it named");
         assert_eq!((named.handle()?, ops::role_of(&named)), ("gardener".to_string(), Some(AgentRole::Reviewer)));
 
-        hosted.answer(&adas, "task_create", json!({"title": "Plant beans"})).await;
+        let beans = hosted.answer(&adas, "task_create", json!({"title": "Plant beans"})).await;
+        assert_eq!(hosted.maker_of_task(&beans["id"]).await?, named.id(), "a later write acts as it");
         let all = ops::principals(&hosted.garden).await?;
-        assert_eq!(all.iter().map(|p| p.id()).collect::<Vec<_>>(), [named.id()], "a later write acts as it");
+        assert_eq!(all.iter().map(|p| p.id()).collect::<Vec<_>>(), [named.id()]);
         Ok(())
     })
 }
@@ -86,8 +67,7 @@ fn the_persons_own_principal_is_never_the_assistants() -> Result<()> {
         let beans = hosted.answer(&adas, "task_create", json!({"title": "Plant beans"})).await;
         let as_adas = hosted.principal_of(&adas).await?.expect("made beside the person's").id();
         assert_ne!(as_adas, ada.id());
-        let beans: TaskView = hosted.garden.get(beans["id"].as_str().expect("an id").parse()?).await?;
-        assert_eq!(beans.created_by()?.id()?, as_adas);
+        assert_eq!(hosted.maker_of_task(&beans["id"]).await?, as_adas);
         Ok(())
     })
 }

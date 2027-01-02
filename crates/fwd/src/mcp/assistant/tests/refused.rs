@@ -1,5 +1,6 @@
-//! What a hosted endpoint refuses an assistant that its tools do not offer it, and that it makes it no principal.
+//! What a hosted endpoint refuses an assistant that its tools do not offer it, and that the refusal writes nothing.
 
+use super::records::differing;
 use super::{assistant, Hosted};
 use crate::on_a_worker;
 use anyhow::Result;
@@ -12,10 +13,12 @@ fn it_claims_no_task_with_task_next() -> Result<()> {
     on_a_worker(async {
         let hosted = Hosted::new().await?;
         let adas = assistant("ada-1");
+        hosted.answer(&assistant("bo-1"), "task_create", json!({"title": "Plant beans"})).await;
+        let before = hosted.records().await?;
         let claim = hosted.call(&adas, "task_next", json!({"claim": true})).await;
         let refused = "`task_next` takes no `claim` here, where it only reads; claim a task with task_start";
         assert_eq!(claim.result, Err(refused.to_string()));
-        assert!(hosted.principal_of(&adas).await?.is_none(), "what was refused made no one");
+        assert_eq!(differing(&before, &hosted.records().await?), [""; 0], "it changed nothing");
         Ok(())
     })
 }
@@ -29,6 +32,7 @@ fn it_names_no_session() -> Result<()> {
         hosted.answer(&bos, "task_create", json!({"title": "Plant beans"})).await;
         let reviewer = Some(AgentRole::Reviewer);
         ops::add_principal(&hosted.garden, "rev-zed", reviewer, None, None, None, Some("zed9:s1/main")).await?;
+        let before = hosted.records().await?;
         for (tool, reads) in [("context", "what you hold yourself"), ("session_fading", "your own session")] {
             for caller in [&adas, &bos] {
                 for session in ["s1", "zed9:s1", "s2"] {
@@ -38,7 +42,7 @@ fn it_names_no_session() -> Result<()> {
                 }
             }
         }
-        assert!(hosted.principal_of(&adas).await?.is_none(), "what was refused made no one");
+        assert_eq!(differing(&before, &hosted.records().await?), [""; 0], "they changed nothing");
         Ok(())
     })
 }

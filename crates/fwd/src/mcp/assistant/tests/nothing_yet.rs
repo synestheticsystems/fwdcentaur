@@ -5,6 +5,7 @@ use super::{assistant, Hosted, PAGE};
 use crate::mcp::caller::Caller;
 use crate::on_a_worker;
 use anyhow::Result;
+use fwd_core::model::TaskView;
 use fwd_core::ops;
 use serde_json::{json, Value};
 
@@ -69,6 +70,7 @@ fn popping_its_inbox_first_makes_its_principal_and_gives_nothing() -> Result<()>
         let NothingYet { hosted, reader, .. } = NothingYet::new().await?;
         assert_eq!(hosted.answer(&reader, "inbox_pop", json!({})).await, json!([]));
         assert_eq!(hosted.principal_of(&reader).await?.expect("made").handle()?, "chatgpt-ada1");
+        assert_eq!(ops::principals(&hosted.garden).await?.len(), 2, "one beside the writer's");
         Ok(())
     })
 }
@@ -93,6 +95,8 @@ fn task_next_offers_it_what_nobody_holds() -> Result<()> {
         project.hosted.answer(&project.writer, "task_create", json!({"title": "Water"})).await;
         let next = project.read("task_next", json!({})).await?;
         assert_eq!((&next["title"], &next["claimed"]), (&json!("Water"), &json!(false)), "{next}");
+        let water: TaskView = project.hosted.garden.get(next["id"].as_str().expect("an id").parse()?).await?;
+        assert!(water.assignee()?.is_none(), "it is offered, and assigned to nobody");
         Ok(())
     })
 }
@@ -143,6 +147,13 @@ fn whoami_says_whom_its_first_write_makes() -> Result<()> {
             "first_write_makes": {"handle": "chatgpt-ada1", "role": "implementer"},
         });
         assert_eq!(said, expected);
+
+        let NothingYet { hosted, reader, .. } = project;
+        let water = hosted.answer(&reader, "task_create", json!({"title": "Water"})).await;
+        let made = hosted.principal_of(&reader).await?.expect("made by its first write");
+        assert_eq!(hosted.maker_of_task(&water["id"]).await?, made.id());
+        let role = ops::role_of(&made).map(|role| role.to_string());
+        assert_eq!(json!({"handle": made.handle()?, "role": role}), expected["first_write_makes"]);
         Ok(())
     })
 }
@@ -164,36 +175,60 @@ fn it_reads_the_graph_the_intentions_and_what_the_build_can_do() -> Result<()> {
         assert_eq!(project.read("intention_list", json!({})).await?, json!([shown]));
         assert_eq!(project.read("capabilities", json!({})).await?, crate::capabilities());
         let graph = project.read("graph", json!({})).await?;
-        assert_eq!(graph["me"], Value::Null);
+        assert_eq!(graph.get("me"), Some(&Value::Null));
         assert!(graph.to_string().contains("Plant beans"), "{graph}");
         Ok(())
     })
 }
 
-/// It is one agent in all of its person's projects, so it is answered for each it has written in from any of them.
+/// It is one agent in all of its person's projects, so it is answered for each it has written in from any of them,
+/// with nothing that another person's assistant holds there.
 #[test]
 fn what_it_holds_in_another_project_is_given_where_it_has_written_nothing() -> Result<()> {
     on_a_worker(async {
-        let NothingYet { hosted, reader, .. } = NothingYet::new().await?;
-        let there = async |tool: &str, args: Value| {
-            hosted.call_in("orchard", &reader, tool, args).await.result.unwrap_or_else(|why| panic!("{tool}: {why}"))
+        let NothingYet { hosted, reader, writer } = NothingYet::new().await?;
+        // The ids of a task that the caller started in `orchard` and of a memory it wrote down there.
+        let holds = async |caller: &Caller, task: &str, memory: &str| {
+            let there = async |tool: &str, args: Value| {
+                let answer = hosted.call_in("orchard", caller, tool, args).await.result;
+                answer.unwrap_or_else(|why| panic!("{tool}: {why}"))["id"].as_str().expect("an id").to_string()
+            };
+            let task = there("task_create", json!({"title": task})).await;
+            there("task_start", json!({"id": task})).await;
+            [task, there("memory_create", json!({"title": memory, "why": "a year was lost"})).await]
         };
-        let task = there("task_create", json!({"title": "Prune the pears"})).await;
-        there("task_start", json!({"id": task["id"]})).await;
-        let memory =
-            there("memory_create", json!({"title": "Pears fruit on old wood", "why": "a year was lost"})).await;
+        let [task, memory] = holds(&reader, "Prune the pears", "Pears fruit on old wood").await;
+        let anothers = holds(&writer, "Graft the plums", "Plums bleed in spring").await;
+        let here = async |tool: &str| {
+            let answer = hosted.answer(&reader, tool, json!({})).await;
+            for id in &anothers {
+                assert!(!answer.to_string().contains(id), "{tool} gives {id}, another's: {answer}");
+            }
+            answer
+        };
 
-        let listed = hosted.answer(&reader, "memory_list", json!({})).await;
-        assert_eq!((&listed[0]["id"], &listed[0]["attached_to_you"]), (&memory["id"], &json!(true)), "{listed}");
-        let context = hosted.answer(&reader, "context", json!({})).await;
+        let listed = here("memory_list").await;
+        assert_eq!((&listed[0]["id"], &listed[0]["attached_to_you"]), (&json!(memory), &json!(true)), "{listed}");
+        let context = here("context").await;
         assert_eq!(context["state"], "bound");
         let principals = context["principals"].as_array().expect("one for each project it wrote in");
         let [in_orchard] = principals.as_slice() else { panic!("not one: {context}") };
         assert_eq!(in_orchard["project"]["name"], "orchard");
-        for shown in [&task["id"], &memory["id"]] {
-            assert!(context.to_string().contains(shown.as_str().expect("an id")), "{shown}: {context}");
+        for shown in [&task, &memory] {
+            assert!(context.to_string().contains(shown), "{shown}: {context}");
         }
         assert!(!context.to_string().contains("Plant beans"), "no ready task of this project is its own: {context}");
+
+        let fading = here("session_fading").await;
+        assert_eq!(fading["session"], "chatgpt:ada-1");
+        let none = json!({"stands": 0, "fades": 0, "forgotten": 0, "not_known": 0});
+        let one = json!({"stands": 1, "fades": 0, "forgotten": 0, "not_known": 0});
+        let counts = json!({
+            "question": none, "active_task": one, "waiting_task": none, "intention": none, "memory": one,
+        });
+        assert_eq!(fading["counts"], counts);
+        let things = fading["things"].as_array().expect("a list");
+        assert_eq!(things.iter().map(|thing| &thing["id"]).collect::<Vec<_>>(), [&json!(task), &json!(memory)]);
         assert!(hosted.principal_of(&reader).await?.is_none(), "no read made it a principal here");
         Ok(())
     })
