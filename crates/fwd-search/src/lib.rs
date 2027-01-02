@@ -9,6 +9,9 @@
 //! text as it was written. What a search prints of a record is read from the store at that moment,
 //! so an answer never shows words a record no longer has.
 //!
+//! A query brings records forward as candidates, by the words they hold, and a record it names
+//! by its address, a decision's number or the start of an id, is looked up.
+//!
 //! The crate takes from `fwd-core` the rules by which fwd reads a decision's number and the start of an id. Where a
 //! rule there takes a typed value that is only a text here, the crate has the rule for the text, and a test holds the
 //! two level. It is plain synchronous code, which whoever keeps the index current runs on a thread of its own, while a
@@ -16,6 +19,7 @@
 //! never decodes.
 
 pub mod keeping;
+pub mod search;
 mod word;
 
 pub use fwd_core::search_contract::bounds::{SearchReach, SearchedKind};
