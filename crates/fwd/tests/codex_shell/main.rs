@@ -457,6 +457,21 @@ fn a_thread_bound_under_another_session_is_not_split_in_two() -> Result<()> {
     Ok(())
 }
 
+/// A thread whose id is bound under another session, and that two at work are bound to under its own, is
+/// refused a bind for the first: a person settles that one, where the thread itself retires one of the two.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bind_is_refused_for_another_session_before_two_at_work() -> Result<()> {
+    let s = Scratch::new()?;
+    let (before, now) = (subject(ROOT, SPAWNED), subject(OTHER, SPAWNED));
+    for (name, bound) in [("impl-zed", &before), ("impl-one", &now), ("impl-two", &now)] {
+        s.bind_beside(name, bound).await?;
+    }
+    s.unbound("impl-old", "implementer")?;
+    let refused = s.refusal(&shell(OTHER, SPAWNED), &["--as", "impl-old", "principal", "bind", "impl-old"])?;
+    assert!(refused.contains(&format!("is bound to @impl-zed as {before}")), "{refused}");
+    Ok(())
+}
+
 /// The command a thread bound under another session is refused with names the project the refused one was
 /// sent to, and, typed as it is printed where that one was typed, retires the principal there.
 #[test]

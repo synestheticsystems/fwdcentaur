@@ -91,10 +91,11 @@ pub(crate) async fn here(
         return Ok(None);
     }
     let all = ops::principals(graph).await?;
-    let principal = subject::principal_among(&all, subject)?;
     if binds {
         refuse_split(&all, thread, project_flag, RUNS_IT_AGAIN)?;
-    } else if let Command::Principal { command: PrincipalCommand::Add { handle, role, succeeds, .. } } = command {
+    }
+    let principal = subject::principal_among(&all, subject)?;
+    if let Command::Principal { command: PrincipalCommand::Add { handle, role, succeeds, .. } } = command {
         let adds = principals::Adds { name: handle, role: *role, succeeds: succeeds.as_deref() };
         principals::refuse_add(thread, graph, &all, principal.as_ref(), adds, project_flag).await?;
     }
