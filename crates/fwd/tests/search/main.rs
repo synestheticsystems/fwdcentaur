@@ -3,12 +3,15 @@
 //! - what it answers, as text and as JSON, for whom, and how it reads its words (`answers`)
 //! - over a store that no daemon has run on, and over the search index of the daemon before (`first_search`)
 //! - when its daemon goes away while it runs (`daemon_gone`)
-//! - where there is no search index to go by (`no_index`)
+//! - asked by the tool of the daemon's MCP endpoint (`tool`)
+//! - while the search index holds less than the store (`not_level`), and where there is none to go by (`no_index`)
 //!
 //! What it says at each state of the search index, those among them that no test can bring a real daemon into, is held
 //! in `src/search/`, where a test has the daemon say what it likes. That a search in one project prints nothing of
 //! another is held with every other read (`isolation.rs`).
 
+#[path = "../common/codex_thread.rs"]
+mod codex_thread;
 #[path = "../common/command.rs"]
 mod command;
 #[path = "../common/mod.rs"]
@@ -22,6 +25,8 @@ mod answers;
 mod daemon_gone;
 mod first_search;
 mod no_index;
+mod not_level;
+mod tool;
 
 use ankurah::EntityId;
 use anyhow::{bail, ensure, Context, Result};

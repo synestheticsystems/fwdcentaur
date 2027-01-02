@@ -2,7 +2,7 @@
 //! person's own context on the hosted node, so that the node's policy, not the endpoint, decides
 //! which records the person reaches. Their principal in each project is `fwd_core::signed_in`'s.
 
-use super::Hosting;
+use super::{Hosting, KeptSearchIndex};
 use ankurah::Context;
 use anyhow::Result;
 use fwd_core::project::{NamedProject, Paths};
@@ -62,6 +62,12 @@ impl Hosting for PersonHosting {
     fn open(&self, id: Uuid) -> Option<(NamedProject, ProjectGraph)> {
         self.projects.iter().find(|(project, _)| project.id == id).cloned()
     }
+
+    /// A search index holds the records of every project of its node, and what a person may reach is the policy's to
+    /// decide, which no search asks. So none is kept here.
+    fn search_index(&self) -> Option<KeptSearchIndex> {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -69,12 +75,12 @@ mod tests {
     use super::*;
     use crate::mcp::caller::{Caller, Person};
     use crate::mcp::{Endpoint, NoWake, Operations, Outcome};
+    use crate::on_a_worker;
     use ankurah::policy::DEFAULT_CONTEXT;
     use ankurah_storage_sqlite::SqliteStorageEngine;
     use fwd_core::model::AgentRole;
     use fwd_core::{ops, signed_in};
     use serde_json::{json, Value};
-    use std::future::Future;
     use std::sync::Arc;
 
     const PAGE: &str = "https://web.example.com/";
@@ -191,12 +197,6 @@ mod tests {
         Ok(())
     }
 
-    /// Runs `test` on a worker of the process's own runtime, which has the stack that an intention's tool needs
-    /// in a debug build (`crate::WORKER_STACK`) and a test's own thread has not.
-    fn on_a_worker(test: impl Future<Output = Result<()>> + Send + 'static) -> Result<()> {
-        crate::runtime()?.block_on(async { tokio::spawn(test).await? })
-    }
-
     /// The three tools of the intentions and the build that are marked as only reading answer a person who has
     /// a principal and one who has none, and make neither of them one.
     #[test]
@@ -234,6 +234,18 @@ mod tests {
         let nobody = garden.call(&ada, "inbox", json!({"for": "nobody"})).await;
         assert!(nobody.result.is_err_and(|why| why.contains("nobody")));
         assert!(signed_in::principal(&garden.graph, "ada-record").await?.is_none());
+        Ok(())
+    }
+
+    /// An empty answer would say that there is nothing.
+    #[tokio::test]
+    async fn a_host_that_keeps_no_search_index_refuses_a_search() -> Result<()> {
+        let garden = Garden::new().await?;
+        let ada = person("ada-record", "ada@example.com", None);
+        garden.answer(&ada, "task_create", json!({"title": "Plant beans"})).await;
+        let refused = garden.call(&ada, "search", json!({"query": "beans"})).await;
+        let why = "this host keeps no search index, so nothing can be searched here";
+        assert_eq!((refused.result, refused.made), (Err(why.to_owned()), None));
         Ok(())
     }
 
