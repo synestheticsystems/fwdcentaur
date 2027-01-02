@@ -516,6 +516,12 @@ impl mcp::Hosting for AppState {
         }
         Some((project, hosted.graph.clone()))
     }
+
+    fn search_index(&self) -> Option<mcp::KeptSearchIndex> {
+        let node = Arc::clone(&self.node);
+        let stands = Arc::new(move || node.services.search().stands());
+        Some(mcp::KeptSearchIndex { instance_id: self.info.instance_id.clone(), port: self.info.port, stands })
+    }
 }
 
 /// Listens on the port the daemon had last time when it is free, so an open page or a phone's

@@ -86,7 +86,7 @@ struct AgentWhoSearches {
 
 /// The agent that searches: the one the command carries, or the Codex thread in whose shell it was typed where the
 /// person only stands in, since no principal at work is bound to the thread in the project. It is that thread's search
-/// all the same.
+/// all the same, as it is when the thread calls the tool.
 async fn agent_who_searches(app: &App) -> Result<Option<AgentWhoSearches>> {
     if let Some(subject) = app.subject.clone() {
         return Ok(Some(AgentWhoSearches { subject, name: app.acting.map(|_| app.me_handle.clone()) }));

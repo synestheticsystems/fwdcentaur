@@ -1764,6 +1764,9 @@ struct App {
     /// The CLI's connection to the daemon; none where the daemon runs the command itself, which has
     /// no daemon to ask for the checkouts it has seen ([`App::client`]).
     client: Option<Client>,
+    /// The search index of the host that runs the command for an MCP caller; none where that keeps none, and for a
+    /// command of the CLI, which goes by what the daemon it joined says of its own ([`App::client`]).
+    kept_search_index: Option<mcp::KeptSearchIndex>,
     /// The port of the daemon the CLI joined, which `fwd whoami` prints; none where an MCP endpoint
     /// runs the command, which reaches its records through no port.
     daemon_port: Option<u16>,
@@ -2499,6 +2502,13 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 /// while any command runs under it: the reads of an intention overflowed what 2 MiB left them, which
 /// ended the daemon.
 const WORKER_STACK: usize = 8 * 1024 * 1024;
+
+/// Runs `test` on a worker of the process's own runtime ([`runtime`]), as the daemon runs an MCP call: for a test that
+/// calls a tool, which in a debug build may need the stack of such a worker and more than a test's own thread has.
+#[cfg(test)]
+fn on_a_worker(test: impl std::future::Future<Output = Result<()>> + Send + 'static) -> Result<()> {
+    runtime()?.block_on(async { tokio::spawn(test).await? })
+}
 
 /// What the process does, in the runtime [`main`] starts.
 async fn run_process() -> Result<()> {
@@ -3337,6 +3347,7 @@ async fn connect(
         daemon_port: Some(client.port),
         page: daemon_page(client.port),
         client: Some(client),
+        kept_search_index: None,
         out: Output::Stdout,
         me,
         me_handle,

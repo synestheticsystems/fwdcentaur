@@ -43,6 +43,7 @@ pub(crate) async fn command(graph: &ProjectGraph, person: EntityId) -> Result<Ap
         checkout: None,
         graph: graph.clone(),
         client: None,
+        kept_search_index: None,
         daemon_port: None,
         page: String::new(),
         out: Output::Captured(Mutex::new(Captured::default())),

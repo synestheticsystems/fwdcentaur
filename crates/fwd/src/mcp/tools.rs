@@ -113,6 +113,7 @@ pub const OFFERED: &[&str] = &[
     "dismiss",
     "context",
     "graph",
+    "search",
     "capabilities",
 ];
 
