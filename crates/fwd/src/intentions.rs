@@ -162,9 +162,14 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
             // The principals `fwd context` reads for the caller, in every project, without their
             // sections.
             let principals = Extent { sections: Vec::new(), ready_in: None, ready: 0, unread: 0, hold_reasons: false };
-            // Who acts as no one and is no agent holds none ([`App::about`]).
             let held = match (&app.subject, app.acting) {
-                (None, None) => Vec::new(),
+                // Who acts as no one and is no agent holds none ([`App::about`]), but for a command that
+                // may be any bound agent's of its session: fwd cannot tell whose intentions it asks for,
+                // and refuses it as it refuses that command's other reads about its caller.
+                (None, None) => {
+                    crate::refuse_unstamped(graph, app.unstamped_session().as_ref(), app.typed_as.as_deref()).await?;
+                    Vec::new()
+                }
                 _ => working_set::read(graph, app.holder(), &principals).await?,
             };
             let (mut listed, mut active, mut unreadable) = (HashSet::new(), Vec::new(), Vec::new());

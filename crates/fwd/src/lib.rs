@@ -3569,6 +3569,11 @@ fn stamps(joining: bool, words: &str) -> bool {
 /// (`--for` naming no one, or `me`), `session stop-check`, `context` and `session fading` that name no
 /// session, `task list --mine`, `task next`, which offers the caller's own tasks first, and `memory
 /// list` but for `--all`. `--for` naming someone says whose inbox it reads, so that read runs.
+///
+/// `intention list --active` reads what the caller holds too, and is not among them: a read named here
+/// makes the calling thread's principal at the MCP endpoint, where that tool is marked as only reading,
+/// since a caller with no principal holds no intention and is told so. The command whose caller fwd cannot
+/// tell it refuses by itself ([`refuse_unstamped`]).
 fn reads_about_caller(command: &Command) -> bool {
     let own = |whose: &Option<String>| whose.as_deref().is_none_or(|w| w == "me");
     match command {
