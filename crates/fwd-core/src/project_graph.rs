@@ -27,10 +27,11 @@
 //!   it ([`ProjectGraph::ids_starting`]) and, when no record of the project has an id that starts
 //!   with it, every project's ([`ProjectGraph::ids_in_every_project`]), and a command that acts on
 //!   a record of another project runs in that project, as if it had been run there.
-//! - The routing service alone hears every project's records, through [`NodeGraph`], whose
-//!   standing queries name no project (D177), and it routes each change through the graph of the
-//!   record's own project ([`ProjectGraph::graph_of`]), so that each rule is read where its subject
-//!   is and each notification is made in its recipient's project.
+//! - The daemon's services hear every project's records, through [`NodeGraph`], whose standing
+//!   queries name no project (D177), and nothing that lists or shows records reads through it. The
+//!   routing service, one of them, routes each change through the graph of the record's own project
+//!   ([`ProjectGraph::graph_of`]), so that each rule is read where its subject is and each
+//!   notification is made in its recipient's project.
 //! - What an agent holds is read wherever it now is, since a task moved to another project keeps
 //!   its assignee, and its messages their authors and addressees (`task_move`): three reads, each
 //!   given one principal's id and building its own selection here, find the tasks assigned to it
