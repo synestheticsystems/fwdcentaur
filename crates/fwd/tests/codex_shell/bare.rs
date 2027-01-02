@@ -307,8 +307,9 @@ fn a_thread_that_has_a_principal_is_refused_a_second_name() -> Result<()> {
     Ok(())
 }
 
-/// A person's name is taken, for a thread as for any agent, whether or not the thread has a principal; the
-/// person adds themself again there by their name.
+/// A person's name is taken, for a thread as for any agent, whether or not the thread has a principal, and
+/// one whose own has retired is told how that one comes back; the person adds themself again there by their
+/// name.
 #[test]
 fn a_thread_is_refused_a_persons_name() -> Result<()> {
     let s = Scratch::new()?;
@@ -322,6 +323,12 @@ fn a_thread_is_refused_a_persons_name() -> Result<()> {
     let refused = s.refusal(&env, &add)?;
     let told = format!("the name `tester` is taken: a person of this project has it{A_PERSON}");
     assert!(refused.ends_with(&told), "{refused}");
+    s.json(&s.alpha, &env, &["principal", "retire", "impl-zed"])?;
+    let refused = s.refusal(&env, &add)?;
+    let told = format!("the name `tester` is taken: a person of this project has it; @impl-zed, bound to this thread, is retired, and `fwd principal add impl-zed --role implementer` brings it back{A_PERSON}");
+    assert!(refused.ends_with(&told), "{refused}");
+    s.types(&s.alpha, &env, printed(&refused, "principal add")?)?;
+    assert_eq!(s.files_as(&env, &[])?, s.principal("impl-zed")?["id"]);
     assert_eq!(s.principal("tester")?, person);
     let again = s.json(&s.alpha, &env, &[&["--as", "tester"][..], &add].concat())?;
     assert_eq!((&again["record"]["id"], &again["record"]["subject"]), (&person["id"], &Value::Null), "{again}");

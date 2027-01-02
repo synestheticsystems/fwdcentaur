@@ -251,11 +251,41 @@ fn the_sentences_that_lead_to_a_bind_say_it_for_a_thread() -> Result<()> {
     let none = s.refusal(&inside, &["--as", "impl-old", "principal", "bind", "impl-old"])?;
     assert!(none.contains(where_from), "{none}");
     let taken = s.refusal(&shell(ROOT, ROOT), &["principal", "add", "impl-old", "--role", "implementer"])?;
-    let bind = "if it is yours, take it over, once: `fwd --as impl-old principal bind impl-old`";
-    assert!(taken.contains("the name `impl-old` is taken") && taken.contains(bind), "{taken}");
+    let bind = format!(
+        "if it is yours, take it over, once: `fwd --as impl-old principal bind impl-old`{}",
+        super::bare::A_PERSON
+    );
+    assert!(taken.contains("the name `impl-old` is taken") && taken.ends_with(&bind), "{taken}");
     let bound = s.typed(&s.alpha, &shell(ROOT, ROOT), printed(&taken, "principal bind")?)?;
     assert_eq!(bound.status, Some(0), "{bound:?}");
     assert_eq!(s.whoami(&s.alpha, &shell(ROOT, ROOT))?, (json!("impl-old"), json!(subject(ROOT, ROOT))));
+    Ok(())
+}
+
+/// An agent of either harness that asks, from a folder of beta, for a name in alpha that nobody is bound to is
+/// given the bind of alpha's principal of that name, which binds that one when it is typed in beta as it was
+/// printed, where beta has one of the same name too.
+#[test]
+fn the_bind_of_a_taken_name_binds_the_principal_of_the_project_it_was_refused_in() -> Result<()> {
+    let s = Scratch::new()?;
+    let stamp = [("FWD_CLAUDE_SESSION", "c-1"), ("FWD_CLAUDE_AGENT", "main")];
+    for (env, agent, name, ends) in [
+        (shell(ROOT, ROOT), subject(ROOT, ROOT), "impl-old", super::bare::A_PERSON),
+        (stamp, "claude-code:c-1/main".to_string(), "impl-older", "\n"),
+    ] {
+        s.unbound(name, "implementer")?;
+        let add = ["principal", "add", name, "--role", "implementer"];
+        s.json(&s.beta, &[], &[&["--as", name][..], &add].concat())?;
+        let refused = s.ended(&s.beta, "json", &env, &[&["--project", "alpha"][..], &add].concat())?;
+        let bind = format!(
+            "; if it is yours, take it over, once: `fwd --as {name} --project 'alpha' principal bind {name}`{ends}"
+        );
+        assert!(refused.status != Some(0) && refused.err.ends_with(&bind), "{refused:?}");
+        let bound = s.typed(&s.beta, &env, printed(&refused.err, "principal bind")?)?;
+        assert_eq!(bound.status, Some(0), "{bound:?}");
+        assert_eq!(s.principal(name)?["subject"], agent);
+        assert_eq!(s.whoami(&s.beta, &env)?.0, Value::Null, "beta's {name} is nobody's still");
+    }
     Ok(())
 }
 

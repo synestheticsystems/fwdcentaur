@@ -66,12 +66,9 @@ fn a_command_that_asks_for_nobody_runs_in_the_shell_of_half_a_thread() -> Result
     let s = Scratch::new()?;
     s.json(&s.alpha, &shell(ROOT, ROOT), &["principal", "add", "impl-zed", "--role", "implementer"])?;
     let half = [("CODEX_SESSION_ID", ROOT)];
-    for args in [
-        &["project", "show"][..],
-        &["ui", "--no-open"],
-        &["context", "--session", ROOT],
-        &["session", "fading", ROOT],
-    ] {
+    for args in
+        [&["project", "show"][..], &["ui", "--no-open"], &["context", "--session", ROOT], &["session", "fading", ROOT]]
+    {
         let (there, anywhere) = (s.ended(&s.alpha, "json", &half, args)?, s.ended(&s.alpha, "json", &[], args)?);
         assert_eq!(there.status, Some(0), "{args:?}: {there:?}");
         assert_eq!(there, anywhere, "{args:?}");

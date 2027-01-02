@@ -5,7 +5,7 @@ use ankurah::EntityId;
 use ankurah_commons::git::RepositoryView;
 use ankurah_commons::records::{EditedView, TitleView};
 use anyhow::{anyhow, bail, Context as _, Result};
-use carried_agent::{with_its_own_way_out, AgentHere, CarriedAgent};
+use carried_agent::{with_its_bind_here, with_its_own_way_out, AgentHere, CarriedAgent};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
@@ -5544,8 +5544,9 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     }
                     None => {
                         let before = standing_of(graph, &handle).await;
-                        let id =
-                            ops::add_principal(graph, &handle, role, serves, display_name, app.acting, subject).await?;
+                        let id = ops::add_principal(graph, &handle, role, serves, display_name, app.acting, subject)
+                            .await
+                            .map_err(|error| with_its_bind_here(error, app))?;
                         roles_changed(app, id, before).await?;
                         let principal = principal_json(graph, &graph.get::<PrincipalView>(id).await?).await?;
                         app.print_made(made_json(principal), principal_line)

@@ -4,10 +4,11 @@
 //! (docs/design/agents-and-inbox.md, "An agent's identity"). What one harness alone has, such as the
 //! desktop app's record of a session or a command its hook runs, is asked of its recognizer.
 
-use crate::{bound_here, claude_code, codex, subject_of, Cli, Command, PrincipalCommand};
+use crate::{bound_here, claude_code, codex, subject_of, App, Cli, Command, PrincipalCommand};
 use anyhow::Result;
 use fwd_core::daemon::Client;
 use fwd_core::model::PrincipalView;
+use fwd_core::ops::NameTaken;
 use fwd_core::session_key::Key;
 use fwd_core::subject::{Agent, SeveralNotRetired};
 
@@ -103,6 +104,19 @@ impl CarriedAgent {
             }
         }
     }
+}
+
+/// `error`, which `fwd principal add`, run as `app` says, ends with: where it gives the bind that takes over
+/// the principal whose name is taken, with the project that bind needs where the command was typed, and for
+/// a Codex thread's own command with the way of a person who typed it.
+pub(crate) fn with_its_bind_here(mut error: anyhow::Error, app: &App) -> anyhow::Error {
+    if let Some(bind) = error.downcast_mut::<NameTaken>().and_then(|taken| taken.taken_over_by.as_mut()) {
+        bind.project_flag.clone_from(&app.project_flag_if_needed);
+        if app.codex_thread.is_some() {
+            bind.then = codex::shell::principals::A_PERSON_HERE;
+        }
+    }
+    error
 }
 
 /// `error`, which a command ends with or says, with what the agent's harness alone can say of it added:

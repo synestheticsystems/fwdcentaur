@@ -4,8 +4,18 @@
 //! where two are bound to it, and have a person bind it another where its own has retired.
 //!
 //! A command given neither `--as` nor FWD_AS is the thread's, and fwd cannot tell a person who types one in
-//! the thread's shell from the thread, so each refusal of one ends with the person's way
-//! ([`A_PERSON_HERE`]).
+//! the thread's shell from the thread. So [`A_PERSON_HERE`], the person's way, ends each refusal of one that
+//! tells the thread what to do about its own principal:
+//! - to name itself ([`unnamed`]) or to bring its own back ([`way_back`]), and what keeps it from either
+//!   while its id is bound under another session ([`split`]);
+//! - that its `principal add` asks for a second name, or for a person's ([`refuse_add`]);
+//! - that its `principal add` asks for the name of an agent that nobody is bound to, which it may take over
+//!   (`carried_agent::with_its_bind_here`).
+//!
+//! So does a `fwd context` that shows the thread nothing ([`holds_nothing`](super::holds_nothing)). It does
+//! not stand on the refusal of a `principal bind`, which binds the thread whatever it is given, so that `--as`
+//! is no person's way there; of any command while two at work are bound to the thread, which gives `--as`
+//! itself ([`RETIRES_ONE_BY_ITSELF`]); nor on what the core refuses any agent, such as a second lead.
 
 use crate::codex::split_refusal;
 use crate::{come_back_command, App, Command, PrincipalCommand, WayBack};
@@ -15,8 +25,9 @@ use fwd_core::project_graph::ProjectGraph;
 use fwd_core::subject::{self, Agent};
 use fwd_core::{naming, ops};
 
-/// What ends the refusal of a command given neither `--as` nor FWD_AS, for whoever is not the thread.
-pub(super) const A_PERSON_HERE: &str = "; a person typing in this shell gives `--as <their name>`";
+/// What ends the refusal of a command given neither `--as` nor FWD_AS, for whoever is not the thread, where
+/// the head of this file says.
+pub(crate) const A_PERSON_HERE: &str = "; a person typing in this shell gives `--as <their name>`";
 
 /// What ends a sentence that gives the command by which the principal `p` comes back, where another may
 /// hold its role by then, which refuses that command. A principal that holds no role takes one as it
@@ -28,6 +39,12 @@ pub(super) fn unless_its_role_is_held(p: &PrincipalView) -> &'static str {
             " unless another holds its role (the lead of this thread's session, or the triage agent of what it serves)"
         }
     }
+}
+
+/// That `own`, the principal of a thread, is retired, and the command that brings it back.
+fn comes_back(own: &PrincipalView, project_flag: &str) -> Result<String> {
+    let (command, unless) = (come_back_command(own, project_flag)?, unless_its_role_is_held(own));
+    Ok(format!("is retired, and {command} brings it back{unless}"))
 }
 
 /// How a thread nobody is bound to names itself.
@@ -108,7 +125,7 @@ pub(crate) async fn way_back<'a>(
     Ok(WayBack { named: false, project_flag, harness_adds: format!("{unless}{A_PERSON_HERE}") })
 }
 
-/// What a `principal add` that a thread runs as itself asks for.
+/// What a `principal add` that a thread runs as itself asks for, as far as its refusal turns on it.
 pub(super) struct Adds<'a> {
     pub name: &'a str,
     pub role: Option<AgentRole>,
@@ -140,6 +157,9 @@ pub(super) async fn refuse_add(
     if let Some(person) = named.as_ref().filter(|p| p.kind().is_ok_and(|kind| kind == PrincipalKind::Human)) {
         let way = match own {
             None => format!(", and a thread names itself, {}", names_itself(project_flag)),
+            Some(own) if !at_work => {
+                format!("; @{}, bound to this thread, {}", own.handle()?, comes_back(own, project_flag)?)
+            }
             Some(_) => String::new(),
         };
         bail!("the name `{}` is taken: a person of this project has it{way}{A_PERSON_HERE}", person.handle()?);
@@ -147,11 +167,7 @@ pub(super) async fn refuse_add(
     let Some(own) = own.filter(|_| named.is_none()) else { return Ok(()) };
     let (handle, mut ways) = (own.handle()?, Vec::new());
     if !at_work {
-        let unless = unless_its_role_is_held(own);
-        ways.push(format!(
-            "@{handle} is retired, and {} brings it back{unless}",
-            come_back_command(own, project_flag)?
-        ));
+        ways.push(format!("@{handle} {}", comes_back(own, project_flag)?));
     } else if let Some(old) = adds.succeeds {
         ways.push(format!("it carries on another's job with `fwd {project_flag}principal succeed {old}`"));
     }

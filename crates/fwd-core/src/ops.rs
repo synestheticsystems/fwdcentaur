@@ -462,6 +462,41 @@ pub async fn join(graph: &ProjectGraph, principal: EntityId) -> Result<bool> {
     Ok(true)
 }
 
+/// The refusal of a name that a principal has whom the command does not act as ([`add_principal`]): an
+/// error of its own, so that who runs the command can complete the one it gives ([`TakesOver`]).
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "the name `{handle}` is taken: {holder} has it in this project, and only that principal, acting as itself{acts_as_itself}, adds itself again, to come back or to change its role; choose a name no other principal of this project has, as every agent does (a role and a qualifier reads well: `implementer-replication`; docs/DECISIONS.md, D110){}",
+    .taken_over_by.as_ref().map(|by| by.words(.handle)).unwrap_or_default()
+)]
+pub struct NameTaken {
+    handle: String,
+    /// The principal that has the name, as a refusal lists it ([`naming::described`]).
+    holder: String,
+    /// How that principal acts as itself, for a command like the refused one.
+    acts_as_itself: &'static str,
+    /// Where no agent is bound to that principal, nor a principal to the agent that runs the command: how
+    /// the agent takes it over.
+    pub taken_over_by: Option<TakesOver>,
+}
+
+/// The `fwd principal bind` by which an agent takes over a principal whose name it is refused. What it needs
+/// where the refused command was typed is the command line's to say, and is empty from here.
+#[derive(Debug)]
+pub struct TakesOver {
+    /// The flag of the project the bind is to run in, with the space after it, where it needs one.
+    pub project_flag: String,
+    /// What follows the command.
+    pub then: &'static str,
+}
+
+impl TakesOver {
+    fn words(&self, handle: &str) -> String {
+        let TakesOver { project_flag, then } = self;
+        format!("; if it is yours, take it over, once: `fwd --as {handle} {project_flag}principal bind {handle}`{then}")
+    }
+}
+
 /// `fwd principal add`: how an agent names itself and selects its role, `role`, which a new agent
 /// must give (docs/design/agents-and-inbox.md, "Roles"). The principal belongs to the project from
 /// then on. `name` is read as every typed name is ([`naming::principal_named`]): a name none has
@@ -507,18 +542,15 @@ pub async fn add_principal(
         let handle = p.handle()?;
         // Where the command carries a subject, a principal acts as itself by being bound to it, and
         // an agent's that no agent is bound to is taken over by binding it, not by naming it again.
-        let (acts_as_itself, bind) = match (subject, acting, p.kind()?, p.subject().ok().flatten()) {
-            (Some(_), None, PrincipalKind::Agent, None) => (
-                " (from the agent bound to it)",
-                format!("; if it is yours, take it over, once: `fwd --as {handle} principal bind {handle}`"),
-            ),
-            (Some(_), ..) => (" (from the agent bound to it)", String::new()),
-            (None, ..) => (" (`--as` or FWD_AS naming it)", String::new()),
+        let acts_as_itself = match subject {
+            Some(_) => " (from the agent bound to it)",
+            None => " (`--as` or FWD_AS naming it)",
         };
-        bail!(
-            "the name `{handle}` is taken: {} has it in this project, and only that principal, acting as itself{acts_as_itself}, adds itself again, to come back or to change its role; choose a name no other principal of this project has, as every agent does (a role and a qualifier reads well: `implementer-replication`; docs/DECISIONS.md, D110){bind}",
-            naming::described(graph, p).await?
-        );
+        let may_bind = subject.is_some() && acting.is_none() && p.kind()? == PrincipalKind::Agent;
+        let taken_over_by = (may_bind && p.subject().ok().flatten().is_none())
+            .then(|| TakesOver { project_flag: String::new(), then: "" });
+        let holder = naming::described(graph, p).await?;
+        return Err(NameTaken { handle, holder, acts_as_itself, taken_over_by }.into());
     }
     if let (Some(subject), None, Some(bound)) = (subject, &existing, acting) {
         let bound = at_handle(graph, bound).await?;
