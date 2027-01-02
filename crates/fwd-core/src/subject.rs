@@ -12,7 +12,8 @@
 //! here has heard of is treated as any other: what differs by harness is known where the command
 //! line matches an agent to its principal and session, and the stored text is an opaque label, whose
 //! agent need not register (docs/DECISIONS.md, D306 and D307). Each recognizer owns the issuer of
-//! its subjects: fwd-core knows none by its word, and an [`Issuer`] gives its word to no reader.
+//! its subjects: fwd-core knows none by its word, and an [`Issuer`] gives its word to be printed and
+//! not to be compared.
 //!
 //! A stored subject is read as leniently as it can be ([`Agent::read`]), and made by one constructor
 //! that checks each part ([`Issuer::agent`]), so that a principal bound to a subject no constructor
@@ -54,11 +55,18 @@ fn parts(subject: &str) -> Option<(&str, &str, &str)> {
     Some((issuer, key, agent))
 }
 
-/// The word in front of a subject, which the recognizer of a harness gives and no other module
-/// reads: what is offered here compares two issuers, or makes from one the sessions and the agents
-/// it is in front of.
+/// The word in front of a subject, which the recognizer of a harness gives. What is offered here
+/// compares two issuers, or makes from one the sessions and the agents it is in front of. Displayed,
+/// it is its word, for the names and the sentences that say it: no module other than its recognizer
+/// decides anything by the word.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Issuer(Cow<'static, str>);
+
+impl fmt::Display for Issuer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 impl Issuer {
     /// The issuer whose word is `word`, as its recognizer names it.
@@ -103,7 +111,7 @@ pub struct Session {
 
 impl fmt::Display for Session {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}", self.issuer.0, self.key)
+        write!(f, "{}:{}", self.issuer, self.key)
     }
 }
 

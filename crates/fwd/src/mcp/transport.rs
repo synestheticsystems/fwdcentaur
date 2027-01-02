@@ -17,7 +17,8 @@ use std::sync::Arc;
 /// How an endpoint learns who makes a call and which projects the call may work in.
 ///
 /// **What an admission promises.** The caller and the hosting it answers with come from one checked
-/// credential, and the hosting's context acts as that caller alone. The [`Operations`] take both as
+/// credential, and the hosting's context acts for that caller alone: a hosted server's is that of the
+/// person whose assistant calls. The [`Operations`] take both as
 /// given and cannot tell when they are two people's: the call would then write as the one in the
 /// other's projects. So an admission makes both from the credential of the request it is given, for
 /// that call, and never from anything the request's arguments say.

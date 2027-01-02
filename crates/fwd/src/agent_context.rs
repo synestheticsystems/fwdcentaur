@@ -232,12 +232,12 @@ pub(crate) async fn for_agent(
 }
 
 /// `fwd context` run as the principal `app` acts as: the person, the principal `--as` names, or the
-/// Codex thread an MCP call comes from, which is an agent and is read as one. For a caller that acts as
-/// no one ([`App::about`]) it says that nothing is held, and where the page is. With `session`, which only
-/// an MCP call brings here, it reads for the own thread of the session of that name, whoever calls, as
-/// [`for_agent`] does for the command line, but tells the caller nothing that is for that agent to do
-/// ([`Notices`]): a session runs the command for itself, while a call that names one comes from another
-/// caller, who would take it as said to them.
+/// agent an MCP call comes from, which is read as one: by what it holds in every project. To an agent that acts
+/// as no one in this project ([`App::about`]) and holds nothing in another it says that nothing is held, and
+/// where the page is. With `session`, which only an MCP call brings here, it reads for the own thread of the
+/// session of that name, whoever calls, as [`for_agent`] does for the command line, but tells the caller
+/// nothing that is for that agent to do ([`Notices`]): a session runs the command for itself, while a call
+/// that names one comes from another caller, who would take it as said to them.
 pub(crate) async fn for_app(
     app: &App,
     session: Option<&str>,
@@ -253,14 +253,16 @@ pub(crate) async fn for_app(
             (Some(ReadFor::OwnThreadOf(named)), held, Notices::default())
         }
         None => {
-            let Some(caller) = app.about(None).await? else {
-                return app.print(json!({"state": "empty", "page": app.page}));
-            };
             let held = Held::read(graph, app.holder(), include, Some(here)).await?;
-            (None, held, Notices::to(graph, caller, app.scope).await?)
+            let notices = match app.about(None).await? {
+                Some(caller) => Notices::to(graph, caller, app.scope).await?,
+                None if held.holdings.is_empty() => return app.print(json!({"state": "empty", "page": app.page})),
+                None => Notices::default(),
+            };
+            (None, held, notices)
         }
     };
-    // An MCP call runs in the daemon, whose directory is no caller's.
+    // An MCP call runs in the server it came to, the daemon or a hosted one, whose directory is no caller's.
     let directory = match app.out {
         Output::Captured(_) => None,
         Output::Stdout => directory_project(&app.paths),

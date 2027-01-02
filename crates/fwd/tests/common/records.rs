@@ -1,6 +1,6 @@
 //! Every record of a store, by which a test holds which of them what it ran wrote: what the suites on what a
-//! session holds (fading.rs) and on the tools an MCP endpoint marks read-only (mcp.rs, src/mcp/person.rs)
-//! share.
+//! session holds (fading.rs) and on the tools an MCP endpoint marks read-only (mcp.rs,
+//! src/mcp/assistant/tests/marked_read_only.rs) share.
 
 // A suite reads the store with its active hours or without them.
 #![allow(dead_code)]

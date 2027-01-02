@@ -55,6 +55,7 @@ fn app_of(graph: &ProjectGraph, reader: &str) -> App {
         acting: None,
         person_stands_in: false,
         subject: Some(reader.into()),
+        made_by_first_write: false,
         codex_thread: None,
         session_key: None,
         typed_as: None,

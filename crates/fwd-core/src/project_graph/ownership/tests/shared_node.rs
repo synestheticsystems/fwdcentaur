@@ -6,6 +6,7 @@
 //! of ankurah-jwt-auth 0.10.2 now and then never finishes its start on a new store, where two threads
 //! take the same two locks in opposite orders (its `agent_state::start_policy_sync`).
 
+mod assistants;
 mod creating;
 mod principals;
 mod two_people;
@@ -179,6 +180,11 @@ impl Person {
     fn reaching_into(&self, other: &Person) -> ProjectGraph {
         self.graph.graph_of_project(&listed(&other.graph))
     }
+}
+
+/// The ids of the records that `ctx` lists as `C`, of whichever project.
+async fn listed_as<C: Component>(ctx: &Context) -> Result<BTreeSet<EntityId>> {
+    Ok(ctx.fetch::<C>(selecting(Predicate::True)).await?.iter().map(View::id).collect())
 }
 
 /// Fails unless the policy refused what `result` is of: where it was done, and where anything else stopped it.

@@ -1797,8 +1797,8 @@ struct App {
     /// as ([`App::acting`]) where it acts as one; otherwise the person, whom nothing reads then, since
     /// a command that acts as no one is refused whatever would ([`refuse_by_identity`]), and a
     /// principal command attributes nothing to whoever runs it. An MCP endpoint puts an id no
-    /// principal has there instead, and lets a signed-in person who has no principal yet read about
-    /// themselves, so such a read asks [`App::about`].
+    /// principal has there instead, and a hosted one lets an agent that has no principal yet read about
+    /// itself ([`App::made_by_first_write`]), so such a read goes by [`App::holder`] or [`App::about`].
     me: EntityId,
     me_handle: String,
     /// Whom the caller acts as, which for the principal commands is not `me`: the principal bound to
@@ -1817,8 +1817,13 @@ struct App {
     person_stands_in: bool,
     /// The subject (`fwd_core::subject`) of the agent the command carries in the project it runs in
     /// ([`CarriedAgent::here`]), when it carries one: of the Claude Code agent the fwd plugin stamped
-    /// it with, or whose hook runs it, or of a Codex thread.
+    /// it with, or whose hook runs it, of a Codex thread, or of an assistant at a hosted MCP endpoint.
     subject: Option<String>,
+    /// Whether the agent the command carries is made a principal by its first write and by no read, as an
+    /// assistant at a hosted MCP endpoint is. Until it has one in a project it holds nothing there, and a
+    /// read of its own says so, or gives what it holds in other projects where the command reads those, while
+    /// any other agent is told to name itself ([`refuse_by_identity`]).
+    made_by_first_write: bool,
     /// The Codex thread whose shell the command was typed in, whoever it acts as, so also where it is
     /// given a name to act as, runs as one that carries no agent (`codex::shell::here`) and `subject` is
     /// none. None for a command the daemon runs for an MCP caller.
@@ -1904,8 +1909,8 @@ impl App {
 
     /// Whom a read that may name a principal (`--for`) is about: the one `named` names, as for any
     /// caller ([`principal_for`]); for `me` or no name the caller, by the principal the command acts
-    /// as. None where it acts as no one, as a signed-in person does in a project that has no principal
-    /// for them, until their first write there: whoever acts as no one holds nothing and is told nothing.
+    /// as. None where it acts as no one, as an assistant does in a project it has written nothing in
+    /// ([`App::made_by_first_write`]): whoever acts as no one holds nothing there and is told nothing.
     async fn about(&self, named: Option<&str>) -> Result<Option<EntityId>> {
         match named.filter(|name| *name != "me") {
             Some(name) => principal_for(self, Some(name)).await.map(Some),
@@ -3382,6 +3387,7 @@ async fn connect(
         acting,
         person_stands_in,
         subject,
+        made_by_first_write: false,
         codex_thread,
         session_key,
         typed_as,
@@ -3637,7 +3643,8 @@ fn stamps(joining: bool, words: &str) -> bool {
 }
 
 /// Whether `command` reads about the principal it acts as, which a command that acts as no one is
-/// refused rather than run for the person (task JFASz_E2): `inbox` and `watch` for no one else
+/// refused rather than run for the person (task JFASz_E2), unless its agent is one that no read makes a
+/// principal ([`App::made_by_first_write`]): `inbox` and `watch` for no one else
 /// (`--for` naming no one, or `me`), `session stop-check`, `context` and `session fading` that name no
 /// session, `task list --mine`, `task next`, which offers the caller's own tasks first, and `memory
 /// list` but for `--all`. `--for` naming someone says whose inbox it reads, so that read runs.
@@ -3684,10 +3691,11 @@ fn names_a_session(command: &Command) -> bool {
 /// agent's identity"), where it `writes` ([`JOINING`] or [`WRITES_TOO`]). An agent that has not
 /// named itself, of Claude Code's or a Codex thread, acts as no one: it writes nothing and reads no inbox
 /// or tasks of its own ([`reads_about_caller`]), but names itself (`principal add`), takes over a principal
-/// no agent is bound to (`principal bind`), lists the principals and reads the rest of the graph. A command
-/// that carries no subject is refused its writes in a Claude Code session whose agents are bound,
-/// unless `--as` is typed on its command line, and acting as no one there, without `--as` or
-/// FWD_AS ([`caller`]), its reads of its own inbox and tasks ([`refuse_unstamped`]); a hook's
+/// no agent is bound to (`principal bind`), lists the principals and reads the rest of the graph; one that its
+/// first write makes a principal ([`App::made_by_first_write`]) is let read its own too, which is nothing in
+/// this project and may be something in others. A command that carries no subject is refused its writes in a
+/// Claude Code session whose agents are bound, unless `--as` is typed on its command line, and acting as no one
+/// there, without `--as` or FWD_AS ([`caller`]), its reads of its own inbox and tasks ([`refuse_unstamped`]); a hook's
 /// command carries the subject of the agent whose hook fired, in the hook's JSON
 /// (`claude_code::hook_ids_here`). Inside a desktop session fwd knows whose record in the app does
 /// not list the agent's conversation yet, the refusal says what `fwd context` says then, that the
@@ -3696,7 +3704,7 @@ fn names_a_session(command: &Command) -> bool {
 pub(crate) async fn refuse_by_identity(app: &App, command: &Command, writes: bool) -> Result<()> {
     match &app.subject {
         Some(subject) if app.acting.is_none() => {
-            if (writes && !names_its_agent(command)) || reads_about_caller(command) {
+            if (writes && !names_its_agent(command)) || (reads_about_caller(command) && !app.made_by_first_write) {
                 // Inside a desktop session fwd knows whose record does not list the conversation yet,
                 // the agent waits rather than naming itself, as `fwd context` tells it.
                 match app.session_key.as_ref().and_then(|key| key.origin.awaiting_the_app()) {
