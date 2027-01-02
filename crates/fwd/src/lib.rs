@@ -56,6 +56,9 @@ mod moved;
 mod nudges;
 mod relations;
 mod runs_in;
+mod search;
+mod search_modules;
+mod search_records;
 mod serve;
 mod services;
 mod session_view;
@@ -63,11 +66,11 @@ mod watch;
 
 /// The build this binary is, as crates/fwd/build.rs names it (`0.0.1-646.g184fd78`), so that one
 /// build can be told from another: `fwd --version` prints it and `fwd capabilities` gives it as
-/// `build`, for an agent or a person to tell which build answers them, and the daemon gives it on
-/// `/health`, for a page the daemon served, which keeps running when the daemon restarts, to tell
-/// that the daemon now runs another build and offer to load that build's page
-/// (docs/design/web-ui.md).
-const BUILD: &str = env!("FWD_BUILD");
+/// `build`, for an agent or a person to tell which build answers them. Whoever serves the page, the
+/// daemon or a hosted server built on this crate, gives it on `/health`, for a page it served,
+/// which keeps running when its host restarts, to tell that the host now runs another build and
+/// offer to load that build's page (docs/design/web-ui.md).
+pub const BUILD: &str = env!("FWD_BUILD");
 
 /// The end of the long help of each command that writes message text (a comment, a reply, a
 /// question, a forward's note, an edit): how the text names a person or anything else, which
@@ -472,6 +475,10 @@ enum Command {
         #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
         count: Option<u64>,
     },
+    /// What you hold, in every project: your intentions, the questions, tasks and notifications that
+    /// wait on you, and your memories. Where no hook runs it for you, call it first, as each chat or
+    /// context starts.
+    ///
     /// What the agent that runs it holds, in one read: for each principal bound to it, in every
     /// project of the node, the questions that wait on it and those it asked, the tasks assigned to
     /// it, its unread notifications and the ready tasks it could start; then the memories attached to
@@ -484,11 +491,12 @@ enum Command {
     // The name it had before is read as it, and listed nowhere (`agent_context::old_name`).
     #[command(alias = agent_context::old_name::NAME)]
     Context {
-        /// A session, by its key, by the id of any of its recorded conversations, or by its full id,
-        /// `<issuer>:<key>`, as `fwd session view` takes one: read for the session's own thread, whoever
-        /// runs the command, stamped or not, for a command nothing stamps, such as one a skill runs as it
-        /// loads. A key that several sessions have is refused, with each one's full id. Only this command
-        /// takes it, and it only reads.
+        /// Read for the own thread of this session, whoever asks: its key, the id of any of its
+        /// recorded conversations, or its full id, `<issuer>:<key>`. It then only reads.
+        ///
+        /// It is the name `fwd session view` takes, given to a command stamped or not, and made for one
+        /// that nothing stamps, such as one a skill runs as it loads. A key that several sessions have is
+        /// refused, with each one's full id.
         #[arg(long)]
         session: Option<String>,
         /// A budget of characters for the whole output, a guard for when the agent holds more than
@@ -517,6 +525,8 @@ enum Command {
         #[arg(long)]
         all: bool,
     },
+    #[command(about = search::ABOUT, long_about = search::long_about(), override_usage = search::USAGE)]
+    Search(search::SearchArgs),
     Session {
         #[command(subcommand)]
         command: SessionCommand,
@@ -1723,17 +1733,21 @@ enum SessionCommand {
         follow: bool,
     },
     /// What a session's agents hold, of any project, each thing with its age: how many of the session's
-    /// active hours have begun since the session last used it, and some more where that use is a mention,
-    /// which weighs less than work or a touch and makes no thing stand. With it go the hours of the clock
-    /// since that use, when the thing was last worked on, touched and mentioned, whether by its age it
-    /// stands, fades or is forgotten, and how many things of each kind do each. What could not be read is
-    /// not known, and is counted so. Nothing is hidden or ended for any of it, and no other command and no
-    /// page goes by it. It writes the active hour that an agent's own run of it opens, where it names no
-    /// session, and nothing else.
+    /// active hours have begun since its last use there, and more where that use is a mention; and whether
+    /// by that it stands, fades or is forgotten.
+    ///
+    /// Nothing is hidden or ended for it. The age is some hours more where the last use is a mention, which
+    /// weighs less than work or a touch and makes no thing stand. With it go the hours of the clock since
+    /// that use, when the thing was last worked on, touched and mentioned, and how many things of each kind
+    /// stand, fade and are forgotten. What could not be read is not known, and is counted so. No other
+    /// command and no page goes by any of it. It writes the active hour that an agent's own run of it
+    /// opens, where it names no session, and nothing else.
     #[command(hide = true)]
     Fading {
-        /// The session, as `fwd session view` takes one: its key, the id of any of its recorded
-        /// conversations, or its full id, `<issuer>:<key>`; your own where none is named.
+        /// The session, by its key, its full id `<issuer>:<key>`, or the id of one of its recorded
+        /// conversations; your own where none is named.
+        ///
+        /// It is named as `fwd session view` takes one.
         session: Option<String>,
     },
 }
@@ -1758,6 +1772,9 @@ struct App {
     /// The CLI's connection to the daemon; none where the daemon runs the command itself, which has
     /// no daemon to ask for the checkouts it has seen ([`App::client`]).
     client: Option<Client>,
+    /// The search index of the host that runs the command for an MCP caller; none where that keeps none, and for a
+    /// command of the CLI, which goes by what the daemon it joined says of its own ([`App::client`]).
+    kept_search_index: Option<mcp::KeptSearchIndex>,
     /// The port of the daemon the CLI joined, which `fwd whoami` prints; none where an MCP endpoint
     /// runs the command, which reaches its records through no port.
     daemon_port: Option<u16>,
@@ -1781,6 +1798,11 @@ struct App {
     /// bound, since any of them may have run the command ([`caller`]). Only the principal itself
     /// adds an existing principal again (`ops::add_principal`).
     acting: Option<EntityId>,
+    /// Whether the command acts as the person only because nothing names its caller: it carries no agent
+    /// in its project (`subject` is none), and was given no `--as` and no FWD_AS. In a session, or in a
+    /// Codex thread's shell, an agent may have run such a command as well. A search there goes by the
+    /// session or the thread (`search::who`), and every other command by the person.
+    person_stands_in: bool,
     /// The subject (`fwd_core::subject`) of the agent the command carries in the project it runs in
     /// ([`CarriedAgent::here`]), when it carries one: of the Claude Code agent the fwd plugin stamped
     /// it with, or whose hook runs it, or of a Codex thread.
@@ -2430,6 +2452,7 @@ const JOINING: &[(&str, Writes)] = &[
     ("watch", Writes::No),
     ("context", Writes::No),
     ("graph", Writes::No),
+    ("search", Writes::No),
     ("session stop-check", Writes::No),
     ("session stamp", Writes::No),
     ("session view", Writes::No),
@@ -2472,8 +2495,31 @@ fn joins(matches: &ArgMatches) -> bool {
 /// grammar refuses, a deadline (`fwd context --timeout`) and a watch that is over all end it, among
 /// others. A program that links the library to serve commands uses the MCP endpoint's interface
 /// (`mcp`), never this.
-#[tokio::main]
-pub async fn main() -> Result<()> {
+pub fn main() -> Result<()> {
+    runtime()?.block_on(run_process())
+}
+
+/// The runtime the process runs in, whose workers have a stack of [`WORKER_STACK`].
+fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(WORKER_STACK).build()
+}
+
+/// The stack of each of the runtime's workers: 8 MiB, what a main thread has, and not tokio's 2 MiB.
+/// A command of the command line runs on the main thread, and the daemon runs an MCP call on a worker.
+/// In a debug build the frame of the dispatcher ([`run`]) alone is 1.5 MiB, and it stands on the stack
+/// while any command runs under it: the reads of an intention overflowed what 2 MiB left them, which
+/// ended the daemon.
+const WORKER_STACK: usize = 8 * 1024 * 1024;
+
+/// Runs `test` on a worker of the process's own runtime ([`runtime`]), as the daemon runs an MCP call: for a test that
+/// calls a tool, which in a debug build may need the stack of such a worker and more than a test's own thread has.
+#[cfg(test)]
+fn on_a_worker(test: impl std::future::Future<Output = Result<()>> + Send + 'static) -> Result<()> {
+    runtime()?.block_on(async { tokio::spawn(test).await? })
+}
+
+/// What the process does, in the runtime [`main`] starts.
+async fn run_process() -> Result<()> {
     let parsed = Cli::try_parse().ok();
     let pane = parsed.as_ref().is_some_and(|cli| cli.format == Some(Format::Pane));
     // A pane runs only the commands the view's actions name, and the others print outside it; so
@@ -2491,9 +2537,15 @@ pub async fn main() -> Result<()> {
         // that finds no daemon (docs/design/cli.md, the exit codes), and not through the runtime's
         // shutdown: its node, left without the daemon, can leave a thread stuck inside Ankurah,
         // which the shutdown would wait for (`watch::end` says how).
-        Err(error) if error.is::<daemon::Lost>() => fail(error, 7),
+        Err(error) if lost_its_daemon(&error) => fail(error, 7),
         ran => ran,
     }
+}
+
+/// Whether `error` is of a command whose daemon went away while it ran: its connection closed, or a search
+/// found as much where the connection had come back to another daemon.
+fn lost_its_daemon(error: &anyhow::Error) -> bool {
+    error.is::<daemon::Lost>() || error.downcast_ref().is_some_and(search::Ended::lost_its_daemon)
 }
 
 /// Why `--format pane` is refused on a command no action of the session view runs.
@@ -2628,17 +2680,7 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
             return session_view::print(&cli, paths, session, *follow).await
         }
         Command::Capabilities => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&json!({
-                    "protocol": 0,
-                    "build": BUILD,
-                    "features": ["project", "checkouts", "daemon", "tasks", "relations", "scopes", "messages", "inbox", "watch", "hooks", "ui", "decisions", "steps", "assignees", "mentions", "labels", "roles", "principals", "memories"],
-                    "relation_kinds": ["depends_on","subtask_of","motivated_by","discovered_from","relates_to","supersedes","duplicates","anchored_at","worked_in","concerns","cites","step_of","mention","attached_to","touched_by"],
-                    "task_statuses": TaskStatus::all().map(|status| status.to_string()).collect::<Vec<_>>(),
-                    "decision_statuses": ["proposed","accepted","rejected","superseded","repealed"],
-                }))?
-            );
+            println!("{}", serde_json::to_string_pretty(&capabilities())?);
             return Ok(());
         }
         Command::Init { name, handle, display_name, new } => {
@@ -3120,6 +3162,18 @@ async fn pressed(app: &App, command: Command, joining: bool, stamping: bool) -> 
     Ok(())
 }
 
+/// What `fwd capabilities` answers: the protocol and the features of this build.
+fn capabilities() -> Value {
+    json!({
+        "protocol": 0,
+        "build": BUILD,
+        "features": ["project", "checkouts", "daemon", "tasks", "relations", "scopes", "messages", "inbox", "watch", "hooks", "ui", "decisions", "steps", "assignees", "mentions", "labels", "roles", "principals", "memories", "intentions", "search"],
+        "relation_kinds": ["depends_on","subtask_of","motivated_by","discovered_from","relates_to","supersedes","duplicates","anchored_at","worked_in","concerns","cites","step_of","mention","attached_to","touched_by"],
+        "task_statuses": TaskStatus::all().map(|status| status.to_string()).collect::<Vec<_>>(),
+        "decision_statuses": ["proposed","accepted","rejected","superseded","repealed"],
+    })
+}
+
 /// Refuses, before anything is read or written, a command the CLI refuses for its arguments alone:
 /// `inbox pop --heartbeat` ([`NO_HEARTBEAT`]). The CLI asks before it connects, and the daemon's MCP
 /// endpoint before it runs a call (`mcp`).
@@ -3161,12 +3215,16 @@ pub(crate) async fn run_as_caller(app: &App, command: Command, joining: bool, st
         refuse_without_role(app.graph(), app.me).await?;
     }
     // On the heap: the dispatcher's future holds every command's state, which in a debug build
-    // outgrows the 2 MiB stack of the tokio worker the daemon runs an MCP call on.
+    // outgrows a tokio worker's default stack of 2 MiB, and a server that mounts the MCP endpoint in
+    // a runtime of its own may give a call no more.
     let ran = fwd_core::file_mention::reading_files_in(files_in, Box::pin(run(app, command))).await;
     // A triage agent that serves nothing is told so after each of its commands, the command
     // that binds it among them, which is why this reads the graph once the command has run.
+    if let Err(error) = ran {
+        say_unbound_after_a_failure(app, &error).await;
+        return Err(error);
+    }
     say_unbound(app).await?;
-    ran?;
     // Once the command has written, the principal it acts as belongs to the project; a
     // command that failed wrote nothing, and makes no one belong.
     if joining {
@@ -3280,7 +3338,7 @@ async fn connect(
     calling: Calling,
     typed: Vec<runs_in::Typed>,
 ) -> Result<App> {
-    let Caller { me, me_handle, acting, subject, scope, several } =
+    let Caller { me, me_handle, acting, person_stands_in, subject, scope, several } =
         client.while_connected(caller(cli, &paths, &client, &resolved, &calling, &typed)).await?;
     let Calling { carried, session_key, typed_as, project_flag_if_needed, scope_typed, .. } = calling;
     let codex_thread = match carried {
@@ -3297,10 +3355,12 @@ async fn connect(
         daemon_port: Some(client.port),
         page: daemon_page(client.port),
         client: Some(client),
+        kept_search_index: None,
         out: Output::Stdout,
         me,
         me_handle,
         acting,
+        person_stands_in,
         subject,
         codex_thread,
         session_key,
@@ -3327,6 +3387,7 @@ struct Caller {
     me: EntityId,
     me_handle: String,
     acting: Option<EntityId>,
+    person_stands_in: bool,
     /// The subject of the agent the command carries in the project it runs in ([`App::subject`]).
     subject: Option<String>,
     scope: Option<EntityId>,
@@ -3422,6 +3483,7 @@ async fn caller(
             (me, me_handle, acting)
         }
     };
+    let person_stands_in = subject.is_none() && cli.act_as.is_none() && acting.is_some();
     let (scope, several) = match &cli.scope {
         Some(s) => (Some(runs_in::scope_named(graph, typed, s).await?), None),
         None => match scope_for_checkout(client, resolved).await? {
@@ -3430,7 +3492,7 @@ async fn caller(
             rules::ScopeHere::Several { branch, scopes } => (None, Some((branch, scopes))),
         },
     };
-    Ok(Caller { me, me_handle, acting, subject, scope, several })
+    Ok(Caller { me, me_handle, acting, person_stands_in, subject, scope, several })
 }
 
 /// What `fwd whoami` says of the Claude Code session a command runs in: its key; whether the key is
@@ -3550,15 +3612,22 @@ fn stamps(joining: bool, words: &str) -> bool {
 
 /// Whether `command` reads about the principal it acts as, which a command that acts as no one is
 /// refused rather than run for the person (task JFASz_E2): `inbox` and `watch` for no one else
-/// (`--for` naming no one, or `me`), `context`, `session stop-check`, `session fading` that names no
+/// (`--for` naming no one, or `me`), `session stop-check`, `context` and `session fading` that name no
 /// session, `task list --mine`, `task next`, which offers the caller's own tasks first, and `memory
 /// list` but for `--all`. `--for` naming someone says whose inbox it reads, so that read runs.
+///
+/// `intention list --active` reads what the caller holds too, and is not among them: a read named here
+/// makes the calling thread's principal at the MCP endpoint, where that tool is marked as only reading,
+/// since a caller with no principal holds no intention and is told so. The command whose caller fwd cannot
+/// tell it refuses by itself ([`refuse_unstamped`]).
 fn reads_about_caller(command: &Command) -> bool {
     let own = |whose: &Option<String>| whose.as_deref().is_none_or(|w| w == "me");
     match command {
         Command::Inbox { for_handle, .. } | Command::Watch { for_handle, .. } => own(for_handle),
-        Command::Context { .. } | Command::Session { command: SessionCommand::StopCheck } => true,
-        Command::Session { command: SessionCommand::Fading { session } } => session.is_none(),
+        Command::Session { command: SessionCommand::StopCheck } => true,
+        Command::Context { session, .. } | Command::Session { command: SessionCommand::Fading { session } } => {
+            session.is_none()
+        }
         Command::Task { command: TaskCommand::List { mine, .. } } => *mine,
         Command::Task { command: TaskCommand::Next { .. } } => true,
         Command::Memory { command: memories::MemoryCommand::List { all, .. } } => !all,
@@ -3566,11 +3635,16 @@ fn reads_about_caller(command: &Command) -> bool {
     }
 }
 
-/// Whether `command`, which is run as its caller, names the session it reads of, as `fwd session fading` with
-/// a session does and no other such command yet. It is then no command of that session's own, whoever runs
-/// it, so it opens no hour, as `fwd context --session` opens none.
+/// Whether `command`, which is run as its caller, names the session it reads of, as `session fading` and
+/// `context` can: `context` comes here so from an MCP call alone, since on the command line it runs before a
+/// caller is found ([`agent_context::for_agent`]). It is then no command of that session's own, whoever runs
+/// it, so it opens no hour.
 fn names_a_session(command: &Command) -> bool {
-    matches!(command, Command::Session { command: SessionCommand::Fading { session: Some(_) } })
+    matches!(
+        command,
+        Command::Context { session: Some(_), .. }
+            | Command::Session { command: SessionCommand::Fading { session: Some(_) } }
+    )
 }
 
 /// Refuses what the command may not do as whoever it runs as (docs/design/agents-and-inbox.md, "An
@@ -4323,6 +4397,17 @@ async fn say_unbound(app: &App) -> Result<()> {
     Ok(())
 }
 
+/// [`say_unbound`] after a command that failed with `error`. It is that error that says what to do, so one of
+/// this read goes into the log alone, and where the command's daemon went away there is nothing to read.
+async fn say_unbound_after_a_failure(app: &App, error: &anyhow::Error) {
+    if lost_its_daemon(error) {
+        return;
+    }
+    if let Err(unread) = say_unbound(app).await {
+        tracing::debug!("whether the command's principal serves anything could not be read either: {unread:#}");
+    }
+}
+
 /// The notice for `principal`, when it holds triage and serves nothing.
 async fn unbound_notice(graph: &ProjectGraph, principal: EntityId) -> Result<Option<String>> {
     let p: PrincipalView = graph.get(principal).await?;
@@ -4373,10 +4458,10 @@ fn given_text(app: &App, typed: String) -> Result<String> {
 
 /// Reads standard input whole into the one of the texts a command was given as `-` ([`given_text`]),
 /// leaving each other as typed. Standard input is read once, so two given as `-` are refused rather
-/// than the second read as nothing.
+/// than the second read as nothing, but to an MCP caller, whose `-` is the text itself.
 fn given_texts<const N: usize>(app: &App, texts: [Option<&mut String>; N]) -> Result<()> {
     let mut texts: Vec<&mut String> = texts.into_iter().flatten().collect();
-    if texts.iter().filter(|t| t.as_str() == "-").count() > 1 {
+    if app.client.is_some() && texts.iter().filter(|t| t.as_str() == "-").count() > 1 {
         bail!("standard input is read once, so give `-` to one of the texts alone");
     }
     for text in &mut texts {
@@ -5439,8 +5524,9 @@ async fn notification_with_message(
 async fn run(app: &App, command: Command) -> Result<()> {
     let graph = app.graph();
     match command {
-        Command::Capabilities
-        | Command::Init { .. }
+        // An MCP call's alone: the command line answers it before connecting.
+        Command::Capabilities => app.print(capabilities()),
+        Command::Init { .. }
         | Command::Daemon { .. }
         | Command::Mcp { .. }
         | Command::Ui { .. }
@@ -6220,6 +6306,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
         }
         Command::Intention { command } => intentions::intention(app, command).await,
         Command::Memory { command } => memories::memory(app, command).await,
+        Command::Search(asked) => search::search(app, &asked).await,
         Command::Cite { entity, decision, note } => {
             let from = app.id(&entity, &[Kind::Task, Kind::Message, Kind::Decision]).await?;
             let decision = app.id(&decision, &[Kind::Decision]).await?;
@@ -6520,7 +6607,9 @@ async fn run(app: &App, command: Command) -> Result<()> {
             });
             relations::print(app, answer, &passed_over)
         }
-        Command::Context { max_chars, include, .. } => agent_context::for_app(app, max_chars, &include).await,
+        Command::Context { session, max_chars, include, .. } => {
+            agent_context::for_app(app, session.as_deref(), max_chars, &include).await
+        }
         Command::Session { command } => match command {
             SessionCommand::StopCheck => {
                 let unread = ops::inbox(graph, app.me, true).await?;
@@ -6546,6 +6635,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::search_records::made_up::two::two;
     use clap::CommandFactory;
     use std::collections::HashSet;
 
@@ -6619,6 +6709,11 @@ mod tests {
                 vec![("id", id(A)), ("text", id("- done\n- tested")), ("format", "Some(Json)".into())],
             ),
             ("message priority".into(), vec![A, "later"], vec![("id", id(A)), ("priority", "Later".into())]),
+            (
+                "search".into(),
+                vec!["- lanterns", "--limit", "2", "--kind", "task", "--kind", "scope"],
+                vec![("query", id("- lanterns")), ("limit", "2".into()), ("kinds", "[Task, Scope]".into())],
+            ),
             // `read` and `dismiss` take a list, so their flags go first.
             (
                 "read".into(),
@@ -7154,12 +7249,12 @@ mod tests {
     /// own: the grammar reads it, with every argument, as `context`, so that whatever tells a
     /// command by its words (`JOINING`, `WRITES_TOO`, `stamps`) or by what it parsed to
     /// (`reads_about_caller`, the dispatch) gives the old name the answers the command gets: it
-    /// writes nothing, stamps no one, and reads about its caller.
+    /// writes nothing, stamps no one, and reads about its caller unless it names a session.
     #[test]
     fn the_name_context_had_before_is_read_as_context_with_every_argument() {
         let flags = ["--session", "s1", "--max-chars", "200", "--include", "questions,ready", "--timeout", "3"];
-        let read = |name: &str| {
-            let argv = ["fwd", name].into_iter().chain(flags);
+        let read = |name: &str, flags: &[&'static str]| {
+            let argv = ["fwd", name].into_iter().chain(flags.iter().copied());
             let matches = Cli::command().try_get_matches_from(argv).unwrap_or_else(|e| panic!("{name}: {e}"));
             let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| panic!("{name}: {e}"));
             let words = command_words(&matches).0;
@@ -7167,14 +7262,17 @@ mod tests {
             let stamping = stamps(joins(&matches), &words);
             (words, writes, stamping, reads_about_caller(&cli.command), format!("{:?}", cli.command))
         };
-        let (words, writes, stamping, about_caller, parsed) = read("context");
-        assert_eq!((words.as_str(), writes, stamping, about_caller), ("context", false, false, true));
+        let (words, writes, stamping, about_caller, parsed) = read("context", &flags);
+        assert_eq!((words.as_str(), writes, stamping, about_caller), ("context", false, false, false));
         for given in
             ["session: Some(\"s1\")", "max_chars: Some(200)", "include: [Questions, Ready]", "timeout: Some(3)"]
         {
             assert!(parsed.contains(given), "{given}: {parsed}");
         }
-        assert_eq!(read(agent_context::old_name::NAME), (words, writes, stamping, about_caller, parsed));
+        assert_eq!(read(agent_context::old_name::NAME, &flags), (words, writes, stamping, about_caller, parsed));
+        for name in ["context", agent_context::old_name::NAME] {
+            assert!(read(name, &[]).3, "{name} that names no session reads about its caller");
+        }
     }
 
     /// A command that writes work into the project or changes a principal records that the
@@ -7367,5 +7465,42 @@ mod tests {
         for sub in cmd.get_subcommands() {
             hyphen_arguments(sub, format!("{path} {}", sub.get_name()).trim(), out);
         }
+    }
+    /// The lines of the log that is kept while this lives, of this thread alone.
+    #[derive(Clone, Default)]
+    struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Log {
+        fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("the log").write(line)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Nothing that is asked about the principal the command acts as can be read, since there is none.
+    #[tokio::test]
+    async fn a_command_that_failed_ends_with_its_own_error_and_that_of_the_read_after_it_goes_into_the_log(
+    ) -> Result<()> {
+        let w = two().await?;
+        let nobody = EntityId::random();
+        let app = App { me: nobody, acting: Some(nobody), ..search::made_up::command(&w.alpha, w.ines).await? };
+        let log = Log::default();
+        let writer = log.clone();
+        let heard = tracing_subscriber::fmt().with_max_level(tracing::Level::DEBUG).with_writer(move || writer.clone());
+        let _heard = tracing::subscriber::set_default(heard.finish());
+        let logged =
+            || String::from_utf8_lossy(&log.0.lock().expect("the log")).matches("could not be read either").count();
+
+        say_unbound_after_a_failure(&app, &search::Ended::Stopped.into()).await;
+        assert_eq!(logged(), 0, "of a daemon that is gone nothing is read");
+
+        let search = Cli::try_parse_from(["fwd", "search", "lanterns"])?.command;
+        let error = run_as_caller(&app, search, false, false).await.expect_err("it has no search index");
+        assert_eq!(error.to_string(), "this host keeps no search index, so nothing can be searched here");
+        assert_eq!(logged(), 1);
+        Ok(())
     }
 }

@@ -1,4 +1,4 @@
-//! Writes the format of Ankurah 0.10.2 with the types that release publishes.
+//! Writes the format of Ankurah 0.10.2, which 0.10.3 keeps, with the types that 0.10.3 publishes.
 
 use std::collections::BTreeMap;
 

@@ -2,7 +2,7 @@
 //! person's own context on the hosted node, so that the node's policy, not the endpoint, decides
 //! which records the person reaches. Their principal in each project is `fwd_core::signed_in`'s.
 
-use super::Hosting;
+use super::{Hosting, KeptSearchIndex};
 use ankurah::Context;
 use anyhow::Result;
 use fwd_core::project::{NamedProject, Paths};
@@ -62,6 +62,12 @@ impl Hosting for PersonHosting {
     fn open(&self, id: Uuid) -> Option<(NamedProject, ProjectGraph)> {
         self.projects.iter().find(|(project, _)| project.id == id).cloned()
     }
+
+    /// A search index holds the records of every project of its node, and what a person may reach is the policy's to
+    /// decide, which no search asks. So none is kept here.
+    fn search_index(&self) -> Option<KeptSearchIndex> {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -69,8 +75,10 @@ mod tests {
     use super::*;
     use crate::mcp::caller::{Caller, Person};
     use crate::mcp::{Endpoint, NoWake, Operations, Outcome};
+    use crate::on_a_worker;
     use ankurah::policy::DEFAULT_CONTEXT;
     use ankurah_storage_sqlite::SqliteStorageEngine;
+    use fwd_core::model::AgentRole;
     use fwd_core::{ops, signed_in};
     use serde_json::{json, Value};
     use std::sync::Arc;
@@ -171,6 +179,7 @@ mod tests {
             ("inbox", json!({}), json!([])),
             ("inbox", json!({"for": "me"}), json!([])),
             ("task_list", json!({"mine": true}), json!([])),
+            ("intention_list", json!({"active": true}), json!([])),
         ] {
             let read = garden.call(&ada, tool, args).await;
             assert_eq!(read.result, Ok(expected), "{tool}");
@@ -188,6 +197,31 @@ mod tests {
         Ok(())
     }
 
+    /// The three tools of the intentions and the build that are marked as only reading answer a person who has
+    /// a principal and one who has none, and make neither of them one.
+    #[test]
+    fn a_person_reads_the_intentions_and_what_the_build_can_do_and_is_made_no_one() -> Result<()> {
+        on_a_worker(async {
+            let garden = Garden::new().await?;
+            let ada = person("ada-record", "ada@example.com", None);
+            let bo = person("bo-record", "bo@example.com", None);
+            let args = json!({"title": "Readers keep their place", "words": "Never lost."});
+            let id = garden.answer(&bo, "intention_create", args).await["record"]["id"].clone();
+            garden.answer(&bo, "intention_assign", json!({"id": id})).await;
+            for (caller, active) in [(&ada, 0), (&bo, 1)] {
+                let shown = garden.answer(caller, "intention_show", json!({"id": id})).await;
+                assert_eq!((&shown["id"], &shown["words"]), (&id, &json!("Never lost.")));
+                assert_eq!(garden.answer(caller, "intention_list", json!({})).await, json!([shown]));
+                let held = garden.answer(caller, "intention_list", json!({"active": true})).await;
+                assert_eq!(held, json!(vec![shown; active]));
+                assert_eq!(garden.answer(caller, "capabilities", json!({})).await, crate::capabilities());
+            }
+            assert!(signed_in::principal(&garden.graph, "ada-record").await?.is_none(), "no read made her one");
+            assert_eq!(ops::principals(&garden.graph).await?.len(), 1, "nor him a second");
+            Ok(())
+        })
+    }
+
     /// An inbox asked for by a principal's name is that principal's, for a person who has none too.
     #[tokio::test]
     async fn a_person_with_no_principal_reads_the_inbox_they_name() -> Result<()> {
@@ -200,6 +234,37 @@ mod tests {
         let nobody = garden.call(&ada, "inbox", json!({"for": "nobody"})).await;
         assert!(nobody.result.is_err_and(|why| why.contains("nobody")));
         assert!(signed_in::principal(&garden.graph, "ada-record").await?.is_none());
+        Ok(())
+    }
+
+    /// An empty answer would say that there is nothing.
+    #[tokio::test]
+    async fn a_host_that_keeps_no_search_index_refuses_a_search() -> Result<()> {
+        let garden = Garden::new().await?;
+        let ada = person("ada-record", "ada@example.com", None);
+        garden.answer(&ada, "task_create", json!({"title": "Plant beans"})).await;
+        let refused = garden.call(&ada, "search", json!({"query": "beans"})).await;
+        let why = "this host keeps no search index, so nothing can be searched here";
+        assert_eq!((refused.result, refused.made), (Err(why.to_owned()), None));
+        Ok(())
+    }
+
+    /// Whether or not an agent is bound to the session it names: the refusal says nothing of that.
+    #[tokio::test]
+    async fn a_person_names_no_session_to_context() -> Result<()> {
+        let garden = Garden::new().await?;
+        let (ada, bo) = (person("ada-record", "ada@example.com", None), person("bo-record", "bo@example.com", None));
+        garden.answer(&bo, "task_create", json!({"title": "Plant beans"})).await;
+        let reviewer = Some(AgentRole::Reviewer);
+        ops::add_principal(&garden.graph, "rev-zed", reviewer, None, None, None, Some("zed9:s1/main")).await?;
+        for caller in [&ada, &bo] {
+            for session in ["s1", "zed9:s1", "s2"] {
+                let named = garden.call(caller, "context", json!({"session": session})).await;
+                let refused = "`context` takes no `session` here, where it reads what you hold yourself";
+                assert_eq!(named.result, Err(refused.to_string()), "{session}");
+            }
+        }
+        assert!(signed_in::principal(&garden.graph, "ada-record").await?.is_none(), "what was refused made no one");
         Ok(())
     }
 

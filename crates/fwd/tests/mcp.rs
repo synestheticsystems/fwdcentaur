@@ -7,14 +7,17 @@
 #[path = "common/clock.rs"]
 mod clock;
 
+#[path = "common/codex_thread.rs"]
+mod codex_thread;
 #[path = "common/environment.rs"]
 mod environment;
 
 use anyhow::{anyhow, Result};
 use clock::early_in_an_hour;
+use codex_thread::{meta, Thread};
 use fwd_core::anchoring::git;
 use fwd_core::daemon::{self, Autostart};
-use fwd_core::model::{ActiveHourView, AgentRole};
+use fwd_core::model::{ActiveHourView, AgentRole, PrincipalView};
 use fwd_core::ops;
 use fwd_core::project::{NamedProject, Paths};
 use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorCode, RequestMetaObject};
@@ -78,6 +81,13 @@ impl Scratch {
         Ok(serde_json::from_str(&self.run(&[&["--format", "json"][..], args].concat())?)?)
     }
 
+    /// The project, and the folders by which a client of this test's own joins the daemon.
+    fn project(&self) -> Result<(NamedProject, Paths)> {
+        let id = serde_json::from_value(self.json(&["project", "show"])?["id"].clone())?;
+        let paths = Paths { runtime_dir: self.dir.path().join("run"), data_dir: self.dir.path().join("data") };
+        Ok((NamedProject { id, name: "mcp".into() }, paths))
+    }
+
     /// The URL of this daemon's MCP endpoint.
     fn url(&self) -> Result<String> {
         let status = self.json(&["daemon", "status"])?;
@@ -101,49 +111,6 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = self.run(&["daemon", "stop"]);
     }
-}
-
-/// A Codex thread as the endpoint sees it: the metadata Codex attaches to each of its calls.
-#[derive(Clone)]
-struct Thread {
-    thread: String,
-    session: String,
-    parent: Option<String>,
-}
-
-impl Thread {
-    /// A thread no other spawned: its session is its own.
-    fn top(id: &str) -> Thread {
-        Thread { thread: id.into(), session: id.into(), parent: None }
-    }
-
-    /// A subagent `id` that `parent` spawned, in `parent`'s session.
-    fn spawned(id: &str, parent: &Thread) -> Thread {
-        Thread { thread: id.into(), session: parent.session.clone(), parent: Some(parent.thread.clone()) }
-    }
-
-    fn subject(&self) -> String {
-        format!("codex:{}/{}", self.session, self.thread)
-    }
-
-    /// The `_meta` of a call this thread's model makes, as Codex 0.159.2 sends it.
-    fn meta(&self) -> RequestMetaObject {
-        let mut turn =
-            json!({"thread_id": self.thread, "session_id": self.session, "turn_id": "turn-1", "model": "fake"});
-        if let Some(parent) = &self.parent {
-            turn["parent_thread_id"] = json!(parent);
-            turn["subagent_kind"] = json!("thread_spawn");
-        }
-        meta(json!({"threadId": self.thread, "sessionId": self.session, "x-codex-turn-metadata": turn}))
-    }
-}
-
-fn meta(v: Value) -> RequestMetaObject {
-    let mut meta = RequestMetaObject::new();
-    for (k, v) in v.as_object().cloned().unwrap_or_default() {
-        meta.insert(k, v);
-    }
-    meta
 }
 
 fn with_meta(mut params: CallToolRequestParams, meta: RequestMetaObject) -> CallToolRequestParams {
@@ -283,6 +250,194 @@ async fn a_client_initializes_lists_the_tools_and_finds_the_project_without_bein
     assert_eq!(whoami["principal"], Value::Null);
     assert_eq!(whoami["first_write_makes"]["role"], "implementer", "a top-level thread is not taken for a lead");
     assert!(s.bound_to(&t.subject())?.is_empty(), "discovery made no one");
+    Ok(())
+}
+
+/// `context` with `session` answers with what the own thread of that session holds, whichever agent's it
+/// is, as `fwd context --session` prints it, and only reads: the thread that calls is made no principal, and
+/// nothing of the session's is marked. Without `session` it reads for the thread that calls, which the same
+/// call makes a principal.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_reads_another_sessions_context_and_is_made_no_one() -> Result<()> {
+    let s = Scratch::new()?;
+    let client = s.client().await?;
+    let lead = Thread::top("019f2d3a-0000-7000-8000-0000000000d1");
+    ok(&client, &lead, "principal_add", json!({"handle": "lead-dee", "role": "lead"})).await?;
+    let task = made(&ok(&client, &lead, "task_create", json!({"title": "Retry on disconnect"})).await?);
+    ok(&client, &lead, "task_start", json!({"id": task})).await?;
+    s.run(&["--as", "tester", "ask", "Which backoff?", "--to", "lead-dee"])?;
+    // An agent of a harness no source names.
+    let (project, paths) = s.project()?;
+    let joined = daemon::ensure_daemon(&paths, &project, Autostart::Never).await?;
+    let reviewer = Some(AgentRole::Reviewer);
+    let other = ops::add_principal(&joined.graph, "rev-zed", reviewer, None, None, None, Some("zed9:s1/main"));
+    joined.while_writing(other).await?;
+
+    let reader = Thread::top("019f2d3a-0000-7000-8000-0000000000d2");
+    let before = s.json(&["principal", "list", "--all"])?;
+    for (session, name) in [(lead.session.as_str(), "lead-dee"), ("s1", "rev-zed"), ("zed9:s1", "rev-zed")] {
+        let read = ok(&client, &reader, "context", json!({"session": session})).await?;
+        assert_eq!(read["principals"][0]["name"], name, "{session}: {read}");
+        assert_eq!(read, s.json(&["context", "--session", session])?, "{session}");
+    }
+    let held = ok(&client, &reader, "context", json!({"session": lead.session, "include": ["assigned"]})).await?;
+    assert_eq!(held["principals"][0]["sections"][0]["records"][0]["id"], json!(task), "{held}");
+    let unknown = ok(&client, &reader, "context", json!({"session": "s2"})).await?;
+    assert_eq!(unknown["state"], "unbound", "{unknown}");
+    assert_eq!(unknown, s.json(&["context", "--session", "s2"])?);
+    assert_eq!(s.json(&["principal", "list", "--all"])?, before, "the reads made and stamped no principal");
+    assert_eq!(s.json(&["--as", "lead-dee", "inbox", "--unread"])?.as_array().map(Vec::len), Some(1));
+
+    let own = ok(&client, &reader, "context", json!({})).await?;
+    assert_eq!(own["principals"][0]["name"], s.bound_to(&reader.subject())?[0]["handle"], "{own}");
+    Ok(())
+}
+
+/// What a lead and a triage agent are told to do is among the notes of their own `context`, and no note of a
+/// call in which another thread names their session.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_that_names_a_session_is_told_nothing_its_agent_is_to_do() -> Result<()> {
+    let s = Scratch::new()?;
+    let client = s.client().await?;
+    let notes = async |t: &Thread, args: Value| {
+        let answer = call(&client, Some(t.meta()), "context", args).await?.structured_content.unwrap_or_default();
+        assert_eq!(answer["result"]["state"], "bound", "{answer}");
+        Ok::<_, anyhow::Error>(answer["notes"].clone())
+    };
+    let reader = Thread::top("019f2d3a-0000-7000-8000-0000000000d5");
+    ok(&client, &reader, "principal_add", json!({"handle": "impl-hal", "role": "implementer"})).await?;
+    let lead = Thread::top("019f2d3a-0000-7000-8000-0000000000d6");
+    ok(&client, &lead, "principal_add", json!({"handle": "lead-ida", "role": "lead"})).await?;
+    let triage = Thread::top("019f2d3a-0000-7000-8000-0000000000d7");
+    let named = json!({"handle": "triage-jo", "role": "triage", "project_wide": true});
+    ok(&client, &triage, "principal_add", named).await?;
+    // It serves nothing once it no longer serves the project.
+    ok(&client, &triage, "principal_scope_project_wide", json!({"withdraw": true})).await?;
+    for (agent, told) in [(&lead, "no triage agent answers"), (&triage, "holds triage and serves no scope")] {
+        let own = notes(agent, json!({})).await?;
+        assert!(own.to_string().contains(told), "{own}");
+        assert_eq!(notes(&reader, json!({"session": agent.session})).await?, json!([]), "{told}");
+    }
+    Ok(())
+}
+
+/// A reader that has a principal reads the session of an agent that has one, and nothing of either changes:
+/// not when it was last at work, not what waits for it unread, and not the hours its session was active in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_of_another_sessions_context_changes_nothing_of_its_reader_or_of_its_agent() -> Result<()> {
+    let s = Scratch::new()?;
+    let client = s.client().await?;
+    let (project, paths) = s.project()?;
+    let joined = daemon::ensure_daemon(&paths, &project, Autostart::Never).await?;
+    let reader = Thread::top("019f2d3a-0000-7000-8000-0000000000d3");
+    let agent = Thread::top("019f2d3a-0000-7000-8000-0000000000d4");
+    // Bound here and not by a call of theirs, which would open the hour for their sessions.
+    for (thread, name) in [(&reader, "impl-fay"), (&agent, "impl-gil")] {
+        let (role, subject) = (Some(AgentRole::Implementer), thread.subject());
+        let bound = ops::add_principal(&joined.graph, name, role, None, None, None, Some(&subject));
+        joined.while_writing(bound).await?;
+        s.run(&["--as", "tester", "ask", "Which backoff?", "--to", name])?;
+        until(async || s.json(&["--as", name, "inbox", "--unread"]), |unread| unread[0].is_object()).await?;
+    }
+    let hours = async || {
+        let hours = joined.graph.all::<ActiveHourView>().await?;
+        Ok::<_, anyhow::Error>(hours.iter().map(|hour| hour.session()).collect::<Result<Vec<_>, _>>()?)
+    };
+    let state = async || {
+        let mut stamps = Vec::new();
+        for principal in joined.graph.all::<PrincipalView>().await? {
+            stamps.push((principal.handle()?, principal.last_active()?));
+        }
+        stamps.sort();
+        let inboxes = (s.json(&["--as", "impl-fay", "inbox"])?, s.json(&["--as", "impl-gil", "inbox"])?);
+        Ok::<_, anyhow::Error>((stamps, inboxes, hours().await?))
+    };
+
+    let before = state().await?;
+    assert_eq!(before.2, [""; 0], "no session was active yet");
+    let read = ok(&client, &reader, "context", json!({"session": agent.session})).await?;
+    assert_eq!(read["principals"][0]["name"], "impl-gil", "{read}");
+    assert_eq!(state().await?, before);
+    ok(&client, &reader, "context", json!({})).await?;
+    assert_eq!(hours().await?, [format!("codex:{}", reader.session)], "its own context is its session's work");
+    Ok(())
+}
+
+/// The tools that only read the intentions and the build make the thread that calls them no principal, which
+/// is why they are marked as only reading, and answer what the commands print.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_reads_the_intentions_and_what_the_build_can_do_and_is_made_no_one() -> Result<()> {
+    let s = Scratch::new()?;
+    let client = s.client().await?;
+    let t = Thread::top("019f2d3a-0000-7000-8000-0000000000e1");
+    let words = "A reader never loses\nwhere they were.";
+    let id = made(&s.json(&["intention", "create", "Readers keep their place", "--words", words])?);
+
+    let shown = ok(&client, &t, "intention_show", json!({"id": id})).await?;
+    assert_eq!((&shown["id"], &shown["words"]), (&json!(id), &json!(words)));
+    assert_eq!(shown, s.json(&["intention", "show", &id])?);
+    assert_eq!(ok(&client, &t, "intention_list", json!({})).await?, json!([shown]));
+    assert_eq!(ok(&client, &t, "intention_list", json!({"active": true})).await?, json!([]));
+    assert_eq!(ok(&client, &t, "capabilities", json!({})).await?, s.json(&["capabilities"])?);
+    assert!(s.bound_to(&t.subject())?.is_empty(), "no read made a principal");
+
+    let params = CallToolRequestParams::new("help").with_arguments(object(json!({"command": "intention_reword"})));
+    let help = client.call_tool(with_meta(params, t.meta())).await?.structured_content.unwrap_or_default();
+    assert!(help["result"]["help"].as_str().is_some_and(|help| help.contains("--said-by")), "{help}");
+    Ok(())
+}
+
+/// A thread writes down what the person wants, works by it and ends it, through the tools alone, and its
+/// `context` shows after each step what the step did. A text is taken as it is given, `-` among them, which
+/// the command line reads as standard input.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_works_an_intention_through_the_tools_from_its_making_to_its_end() -> Result<()> {
+    let s = Scratch::new()?;
+    let client = s.client().await?;
+    let t = Thread::top("019f2d3a-0000-7000-8000-0000000000e2");
+    ok(&client, &t, "principal_add", json!({"handle": "lead-eve", "role": "lead"})).await?;
+    // The section of the active intentions stands first.
+    let active = async || {
+        let context = ok(&client, &t, "context", json!({})).await?;
+        assert_eq!(context["sections"][0]["section"], "active_intentions", "{context}");
+        Ok::<_, anyhow::Error>(context["sections"][0]["records"].clone())
+    };
+
+    let words = "- a reader never loses\n- where they were";
+    let args = json!({"title": "Readers keep their place", "words": words, "said_by": "tester"});
+    let id = made(&ok(&client, &t, "intention_create", args).await?);
+    assert_eq!(active().await?, json!([]), "made, and assigned to no one");
+
+    ok(&client, &t, "intention_assign", json!({"id": id})).await?;
+    let assigned = active().await?;
+    assert_eq!((&assigned[0]["id"], &assigned[0]["words"]), (&json!(id), &json!(words)), "{assigned}");
+    assert_eq!(assigned[0]["speaker_handle"], "tester", "{assigned}");
+    let listed = ok(&client, &t, "intention_list", json!({"active": true})).await?;
+    assert_eq!(listed, json!([ok(&client, &t, "intention_show", json!({"id": id})).await?]));
+
+    let response = ok(&client, &t, "intention_respond", json!({"id": id, "text": "-"})).await?;
+    assert_eq!(response["content"], "-", "{response}");
+
+    let reworded = json!({"id": id, "title": "Readers find their place", "said_by": "tester", "note": "as you said"});
+    ok(&client, &t, "intention_reword", reworded).await?;
+    let reworded = active().await?;
+    assert_eq!((&reworded[0]["title"], &reworded[0]["words"]), (&json!("Readers find their place"), &json!(words)));
+
+    let ended = json!({"id": id, "reason": "The page keeps it", "said_by": "tester"});
+    assert_eq!(ok(&client, &t, "intention_fulfil", ended).await?["status"], "fulfilled");
+    assert_eq!(active().await?[0]["status"], "fulfilled", "still assigned, and no longer active");
+    assert_eq!(ok(&client, &t, "intention_list", json!({"active": true})).await?, json!([]));
+
+    assert_eq!(ok(&client, &t, "intention_unassign", json!({"id": id})).await?, json!({"retracted": 1}));
+    assert_eq!(active().await?, json!([]));
+
+    let other = made(&ok(&client, &t, "intention_create", json!({"title": "Dark pages", "words": "Dark."})).await?);
+    let withdrawn = ok(&client, &t, "intention_withdraw", json!({"id": other, "reason": "-", "note": "-"})).await?;
+    assert_eq!((&withdrawn["status"], &withdrawn["closed_reason"]), (&json!("withdrawn"), &json!("-")));
+    let said = ok(&client, &t, "message_list", json!({})).await?;
+    let said: Vec<&Value> = said.as_array().into_iter().flatten().map(|message| &message["content"]).collect();
+    assert!(said.contains(&&json!("Withdrawn: -\n\n-")), "the reason, and the note after it: {said:?}");
+    assert_eq!(s.bound_to(&t.subject())?.len(), 1, "one principal did all of it");
     Ok(())
 }
 
@@ -771,9 +926,7 @@ async fn a_threads_first_call_of_an_hour_opens_it_for_its_session() -> Result<()
     early_in_an_hour();
     let s = Scratch::new()?;
     let client = s.client().await?;
-    let shown = s.json(&["project", "show"])?;
-    let project = NamedProject { id: serde_json::from_value(shown["id"].clone())?, name: "mcp".into() };
-    let paths = Paths { runtime_dir: s.dir.path().join("run"), data_dir: s.dir.path().join("data") };
+    let (project, paths) = s.project()?;
     let joined = daemon::ensure_daemon(&paths, &project, Autostart::Never).await?;
     let sessions = async || {
         let hours = joined.graph.all::<ActiveHourView>().await?;
@@ -783,6 +936,8 @@ async fn a_threads_first_call_of_an_hour_opens_it_for_its_session() -> Result<()
     let lead = Thread::top("019f2d3a-0000-7000-8000-0000000000c1");
     ok(&client, &lead, "whoami", json!({})).await?;
     assert_eq!(sessions().await?, [""; 0]);
+    ok(&client, &lead, "context", json!({"session": lead.session})).await?;
+    assert_eq!(sessions().await?, [""; 0], "a read that names a session is none of that session's own");
     ok(&client, &lead, "task_list", json!({})).await?;
     assert!(s.bound_to(&lead.subject())?.is_empty(), "the read made a principal");
     assert_eq!(sessions().await?, [format!("codex:{}", lead.session)]);

@@ -27,6 +27,8 @@ use anyhow::{anyhow, Result};
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+pub mod active;
+
 /// Whose working set is read.
 #[derive(Debug, Clone, Copy)]
 pub enum Holder<'a> {
@@ -489,39 +491,18 @@ impl Read<'_> {
         Holding::of(project, p, sections, hold_reasons_read_of)
     }
 
-    /// The open questions asked of `p` and those it asked, each list by the priority it wants its
-    /// answer at, then newest first, as the Questions page lists them, then by id. Only messages
-    /// that ask someone are read: those that ask `p` by its id, wherever they are; in its project,
-    /// those that ask it by its handle, with or without the at-sign routing reads it with, and, for
-    /// a triage agent, those asked of no one in particular, which routing's rule weighs
-    /// (`routing::asked_of`), since only a triage agent answers first for them; and those `p` wrote
-    /// that ask someone, wherever they are. A question two of these find is listed once.
+    /// The open questions asked of `p` and those it asked ([`open_questions`]), each list by the
+    /// priority it wants its answer at, then newest first, as the Questions page lists them, then by id.
     async fn questions(
         &mut self,
         graph: &ProjectGraph,
         p: &PrincipalView,
         principals: &[PrincipalView],
     ) -> Result<(Listed, Listed)> {
-        let me = p.id();
-        let mut asked: Vec<(PlacementView, MessageParts)> = graph.open_questions_to(me).await?;
-        let mut candidates: Vec<(PlacementView, MessageParts)> =
-            graph.fetch(questions_by_name(&p.handle()?, ops::holds(p, AgentRole::Triage))?).await?;
-        candidates.retain(|(m, _)| asked.iter().all(|(a, _)| a.id() != m.id()));
-        let mut asked_of_you = Listed::default();
-        for m in candidates {
-            match MessageContext::from_view(&m) {
-                Ok(mc) => {
-                    if routing::asked_of(graph, principals, &mc).await?.is_some_and(|a| a.recipient() == me) {
-                        asked.push(m);
-                    }
-                }
-                Err(_) => asked_of_you.unreadable.push(m.0.id()),
-            }
-        }
-        let wrote = graph.open_questions_by(me).await?;
-        let mut you_asked = Listed::default();
-        self.questions_as_records(graph, asked, true, &mut asked_of_you).await?;
-        self.questions_as_records(graph, wrote, false, &mut you_asked).await?;
+        let OpenQuestions { asked_of, asked_by, unreadable } = open_questions(graph, p, principals).await?;
+        let (mut asked_of_you, mut you_asked) = (Listed { unreadable, ..Default::default() }, Listed::default());
+        self.questions_as_records(graph, asked_of, true, &mut asked_of_you).await?;
+        self.questions_as_records(graph, asked_by, false, &mut you_asked).await?;
         Ok((asked_of_you, you_asked))
     }
 
@@ -780,6 +761,44 @@ fn whole(kind: SectionKind, listed: Listed) -> Section {
     }
 }
 
+/// The open questions between a principal and others, in no order.
+struct OpenQuestions {
+    asked_of: Vec<(PlacementView, MessageParts)>,
+    asked_by: Vec<(PlacementView, MessageParts)>,
+    /// Those that may be asked of it, and do not say of whom they are.
+    unreadable: Vec<EntityId>,
+}
+
+/// The open questions asked of `p`, a principal of `graph`'s project, whose `principals` are given, and
+/// those it asked. Only messages that ask someone are read: those that ask `p` by its id, wherever they
+/// are; in its project, those that ask it by its handle, with or without the at-sign routing reads it
+/// with, and, for a triage agent, those asked of no one in particular, which routing's rule weighs
+/// (`routing::asked_of`), since only a triage agent answers first for them; and those `p` wrote that ask
+/// someone, wherever they are. A question asked of it that two of these find is given once.
+async fn open_questions(
+    graph: &ProjectGraph,
+    p: &PrincipalView,
+    principals: &[PrincipalView],
+) -> Result<OpenQuestions> {
+    let me = p.id();
+    let mut asked_of = graph.open_questions_to(me).await?;
+    let mut candidates: Vec<(PlacementView, MessageParts)> =
+        graph.fetch(questions_by_name(&p.handle()?, ops::holds(p, AgentRole::Triage))?).await?;
+    candidates.retain(|(m, _)| asked_of.iter().all(|(a, _)| a.id() != m.id()));
+    let mut unreadable = Vec::new();
+    for m in candidates {
+        match MessageContext::from_view(&m) {
+            Ok(mc) => {
+                if routing::asked_of(graph, principals, &mc).await?.is_some_and(|a| a.recipient() == me) {
+                    asked_of.push(m);
+                }
+            }
+            Err(_) => unreadable.push(m.0.id()),
+        }
+    }
+    Ok(OpenQuestions { asked_of, asked_by: graph.open_questions_by(me).await?, unreadable })
+}
+
 /// What a question is listed by.
 struct QuestionFacts {
     author: EntityId,
@@ -859,7 +878,7 @@ impl<'a> Written<'a> {
 /// The open questions of a project that ask the principal named `handle` by that name, with or
 /// without the at-sign routing reads it with, and, when it answers for them (`of_no_one`, a triage
 /// agent's), those asked of no one in particular, which routing's rule then weighs
-/// (`routing::asked_of`): what [`Read::questions`] reads beside the questions asked by its id, and
+/// (`routing::asked_of`): what [`open_questions`] reads beside the questions asked by its id, and
 /// the live form of it ([`LiveRead::QuestionsByName`]).
 pub fn questions_by_name(handle: &str, of_no_one: bool) -> Result<Selection<Parsed>> {
     // The browser's IndexedDB engine fails a whole read, a live query as a fetch, on a row that

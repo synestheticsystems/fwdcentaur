@@ -1,4 +1,4 @@
-//! The format of Ankurah 0.10.2, read with the types and the readers that release publishes.
+//! The format of Ankurah 0.10.2, which 0.10.3 keeps, read with the types and the readers that 0.10.3 publishes.
 
 use std::collections::BTreeMap;
 

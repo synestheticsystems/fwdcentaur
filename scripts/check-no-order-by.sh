@@ -9,13 +9,15 @@
 # and in the field of a `Selection` built by hand, every use of whose name counts but
 # `order_by: None`, since the order may be given on another line or by a variable. It passes over a
 # line that is a comment, and over the page's JSON fixtures, which hold the two words in prose. It leaves
-# out the tools that carry a store over and judge it, and the fixture they are tested on: theirs is SQL
-# given to SQLite itself, which keeps every record.
+# out the tools that carry a store over and judge it, the fixture they are tested on, and the crate that
+# searches: theirs is SQL given to SQLite itself, which keeps every record. What a search gives SQLite
+# reads the search index, a file of its own on this machine, and no store of Ankurah's.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 order='order[[:space:]]+by|order_by'
 no_reads=(':!crates/fwd-web/tests/*.json'
-    ':!crates/fwd-store-convert-0-10' ':!crates/fwd-store-judge-0-10' ':!crates/fixtures')
+    ':!crates/fwd-store-convert-0-10' ':!crates/fwd-store-judge-0-10' ':!crates/fixtures'
+    ':!crates/fwd-search')
 # `git grep` ends with 1 where it finds nothing, and with more where it could not search.
 written=$(git grep -nEi "$order" -- crates "${no_reads[@]}") || [ $? -eq 1 ]
 reads=$(grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' <<<"$written" | sed 's/order_by: None//g' | grep -Ei "$order") ||

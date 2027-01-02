@@ -145,7 +145,7 @@ fn offer(booted: Option<&str>, now: Option<&str>) -> Option<String> {
 /// `fwd:reload` event on its window. In the VS Code webview the page's files are the extension's,
 /// and a new build of the extension takes over only when the window reloads, so the webview's
 /// bridge takes the event by cancelling it and has the extension ask VS Code to reload the
-/// window. In a browser tab nothing takes the event, and the page reloads itself from the daemon,
+/// window. In a browser tab nothing takes the event, and the page reloads itself from its host,
 /// which serves its new build's page.
 pub fn reload() {
     let Some(w) = window() else { return };

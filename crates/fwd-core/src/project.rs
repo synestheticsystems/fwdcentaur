@@ -68,6 +68,9 @@ pub struct Resolved {
 /// The file name of the daemon's store, by the stored format that began with Ankurah 0.10.
 pub(crate) const STORE_FILE: &str = "store-0.10.sqlite";
 
+/// The name of the folder [`Paths::search_dir`] gives.
+pub(crate) const SEARCH_FOLDER: &str = "search";
+
 /// The two directories everything else hangs off. Explicit rather than global so tests can
 /// isolate themselves; the CLI builds one from `FWD_RUNTIME_DIR` / `FWD_DATA_DIR` or the defaults.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +126,25 @@ impl Paths {
     /// one, and where the signpost to the store stands (`store_signpost`).
     pub fn former_store_path(&self) -> PathBuf {
         self.data_dir.join("store.sqlite")
+    }
+    /// What fwd's search keeps on this machine, for every project: words that are made again from the
+    /// store, and vectors that a model makes again, and so in no backup (`backup`).
+    pub fn search_dir(&self) -> PathBuf {
+        self.data_dir.join(SEARCH_FOLDER)
+    }
+    /// The search index: which records hold which words, and what each is tied to. The daemon fills it, and a
+    /// command that searches reads it.
+    pub fn search_words_path(&self) -> PathBuf {
+        self.search_dir().join("words.sqlite")
+    }
+    /// The table that keeps every vector, which the daemon alone opens.
+    pub fn search_vectors_path(&self) -> PathBuf {
+        self.search_dir().join("vectors.sqlite")
+    }
+    /// Held by the daemon that keeps what is in [`Paths::search_dir`], for as long as it does. Its lifetime lock
+    /// does not say so: that lies in the runtime directory, and two of those can share one data directory.
+    pub fn search_lock(&self) -> PathBuf {
+        self.search_dir().join("keeper.lock")
     }
     /// A project's local files, which are this machine's knowledge and never in the store: its
     /// checkout registry and its anchors' cache.

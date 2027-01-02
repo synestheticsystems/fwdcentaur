@@ -6,14 +6,24 @@
 //! words again ([`Spec::argv`]) and are parsed by the same parser the CLI uses, so a value the CLI
 //! refuses is refused alike, in the CLI's words.
 //!
-//! What the endpoint leaves out, since it has no checkout, no terminal and no process of its own to
-//! give the caller: the commands of the daemon's lifecycle, the machine's data folder and project
-//! index (`init`, `daemon`, `ui`, `project` but `project_list`, `admin`, `checkouts`), the
-//! commands and arguments that read a file in a checkout (`anchor`, `scope attach-dir`, `--path`,
-//! `--lines`, `--against`, `--side`), the watch, which never ends by itself, the hooks' commands
-//! (`session`), `capabilities`, and `principal bind`, which takes over another principal and is the
-//! person's (`fwd admin bind`). No tool takes `--as`, nor the `--session` of `fwd context`: the
-//! caller is the thread that calls.
+//! Every command that is an agent's own is to be a tool, whether it writes or reads. The endpoint has no
+//! checkout, no terminal and no process of its own to give the caller, and it leaves out:
+//!
+//! - the daemon's lifecycle, the machine's data folder and its project index: `init`, `daemon`, `ui`,
+//!   `mcp stdio`, `admin`, `checkouts`, and `project`, whose list the endpoint answers itself
+//!   (`project_list`), as it does `whoami`;
+//! - what reads a checkout or a file in it: `anchor`, `scope attach-dir`, and the arguments `--path`,
+//!   `--lines`, `--against` and `--side` ([`LEFT_OUT`]);
+//! - `watch`, which never ends by itself;
+//! - of `session`, the hooks' commands (`stop-check`, `stamp`) and the person's view of a session
+//!   (`view`), which a pane reads;
+//! - `principal bind`: taking over a principal that exists already is the thread's own step from its
+//!   shell, or the person's (`fwd admin bind`);
+//! - not offered yet: `memory` and `session fading`.
+//!
+//! No tool takes `--as`: the caller is whom the endpoint admits, the thread that calls the daemon's or the
+//! person signed in to a hosted one. `context` takes `session`, which names whose context is read and not
+//! who reads it, at the daemon's endpoint alone (`super::catalog`).
 
 use clap::{ArgAction, CommandFactory};
 use serde_json::{json, Map, Value};
@@ -87,6 +97,15 @@ pub const OFFERED: &[&str] = &[
     "decision repeal",
     "decision supersede",
     "decision export",
+    "intention create",
+    "intention list",
+    "intention show",
+    "intention respond",
+    "intention reword",
+    "intention fulfil",
+    "intention withdraw",
+    "intention assign",
+    "intention unassign",
     "cite",
     "inbox",
     "inbox pop",
@@ -94,16 +113,50 @@ pub const OFFERED: &[&str] = &[
     "dismiss",
     "context",
     "graph",
+    "search",
+    "capabilities",
 ];
 
-/// The arguments no tool takes: those that read a file in a checkout, which the daemon has none
-/// of, the hook's, and the session of `fwd context`, a call being the calling thread's, and its
-/// deadline, the daemon answering a call itself. Every other argument of an offered command is a
-/// property of its tool.
-const LEFT_OUT: &[&str] = &["path", "lines", "against", "side", "hook_event", "heartbeat", "session", "timeout"];
+/// Which commands an argument is left out of ([`LEFT_OUT`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LeftOutOf {
+    /// Every command that has an argument of this name, for what an argument of that name is.
+    AnyCommand,
+    /// The command of these words alone: another command's argument of the same name is a property
+    /// of its tool.
+    Command(&'static str),
+}
 
-/// The arguments every project tool takes besides its command's, which the CLI takes as global
-/// flags: which project, and the scope the call works in.
+/// The arguments no tool takes, by their names in the grammar: of any command, those that read a file
+/// in a checkout, which the daemon has none of; of `inbox pop`, the name of the hook that prints its
+/// answer; and of `context`, its deadline, the daemon answering a call itself. Nor does a tool take an
+/// argument the CLI hides from its own help. Every other argument of an offered command is a property
+/// of its tool, and a test holds the whole list of what is left out of each.
+const LEFT_OUT: &[(LeftOutOf, &str)] = &[
+    (LeftOutOf::AnyCommand, "path"),
+    (LeftOutOf::AnyCommand, "lines"),
+    (LeftOutOf::AnyCommand, "against"),
+    (LeftOutOf::AnyCommand, "side"),
+    (LeftOutOf::Command("inbox pop"), "hook_event"),
+    (LeftOutOf::Command("context"), "timeout"),
+];
+
+/// Whether the tool of the command `words` leaves out its argument `arg`.
+fn leaves_out(words: &str, arg: &clap::Arg) -> bool {
+    arg.is_hide_set()
+        || LEFT_OUT.iter().any(|(left_out_of, name)| {
+            *name == arg.get_id().as_str()
+                && match left_out_of {
+                    LeftOutOf::AnyCommand => true,
+                    LeftOutOf::Command(one) => *one == words,
+                }
+        })
+}
+
+/// The arguments every project tool takes besides its command's: which project, and the scope the call
+/// works in. The CLI's root declares them for every command, with three that no tool takes: `--as`, since
+/// the caller is whom the endpoint admits; `--format`, since an answer is JSON ([`Spec::argv`] gives it);
+/// and `--no-autostart`, since what answers a call is running.
 pub const PROJECT: &str = "project";
 pub const SCOPE: &str = "scope";
 
@@ -191,7 +244,9 @@ fn spec(root: &clap::Command, words: &'static str) -> Spec {
     let args = cmds.iter().enumerate().flat_map(|(after, c)| c.get_arguments().map(move |a| (after, a)));
     for (after, arg) in args {
         let id = arg.get_id().as_str();
-        if arg.is_global_set() || arg.is_hide_set() || LEFT_OUT.contains(&id) {
+        // What the root declares for every command is no argument of this one: a tool takes `PROJECT` and
+        // `SCOPE` of those, below, and no other. clap gives them to each command as it builds a grammar.
+        if arg.is_global_set() || leaves_out(words, arg) {
             continue;
         }
         // A parent's positional would have to come before the subcommand's word; no offered
@@ -248,15 +303,18 @@ fn spec(root: &clap::Command, words: &'static str) -> Spec {
         if arg.is_required_set() {
             required.push(Value::String(name.clone()));
         }
-        schema_properties.insert(name.clone(), property);
+        let named_before = schema_properties.insert(name.clone(), property);
+        assert!(named_before.is_none(), "`fwd {words}`: two arguments are named `{name}`");
         // Positionals by the order the grammar declares them, which is the order clap reads them
         // in: an unbuilt command numbers none.
         let index = if long.is_some() { 0 } else { properties.iter().filter(|p: &&Property| p.long.is_none()).count() };
         properties.push(Property { name, long, index, shape, after });
     }
     // Said once, in `project_list`'s description, rather than in each of the tools that take them.
-    schema_properties.insert(PROJECT.into(), json!({"type": "string"}));
-    schema_properties.insert(SCOPE.into(), json!({"type": "string"}));
+    for argument in [PROJECT, SCOPE] {
+        let named_before = schema_properties.insert(argument.into(), json!({"type": "string"}));
+        assert!(named_before.is_none(), "`fwd {words}`: an argument of its own is named `{argument}`");
+    }
     required.insert(0, Value::String(PROJECT.into()));
     // The command's short help, its doc comment's first paragraph; a command with none, whose
     // words say what it does (`task start` has a long help alone), takes its long help's first
@@ -398,6 +456,7 @@ fn scalar(name: &str, v: &Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
 
     fn tool(words: &str) -> Spec {
         specs().into_iter().find(|s| s.words == words).expect("offered")
@@ -424,22 +483,127 @@ mod tests {
     fn no_tool_takes_an_actor_or_a_file() {
         for spec in specs() {
             let properties = spec.schema["properties"].as_object().unwrap();
-            for left_out in [
-                "as",
-                "act_as",
-                "format",
-                "no_autostart",
-                "path",
-                "lines",
-                "against",
-                "side",
-                "hook_event",
-                "session",
-                "timeout",
-            ] {
+            for left_out in ["as", "act_as", "format", "no_autostart", "path", "lines", "against", "side"] {
                 assert!(!properties.contains_key(left_out), "{} takes {left_out}", spec.name);
             }
             assert!(properties.contains_key(PROJECT) && properties.contains_key(SCOPE), "{}", spec.name);
+        }
+    }
+
+    /// Whether `spec` has a property of `arg`, an argument that the grammar declares at the tool's word
+    /// `after`: by what the property gives on the command line and where, and not by its name, which an
+    /// argument of another command may have too.
+    fn takes(spec: &Spec, after: usize, arg: &clap::Arg) -> bool {
+        spec.properties.iter().filter(|p| p.after == after).any(|p| match arg.get_long() {
+            Some(long) => p.long.as_deref() == Some(long),
+            None => p.long.is_none() && p.name == arg.get_id().as_str(),
+        })
+    }
+
+    /// Every argument of an offered command that its tool does not take, by the command that declares it,
+    /// so that none is lost unsaid: a new argument that is left out fails here until it is written in the
+    /// table.
+    #[test]
+    fn a_tool_leaves_out_of_its_command_what_the_table_says_and_nothing_else() {
+        const A_FILE_IN_A_CHECKOUT: &[&str] = &["path", "lines", "against", "side"];
+        // The tool's command, the command among its words that declares the arguments, and their ids.
+        let table: BTreeMap<(&str, &str), &[&str]> = BTreeMap::from([
+            (("step add", "step add"), A_FILE_IN_A_CHECKOUT),
+            (("comment", "comment"), A_FILE_IN_A_CHECKOUT),
+            (("ask", "ask"), A_FILE_IN_A_CHECKOUT),
+            // The hook that prints the answer, and a flag the command line hides and refuses.
+            (("inbox pop", "inbox pop"), &["hook_event", "heartbeat"][..]),
+            // A call has no process of its own to end.
+            (("context", "context"), &["timeout"]),
+        ]);
+        let root = crate::Cli::command();
+        for spec in specs() {
+            let words: Vec<&str> = spec.words.split(' ').collect();
+            let mut cmd = &root;
+            for (after, word) in words.iter().enumerate() {
+                cmd = cmd.find_subcommand(word).expect("an offered command");
+                let declared_by = words[..=after].join(" ");
+                let left_out: Vec<&str> = cmd
+                    .get_arguments()
+                    .filter(|arg| !takes(&spec, after, arg))
+                    .map(|arg| arg.get_id().as_str())
+                    .collect();
+                let expected = table.get(&(spec.words, declared_by.as_str())).copied().unwrap_or_default();
+                assert_eq!(left_out, expected, "what the tool of `fwd {}` leaves out of `{declared_by}`", spec.words);
+            }
+            let named: BTreeSet<&str> =
+                spec.properties.iter().map(|p| p.name.as_str()).chain([PROJECT, SCOPE]).collect();
+            let offered: BTreeSet<&str> =
+                spec.schema["properties"].as_object().unwrap().keys().map(String::as_str).collect();
+            assert_eq!(offered, named, "the schema of `{}` offers what a call may give", spec.name);
+        }
+        for (left_out_of, name) in LEFT_OUT {
+            let left_out_somewhere = table.iter().any(|((tool, _), left_out)| {
+                left_out.contains(name)
+                    && match left_out_of {
+                        LeftOutOf::AnyCommand => true,
+                        LeftOutOf::Command(one) => one == tool,
+                    }
+            });
+            assert!(left_out_somewhere, "no tool has `{name}` of {left_out_of:?} to leave out");
+        }
+    }
+
+    /// What the root declares for every command, and whether the tools take it: a new argument of the root's
+    /// fails here until it is decided.
+    #[test]
+    fn of_the_arguments_every_command_has_each_tool_takes_the_project_and_the_scope_alone() {
+        let table = [
+            ("project", true),
+            // What answers a call is running.
+            ("no_autostart", false),
+            // An answer is JSON.
+            ("format", false),
+            // The caller is whom the endpoint admits.
+            ("as", false),
+            ("scope", true),
+        ];
+        // As `Cli` declares them, and as clap gives them to every command of a grammar it has built, where a
+        // tool could take one for its command's own. The `--help` that it gives each too is clap's.
+        let (declared, mut built) = (crate::Cli::command(), crate::Cli::command().disable_help_flag(true));
+        built.build();
+        let of_the_root: Vec<String> =
+            declared.get_arguments().map(|arg| arg.get_long().expect("a flag").replace('-', "_")).collect();
+        assert_eq!(of_the_root, table.map(|(name, _)| name));
+        assert!(declared.get_arguments().all(|arg| arg.is_global_set()), "each is every command's");
+        for root in [declared, built] {
+            for words in OFFERED {
+                let made = spec(&root, words);
+                let offered = made.schema["properties"].as_object().unwrap();
+                for (name, taken) in table {
+                    assert_eq!(offered.contains_key(name), taken, "{words}: {name}");
+                }
+            }
+        }
+    }
+
+    /// What is left out of one command is that command's alone: the grammar has other commands with a
+    /// `--timeout` and a `--session`, and a tool made of either takes it.
+    #[test]
+    fn what_is_left_out_of_one_command_is_a_property_of_another_that_has_it() {
+        let root = crate::Cli::command();
+        for (words, name) in [("watch", "timeout"), ("memory list", "session"), ("context", "session")] {
+            let made = spec(&root, words);
+            assert!(made.schema["properties"].as_object().unwrap().contains_key(name), "{words}: {name}");
+        }
+    }
+
+    /// What the tools of the intentions say of themselves names nothing that a tool does not take: no
+    /// standard input, which a `-` is on the command line alone, where the full help says so.
+    #[test]
+    fn an_intentions_tools_offer_no_standard_input_and_the_command_lines_help_does() {
+        for spec in specs().iter().filter(|spec| spec.words.starts_with("intention ")) {
+            let said = Value::Object(spec.schema.clone()).to_string() + &spec.description;
+            assert!(!said.contains("standard input") && !said.contains("`-`"), "{}: {said}", spec.name);
+        }
+        for words in ["create", "respond", "reword", "fulfil", "withdraw", "unassign"] {
+            let help = long_help(&format!("intention {words}")).expect("offered");
+            assert!(help.contains("from standard input"), "{words}: {help}");
         }
     }
 
@@ -454,6 +618,111 @@ mod tests {
             assert!(spec.description.len() <= TOOL_CHARS + 60, "{}: {}", spec.name, spec.description);
             assert_eq!(spec.description.matches('(').count(), spec.description.matches(')').count(), "{}", spec.name);
         }
+    }
+
+    /// The command of `cli` that `words` name.
+    fn command<'c>(cli: &'c clap::Command, words: &str) -> &'c clap::Command {
+        words.split(' ').fold(cli, |command, word| command.find_subcommand(word).expect("a command"))
+    }
+
+    /// The first paragraph of the help of the commands on memories and of `session fading`, and of each of
+    /// their arguments, holds for a tool as for a command line: what is true of a command line alone stands
+    /// in a later paragraph. And what a tool says of it ends where a sentence does.
+    #[test]
+    fn no_argument_speaks_of_standard_input_or_of_a_leading_hyphen() {
+        let cli = crate::Cli::command();
+        for words in [
+            "memory create",
+            "memory list",
+            "memory show",
+            "memory attach",
+            "memory touch",
+            "memory detach",
+            "session fading",
+        ] {
+            let command = command(&cli, words);
+            let arguments = command.get_arguments().map(|a| (a.get_id().as_str(), a.get_help(), PROPERTY_CHARS));
+            for (of, help, max) in std::iter::once(("the command", command.get_about(), TOOL_CHARS)).chain(arguments) {
+                let help = help.map(|h| h.to_string()).unwrap_or_default();
+                let first = help.split("\n\n").next().unwrap_or_default();
+                let first = first.split_whitespace().collect::<Vec<_>>().join(" ");
+                for of_a_command_line in ["standard input", "`-`", "--from", "come last"] {
+                    assert!(!first.contains(of_a_command_line), "`fwd {words}`, {of}: {first}");
+                }
+                let said = short(help, max);
+                let left_out = first.strip_prefix(&said).expect("the paragraph's start");
+                assert!(["", "."].contains(&left_out) || left_out.starts_with(". "), "`fwd {words}`, {of}: {said}");
+            }
+        }
+    }
+
+    /// A tool says the first paragraph of a help alone, so a sentence moved out of one must stand in the rest:
+    /// those that the commands on memories and `session fading` leave to it, each in the help of the command
+    /// or of the argument it is about.
+    #[test]
+    fn the_full_help_says_what_the_first_paragraphs_leave_to_it() {
+        const FROM_STANDARD_INPUT: &[&str] = &["`-` reads it from standard input."];
+        const IDS_COME_LAST: &[&str] =
+            &["They come last: an id may start with `-`, so every word after the first id is read as another id."];
+        let left_to_it: [(&str, Option<&str>, &[&str]); 12] = [
+            ("memory create", Some("title"), FROM_STANDARD_INPUT),
+            ("memory create", Some("why"), FROM_STANDARD_INPUT),
+            ("memory create", Some("description"), FROM_STANDARD_INPUT),
+            (
+                "memory attach",
+                Some("ids"),
+                &["An id may start with `-`, so every word after the first id is read as another id."],
+            ),
+            ("memory touch", None, &["The memories come last, after --for."]),
+            ("memory touch", Some("occasion"), FROM_STANDARD_INPUT),
+            ("memory touch", Some("ids"), IDS_COME_LAST),
+            (
+                "memory detach",
+                None,
+                &[
+                    "All of them are detached or none, within one project.",
+                    "A person names whom to take them off with --from.",
+                    "The memories come last, after the flags.",
+                ],
+            ),
+            ("memory detach", Some("reason"), FROM_STANDARD_INPUT),
+            ("memory detach", Some("ids"), IDS_COME_LAST),
+            (
+                "session fading",
+                None,
+                &[
+                    "Nothing is hidden or ended for it.",
+                    "The age is some hours more where the last use is a mention, which weighs less than work or a touch and makes no thing stand.",
+                    "With it go the hours of the clock since that use, when the thing was last worked on, touched and mentioned, and how many things of each kind stand, fade and are forgotten.",
+                    "What could not be read is not known, and is counted so.",
+                    "No other command and no page goes by any of it.",
+                    "It writes the active hour that an agent's own run of it opens, where it names no session, and nothing else.",
+                ],
+            ),
+            ("session fading", Some("session"), &["It is named as `fwd session view` takes one."]),
+        ];
+        let cli = crate::Cli::command();
+        for (words, argument, sentences) in left_to_it {
+            let command = command(&cli, words);
+            let full = match argument {
+                None => command.get_long_about(),
+                Some(id) => command.get_arguments().find(|a| a.get_id() == id).expect("its argument").get_long_help(),
+            };
+            let full = full.map(|help| help.to_string()).unwrap_or_default();
+            for sentence in sentences {
+                assert!(full.contains(sentence), "`fwd {words}`, {argument:?}, leaves out {sentence:?}: {full}");
+            }
+        }
+    }
+
+    /// Where no hook runs `fwd context`, its tool's description is all that tells an agent to read what it
+    /// holds as it starts, so it is given whole.
+    #[test]
+    fn the_tool_of_context_says_whole_what_it_gives_and_that_it_is_read_first() {
+        assert_eq!(
+            tool("context").description,
+            "What you hold, in every project: your intentions, the questions, tasks and notifications that wait on you, and your memories. Where no hook runs it for you, call it first, as each chat or context starts"
+        );
     }
 
     #[test]
