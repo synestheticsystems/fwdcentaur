@@ -235,15 +235,15 @@ pub(super) mod tests {
     }
 
     /// The tools on memories and on a session's ages, each as a thread's endpoint marks it and as a person's
-    /// does: what is the caller's own is read there without a principal being made for it.
+    /// does, where a read of what is the caller's own makes no principal. One that is not marked carries no
+    /// annotation at all, so that MCP's defaults hold for it.
     #[test]
     fn the_memory_tools_and_session_fading_are_annotated_by_what_a_call_of_them_makes_at_each_endpoint() {
-        let marks = |endpoint: Endpoint| -> BTreeMap<String, bool> {
-            let tools = catalog(&tools::specs(), endpoint).into_iter();
-            tools.map(|t| (t.name.to_string(), t.annotations.and_then(|a| a.read_only_hint) == Some(true))).collect()
+        let marks = |endpoint: Endpoint| -> BTreeMap<String, Option<ToolAnnotations>> {
+            catalog(&tools::specs(), endpoint).into_iter().map(|t| (t.name.to_string(), t.annotations)).collect()
         };
         let (for_a_thread, for_a_person) = (marks(Endpoint::Daemon), marks(Endpoint::Hosted));
-        for (name, read_only) in [
+        for (name, (marked_for_a_thread, marked_for_a_person)) in [
             ("memory_create", (false, false)),
             ("memory_list", (false, true)),
             ("memory_show", (true, true)),
@@ -252,7 +252,9 @@ pub(super) mod tests {
             ("memory_detach", (false, false)),
             ("session_fading", (false, true)),
         ] {
-            assert_eq!((for_a_thread[name], for_a_person[name]), read_only, "{name}");
+            let annotated = |marked: bool| marked.then(|| ToolAnnotations::new().read_only(true));
+            assert_eq!(for_a_thread[name], annotated(marked_for_a_thread), "{name}, for a thread");
+            assert_eq!(for_a_person[name], annotated(marked_for_a_person), "{name}, for a person");
         }
     }
 

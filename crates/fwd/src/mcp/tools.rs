@@ -641,8 +641,8 @@ mod tests {
     }
 
     /// What the tools of the commands on memories and of `session fading` say of themselves and of each of
-    /// their properties holds for a tool as for a command line: what is true of a command line alone stands
-    /// in a later paragraph of the help. And it ends where a sentence does.
+    /// their properties has in it none of four phrases that are of a command line alone, and is the first
+    /// paragraph of the help, whole or up to where a sentence of it ends.
     #[test]
     fn no_argument_speaks_of_standard_input_or_of_a_leading_hyphen() {
         let cli = crate::Cli::command();

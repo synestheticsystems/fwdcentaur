@@ -342,8 +342,8 @@ mod tests {
         Ok(())
     }
 
-    /// The reads of memories and of a session's ages go by whom the caller's principal is, so they fail for a
-    /// person who has none, and make them none; and the ages of a session the person names are refused.
+    /// The list of memories and the ages of a session fail for a person who has no principal, and make them
+    /// none; and the ages of a session that the person names are refused.
     #[test]
     fn a_person_with_no_principal_is_answered_no_memories_and_no_ages_and_is_made_no_one() -> Result<()> {
         on_a_worker(async {
