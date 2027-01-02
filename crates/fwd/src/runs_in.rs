@@ -19,7 +19,6 @@ use crate::{
 };
 use ankurah::EntityId;
 use anyhow::{bail, Result};
-use fwd_core::daemon;
 use fwd_core::former_ids::FormerIds;
 use fwd_core::model::{RelationKind, RelationView};
 use fwd_core::ops::{self, Kind};
@@ -225,13 +224,13 @@ impl RanIn {
     /// command again, which runs there; when the command ran in another project than the one it
     /// started in, it names that project, and ends saying that any command it suggests is for that
     /// project too and how to run it there, since such a command, run where the caller is, would
-    /// run in the project the caller started in. A lost connection to the daemon (`daemon::Lost`) is left
+    /// run in the project the caller started in. A lost connection to the daemon (`lost_its_daemon`) is left
     /// as it is, with the error it caused as its source, for `main` to end the command with its exit
     /// code at once: the daemon's client attaches it to that error as its context
     /// (`Client::while_connected`), which anyhow's typed check finds and a walk of the error's
     /// sources does not.
     pub(crate) fn failure(&self, error: anyhow::Error) -> anyhow::Error {
-        if error.is::<daemon::Lost>() {
+        if crate::lost_its_daemon(&error) {
             return error;
         }
         let moved = error.chain().find_map(|e| match e.downcast_ref::<ProjectGraphError>() {
@@ -464,6 +463,7 @@ pub(crate) async fn scope_named(graph: &ProjectGraph, typed: &[Typed], scope: &s
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fwd_core::daemon;
 
     /// The refusal `ProjectGraph::get` gives for `record`, a record of alpha read through beta's
     /// graph, as a command's own context wraps it.
@@ -528,5 +528,7 @@ mod tests {
             Some("a read with no daemon connected failed"),
             "the error the loss caused stays its source"
         );
+        let found_by_a_search = ran_in.failure(crate::search::Ended::StartedAgain.into());
+        assert!(crate::lost_its_daemon(&found_by_a_search), "{found_by_a_search:#}");
     }
 }
