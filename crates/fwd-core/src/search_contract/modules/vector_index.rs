@@ -12,7 +12,8 @@
 //! 1. Whatever stands in the place it is given and is no index of its kind is refused and left as it is,
 //!    since the place may be wrong.
 //! 2. So is an index that a newer build laid out: two builds in use on one machine would each empty what
-//!    the other filled.
+//!    the other filled. One whose module keeps nothing from one opening to the next, and has it filled again
+//!    from a table of vectors each time, is emptied all the same, since no build loses anything by it.
 //! 3. One that an older build laid out is emptied, or brought to this build's layout with all it holds. One
 //!    that is brought over is checked before the change is kept, and if the check fails it is left as it was
 //!    and does not open.

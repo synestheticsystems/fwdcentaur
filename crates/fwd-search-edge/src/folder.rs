@@ -1,34 +1,32 @@
 //! The folder that a vector index is kept in: the right to it, whose it is, and what is emptied.
 //!
-//! In it lie a mark of this module's own, which says what the folder is and whose vectors it holds, and in a folder
-//! beneath it the database's store. The lock lies beside the folder and not in it, since the folder is emptied while
-//! the lock is held. It is fwd's own and is taken before the database touches anything: the database reads and
-//! tidies its files before it takes a lock itself, and two processes would then work on one store.
+//! In it lie the database's store, in a folder of its own, and a mark, a file whose name says that the folder is this
+//! module's. No build keeps what an index holds from one opening to the next. So the mark is never read, and a folder that
+//! has one is emptied whoever wrote it: a build that was cut short, or a newer one that lays things out in another way.
+//! Nobody loses anything by it, and nobody else is to keep anything there. A folder that holds something and has no mark is refused before anything in it is changed,
+//! since the caller may have named the wrong place, and nothing that fwd did not write is removed.
 //!
-//! A folder that holds something else, or that a newer build laid out, is refused before anything in it is
-//! changed: the caller may have named the wrong place, and two builds used in turn would each empty what the
-//! other filled.
+//! The lock lies beside the folder and not in it, since the folder is emptied while the lock is held. It is fwd's own and
+//! is taken before the database touches anything: the database reads and tidies its files before it takes a lock itself,
+//! and two processes would then work on one store.
 
-use crate::settings::LINKS;
 use fwd_core::daemon::try_lock;
-use fwd_core::search_contract::modules::embedder::Fingerprint;
 use std::error::Error;
-use std::fs::{self, File};
+use std::fs::{self, DirEntry, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-/// The first line of the mark, by which a folder is this module's.
-const WHAT_IT_IS: &str = "a vector index of fwd-search-edge";
+/// The file by which a folder is this module's. By its name alone the folder is emptied, so it is one that no other
+/// program gives to a file.
+const MARK: &str = "fwd-search-edge.mark";
 
-/// How this build lays a folder out. Another number means that what stands in it cannot be read as it is.
-const LAYOUT: u32 = 1;
-
-const MARK: &str = "mark";
-
-/// The mark while it is written. A folder that holds only this is one whose first opening was cut short.
-const MARK_IN_THE_MAKING: &str = "mark.new";
+/// What the mark says, to a person who finds it.
+const MARK_SAYS: &str = "A vector index of fwd's. This folder is emptied each time it is opened, and filled again.\n";
 
 const STORE: &str = "store";
+
+/// What a folder in this one is called while what it holds is removed.
+const BEING_EMPTIED: &str = "being-emptied";
 
 /// Why a vector index did not open, as a sentence a person can act on.
 #[derive(Debug, thiserror::Error)]
@@ -36,14 +34,6 @@ pub enum OpeningError {
     /// The place may be wrong, so nothing in it was changed.
     #[error("{} holds something else than a vector index of fwd's, and is left as it is", .0.display())]
     NotItsFolder(PathBuf),
-
-    #[error(
-        "the vector index in {} was laid out by a newer build of fwd (layout {layout}, where this build \
-         knows {}), and is left as it is",
-        .folder.display(),
-        LAYOUT
-    )]
-    NewerLayout { folder: PathBuf, layout: u32 },
 
     /// By this process or by another. One that was dropped counts until its last handle is gone.
     #[error("the vector index in {} is open already", .0.display())]
@@ -67,13 +57,18 @@ pub(crate) struct Folder {
 }
 
 impl Folder {
-    /// Takes the right to `folder`, empties it of whatever this module kept there and marks it as one for the
-    /// vectors of `holds`.
-    pub fn emptied_for(folder: &Path, holds: &Fingerprint) -> Result<Folder, OpeningError> {
+    /// Takes the right to `folder`, and has it hold nothing but its mark.
+    pub fn emptied(folder: &Path) -> Result<Folder, OpeningError> {
         let lock = locked(folder)?;
         let taken = Folder { path: folder.to_owned(), _lock: lock };
-        taken.refuse_what_is_not_its_own()?;
-        taken.empty_and_mark(holds).map_err(|cause| failed(folder, "could not be emptied", cause))?;
+        let holds = taken.holds().map_err(|cause| failed(folder, "could not be read", cause))?;
+        if !holds.is_empty() && !holds.iter().any(is_the_mark) {
+            return Err(OpeningError::NotItsFolder(folder.to_owned()));
+        }
+        taken
+            .empty(holds)
+            .and_then(|()| taken.mark())
+            .map_err(|cause| failed(folder, "could not be emptied", cause))?;
         Ok(taken)
     }
 
@@ -87,60 +82,47 @@ impl Folder {
         self.path.join(STORE)
     }
 
-    fn refuse_what_is_not_its_own(&self) -> Result<(), OpeningError> {
-        let could_not_be_read = |cause| failed(&self.path, "could not be read", cause);
-        let entries = match fs::read_dir(&self.path) {
-            Err(cause) if cause.kind() == io::ErrorKind::NotFound => return Ok(()),
-            entries => entries.map_err(could_not_be_read)?,
-        };
-        let names: Vec<_> =
-            entries.map(|entry| Ok(entry?.file_name())).collect::<io::Result<_>>().map_err(could_not_be_read)?;
-        if names.iter().all(|name| name == MARK_IN_THE_MAKING) {
-            return Ok(());
-        }
-        let not_its_own = || OpeningError::NotItsFolder(self.path.clone());
-        if !names.iter().any(|name| name == MARK) {
-            return Err(not_its_own());
-        }
-        // Read as bytes, since a file of another program's by this name need not be text.
-        let mark = fs::read(self.path.join(MARK)).map_err(could_not_be_read)?;
-        match layout_of(&String::from_utf8_lossy(&mark)).ok_or_else(not_its_own)? {
-            layout if layout > LAYOUT => Err(OpeningError::NewerLayout { folder: self.path.clone(), layout }),
-            _ => Ok(()),
+    fn holds(&self) -> io::Result<Vec<DirEntry>> {
+        match fs::read_dir(&self.path) {
+            Err(cause) if cause.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            entries => entries?.collect(),
         }
     }
 
-    fn empty_and_mark(&self, holds: &Fingerprint) -> io::Result<()> {
-        match fs::remove_dir_all(self.of_the_store()) {
-            Err(cause) if cause.kind() != io::ErrorKind::NotFound => return Err(cause),
-            _ => {}
+    /// Removes all that the folder `holds` but for its mark, by which the next opening goes on where this one is cut
+    /// short.
+    ///
+    /// A folder in it gets another name before anything in that is removed. So the first step is one that is done or
+    /// not, and where this process has no right to change the folder, all of it stays.
+    fn empty(&self, mut holds: Vec<DirEntry>) -> io::Result<()> {
+        // One that an earlier opening left goes first, since its name is needed.
+        holds.sort_by_key(|entry| entry.file_name() != BEING_EMPTIED);
+        let being_emptied = self.path.join(BEING_EMPTIED);
+        for entry in holds.into_iter().filter(|entry| !is_the_mark(entry)) {
+            if !entry.file_type()?.is_dir() {
+                fs::remove_file(entry.path())?;
+                continue;
+            }
+            if entry.file_name() != BEING_EMPTIED {
+                fs::rename(entry.path(), &being_emptied)?;
+            }
+            fs::remove_dir_all(&being_emptied)?;
         }
+        Ok(())
+    }
+
+    /// The mark is on the disk before anything else is written here. Without it the next opening would refuse the
+    /// folder.
+    fn mark(&self) -> io::Result<()> {
         fs::create_dir_all(&self.path)?;
-        // Written beside the mark and then renamed, so that the mark is there whole or not at all: by half of one
-        // the next opening would refuse the folder as another's.
-        let in_the_making = self.path.join(MARK_IN_THE_MAKING);
-        let mut file = File::create(&in_the_making)?;
-        file.write_all(mark_for(holds).as_bytes())?;
-        file.sync_all()?;
-        fs::rename(in_the_making, self.path.join(MARK))
+        let mut mark = File::create(self.path.join(MARK))?;
+        mark.write_all(MARK_SAYS.as_bytes())?;
+        mark.sync_all()
     }
 }
 
-/// What a mark says: what the folder is, how it is laid out, how many links its graph has and whose vectors it
-/// holds. The first two lines are the same in every layout, so that any build can read them.
-fn mark_for(holds: &Fingerprint) -> String {
-    let Fingerprint { model, revision, numbers, recipe } = holds;
-    format!(
-        "{WHAT_IT_IS}\nlayout {LAYOUT}\nlinks {LINKS}\n\
-         model {model}\nrevision {revision}\nnumbers {numbers}\nrecipe {recipe}\n"
-    )
-}
-
-/// The layout that a mark names, and none where it is no mark of this module's.
-fn layout_of(mark: &str) -> Option<u32> {
-    let mut lines = mark.lines();
-    lines.next().filter(|first| *first == WHAT_IT_IS)?;
-    lines.next()?.strip_prefix("layout ")?.parse().ok()
+fn is_the_mark(entry: &DirEntry) -> bool {
+    entry.file_name() == MARK && entry.file_type().is_ok_and(|entry| entry.is_file())
 }
 
 /// Takes the lock of `folder`, `<folder>.lock` beside it.
@@ -166,24 +148,13 @@ fn failed(folder: &Path, could_not: &str, cause: impl Into<Box<dyn Error + Send 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::made_up::everything_in;
     use std::collections::BTreeMap;
 
-    fn holds() -> Fingerprint {
-        Fingerprint::of_model("made-up", "1", 8)
-    }
-
-    /// Every file in `folder`, by its path, with what it holds.
-    fn everything_in(folder: &Path) -> io::Result<BTreeMap<PathBuf, Vec<u8>>> {
-        let mut files = BTreeMap::new();
-        for entry in fs::read_dir(folder)? {
-            let path = entry?.path();
-            if path.is_dir() {
-                files.extend(everything_in(&path)?);
-            } else {
-                files.insert(path.clone(), fs::read(path)?);
-            }
-        }
-        Ok(files)
+    /// Whether a folder holds its mark and nothing else, not even an empty folder.
+    fn is_marked_and_empty(folder: &Path) -> io::Result<bool> {
+        let mark = BTreeMap::from([(folder.join(MARK), MARK_SAYS.as_bytes().to_owned())]);
+        Ok(everything_in(folder)? == mark && fs::read_dir(folder)?.count() == 1)
     }
 
     #[test]
@@ -192,58 +163,67 @@ mod tests {
         let empty = place.path().join("empty");
         fs::create_dir(&empty)?;
         for path in [empty, place.path().join("not/there/yet")] {
-            let folder = Folder::emptied_for(&path, &holds())?;
-            assert_eq!(fs::read_to_string(path.join(MARK))?, mark_for(&holds()));
+            let folder = Folder::emptied(&path)?;
+            assert!(is_marked_and_empty(&path)?);
             assert_eq!(folder.path(), path);
-            assert!(!folder.of_the_store().exists(), "the database makes its folder itself");
         }
         Ok(())
     }
 
     #[test]
-    fn a_folder_of_its_own_is_emptied_of_its_store_and_marked_anew() -> Result<(), Box<dyn Error>> {
+    fn a_folder_with_its_mark_is_emptied_of_all_else_whatever_the_mark_says() -> Result<(), Box<dyn Error>> {
+        let cut_short = &MARK_SAYS.as_bytes()[..10];
+        for mark in [MARK_SAYS.as_bytes(), cut_short, b"", &[0xff, 0xfe, 0x00], b"layout 2\nsomething new\n"] {
+            let place = tempfile::tempdir()?;
+            let path = place.path().join("index");
+            drop(Folder::emptied(&path)?);
+            fs::write(path.join(MARK), mark)?;
+            // The store, what an opening that was cut short left, and what only a newer build would know.
+            for folder in [STORE, BEING_EMPTIED, "newer"] {
+                fs::create_dir_all(path.join(folder).join("deeper"))?;
+                fs::write(path.join(folder).join("deeper/a file"), "of an earlier run")?;
+            }
+            fs::write(path.join("another file"), "of a newer build")?;
+            Folder::emptied(&path)?;
+            assert!(is_marked_and_empty(&path)?, "{:?}", everything_in(&path)?);
+        }
+        Ok(())
+    }
+
+    /// Whoever keeps the index on another disk may have put a link in its place.
+    #[cfg(unix)]
+    #[test]
+    fn of_a_link_in_its_folder_the_link_is_removed_and_not_what_it_leads_to() -> Result<(), Box<dyn Error>> {
         let place = tempfile::tempdir()?;
-        let path = place.path().join("index");
-        let folder = Folder::emptied_for(&path, &Fingerprint::of_model("another", "7", 8))?;
-        fs::create_dir(folder.of_the_store())?;
-        fs::write(folder.of_the_store().join("a file"), "of the database")?;
-        drop(folder);
-        Folder::emptied_for(&path, &holds())?;
-        assert_eq!(everything_in(&path)?, BTreeMap::from([(path.join(MARK), mark_for(&holds()).into_bytes())]));
+        let (path, theirs) = (place.path().join("index"), place.path().join("theirs"));
+        fs::create_dir(&theirs)?;
+        fs::write(theirs.join("a file"), "kept")?;
+        drop(Folder::emptied(&path)?);
+        std::os::unix::fs::symlink(&theirs, path.join(STORE))?;
+        Folder::emptied(&path)?;
+        assert!(is_marked_and_empty(&path)?);
+        assert_eq!(fs::read_to_string(theirs.join("a file"))?, "kept");
         Ok(())
     }
 
     #[test]
-    fn a_folder_whose_first_opening_was_cut_short_before_it_was_marked_is_taken() -> Result<(), Box<dyn Error>> {
-        let place = tempfile::tempdir()?;
-        let path = place.path().join("index");
-        fs::create_dir(&path)?;
-        fs::write(path.join(MARK_IN_THE_MAKING), "a vector in")?;
-        Folder::emptied_for(&path, &holds())?;
-        assert_eq!(fs::read_to_string(path.join(MARK))?, mark_for(&holds()));
-        Ok(())
-    }
-
-    #[test]
-    fn a_folder_of_another_program_is_refused_and_no_file_in_it_changes() -> Result<(), Box<dyn Error>> {
-        let marks: [Option<&[u8]>; 5] = [
-            None,
-            Some(b"another program's mark\nlayout 1\n"),
-            Some(b"a vector index of fwd-search-edge\n"),
-            Some(b"a vector index of fwd-search-edge\nlayout one\n"),
-            Some(&[0xff, 0xfe, 0x00]),
+    fn a_folder_that_holds_something_and_has_no_mark_is_refused_and_every_byte_stays() -> Result<(), Box<dyn Error>> {
+        type Puts = fn(&Path) -> io::Result<()>;
+        let held: [Puts; 4] = [
+            |folder| fs::write(folder.join("a file"), "kept"),
+            // What an opening that went on would empty.
+            |folder| fs::create_dir(folder.join(STORE)).and_then(|()| fs::write(folder.join("store/theirs"), "kept")),
+            |folder| fs::write(folder.join("mark"), MARK_SAYS),
+            // No file, and so not the mark.
+            |folder| fs::create_dir(folder.join(MARK)).and_then(|()| fs::write(folder.join(MARK).join("a"), "kept")),
         ];
-        for mark in marks {
+        for put in held {
             let place = tempfile::tempdir()?;
             let folder = place.path().join("folder");
-            // What an opening that went on would empty.
-            fs::create_dir_all(folder.join(STORE))?;
-            fs::write(folder.join(STORE).join("theirs"), "kept")?;
-            if let Some(mark) = mark {
-                fs::write(folder.join(MARK), mark)?;
-            }
+            fs::create_dir(&folder)?;
+            put(&folder)?;
             let before = everything_in(&folder)?;
-            let refused = Folder::emptied_for(&folder, &holds());
+            let refused = Folder::emptied(&folder);
             assert!(matches!(&refused, Err(OpeningError::NotItsFolder(path)) if *path == folder), "{refused:?}");
             assert_eq!(everything_in(&folder)?, before);
         }
@@ -251,36 +231,18 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_of_a_newer_layout_is_refused_and_no_file_in_it_changes() -> Result<(), Box<dyn Error>> {
-        let place = tempfile::tempdir()?;
-        let folder = place.path().join("folder");
-        fs::create_dir_all(folder.join(STORE))?;
-        fs::write(folder.join(STORE).join("newer"), "kept")?;
-        // Of what follows the layout this build knows nothing.
-        fs::write(folder.join(MARK), format!("{WHAT_IT_IS}\nlayout {}\nsomething new\n", LAYOUT + 1))?;
-        let before = everything_in(&folder)?;
-        let refused = Folder::emptied_for(&folder, &holds());
-        assert!(
-            matches!(refused, Err(OpeningError::NewerLayout { layout, .. }) if layout == LAYOUT + 1),
-            "{refused:?}"
-        );
-        assert_eq!(everything_in(&folder)?, before);
-        Ok(())
-    }
-
-    #[test]
     fn a_folder_is_taken_once_at_a_time_and_a_refusal_leaves_it_as_it_is() -> Result<(), Box<dyn Error>> {
         let place = tempfile::tempdir()?;
         let path = place.path().join("index");
-        let first = Folder::emptied_for(&path, &holds())?;
+        let first = Folder::emptied(&path)?;
         fs::create_dir(first.of_the_store())?;
         fs::write(first.of_the_store().join("a file"), "in use")?;
         let before = everything_in(&path)?;
-        let refused = Folder::emptied_for(&path, &Fingerprint::of_model("another", "7", 8));
+        let refused = Folder::emptied(&path);
         assert!(matches!(refused, Err(OpeningError::OpenElsewhere(_))), "{refused:?}");
         assert_eq!(everything_in(&path)?, before);
         drop(first);
-        Folder::emptied_for(&path, &holds())?;
+        Folder::emptied(&path)?;
         Ok(())
     }
 }

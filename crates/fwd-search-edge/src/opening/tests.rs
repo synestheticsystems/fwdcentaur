@@ -37,6 +37,23 @@ fn a_folder_opens_again_when_both_handles_are_gone_and_not_before() -> Result<()
     Ok(())
 }
 
+/// Whatever an earlier run or another build left there, by the mark alone.
+#[test]
+fn a_folder_with_the_mark_opens_empty_though_the_mark_does_not_read_or_is_a_newer_builds() -> Result<(), Box<dyn Error>>
+{
+    for mark in [&b"A vec"[..], &[0xff, 0xfe, 0x00], b"layout 2\nsomething new\n"] {
+        let folder = MadeUpFolder::new()?;
+        opened_in(folder.path())?.filled.put(&tasks(0..3))?;
+        std::fs::write(folder.path().join("fwd-search-edge.mark"), mark)?;
+        std::fs::write(folder.path().join("something-new"), "of a newer build")?;
+        let mut opened = opened_in(folder.path())?;
+        assert_eq!(opened.filled.held()?, []);
+        opened.filled.put(&tasks(0..1))?;
+        assert!(!folder.path().join("something-new").exists());
+    }
+    Ok(())
+}
+
 /// Whoever opened a folder whose store is still being closed would work on its files beside it.
 #[cfg(debug_assertions)]
 #[test]

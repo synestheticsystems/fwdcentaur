@@ -19,12 +19,14 @@ pub struct Opened {
     pub asked: AskedIndex,
 }
 
-/// Opens `folder` to hold the vectors of `holds`, and empties it first of whatever this module kept there.
+/// Opens `folder` to hold the vectors of `holds`, and empties it first. What an index holds is never kept from one opening
+/// to the next, by any build, so whoever opens it fills it again.
 ///
-/// A folder that is not there is made. One that holds anything else, or that a newer build laid out, is refused and
-/// left as it is, and so is one that is open already, in this process or in another.
+/// A folder that is not there is made. One that has this module's mark is emptied of everything, also where the mark does
+/// not read and also where a newer build laid the folder out. One that holds something and has no mark is refused and left
+/// as it is, and so is one that is open already, in this process or in another.
 pub fn open_anew(folder: &Path, holds: &Fingerprint) -> Result<Opened, OpeningError> {
-    let folder = Folder::emptied_for(folder, holds)?;
+    let folder = Folder::emptied(folder)?;
     let store = Store::make(folder.path(), &folder.of_the_store(), holds.numbers)
         .map_err(|fault| OpeningError::Failed { what: fault.what(), cause: fault.into() })?;
     let index = Arc::new(VectorIndex::new(store, holds.clone(), folder));

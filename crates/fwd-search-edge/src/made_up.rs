@@ -9,6 +9,8 @@ use fwd_core::search_contract::modules::vector::Vector;
 #[cfg(debug_assertions)]
 use fwd_core::search_contract::modules::vector_index::VectorIndexError;
 use fwd_core::search_contract::modules::vector_index::{RecordVector, VectorFacts};
+use std::collections::BTreeMap;
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 #[cfg(debug_assertions)]
@@ -46,6 +48,20 @@ impl MadeUpFolder {
     pub fn path(&self) -> &Path {
         &self.path
     }
+}
+
+/// Every file in `folder`, by its path, with what it holds.
+pub(crate) fn everything_in(folder: &Path) -> io::Result<BTreeMap<PathBuf, Vec<u8>>> {
+    let mut files = BTreeMap::new();
+    for entry in fs::read_dir(folder)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            files.extend(everything_in(&path)?);
+        } else {
+            files.insert(path.clone(), fs::read(path)?);
+        }
+    }
+    Ok(files)
 }
 
 /// Whether a call came to the error that a test staged in the database.

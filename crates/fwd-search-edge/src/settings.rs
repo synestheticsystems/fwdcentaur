@@ -11,7 +11,7 @@ use qdrant_edge::{
 
 /// How many near vectors each is linked to. With fewer a walk misses more of the nearest, and with more it
 /// compares more at each step.
-pub(crate) const LINKS: usize = 16;
+const LINKS: usize = 16;
 
 /// How many of the best finds the walk keeps in hand that looks for a new vector's neighbours.
 const WIDTH_WHILE_BUILDING: usize = 100;
