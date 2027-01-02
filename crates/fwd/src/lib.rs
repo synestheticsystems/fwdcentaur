@@ -3128,7 +3128,7 @@ fn capabilities() -> Value {
     json!({
         "protocol": 0,
         "build": BUILD,
-        "features": ["project", "checkouts", "daemon", "tasks", "relations", "scopes", "messages", "inbox", "watch", "hooks", "ui", "decisions", "steps", "assignees", "mentions", "labels", "roles", "principals", "memories"],
+        "features": ["project", "checkouts", "daemon", "tasks", "relations", "scopes", "messages", "inbox", "watch", "hooks", "ui", "decisions", "steps", "assignees", "mentions", "labels", "roles", "principals", "memories", "intentions"],
         "relation_kinds": ["depends_on","subtask_of","motivated_by","discovered_from","relates_to","supersedes","duplicates","anchored_at","worked_in","concerns","cites","step_of","mention","attached_to","touched_by"],
         "task_statuses": TaskStatus::all().map(|status| status.to_string()).collect::<Vec<_>>(),
         "decision_statuses": ["proposed","accepted","rejected","superseded","repealed"],
