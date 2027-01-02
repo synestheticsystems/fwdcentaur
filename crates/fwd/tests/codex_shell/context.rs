@@ -76,10 +76,10 @@ fn a_thread_bound_nowhere_is_told_the_command_that_names_it() -> Result<()> {
 
 /// How an agent is told that it names itself in the project its command runs in, whose flag is `flag`, or
 /// where it runs in none, in one it chooses: an agent of Claude Code's (`claude`), and a thread.
-fn names_itself(claude: bool, flag: Option<&str>) -> String {
+fn naming_itself(claude: bool, flag: Option<&str>) -> String {
     let add = format!("`fwd {}principal add <name>", flag.unwrap_or("--project <project> "));
     match (claude, flag) {
-        (true, None) => format!("in a project where you have none, {}", names_itself(true, Some("--project <project> "))),
+        (true, None) => format!("in a project where you have none, {}", naming_itself(true, Some("--project <project> "))),
         (true, Some(_)) => format!("name yourself with {add} --role <role>`, or {add} --succeeds <old name>` when this session carries on another's work"),
         (false, _) => {
             let place = if flag.is_none() { " in a project where you have none" } else { "" };
@@ -103,7 +103,7 @@ fn a_thread_and_a_claude_code_agent_whose_principal_retired_are_told_how_it_come
         let back = |flag: &str| {
             format!("@{name} in alpha is retired, and comes back with `fwd {flag}principal add {name} --role implementer`, run as it")
         };
-        let (elsewhere, itself) = (back("--project 'alpha' "), |flag| names_itself(env == STAMP, flag));
+        let (elsewhere, itself) = (back("--project 'alpha' "), |flag| naming_itself(env == STAMP, flag));
         for (dir, options, between, fix) in [
             (s.alpha.as_path(), &[][..], ": ", back("")),
             (s.beta.as_path(), &["--project", "alpha"][..], ": ", elsewhere.clone()),
@@ -224,11 +224,11 @@ fn a_thread_bound_under_another_session_is_told_so_from_any_project() -> Result<
     };
     let (nothing, elsewhere) = ("fwd: nothing to show: ", split("in project alpha, ", "--project 'alpha' "));
     assert_eq!(s.context(&s.alpha, &now, &[])?, format!("{nothing}{}{A_PERSON}", split("", "")));
-    let nowhere = format!("{nothing}{elsewhere}; {}{A_PERSON}", names_itself(false, None));
+    let nowhere = format!("{nothing}{elsewhere}; {}{A_PERSON}", naming_itself(false, None));
     assert_eq!(s.context(s.dir.path(), &now, &[])?, nowhere);
     let said = s.context(&s.beta, &now, &[])?;
     let nobody = format!("no principal at work is bound to the agent {} in any project", subject(OTHER, SPAWNED));
-    assert_eq!(said, format!("{nothing}{nobody}; {}; {elsewhere}{A_PERSON}", names_itself(false, Some(""))));
+    assert_eq!(said, format!("{nothing}{nobody}; {}; {elsewhere}{A_PERSON}", naming_itself(false, Some(""))));
     s.types(&s.beta, &now, &filled(printed(&said, "fwd principal add")?, "impl-beta", "implementer"))?;
     assert_eq!(s.whoami(&s.beta, &now)?.0, "impl-beta");
     s.types(&s.beta, &[], printed(&said, "principal retire")?)?;

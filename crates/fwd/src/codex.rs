@@ -28,20 +28,16 @@ pub const A_THREADS_SUBJECT: &str = "a Codex thread's subject, `codex:<session i
 /// retired the old one, by a command that has `project_flag` in it where it needs the project named,
 /// `then` is what the thread does, at the door it came through, to have one under this session.
 pub fn refuse_split(principals: &[PrincipalView], thread: &Agent, project_flag: &str, then: &str) -> Result<()> {
-    match split_refusal(principals, thread, project_flag, then)? {
+    match why_split(principals, thread, project_flag, then)? {
         Some(why) => bail!(why),
         None => Ok(()),
     }
 }
 
-/// What [`refuse_split`] refuses `thread` with: none where nobody at work is bound to its id under another
-/// session.
-fn split_refusal(
-    principals: &[PrincipalView],
-    thread: &Agent,
-    project_flag: &str,
-    then: &str,
-) -> Result<Option<String>> {
+/// What keeps `thread` from a principal while one at work is bound to its id under another session, and what
+/// lets it have one, `then` being what the thread does last ([`refuse_split`]): none where there is no such
+/// other.
+fn why_split(principals: &[PrincipalView], thread: &Agent, project_flag: &str, then: &str) -> Result<Option<String>> {
     let Some((p, bound)) = bound_elsewhere(principals, thread) else { return Ok(None) };
     let handle = p.handle()?;
     Ok(Some(format!(

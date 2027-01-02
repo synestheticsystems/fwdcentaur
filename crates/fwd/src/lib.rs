@@ -3679,7 +3679,10 @@ pub(crate) async fn refuse_by_identity(app: &App, command: &Command, writes: boo
         return Ok(());
     }
     let way_back = match &app.codex_thread {
-        Some(thread) => codex::shell::principals::way_back(app, thread, &p, command).await?,
+        Some(thread) => {
+            codex::shell::principals::refuse_own_while_split(app, thread, &p, command).await?;
+            codex::shell::principals::way_back(app, thread, &p, command).await?
+        }
         None => WayBack { named: app.typed_as.is_some(), ..WayBack::default() },
     };
     refuse_retired(app.graph(), &p, way_back).await

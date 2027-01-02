@@ -7,7 +7,7 @@
 //! the thread's shell from the thread. So [`A_PERSON_HERE`], the person's way, ends each refusal of one that
 //! tells the thread what to do about its own principal:
 //! - to name itself ([`unnamed`]) or to bring its own back ([`way_back`]), and what keeps it from either
-//!   while its id is bound under another session ([`split`]);
+//!   while its id is bound under another session ([`why_split_here`]);
 //! - that its `principal add` asks for a second name, or for a person's ([`refuse_add`]);
 //! - that its `principal add` asks for the name of an agent that nobody is bound to, which it may take over
 //!   (`carried_agent::with_its_bind_here`).
@@ -17,7 +17,7 @@
 //! is no person's way there; of any command while two at work are bound to the thread, which gives `--as`
 //! itself ([`RETIRES_ONE_BY_ITSELF`]); nor on what the core refuses any agent, such as a second lead.
 
-use crate::codex::split_refusal;
+use crate::codex::why_split;
 use crate::retired::{come_back_command, unless_its_role_is_held, WayBack};
 use crate::{App, Command, PrincipalCommand};
 use anyhow::{bail, Result};
@@ -36,8 +36,8 @@ fn comes_back(own: &PrincipalView, project_flag: &str) -> Result<String> {
     Ok(format!("is retired, and {command} brings it back{unless}"))
 }
 
-/// How a thread nobody is bound to names itself.
-pub(super) fn names_itself(project_flag: &str) -> String {
+/// The command by which a thread nobody is bound to names itself, and what name it takes.
+pub(super) fn naming_command(project_flag: &str) -> String {
     format!(
         "`fwd {project_flag}principal add <name> --role {}`, with a name no other principal of this project has",
         ops::ROLE_WORDS
@@ -45,53 +45,75 @@ pub(super) fn names_itself(project_flag: &str) -> String {
 }
 
 /// What keeps `thread` from a principal of `principals`, those of a project, while another at work there is
-/// bound to its id under another session, and `own`, the one bound to the thread, is none or retired: none
-/// where there is no such other. Once a person has retired that one, the thread names itself, or brings its
-/// own back.
-pub(super) fn split_steps(
+/// bound to its id under another session ([`why_split`]), and `own`, the one bound to the thread, is none or
+/// retired, with what the thread does in its shell then: none where there is no such other. Once a person has
+/// retired that one, the thread names itself, or brings its own back.
+pub(super) fn why_split_here(
     thread: &Agent,
     principals: &[PrincipalView],
     own: Option<&PrincipalView>,
     project_flag: &str,
 ) -> Result<Option<String>> {
     let then = match own {
-        None => format!("names itself, {}", names_itself(project_flag)),
+        None => format!("names itself, {}", naming_command(project_flag)),
         Some(own) => {
             let unless = unless_its_role_is_held(own);
             format!("brings its own, @{}, back with {}{unless}", own.handle()?, come_back_command(own, project_flag)?)
         }
     };
-    split_refusal(principals, thread, project_flag, &then)
+    why_split(principals, thread, project_flag, &then)
 }
 
-/// The refusal of a command that `thread` would run as itself, where [`split_steps`] gives what keeps it
-/// from a principal.
-fn split(
+/// Refuses a command that `thread` runs as itself with [`why_split_here`], where that keeps it from a
+/// principal.
+fn refuse_split_here(
     thread: &Agent,
     principals: &[PrincipalView],
     own: Option<&PrincipalView>,
     project_flag: &str,
-) -> Result<Option<String>> {
-    Ok(split_steps(thread, principals, own, project_flag)?.map(|why| format!("{why}{A_PERSON_HERE}")))
+) -> Result<()> {
+    match why_split_here(thread, principals, own, project_flag)? {
+        Some(why) => bail!("{why}{A_PERSON_HERE}"),
+        None => Ok(()),
+    }
 }
 
 /// What `thread`, which no principal of the project is bound to, is told where a command of its own writes,
 /// or reads its own inbox or tasks.
 pub(crate) async fn unnamed(app: &App, thread: &Agent) -> Result<String> {
     let (principals, flag) = (ops::principals(app.graph()).await?, &app.project_flag_if_needed);
-    if let Some(why) = split(thread, &principals, None, flag)? {
-        return Ok(why);
+    if let Some(why) = why_split_here(thread, &principals, None, flag)? {
+        return Ok(format!("{why}{A_PERSON_HERE}"));
     }
-    let way = format!("name yourself and select your role, {}{A_PERSON_HERE}", names_itself(flag));
+    let way = format!("name yourself and select your role, {}{A_PERSON_HERE}", naming_command(flag));
     Ok(subject::unnamed(&thread.to_string(), Some(way)))
+}
+
+/// Whether `command`, typed in a thread's shell, is the thread's own: one given no name to act as, but for
+/// `principal bind`, which carries the thread with a name or without.
+fn is_the_threads_own(app: &App, command: &Command) -> bool {
+    app.subject.is_some() && !matches!(command, Command::Principal { command: PrincipalCommand::Bind { .. } })
+}
+
+/// Refuses `command`, a write by `own`, the retired principal of `thread`, while another at work is bound to
+/// the thread's id under another session, where the command is the thread's own: `own` does not come back by
+/// the command such a one is given ([`way_back`]) until a person has retired that other.
+pub(crate) async fn refuse_own_while_split(
+    app: &App,
+    thread: &Agent,
+    own: &PrincipalView,
+    command: &Command,
+) -> Result<()> {
+    if !is_the_threads_own(app, command) {
+        return Ok(());
+    }
+    refuse_split_here(thread, &ops::principals(app.graph()).await?, Some(own), &app.project_flag_if_needed)
 }
 
 /// What the refusal of a write by `own`, a retired principal, says of its way back where `command`, typed
 /// in the shell of `thread`, is refused. One given a name to act as is given a command that names `own` by
-/// `--as`, since a name in the thread's FWD_AS would make it another's, and so is `principal bind`, which
-/// carries the thread with a name or without. Any other is the thread's own, and is given its own: `own`
-/// does not come back by it while another at work is bound to the thread's id under another session, and
-/// the command is refused with that.
+/// `--as`, since a name in the thread's FWD_AS would make it another's, and so is `principal bind`. Any
+/// other is the thread's own, and is given its own.
 pub(crate) async fn way_back<'a>(
     app: &'a App,
     thread: &Agent,
@@ -99,13 +121,9 @@ pub(crate) async fn way_back<'a>(
     command: &Command,
 ) -> Result<WayBack<'a>> {
     let project_flag = &app.project_flag_if_needed;
-    let binds = matches!(command, Command::Principal { command: PrincipalCommand::Bind { .. } });
-    if binds || app.subject.is_none() {
+    if !is_the_threads_own(app, command) {
         let harness_adds = held_still(app, thread, command).await?;
         return Ok(WayBack { named: true, project_flag, harness_adds });
-    }
-    if let Some(why) = split(thread, &ops::principals(app.graph()).await?, Some(own), project_flag)? {
-        bail!(why);
     }
     let unless = match unless_its_role_is_held(own) {
         "" => String::new(),
@@ -137,15 +155,13 @@ pub(super) async fn refuse_add(
 ) -> Result<()> {
     let at_work = own.map(|own| own.active()).transpose()?.unwrap_or(false);
     if !at_work {
-        if let Some(why) = split(thread, principals, own, project_flag)? {
-            bail!(why);
-        }
+        refuse_split_here(thread, principals, own, project_flag)?;
     }
     let name = naming::bare(adds.name);
     let named = naming::principal_named(graph, name, None).await?;
     if let Some(person) = named.as_ref().filter(|p| p.kind().is_ok_and(|kind| kind == PrincipalKind::Human)) {
         let way = match own {
-            None => format!(", and a thread names itself, {}", names_itself(project_flag)),
+            None => format!(", and a thread names itself, {}", naming_command(project_flag)),
             Some(own) if !at_work => {
                 format!("; @{}, bound to this thread, {}", own.handle()?, comes_back(own, project_flag)?)
             }

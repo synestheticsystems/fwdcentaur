@@ -2,8 +2,8 @@
 //! project: how it names itself, how its own principal comes back in a project where that one has retired,
 //! and what keeps it from a principal in one where its id is bound under another session.
 
-use super::principals::{names_itself, split_steps, A_PERSON_HERE};
-use crate::agent_context::none_at_work::{HeldBack, InProject, Told};
+use super::principals::{naming_command, why_split_here, A_PERSON_HERE};
+use crate::agent_context::none_at_work::{HeldBack, InProject, NothingToShow};
 use anyhow::Result;
 use fwd_core::subject::{self, Agent};
 
@@ -11,11 +11,11 @@ use fwd_core::subject::{self, Agent};
 /// Of the projects its command does not run in, one in which its id is bound to a principal at work under
 /// another session comes first, since what the thread did before is there. Where the command runs in no
 /// project, the command that names the thread leaves the project to it.
-pub(crate) fn told(thread: &Agent, projects: &[InProject]) -> Result<Told> {
+pub(crate) fn told(thread: &Agent, projects: &[InProject]) -> Result<NothingToShow> {
     let mut held = Vec::new();
     for project in projects {
         let own = project.retired.as_ref().map(|retired| &retired.principal);
-        if let Some(why) = split_steps(thread, &project.principals, own, &project.project_flag)? {
+        if let Some(why) = why_split_here(thread, &project.principals, own, &project.project_flag)? {
             let words = match project.project_flag.as_str() {
                 "" => why,
                 _ => format!("in project {}, {why}", project.name),
@@ -28,17 +28,17 @@ pub(crate) fn told(thread: &Agent, projects: &[InProject]) -> Result<Told> {
     held.sort_by_key(|held| (!held.here, !held.names_the_agent));
     let subject = thread.to_string();
     let itself = match projects.iter().find(|project| project.here) {
-        Some(here) => format!("name yourself and select your role, {}", names_itself(&here.project_flag)),
+        Some(here) => format!("name yourself and select your role, {}", naming_command(&here.project_flag)),
         None => {
             let project = if held.is_empty() { "the project you work in" } else { "a project where you have none" };
-            format!("name yourself and select your role in {project}, {}", names_itself("--project <project> "))
+            format!("name yourself and select your role in {project}, {}", naming_command("--project <project> "))
         }
     };
     let mut told = if held.is_empty() {
         let line = format!("no principal is bound to {} in any project; {itself}", subject::words(&subject));
-        Told { line, fix: itself }
+        NothingToShow { line, fix: itself }
     } else {
-        Told::of_held(&subject, projects, &held, itself)
+        NothingToShow::where_held_back(&subject, projects, &held, itself)
     };
     told.line.push_str(A_PERSON_HERE);
     told.fix.push_str(A_PERSON_HERE);

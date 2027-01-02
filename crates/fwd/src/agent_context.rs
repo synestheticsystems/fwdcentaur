@@ -40,7 +40,7 @@ use fwd_core::session_view::COMES_TO_BE_BOUND;
 use fwd_core::subject::{self, Agent, SessionName};
 use fwd_core::working_set::{self, Addressee, Asking, Extent, Holder, Holding, Record, RecordKind, SectionKind};
 use memories::{Memories, MemoriesNotRead};
-use none_at_work::{HeldBack, InProject, Told};
+use none_at_work::{HeldBack, InProject, NothingToShow};
 use own_thread::{NamedOwnThread, OwnThread};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -134,8 +134,8 @@ enum WayIn {
     /// It is the own thread of a session the command names, and every principal bound to it has
     /// retired: it comes back as one of those ([`COMES_BACK`]).
     ComeBack,
-    /// It is told what was worded for it ([`Held::none_at_work`]).
-    AsTold(Told),
+    /// It is told what was worded for it ([`Held::nothing_to_show`]).
+    AsTold(NothingToShow),
 }
 
 /// `fwd context` for the agent `context_of` names. It runs from any directory, joining the daemon
@@ -209,7 +209,8 @@ pub(crate) async fn for_agent(
                 }
                 if held.holdings.is_empty() && !silent_where_unbound {
                     let origin = origin.as_ref();
-                    held.none_at_work = none_at_work(graph, &context_of, subject, here, directory, origin).await?;
+                    held.nothing_to_show =
+                        word_nothing_to_show(graph, &context_of, subject, here, directory, origin).await?;
                 }
                 held
             }
@@ -256,14 +257,14 @@ pub(crate) async fn for_agent(
 /// agent of Claude Code's that its own have retired, and how it names itself elsewhere, by the `origin` of
 /// its session's key. None where the rest of what fwd knows of the agent says what it is told
 /// ([`ItsOwnWayIn`]).
-async fn none_at_work(
+async fn word_nothing_to_show(
     graph: &ProjectGraph,
     context_of: &ContextOf,
     subject: &str,
     here: Option<EntityId>,
     directory: Option<Uuid>,
     origin: Option<&Origin>,
-) -> Result<Option<Told>> {
+) -> Result<Option<NothingToShow>> {
     Ok(match context_of {
         ContextOf::Session(_) => None,
         ContextOf::Thread(thread) => {
@@ -282,7 +283,7 @@ async fn none_at_work(
             }
             (!held.is_empty()).then(|| {
                 let itself = ItsOwnWayIn::of(origin).in_a_project_with_none(&projects);
-                Told::of_held(subject, &projects, &held, itself)
+                NothingToShow::where_held_back(subject, &projects, &held, itself)
             })
         }
     })
@@ -354,8 +355,8 @@ struct Held {
     holdings: Vec<Holding>,
     memories: Option<Result<Memories, MemoriesNotRead>>,
     /// What the agent that runs the command is told where no principal at work is bound to it in any
-    /// project, where that was worded from the principals of each ([`none_at_work`]).
-    none_at_work: Option<Told>,
+    /// project, where that was worded from the principals of each ([`word_nothing_to_show`]).
+    nothing_to_show: Option<NothingToShow>,
 }
 
 impl Held {
@@ -375,7 +376,7 @@ impl Held {
             true => Some(Memories::read(graph, holder).await.map_err(|why| MemoriesNotRead::new(&why))),
             false => None,
         };
-        Ok(Held { holdings, memories, none_at_work: None })
+        Ok(Held { holdings, memories, nothing_to_show: None })
     }
 
     /// What the own thread of a session that a command names holds, read as [`Held::read`] reads it:
@@ -480,8 +481,8 @@ struct Contents {
     memories: Option<Result<Memories, MemoriesNotRead>>,
     /// The agent read for, which the line for an agent no principal is bound to names.
     agent: Option<ReadFor>,
-    /// What that agent is told where it holds nothing, as it was read ([`Held::none_at_work`]).
-    none_at_work: Option<Told>,
+    /// What that agent is told where it holds nothing, as it was read ([`Held::nothing_to_show`]).
+    nothing_to_show: Option<NothingToShow>,
     /// The project the directory the command runs in finds ([`directory_project`]): a command the
     /// text names for another project's records carries `--project`.
     directory: Option<Uuid>,
@@ -508,7 +509,7 @@ impl Contents {
     async fn new(
         graph: &ProjectGraph,
         format: Format,
-        Held { mut holdings, memories, none_at_work }: Held,
+        Held { mut holdings, memories, nothing_to_show }: Held,
         agent: Option<&ReadFor>,
         directory: Option<Uuid>,
         scope: Option<EntityId>,
@@ -532,7 +533,7 @@ impl Contents {
             aside,
             memories,
             agent: agent.cloned(),
-            none_at_work,
+            nothing_to_show,
             directory,
             scope,
             page,
@@ -854,26 +855,28 @@ impl Contents {
 
     /// The one line for an agent no principal is bound to, which says how it comes to hold work.
     fn unbound_line(&self) -> String {
-        let whom = match &self.agent {
-            Some(ReadFor::Itself { subject, .. }) => subject::words(subject),
-            Some(ReadFor::OwnThreadOf(named)) => format!("the own thread of the session {}", named.session),
-            None => "this agent".to_string(),
+        let unbound = || {
+            let whom = match &self.agent {
+                Some(ReadFor::Itself { subject, .. }) => subject::words(subject),
+                Some(ReadFor::OwnThreadOf(named)) => format!("the own thread of the session {}", named.session),
+                None => "this agent".to_string(),
+            };
+            format!("fwd: nothing to show: no principal is bound to {whom} in any project")
         };
-        let unbound = format!("fwd: nothing to show: no principal is bound to {whom} in any project");
         match self.way_in() {
-            WayIn::Itself(way) => format!("{unbound}; {}", way.words("")),
-            WayIn::AsItsViewSays => format!("{unbound}. {COMES_TO_BE_BOUND}"),
-            WayIn::ComeBack => format!("{unbound}, except retired ones. {COMES_BACK}"),
+            WayIn::Itself(way) => format!("{}; {}", unbound(), way.words("")),
+            WayIn::AsItsViewSays => format!("{}. {COMES_TO_BE_BOUND}", unbound()),
+            WayIn::ComeBack => format!("{}, except retired ones. {COMES_BACK}", unbound()),
             WayIn::AsTold(told) => format!("fwd: nothing to show: {}", told.line),
         }
     }
 
     /// How an agent no principal is bound to comes to hold work ([`WayIn`]): one that runs the command as
-    /// it is told ([`Held::none_at_work`]), or else by where its session's key comes from
+    /// it is told ([`Held::nothing_to_show`]), or else by where its session's key comes from
     /// ([`ItsOwnWayIn::of`]); for a session the command names, wherever its key comes from, by whether its
     /// own thread ever had a principal.
     fn way_in(&self) -> WayIn {
-        if let Some(told) = &self.none_at_work {
+        if let Some(told) = &self.nothing_to_show {
             return WayIn::AsTold(told.clone());
         }
         match &self.agent {
@@ -1303,7 +1306,7 @@ mod tests {
             aside,
             memories: None,
             agent: None,
-            none_at_work: None,
+            nothing_to_show: None,
             directory,
             scope: None,
             page: "http://127.0.0.1:1/".into(),

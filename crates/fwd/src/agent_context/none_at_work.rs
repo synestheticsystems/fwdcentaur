@@ -14,9 +14,10 @@ use fwd_core::subject;
 use fwd_core::working_set::Known;
 use uuid::Uuid;
 
-/// What an agent that no principal at work is bound to is told.
+/// What an agent that no principal at work is bound to is told, where that is worded from the principals of
+/// each project.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Told {
+pub(crate) struct NothingToShow {
     /// Why there is nothing to show, and what the agent does about it: the line of the text.
     pub line: String,
     /// What the agent does about it, for the JSON.
@@ -101,25 +102,30 @@ pub(crate) struct HeldBack {
     pub names_the_agent: bool,
 }
 
-impl Told {
+impl NothingToShow {
     /// What the agent `subject` is told whom `held` keeps from naming itself in some of `projects`, the one
-    /// its command runs in first where it is among them, and who names itself in any other as `names_itself`
-    /// has it. That comes first where the command runs in such a project, since it is what the agent does
-    /// there, and last where it runs in none.
-    pub(crate) fn of_held(subject: &str, projects: &[InProject], held: &[HeldBack], names_itself: String) -> Told {
+    /// its command runs in first where it is among them, and who names itself in any other as
+    /// `naming_itself` says. That comes first where the command runs in such a project, since it is what the
+    /// agent does there, and last where it runs in none.
+    pub(crate) fn where_held_back(
+        subject: &str,
+        projects: &[InProject],
+        held: &[HeldBack],
+        naming_itself: String,
+    ) -> NothingToShow {
         let of_each = held.iter().map(|held| held.words.as_str()).collect::<Vec<_>>().join("; ");
         let agent = subject::words(subject);
         let nobody = format!("no principal at work is bound to {agent} in any project");
         let held_here = held.iter().any(|held| held.here);
         if !held_here && projects.iter().any(|project| project.here) {
-            let fix = format!("{names_itself}; {of_each}");
-            return Told { line: format!("{nobody}; {fix}"), fix };
+            let fix = format!("{naming_itself}; {of_each}");
+            return NothingToShow { line: format!("{nobody}; {fix}"), fix };
         }
-        let fix = if held_here { of_each } else { format!("{of_each}; {names_itself}") };
+        let fix = if held_here { of_each } else { format!("{of_each}; {naming_itself}") };
         let line = match held.first() {
             Some(first) if first.names_the_agent => fix.clone(),
             _ => format!("{nobody}: {fix}"),
         };
-        Told { line, fix }
+        NothingToShow { line, fix }
     }
 }
