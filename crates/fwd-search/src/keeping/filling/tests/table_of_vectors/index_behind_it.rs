@@ -47,16 +47,16 @@ fn like_lanterns(
     Ok(found.map_err(|off| format!("likeness is off: {off:?}"))?.plain)
 }
 
-const EVERY_ONE_IS_LEVEL: Levelled = Levelled::Level { put: 0, changed: 0, taken_out: 0 };
+const EVERY_ONE_IS_LEVEL: Levelled = Levelled::Level { put: 0, changed: 0, taken_out: 0, damaged: 0 };
 
 /// What an index that holds nothing lacks of [`records`].
-const EVERY_ONE_IS_PUT: Levelled = Levelled::Level { put: 3, changed: 0, taken_out: 0 };
+const EVERY_ONE_IS_PUT: Levelled = Levelled::Level { put: 3, changed: 0, taken_out: 0, damaged: 0 };
 
 #[test]
 fn an_index_that_failed_is_brought_back_with_no_call_to_the_model_and_the_records_are_found() -> Tested {
     type Work = fn(&mut Filling<VectorTable>, &mut CountsWords) -> Result<(), FillingError>;
-    let one_more_to_put = Levelled::Level { put: 1, changed: 0, taken_out: 0 };
-    let one_to_take_out = Levelled::Level { put: 0, changed: 0, taken_out: 1 };
+    let one_more_to_put = Levelled::Level { put: 1, changed: 0, taken_out: 0, damaged: 0 };
+    let one_to_take_out = Levelled::Level { put: 0, changed: 0, taken_out: 1, damaged: 0 };
     let cases: [(&str, Work, Levelled, &[&str]); 3] = [
         (
             "a put",
@@ -122,7 +122,7 @@ fn what_broke_off_between_the_table_and_the_index_is_whole_after_the_next_openin
     let mut table = kept.vectors.open(&counts);
     let index = index.opened_anew();
     let levelled = bring_back(&mut table, index.clone())?;
-    assert_eq!(levelled, Levelled::Level { put: 1, changed: 1, taken_out: 1 });
+    assert_eq!(levelled, Levelled::Level { put: 1, changed: 1, taken_out: 1, damaged: 0 });
     assert_eq!(index.records(), [("comment-blank".to_owned(), false), held("task-a"), held("task-c")]);
     let asks = table.asks();
     assert_eq!(like_lanterns(&mut embedder, &asks)?, ["task-c"], "the other has left the project");
