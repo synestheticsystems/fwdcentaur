@@ -490,4 +490,17 @@ mod tests {
         assert!(help("watch").is_err(), "no tool is the watch");
         assert!(help("daemon stop").is_err());
     }
+
+    /// An answer names commands and a caller has tools, so the catalog of each endpoint says how one is the
+    /// other, by the rule the tools are named by.
+    #[test]
+    fn the_help_tool_says_that_a_commands_words_are_its_tools_name() {
+        assert_eq!(tools::tool_name("a b"), "a_b");
+        for endpoint in [Endpoint::Daemon, Endpoint::Hosted] {
+            let tools = Operations::new(endpoint, Arc::new(NoWake)).tools();
+            let help = tools.iter().find(|tool| tool.name == HELP).expect("offered");
+            let said = help.description.as_deref().unwrap_or_default();
+            assert!(said.contains(". A command `fwd a b` that an answer names is the tool `a_b`. "), "{said}");
+        }
+    }
 }

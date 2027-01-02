@@ -96,7 +96,7 @@ Calling an unknown tool is a protocol error. Every other failure is a tool error
 | Inbox | `inbox`, `inbox_pop`, `read`, `dismiss`, `context`, `session_fading`, `graph` | `inbox pop --hook-event`, `context --timeout`: a hook's, and the command line's own deadline. `watch`: never ends by itself (inbox registration and wake delivery are another task's, below). `session stop-check`, `session stamp`: Claude Code's hooks. `session view`: the person's view of a session, which a pane reads |
 | Lifecycle and files | none | `init`, `daemon *`, `ui`, `mcp stdio`, `checkouts`, `anchor *`, `admin *`: the daemon's lifecycle, the machine's data folder, local checkouts and files |
 
-The texts the CLI writes for a person name CLI commands, such as a notification's `reason` ("reply with fwd reply L6irYTTF"). Their tools are named by the same words.
+The texts the CLI writes for a person name CLI commands, such as a notification's `reason` ("reply with fwd reply L6irYTTF"). Their tools are named by the same words, and `help`'s description says so to a caller.
 
 ## Extension points
 

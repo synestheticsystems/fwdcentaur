@@ -98,7 +98,7 @@ pub(super) fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
         .with_annotations(ToolAnnotations::new().read_only(true)),
         Tool::new(
             HELP,
-            format!("The CLI's full help for a tool's command (`fwd <command> --help`): what each tool's short description leaves out. Each argument there is the tool's property of the same name; {not_taken} are not taken."),
+            format!("The CLI's full help for a tool's command (`fwd <command> --help`): what each tool's short description leaves out. A command `fwd a b` that an answer names is the tool `a_b`. Each argument there is the tool's property of the same name; {not_taken} are not taken."),
             object(json!({
                 "type": "object",
                 "properties": {"command": {"type": "string", "description": "A tool's name (task_create) or its CLI words (task create)"}},
