@@ -18,7 +18,8 @@
 //! itself ([`RETIRES_ONE_BY_ITSELF`]); nor on what the core refuses any agent, such as a second lead.
 
 use crate::codex::split_refusal;
-use crate::{come_back_command, unless_its_role_is_held, App, Command, PrincipalCommand, WayBack};
+use crate::retired::{come_back_command, unless_its_role_is_held, WayBack};
+use crate::{App, Command, PrincipalCommand};
 use anyhow::{bail, Result};
 use fwd_core::model::{AgentRole, PrincipalKind, PrincipalView};
 use fwd_core::project_graph::ProjectGraph;

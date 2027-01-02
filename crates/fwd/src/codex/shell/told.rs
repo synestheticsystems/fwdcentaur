@@ -2,7 +2,8 @@
 //! where the command's own answer does not say what it means for the thread.
 
 use super::bind_hint::BindHint;
-use crate::{unless_its_role_is_held, App, Cli, Command, Format, PrincipalCommand};
+use crate::retired::unless_its_role_is_held;
+use crate::{App, Cli, Command, Format, PrincipalCommand};
 use anyhow::Result;
 use fwd_core::model::PrincipalView;
 use fwd_core::subject::{self, Agent};

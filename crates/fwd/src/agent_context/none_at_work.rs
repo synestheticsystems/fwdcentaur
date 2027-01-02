@@ -4,7 +4,8 @@
 //! principal has retired, which one and the command that brings it back. What a Codex thread is told is
 //! worded by its recognizer (`codex::shell::holds_nothing::told`).
 
-use crate::{come_back_command, runs_in, succession, unless_its_role_is_held};
+use crate::retired::{come_back_command, succession, unless_its_role_is_held};
+use crate::runs_in;
 use ankurah::EntityId;
 use anyhow::Result;
 use fwd_core::model::PrincipalView;

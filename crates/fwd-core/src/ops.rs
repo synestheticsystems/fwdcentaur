@@ -1220,7 +1220,7 @@ pub fn and_list(items: &[String]) -> String {
 /// `fwd principal retire`: the principal `name` names ([`naming::principal_named`]) stops belonging
 /// to the project. It stays, so that what it did is still attributed to it and it can still be
 /// named, and no picker offers it; its later writes are refused, naming `fwd principal add`, which,
-/// run as it, brings it back (task Wbkkwpyq; `refuse_retired` in crates/fwd/src/lib.rs). A retired
+/// run as it, brings it back (task Wbkkwpyq; `refuse_retired` in crates/fwd/src/retired.rs). A retired
 /// triage agent no longer counts toward the scopes it served, nor toward the one agent a project
 /// may have that serves it whole, nor a retired lead toward the one its session may have, so
 /// retiring a triage agent leaves its scopes to the agent that serves the whole project, or
