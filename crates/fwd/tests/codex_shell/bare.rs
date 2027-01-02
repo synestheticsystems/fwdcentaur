@@ -1,0 +1,327 @@
+//! A command given no name to act as, typed in the shell of a thread that is no principal at work: one
+//! nobody was ever bound to, one whose own principal has retired, and one whose id is bound under another
+//! session. It is the thread's, never the person's: what it may not do is refused, and each command a
+//! refusal prints is typed here as it was printed and does what the sentence says.
+
+use super::*;
+
+/// What ends each refusal of such a command, for a person who typed it.
+const A_PERSON: &str = "; a person typing in this shell gives `--as <their name>`\n";
+const ROLES: &str = "lead|triage|implementer|reviewer";
+
+/// Commands an agent that has not named itself is refused, and then those that run for it: every read of
+/// [`READS`] but `context`, other reads of its own and of the graph, and writes.
+const REFUSED: &[&[&str]] = &[
+    &["inbox"],
+    &["inbox", "--unread"],
+    &["inbox", "--for", "me"],
+    &["inbox", "pop"],
+    &["watch", "--count", "1", "--timeout", "1"],
+    &["task", "list", "--mine"],
+    &["task", "next"],
+    &["memory", "list"],
+    &["session", "stop-check"],
+    &["session", "fading"],
+    &["task", "create", "A task"],
+    &["ask", "Which port?"],
+    &["comment", "TASK", "Noted"],
+    &["read", "NOTIFICATION"],
+    &["dismiss", "NOTIFICATION"],
+    &["scope", "create", "A scope"],
+    &["memory", "create", "--why", "b", "--description", "c", "A title"],
+    &["principal", "rename", "impl-other"],
+    &["principal", "retire", "impl-old"],
+    &["principal", "role", "impl-old", "reviewer"],
+    &["principal", "succeed", "impl-old"],
+];
+const RUN: &[&[&str]] = &[
+    &["whoami"],
+    &["graph"],
+    &["inbox", "--for", "tester"],
+    &["task", "list"],
+    &["task", "list", "--ready"],
+    &["task", "show", "TASK"],
+    &["principal", "list", "--all"],
+    &["memory", "list", "--all"],
+    &["intention", "list", "--active"],
+    &["decision", "list"],
+    &["scope", "list"],
+];
+
+/// `printed`, a command line a thread is told, with `name` and `role` where it leaves them to the thread.
+fn filled(printed: &str, name: &str, role: &str) -> String {
+    printed.replace("<name>", name).replace(ROLES, role)
+}
+
+impl Scratch {
+    /// Types `printed`, which must succeed, in `dir` with `env`.
+    fn types(&self, dir: &Path, env: &[(&str, &str)], printed: &str) -> Result<()> {
+        let ended = self.typed(dir, env, printed)?;
+        assert_eq!(ended.status, Some(0), "{printed}: {ended:?}");
+        Ok(())
+    }
+}
+
+/// A thread nobody is bound to is refused each command an unnamed agent of a Claude Code session is, in
+/// the same words, and each that runs for that agent runs for the thread with the same answer. None of
+/// them acts for the person: nothing is written, and the person's notification stays unread.
+#[test]
+fn a_thread_nobody_is_bound_to_meets_what_an_unnamed_claude_code_agent_does() -> Result<()> {
+    let s = Scratch::new()?;
+    let (thread, stamp) = (shell(ROOT, ROOT), [("FWD_CLAUDE_SESSION", "c-1"), ("FWD_CLAUDE_AGENT", "main")]);
+    s.unbound("impl-old", "implementer")?;
+    let made = s.json(&s.alpha, &[], &["task", "create", "A task"])?;
+    let task = made["record"]["id"].as_str().unwrap_or_default().to_string();
+    s.json(&s.alpha, &[], &["--as", "impl-old", "ask", "Which port?", "--to", "tester"])?;
+    let state = || -> Result<[Value; 4]> {
+        let read = |args: &[&str]| s.json(&s.alpha, &[], args);
+        let principals = read(&["principal", "list", "--all"])?;
+        Ok([read(&["inbox", "--unread"])?, read(&["task", "list"])?, read(&["message", "list"])?, principals])
+    };
+    let before = state()?;
+    let notification = before[0][0]["id"].as_str().ok_or_else(|| anyhow!("no id in {}", before[0]))?.to_string();
+    let both = |args: &[&str]| -> Result<(Ended, Ended)> {
+        let args: Vec<&str> = args
+            .iter()
+            .map(|arg| match *arg {
+                "TASK" => task.as_str(),
+                "NOTIFICATION" => notification.as_str(),
+                arg => arg,
+            })
+            .collect();
+        Ok((s.ended(&s.alpha, "json", &thread, &args)?, s.ended(&s.alpha, "json", &stamp, &args)?))
+    };
+    for args in REFUSED {
+        let (here, claudes) = both(args)?;
+        for (ended, agent) in [(&here, subject(ROOT, ROOT)), (&claudes, "claude-code:c-1/main".to_string())] {
+            let unnamed = format!("this command runs as the agent {agent}, which has not named itself in this project");
+            assert!(ended.status != Some(0) && ended.err.contains(&unnamed), "{args:?}: {ended:?}");
+        }
+        assert_eq!((here.status, here.out), (claudes.status, claudes.out), "{args:?}");
+    }
+    for args in RUN {
+        let (mut here, mut claudes) = both(args)?;
+        assert_eq!(here.status, Some(0), "{args:?}: {here:?}");
+        if args == &["whoami"] {
+            let me: Value = serde_json::from_str(&here.out)?;
+            assert_eq!((&me["principal"], &me["subject"]), (&Value::Null, &json!(subject(ROOT, ROOT))));
+            for ended in [&mut here, &mut claudes] {
+                let mut me: Value = serde_json::from_str(&ended.out)?;
+                for its_own in ["subject", "session", "codex_thread"] {
+                    me[its_own].take();
+                }
+                ended.out = me.to_string();
+            }
+        }
+        assert_eq!(here, claudes, "{args:?}");
+    }
+    assert_eq!(state()?, before);
+    Ok(())
+}
+
+/// A thread nobody is bound to is told the one command that names it, which names the project the refused
+/// one was sent to, and the way of a person who types there. Each does what the sentence says.
+#[test]
+fn a_thread_nobody_is_bound_to_is_told_the_command_that_names_it() -> Result<()> {
+    let s = Scratch::new()?;
+    let (env, thread) = (shell(ROOT, ROOT), subject(ROOT, ROOT));
+    let told = |flag: &str| {
+        format!("this command runs as the agent {thread}, which has not named itself in this project, and an agent writes, and reads its own inbox and its own tasks, only as itself: name yourself and select your role, `fwd {flag}principal add <name> --role {ROLES}`, with a name no other principal of this project has{A_PERSON}")
+    };
+    let here = s.refusal(&env, &["inbox"])?;
+    assert!(here.ends_with(&told("")), "{here}");
+    let write = ["--project", "alpha", "task", "create", "A task"];
+    let sent = s.ended(&s.beta, "json", &env, &write)?;
+    assert!(sent.status != Some(0) && sent.err.ends_with(&told("--project 'alpha' ")), "{sent:?}");
+
+    assert_eq!(s.files_as(&env, &["--as", "tester"])?, s.principal("tester")?["id"]);
+    s.types(&s.beta, &env, &filled(printed(&sent.err, "principal add")?, "impl-zed", "implementer"))?;
+    assert_eq!(s.whoami(&s.alpha, &env)?, (json!("impl-zed"), json!(thread)));
+    assert_eq!(s.json(&s.beta, &env, &write)?["record"]["created_by"], s.principal("impl-zed")?["id"]);
+
+    let other = shell(OTHER, OTHER);
+    let here = s.refusal(&other, &["inbox"])?;
+    s.types(&s.alpha, &other, &filled(printed(&here, "principal add")?, "impl-two", "implementer"))?;
+    assert_eq!(s.json(&s.alpha, &other, &["inbox"])?, json!([]));
+    Ok(())
+}
+
+/// A thread whose own principal has retired acts as it still: its reads are about that principal, and its
+/// writes are refused with the command that brings it back, which does.
+#[test]
+fn a_thread_whose_principal_retired_reads_as_it_and_is_told_how_it_comes_back() -> Result<()> {
+    let s = Scratch::new()?;
+    let env = shell(ROOT, ROOT);
+    s.json(&s.alpha, &env, &["principal", "add", "impl-gone", "--role", "implementer"])?;
+    s.json(&s.alpha, &[], &["ask", "Which port?", "--to", "impl-gone"])?;
+    s.json(&s.alpha, &env, &["principal", "retire", "impl-gone"])?;
+    assert_eq!(s.whoami(&s.alpha, &env)?, (json!("impl-gone"), json!(subject(ROOT, ROOT))));
+    let unread = s.json(&s.alpha, &env, &["inbox", "--unread"])?;
+    assert_eq!(unread.as_array().map(Vec::len), Some(1), "{unread}");
+
+    let told = |flag: &str| {
+        format!("`@impl-gone` is retired, and a retired principal writes nothing, since no picker offers it: to write again, bring it back first with `fwd {flag}principal add impl-gone --role implementer`, run as it{A_PERSON}")
+    };
+    for write in [&["task", "create", "A task"][..], &["inbox", "pop"], &["principal", "role", "impl-gone", "lead"]] {
+        let refused = s.refusal(&env, write)?;
+        assert!(refused.ends_with(&told("")), "{write:?}: {refused}");
+    }
+    let sent = s.ended(&s.beta, "json", &env, &["--project", "alpha", "task", "create", "A task"])?;
+    assert!(sent.status != Some(0) && sent.err.ends_with(&told("--project 'alpha' ")), "{sent:?}");
+    assert_eq!(s.files_as(&env, &["--as", "tester"])?, s.principal("tester")?["id"]);
+
+    s.types(&s.beta, &env, printed(&sent.err, "principal add")?)?;
+    assert_eq!(s.files_as(&env, &[])?, s.principal("impl-gone")?["id"]);
+    s.json(&s.alpha, &env, &["principal", "retire", "impl-gone"])?;
+    s.types(&s.alpha, &env, printed(&s.refusal(&env, &["inbox", "pop"])?, "principal add")?)?;
+    assert_eq!(s.files_as(&env, &[])?, s.principal("impl-gone")?["id"]);
+    Ok(())
+}
+
+/// A retired lead comes back unless its session has another: its thread's refused write says so, and the
+/// command it gives is refused while the other holds lead, and brings it back once that one has retired.
+#[test]
+fn a_thread_whose_lead_retired_is_told_what_keeps_it_from_coming_back() -> Result<()> {
+    let s = Scratch::new()?;
+    let env = shell(ROOT, SPAWNED);
+    s.json(&s.alpha, &env, &["principal", "add", "lead-gone", "--role", "lead"])?;
+    s.json(&s.alpha, &env, &["principal", "retire", "lead-gone"])?;
+    s.json(&s.alpha, &shell(ROOT, ROOT), &["principal", "add", "lead-zed", "--role", "lead"])?;
+    let refused = s.refusal(&env, &["task", "create", "A task"])?;
+    let told = format!("`fwd principal add lead-gone --role lead`, run as it; it comes back unless another holds its role (the lead of this thread's session, or the triage agent of what it serves){A_PERSON}");
+    assert!(refused.ends_with(&told), "{refused}");
+    let come_back = printed(&refused, "principal add")?;
+    let held = s.typed(&s.alpha, &env, come_back)?;
+    assert!(held.status != Some(0) && held.err.contains("has a lead already, @lead-zed"), "{held:?}");
+    s.json(&s.alpha, &[], &["principal", "retire", "lead-zed"])?;
+    s.types(&s.alpha, &env, come_back)?;
+    assert_eq!(s.files_as(&env, &[])?, s.principal("lead-gone")?["id"]);
+    Ok(())
+}
+
+/// A thread whose id a principal at work is bound to under another session has none under its own: a read
+/// of the graph runs for no one, and a write, a read of its own and a `principal add` are refused with
+/// what is true. Once a person has retired that principal, by the command the refusal gives, the one it
+/// gives the thread names the thread under its present session, and the other stays as it was.
+#[test]
+fn a_thread_bound_under_another_session_is_told_what_lets_it_name_itself() -> Result<()> {
+    let s = Scratch::new()?;
+    let (before, now) = (shell(ROOT, SPAWNED), shell(OTHER, SPAWNED));
+    s.json(&s.alpha, &before, &["principal", "add", "impl-zed", "--role", "implementer"])?;
+    let id = s.principal("impl-zed")?["id"].as_str().unwrap_or_default().to_string();
+    assert_eq!(s.whoami(&s.alpha, &now)?, (Value::Null, json!(subject(OTHER, SPAWNED))));
+    s.json(&s.alpha, &now, &["task", "list"])?;
+
+    let told = |flag: &str| {
+        format!(
+            "this thread, {SPAWNED}, is bound to @impl-zed as {}, under another session than its present one ({OTHER}): fwd refuses rather than make the thread a second principal. No command moves a principal to another session; a person can retire @impl-zed in a terminal (`fwd {flag}principal retire {id}`), and the thread then names itself, `fwd {flag}principal add <name> --role {ROLES}`, with a name no other principal of this project has, its earlier work staying with @impl-zed{A_PERSON}",
+            subject(ROOT, SPAWNED)
+        )
+    };
+    let add = ["principal", "add", "impl-new", "--role", "implementer"];
+    for args in [&["task", "create", "A task"][..], &["inbox"], &add, &["principal", "add", "impl-zed"]] {
+        let refused = s.refusal(&now, args)?;
+        assert!(refused.ends_with(&told("")), "{args:?}: {refused}");
+    }
+    let sent = s.ended(&s.beta, "json", &now, &["--project", "alpha", "task", "create", "A task"])?;
+    assert!(sent.status != Some(0) && sent.err.ends_with(&told("--project 'alpha' ")), "{sent:?}");
+    assert_eq!(s.principals("impl-new")?, Vec::<Value>::new());
+
+    s.types(&s.beta, &[], printed(&sent.err, "principal retire")?)?;
+    s.types(&s.beta, &now, &filled(printed(&sent.err, "principal add")?, "impl-new", "implementer"))?;
+    assert_eq!(s.whoami(&s.alpha, &now)?, (json!("impl-new"), json!(subject(OTHER, SPAWNED))));
+    assert_eq!(s.files_as(&now, &[])?, s.principal("impl-new")?["id"]);
+    assert_eq!(s.principal("impl-zed")?["subject"], subject(ROOT, SPAWNED));
+    Ok(())
+}
+
+/// A thread whose own principal has retired while another at work is bound to its id under another session
+/// reads as its own, and is told that it brings its own back once a person has retired the other.
+#[test]
+fn a_thread_whose_principal_retired_beside_one_of_another_session_is_told_both_steps() -> Result<()> {
+    let s = Scratch::new()?;
+    let (env, elsewhere) = (shell(ROOT, SPAWNED), shell(OTHER, SPAWNED));
+    s.json(&s.alpha, &env, &["principal", "add", "impl-zed", "--role", "implementer"])?;
+    s.json(&s.alpha, &env, &["principal", "retire", "impl-zed"])?;
+    s.json(&s.alpha, &elsewhere, &["principal", "add", "impl-there", "--role", "implementer"])?;
+    assert_eq!(s.whoami(&s.alpha, &env)?.0, "impl-zed");
+    let new = ["principal", "add", "impl-new", "--role", "implementer"];
+    for args in [&["task", "create", "A task"][..], &new, &["principal", "add", "impl-zed"]] {
+        let refused = s.refusal(&env, args)?;
+        let back = format!("and the thread then brings its own, @impl-zed, back with `fwd principal add impl-zed --role implementer`, its earlier work staying with @impl-there{A_PERSON}");
+        assert!(refused.contains("is bound to @impl-there as") && refused.ends_with(&back), "{args:?}: {refused}");
+    }
+    let refused = s.refusal(&env, &["task", "create", "A task"])?;
+    s.types(&s.alpha, &[], printed(&refused, "principal retire")?)?;
+    s.types(&s.alpha, &env, printed(&refused, "principal add")?)?;
+    assert_eq!(s.files_as(&env, &[])?, s.principal("impl-zed")?["id"]);
+    Ok(())
+}
+
+/// A thread that has a principal is refused another name, and told how it makes a principal for another
+/// agent, which is bound to nobody; one that would carry on another's job, by which command it does; and
+/// one whose own has retired, also how that one comes back. Each command does so.
+#[test]
+fn a_thread_that_has_a_principal_is_refused_a_second_name() -> Result<()> {
+    let s = Scratch::new()?;
+    let (env, thread) = (shell(ROOT, ROOT), subject(ROOT, ROOT));
+    s.json(&s.alpha, &env, &["principal", "add", "impl-zed", "--role", "implementer"])?;
+    s.unbound("impl-old", "implementer")?;
+    let already = format!(
+        "this command runs as the agent {thread}, which is @impl-zed already, and a subject binds one principal: "
+    );
+    let helper = |name: &str| {
+        format!("a principal for another agent is made by giving its name to act as, `fwd --as {name} --project 'alpha' principal add {name} --role reviewer`{A_PERSON}")
+    };
+    let adds = |name: &str, more: [&str; 2]| -> Result<String> {
+        let add = [&["--project", "alpha", "principal", "add", name], &more[..]].concat();
+        let ended = s.ended(&s.beta, "json", &env, &add)?;
+        assert_ne!(ended.status, Some(0), "{ended:?}");
+        assert_eq!(s.principals(name)?, Vec::<Value>::new());
+        Ok(ended.err)
+    };
+    let refused = adds("rev-a", ["--role", "reviewer"])?;
+    assert!(refused.ends_with(&format!("{already}{}", helper("rev-a"))), "{refused}");
+    s.types(&s.beta, &env, printed(&refused, "--as")?)?;
+    assert_eq!(s.principal("rev-a")?["subject"], Value::Null);
+
+    let refused = adds("impl-next", ["--succeeds", "impl-old"])?;
+    let succeeds = format!(
+        "{already}it carries on another's job with `fwd --project 'alpha' principal succeed impl-old`{A_PERSON}"
+    );
+    assert!(refused.ends_with(&succeeds), "{refused}");
+    s.types(&s.beta, &env, printed(&refused, "principal succeed")?)?;
+    assert_eq!(s.principal("impl-old")?["active"], false);
+
+    s.json(&s.alpha, &env, &["principal", "retire", "impl-zed"])?;
+    let refused = adds("rev-b", ["--role", "reviewer"])?;
+    let back =
+        "@impl-zed is retired, and `fwd --project 'alpha' principal add impl-zed --role implementer` brings it back; ";
+    assert!(refused.ends_with(&format!("{already}{back}{}", helper("rev-b"))), "{refused}");
+    s.types(&s.beta, &env, printed(&refused, "--as")?)?;
+    assert_eq!(s.principal("rev-b")?["subject"], Value::Null);
+    s.types(&s.beta, &env, printed(&refused, "add impl-zed")?)?;
+    assert_eq!(s.files_as(&env, &[])?, s.principal("impl-zed")?["id"]);
+    Ok(())
+}
+
+/// A person's name is taken, for a thread as for any agent, whether or not the thread has a principal; the
+/// person adds themself again there by their name.
+#[test]
+fn a_thread_is_refused_a_persons_name() -> Result<()> {
+    let s = Scratch::new()?;
+    let (env, add) = (shell(ROOT, ROOT), ["principal", "add", "tester"]);
+    let person = s.principal("tester")?;
+    let refused = s.refusal(&env, &add)?;
+    let told = format!("the name `tester` is taken: a person of this project has it, and a thread names itself, `fwd principal add <name> --role {ROLES}`, with a name no other principal of this project has{A_PERSON}");
+    assert!(refused.ends_with(&told), "{refused}");
+    s.types(&s.alpha, &env, &filled(printed(&refused, "principal add")?, "impl-zed", "implementer"))?;
+    assert_eq!(s.whoami(&s.alpha, &env)?, (json!("impl-zed"), json!(subject(ROOT, ROOT))));
+    let refused = s.refusal(&env, &add)?;
+    let told = format!("the name `tester` is taken: a person of this project has it{A_PERSON}");
+    assert!(refused.ends_with(&told), "{refused}");
+    assert_eq!(s.principal("tester")?, person);
+    let again = s.json(&s.alpha, &env, &[&["--as", "tester"][..], &add].concat())?;
+    assert_eq!((&again["record"]["id"], &again["record"]["subject"]), (&person["id"], &Value::Null), "{again}");
+    Ok(())
+}

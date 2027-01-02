@@ -126,9 +126,10 @@ struct Cli {
     /// `fwd principal add <name> --role <role>`, or with this id (whole, or its first six characters
     /// or more); a name the project has no principal for is refused, never made, and a name two or
     /// more principals share is refused, listing each by its id. Local trust only. In a Codex thread's
-    /// shell, outside any Claude Code session, a command other than `ui` given neither this nor FWD_AS
-    /// acts as the principal at work bound to the thread, where there is one, else as the person;
-    /// given either, it acts as in any other shell.
+    /// shell, outside any Claude Code session, a command given neither this nor FWD_AS acts as the
+    /// principal bound to the thread, and while none is as no one, not as the person: it is refused its
+    /// writes and its reads of its own inbox and tasks. Given either, it acts as in any other shell, and
+    /// so do the machine's commands, which are no agent's: `admin`, `daemon`, `init`, `project` and `ui`.
     /// A command the fwd plugin stamped with a Claude Code agent (FWD_CLAUDE_SESSION and
     /// FWD_CLAUDE_AGENT), and a hook's command given `--format hook` with the hook's JSON on standard
     /// input, acts as the principal bound to that agent instead: there FWD_AS is not read, and --as is
@@ -725,10 +726,11 @@ enum PrincipalCommand {
     /// Name yourself as an agent and select your role: the agent with this name belongs to the project
     /// from now on, so the page's pickers offer it. Run from a Claude Code session with the fwd
     /// plugin, or with neither `--as` nor FWD_AS from the shell of a Codex thread, outside any Claude
-    /// Code session, that has no principal here, it binds the principal to the agent that runs it,
-    /// whose commands act as it from then on with no `--as`; elsewhere `--as <name>` acts as it. Made
-    /// when no principal has the name. Choose a name no other principal of the project has (`fwd principal list --all`): a name
-    /// one principal has is refused, saying whose it is, unless you act as that principal (the one
+    /// Code session, it binds the principal to the agent that runs it, whose commands act as it from then
+    /// on with no `--as`, and an agent that has a principal here, at work or retired, is refused another
+    /// name; elsewhere, or given the name to act as, it binds the principal to nobody, and `--as <name>`
+    /// acts as it. Made when no principal has the name. Choose a name no other principal of the project
+    /// has (`fwd principal list --all`): a name one principal has is refused, saying whose it is, unless you act as that principal (the one
     /// your agent is bound to, or without the plugin `--as` or FWD_AS naming it), when it brings it
     /// back after it retired, as a subagent that retired itself does when its lead resumes it, or
     /// changes its role; a name two or more share is refused, listing each by its id, which this takes
@@ -1785,9 +1787,9 @@ struct App {
     /// ([`CarriedAgent::here`]), when it carries one: of the Claude Code agent the fwd plugin stamped
     /// it with, or whose hook runs it, or of a Codex thread.
     subject: Option<String>,
-    /// The Codex thread whose shell the command was typed in, whoever it acts as, so also where it runs
-    /// as one that carries no agent (`codex::shell::here`) and `subject` is none. None for a command
-    /// the daemon runs for an MCP caller.
+    /// The Codex thread whose shell the command was typed in, whoever it acts as, so also where it is
+    /// given a name to act as, runs as one that carries no agent (`codex::shell::here`) and `subject` is
+    /// none. None for a command the daemon runs for an MCP caller.
     codex_thread: Option<Agent>,
     /// The key of the Claude Code session the command runs in, and where it comes from: the key in
     /// `subject` for a command that carries its agent, else from the ids Claude Code sets in every
@@ -3366,8 +3368,8 @@ async fn caller(
         // but the hook of the session's own thread acts for the principal `--as` or FWD_AS names, as
         // the hooks did before agents named themselves, so that a lead that has not bound its
         // principal yet still has its notifications put into its context. A Codex thread's command
-        // comes here as the thread's alone: to act as the principal at work bound to it, or to give
-        // it one (`codex::shell::here`).
+        // given neither `--as` nor FWD_AS comes here too, and its `principal bind` whatever it is given
+        // (`codex::shell::here`).
         Some(AgentHere { subject, principal }) => {
             let binds = matches!(cli.command, Command::Principal { command: PrincipalCommand::Bind { .. } });
             let bound = if binds {
@@ -3574,10 +3576,10 @@ fn names_a_session(command: &Command) -> bool {
 }
 
 /// Refuses what the command may not do as whoever it runs as (docs/design/agents-and-inbox.md, "An
-/// agent's identity"), where it `writes` ([`JOINING`] or [`WRITES_TOO`]). A Claude Code agent that
-/// has not named itself acts as no one: it writes nothing and reads no inbox or tasks of its own
-/// ([`reads_about_caller`]), but names itself (`principal add`), takes over a principal from before
-/// the plugin (`principal bind`), lists the principals and reads the rest of the graph. A command
+/// agent's identity"), where it `writes` ([`JOINING`] or [`WRITES_TOO`]). An agent that has not
+/// named itself, of Claude Code's or a Codex thread, acts as no one: it writes nothing and reads no inbox
+/// or tasks of its own ([`reads_about_caller`]), but names itself (`principal add`), takes over a principal
+/// no agent is bound to (`principal bind`), lists the principals and reads the rest of the graph. A command
 /// that carries no subject is refused its writes in a Claude Code session whose agents are bound,
 /// unless `--as` is typed on its command line, and acting as no one there, without `--as` or
 /// FWD_AS ([`caller`]), its reads of its own inbox and tasks ([`refuse_unstamped`]); a hook's
@@ -3601,7 +3603,10 @@ pub(crate) async fn refuse_by_identity(app: &App, command: &Command, writes: boo
                         "this command runs as {}, which acts as no principal yet: {words}",
                         subject::words(subject)
                     ),
-                    None => bail!(subject::unnamed(subject)),
+                    None => bail!(match &app.codex_thread {
+                        Some(thread) => codex::shell::principals::unnamed(app, thread).await?,
+                        None => subject::unnamed(subject, None),
+                    }),
                 }
             }
         }
@@ -3618,13 +3623,7 @@ pub(crate) async fn refuse_by_identity(app: &App, command: &Command, writes: boo
         return Ok(());
     }
     let way_back = match &app.codex_thread {
-        Some(thread) => WayBack {
-            // A name in the thread's FWD_AS would make the command that brings its principal back
-            // another's.
-            named: true,
-            project_flag: &app.project_flag_if_needed,
-            harness_adds: codex::shell::principals::held_still(app, thread, command).await?,
-        },
+        Some(thread) => codex::shell::principals::way_back(app, thread, &p, command).await?,
         None => WayBack { named: app.typed_as.is_some(), ..WayBack::default() },
     };
     refuse_retired(app.graph(), &p, way_back).await
@@ -5600,7 +5599,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             }
         },
         Command::Whoami => {
-            // A Claude Code agent that has not named itself acts as no principal yet, and neither does
+            // An agent that has not named itself acts as no principal yet, and neither does
             // a command with no agent's stamp, `--as` or FWD_AS in a Claude Code session one of whose
             // agents is bound ([`caller`]), which says why on standard error, in the sentence that
             // refuses its reads of its own inbox and tasks: the rest of what it prints is about the

@@ -25,14 +25,28 @@ pub const A_THREADS_SUBJECT: &str = "a Codex thread's subject, `codex:<session i
 /// retired the old one, by a command that has `project_flag` in it where it needs the project named,
 /// `then` is what the thread does, at the door it came through, to have one under this session.
 pub fn refuse_split(principals: &[PrincipalView], thread: &Agent, project_flag: &str, then: &str) -> Result<()> {
-    let Some((p, bound)) = bound_elsewhere(principals, thread) else { return Ok(()) };
+    match split_refusal(principals, thread, project_flag, then)? {
+        Some(why) => bail!(why),
+        None => Ok(()),
+    }
+}
+
+/// What [`refuse_split`] refuses `thread` with: none where nobody at work is bound to its id under another
+/// session.
+fn split_refusal(
+    principals: &[PrincipalView],
+    thread: &Agent,
+    project_flag: &str,
+    then: &str,
+) -> Result<Option<String>> {
+    let Some((p, bound)) = bound_elsewhere(principals, thread) else { return Ok(None) };
     let handle = p.handle()?;
-    bail!(
+    Ok(Some(format!(
         "this thread, {}, is bound to @{handle} as {bound}, under another session than its present one ({}): fwd refuses rather than make the thread a second principal. No command moves a principal to another session; a person can retire @{handle} in a terminal (`fwd {project_flag}principal retire {}`), and the thread then {then}, its earlier work staying with @{handle}",
         thread.id(),
         thread.session().key(),
         p.id().to_base64()
-    )
+    )))
 }
 
 /// The one of `principals` at work that is bound to `thread`'s id under another session than the one the

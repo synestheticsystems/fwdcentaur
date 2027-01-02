@@ -2,9 +2,10 @@
 //! where the command's own answer does not say what it means for the thread.
 
 use super::bind_hint::BindHint;
+use super::principals::unless_its_role_is_held;
 use crate::{App, Cli, Command, Format, PrincipalCommand};
 use anyhow::Result;
-use fwd_core::model::{AgentRole, PrincipalView};
+use fwd_core::model::PrincipalView;
 use fwd_core::subject::{self, Agent};
 use fwd_core::{naming, ops};
 
@@ -17,7 +18,7 @@ pub(crate) enum Told {
     /// `--as`, for a helper say, makes a thread that works by `--as` the helper.
     Added(Agent),
     /// It was `principal bind` of the principal `named` names: where that one is retired, which the bind
-    /// leaves it, the thread is told that its commands do not act as it until it is brought back.
+    /// leaves it, the thread is told that its commands write nothing until it is brought back.
     Bound { thread: Agent, named: String },
 }
 
@@ -87,16 +88,10 @@ fn now_bound(p: &PrincipalView, thread: &Agent, app: &App) -> Result<String> {
 /// bind for the role, which counts again only once `p` is back (`ops::add_principal`), so the line says
 /// what that command may be refused for: a second lead of the session, or a second triage agent.
 fn retired_still(p: &PrincipalView, named: &str, thread: &Agent, app: &App) -> Result<String> {
-    let held = ops::role_of(p);
-    let role = if held.is_none() { format!(" --role {}", ops::ROLE_WORDS) } else { String::new() };
-    let unless = match held {
-        Some(AgentRole::Implementer | AgentRole::Reviewer) => "",
-        Some(AgentRole::Lead | AgentRole::Triage) | None => {
-            " unless another holds its role (the lead of this thread's session, or the triage agent of what it serves)"
-        }
-    };
+    let role = if ops::role_of(p).is_none() { format!(" --role {}", ops::ROLE_WORDS) } else { String::new() };
+    let unless = unless_its_role_is_held(p);
     Ok(format!(
-        "fwd: @{} is bound to this thread ({thread}) and is retired still: `fwd {}principal add {named}{role}`, given neither `--as` nor FWD_AS, brings it back{unless}, and until then the thread's commands that give neither act as the person",
+        "fwd: @{} is bound to this thread ({thread}) and is retired still: `fwd {}principal add {named}{role}`, given neither `--as` nor FWD_AS, brings it back{unless}, and until then the thread's commands that give neither are refused their writes",
         p.handle()?,
         app.project_flag_if_needed
     ))

@@ -4,6 +4,15 @@ use fwd_core::ops;
 use serde_json::Value;
 use std::io::Write;
 
+/// The thread whose shell [`typed_in_a_thread`] is.
+const THREAD: &str = "0000aaaa-0000-7000-8000-00000000000a";
+
+/// `command` as it is typed in the shell of the Codex thread [`THREAD`].
+fn typed_in_a_thread(mut command: Command) -> Command {
+    command.env("CODEX_SESSION_ID", THREAD).env("CODEX_THREAD_ID", THREAD);
+    command
+}
+
 /// An agent that has not named itself reads, and its session's hour is open; nothing that an agent of the
 /// session does in the same hour adds a record, whether it reads or writes, and whether its own thread or a
 /// subagent runs it.
@@ -50,25 +59,34 @@ async fn an_agents_context_opens_the_hour_from_any_folder_and_from_a_hook() -> R
     Ok(())
 }
 
-/// A command typed in the shell of a Codex thread opens the hour for the thread's session where it carries
-/// the thread: none while the thread has no principal in the project, when its command runs as one of no
-/// agent, and the hour of its session once it has named itself from its shell.
+/// A command typed in the shell of a Codex thread opens the hour for the thread's session, as an agent's of
+/// any harness does: a read of the graph alone that runs while the thread has not named itself, and, in a
+/// project of its own, the command by which it does.
 #[tokio::test]
-async fn a_command_typed_in_a_codex_threads_shell_opens_the_hour_once_it_carries_the_thread() -> Result<()> {
-    const THREAD: &str = "0000aaaa-0000-7000-8000-00000000000a";
+async fn a_command_typed_in_a_codex_threads_shell_opens_the_hour_named_or_not() -> Result<()> {
+    early_in_an_hour();
+    let add = ["principal", "add", "impl-ines", "--role", "implementer"];
+    for args in [&["task", "list"][..], &add] {
+        let project = Checkout::new("hours")?;
+        succeeded(typed_in_a_thread(project.command("json", args)))?;
+        assert_eq!(sessions_at_work(&project).await?, [format!("codex:{THREAD}")], "{args:?}");
+    }
+    Ok(())
+}
+
+/// A command that is refused before it runs, for whom it acts as, opens no hour: an agent's read of its own
+/// inbox while it has not named itself, be it a Codex thread or an agent of Claude Code's.
+#[tokio::test]
+async fn a_read_refused_to_an_agent_that_has_not_named_itself_opens_no_hour() -> Result<()> {
     early_in_an_hour();
     let project = Checkout::new("hours")?;
-    let typed = |args: &[&str]| {
-        let mut command = project.command("json", args);
-        command.env("CODEX_SESSION_ID", THREAD).env("CODEX_THREAD_ID", THREAD);
-        succeeded(command)
-    };
-    typed(&["task", "list"])?;
+    let inbox = || project.command("json", &["inbox"]);
+    for mut command in [typed_in_a_thread(inbox()), stamped(inbox(), "s1", "main")] {
+        let refused = command.output()?;
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(!refused.status.success() && said.contains("has not named itself"), "{said}");
+    }
     assert_eq!(sessions_at_work(&project).await?, [""; 0]);
-
-    typed(&["principal", "add", "impl-ines", "--role", "implementer"])?;
-    typed(&["task", "list"])?;
-    assert_eq!(sessions_at_work(&project).await?, [format!("codex:{THREAD}")]);
     Ok(())
 }
 

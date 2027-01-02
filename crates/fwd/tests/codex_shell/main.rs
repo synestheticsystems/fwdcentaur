@@ -1,11 +1,13 @@
 //! A command typed in the shell of a Codex thread, which carries the two variables Codex sets for every
 //! command a thread runs (`crates/fwd/src/codex/shell.rs`): whom it acts as in the project it runs in,
-//! the two commands by which a thread gets a principal, and the commands that are no thread's. Where the
-//! thread changes nothing, a command is held to answer, to the byte, as the same command run from a
-//! shell without the variables, but for what the thread is told of itself (told.rs). Each test runs the
+//! the two commands by which a thread gets a principal, and the commands that are no thread's. Where a
+//! command is given a name to act as, or is no thread's, it is held to answer, to the byte, as the same
+//! command run from a shell without the variables, but for what the thread is told of itself (told.rs).
+//! What a command given no name meets while the thread is no principal at work is in bare.rs. Each test runs the
 //! CLI against a scratch daemon of its own, which hosts two projects, alpha and beta, that the person
 //! `tester` made. The same threads at the daemon's MCP endpoint are in mcp.rs.
 
+mod bare;
 #[path = "../common/environment.rs"]
 mod environment;
 mod told;
@@ -298,27 +300,6 @@ async fn a_thread_two_principals_at_work_are_bound_to_runs_only_with_a_name() ->
     Ok(())
 }
 
-/// A thread no principal at work is bound to, be it that none ever was or that the one that was has
-/// retired, runs every bare command as a shell that is no thread's: as the person.
-#[test]
-fn a_thread_nobody_at_work_is_bound_to_runs_as_any_shell() -> Result<()> {
-    let s = Scratch::new()?;
-    let env = shell(ROOT, ROOT);
-    let person = s.principal("tester")?["id"].clone();
-    let as_any_shell = || -> Result<()> {
-        for args in READS {
-            s.same_from(&s.alpha, env, &[], args)?;
-        }
-        assert_eq!(s.whoami(&s.alpha, &env)?, (json!("tester"), Value::Null));
-        assert_eq!(s.files_as(&env, &[])?, person);
-        Ok(())
-    };
-    as_any_shell()?;
-    s.json(&s.alpha, &env, &["principal", "add", "impl-gone", "--role", "implementer"])?;
-    s.json(&s.alpha, &env, &["principal", "retire", "impl-gone"])?;
-    as_any_shell()
-}
-
 /// `--as`, typed or given by FWD_AS, names whom a thread's command acts as, as in any shell: whether
 /// the thread is bound to that principal, to another or to none, and whoever the name is, a principal
 /// bound to nothing, a person or nobody at all.
@@ -336,6 +317,9 @@ fn a_principal_named_is_acted_as_whoever_the_thread_is_bound_to() -> Result<()> 
         let old = s.principal("lead-old")?["id"].clone();
         assert_eq!(s.files_as(&thread, &["--as", "lead-old"])?, old);
         assert_eq!(s.files_as(&[&thread[..], &[("FWD_AS", "lead-old")]].concat(), &[])?, old);
+    }
+    for args in READS {
+        s.same_from(&s.alpha, shell(ROOT, ROOT), &[], &[&["--as", "tester"][..], args].concat())?;
     }
     assert_eq!(s.principal("lead-old")?["subject"], Value::Null, "acting as a principal binds it to nothing");
     Ok(())
@@ -405,34 +389,33 @@ fn a_principal_added_by_name_is_bound_to_nothing() -> Result<()> {
     Ok(())
 }
 
-/// With no name to act as, `fwd principal add` is the thread naming itself while nobody is bound to its
-/// id. Once somebody is, at work or retired, another name makes a principal bound to nothing, as from
-/// any shell, and the thread's own name adds the thread's own again: a retired one comes back.
+/// With no name to act as, `fwd principal add` is the thread's own: it names the thread, and by the same
+/// name adds it again, whether it is at work or has retired, when it comes back. While two at work are
+/// bound to the thread it is refused as its every command is.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_thread_names_itself_once_and_then_adds_others_or_itself_again() -> Result<()> {
+async fn a_thread_names_itself_and_adds_itself_again_by_its_name() -> Result<()> {
     let s = Scratch::new()?;
     let env = shell(ROOT, ROOT);
     let own = json!(subject(ROOT, ROOT));
     assert_eq!(s.adds(&env, &[], "impl-zed")?, own);
-    assert_eq!(s.adds(&env, &[], "impl-beside-one-at-work")?, Value::Null);
     assert_eq!(s.adds(&env, &[], "impl-zed")?, own);
 
     s.json(&s.alpha, &env, &["principal", "retire", "impl-zed"])?;
-    assert_eq!(s.adds(&env, &[], "impl-beside-one-retired")?, Value::Null);
-    assert_eq!(s.whoami(&s.alpha, &env)?, (json!("tester"), Value::Null));
     let back = s.json(&s.alpha, &env, &["principal", "add", "impl-zed"])?;
     assert_eq!((&back["record"]["subject"], &back["record"]["agent_role"]), (&own, &json!("implementer")), "{back}");
     assert_eq!(s.whoami(&s.alpha, &env)?, (json!("impl-zed"), own));
 
     s.bind_beside("impl-two", &subject(ROOT, ROOT)).await?;
-    assert_eq!(s.adds(&env, &[], "impl-beside-two")?, Value::Null);
+    let refused = s.refusal(&env, &["principal", "add", "impl-beside-two", "--role", "implementer"])?;
+    assert!(refused.contains("2 principals of this project that are not retired are bound to"), "{refused}");
+    assert_eq!(s.principals("impl-beside-two")?, Vec::<Value>::new());
     Ok(())
 }
 
 /// A thread whose id a principal at work is bound to under another session, as another build of Codex
-/// might report it: a bind is refused as the daemon's MCP endpoint refuses the thread's calls, and a
-/// principal it adds is bound to nothing, so that no command gives the thread a second. Once the first
-/// has retired, by the command the refusal prints, the refused command run again binds one, as it says.
+/// might report it: a bind is refused as the daemon's MCP endpoint refuses the thread's calls, so that it
+/// gives the thread no second. Once the first has retired, by the command the refusal prints, the refused
+/// command run again binds one, as it says.
 #[test]
 fn a_thread_bound_under_another_session_is_not_split_in_two() -> Result<()> {
     let s = Scratch::new()?;
@@ -447,13 +430,11 @@ fn a_thread_bound_under_another_session_is_not_split_in_two() -> Result<()> {
     );
     assert!(refused.contains(&split), "{refused}");
     assert_eq!(s.principal("impl-old")?["subject"], Value::Null);
-    assert_eq!(s.adds(&now, &[], "impl-new")?, Value::Null);
 
     let again = "and the thread then runs this same command again, which gives it one under this session, its earlier work staying with @impl-zed";
     assert!(refused.contains(again), "{refused}");
     let retired = s.typed(&s.alpha, &[], printed(&refused, "principal retire")?)?;
     assert_eq!(retired.status, Some(0), "{retired:?}");
-    assert_eq!(s.adds(&now, &[], "impl-beside-one-retired-there")?, Value::Null);
     assert_eq!(s.json(&s.alpha, &now, &bind)?["subject"], subject(OTHER, SPAWNED));
     Ok(())
 }
@@ -516,8 +497,7 @@ fn a_thread_names_itself_as_the_successor_of_another() -> Result<()> {
 }
 
 /// A session has one lead, so a thread that names itself as one in a session that has a lead is
-/// refused: the one command typed without a name to act as that another shell would run and a thread's
-/// does not. With the name typed it makes a lead bound to nothing, as from any shell.
+/// refused. With the name typed it makes a lead bound to nothing, as from any shell.
 #[test]
 fn a_thread_does_not_name_itself_a_second_lead_of_its_session() -> Result<()> {
     let s = Scratch::new()?;
@@ -529,19 +509,6 @@ fn a_thread_does_not_name_itself_a_second_lead_of_its_session() -> Result<()> {
     assert_eq!(s.principals("lead-two")?, Vec::<Value>::new());
     let made = s.json(&s.alpha, &spawned, &[&["--as", "lead-two"][..], &add].concat())?;
     assert_eq!(made["record"]["subject"], Value::Null, "{made}");
-    Ok(())
-}
-
-/// A person's name is no thread's to take: `fwd principal add` with one adds the person again, as from
-/// any shell, though nobody is bound to the thread.
-#[test]
-fn a_thread_that_adds_a_person_adds_the_person_again() -> Result<()> {
-    let s = Scratch::new()?;
-    let person = s.principal("tester")?["id"].clone();
-    let added = s.ended(&s.alpha, "json", &shell(ROOT, ROOT), &["principal", "add", "tester"])?;
-    assert_eq!((added.status, added.err.as_str()), (Some(0), ""), "{added:?}");
-    let record = serde_json::from_str::<Value>(&added.out)?["record"].clone();
-    assert_eq!((&record["id"], &record["subject"]), (&person, &Value::Null), "{record}");
     Ok(())
 }
 
@@ -630,8 +597,9 @@ fn the_persons_commands_are_not_the_threads() -> Result<()> {
 /// No move of a session's key runs for a thread. The store is one in which the move that a Claude Code
 /// agent's command makes would take a principal to the thread's subject: the thread's session has the
 /// id of a desktop session, a conversation is recorded for it, and a principal is bound to the same
-/// thread's id under that conversation. It stays bound where it is whether a command of the thread's runs
-/// as any shell's or carries the thread: as the principal bound to it, to name the thread or to bind it.
+/// thread's id under that conversation. It stays bound where it is whichever command the thread runs: one
+/// that runs for no one, one that is refused, one as the principal bound to it, or one that names the
+/// thread or binds it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_threads_command_moves_no_principal_to_it() -> Result<()> {
     let s = Scratch::new()?;
@@ -654,11 +622,16 @@ async fn a_threads_command_moves_no_principal_to_it() -> Result<()> {
     };
 
     let env = shell(app, SPAWNED);
-    for args in READS {
-        s.same_from(&s.alpha, env, &[], args)?;
+    assert_eq!(s.whoami(&s.alpha, &env)?, (Value::Null, json!(subject(app, SPAWNED))));
+    s.json(&s.alpha, &env, &["task", "list"])?;
+    stays("reads of the graph alone")?;
+    let add = ["principal", "add", "impl-new", "--role", "implementer"];
+    for args in [&["inbox"][..], &["task", "create", "A task"], &add] {
+        let refused = s.refusal(&env, args)?;
+        assert!(refused.contains("is bound to @impl-zed as"), "{args:?}: {refused}");
     }
-    assert_eq!(s.adds(&env, &[], "impl-new")?, Value::Null);
-    stays("commands that carry no thread")?;
+    assert_eq!(s.principals("impl-new")?, Vec::<Value>::new());
+    stays("commands that are refused")?;
 
     assert_eq!(s.files_as(&shell(conversation, SPAWNED), &[])?, s.principal("impl-zed")?["id"]);
     stays("a command as the principal itself")?;
@@ -684,17 +657,15 @@ async fn a_threads_command_moves_no_principal_to_it() -> Result<()> {
 }
 
 /// Whom a thread's command acts as is found in the project the command runs in: as the thread's
-/// principal where one is bound to it, and as any shell's where none is, or where the directory is no
-/// project's. A command on a record of another project runs there, whichever directory it is typed in.
+/// principal where one is bound to it, and as no one where none is. Where the directory is no project's it
+/// fails as any shell's does. A command on a record of another project runs there, whichever directory it
+/// is typed in.
 #[test]
 fn a_thread_bound_in_one_project_is_its_principal_there_alone() -> Result<()> {
     let s = Scratch::new()?;
     let env = shell(ROOT, ROOT);
     s.json(&s.alpha, &env, &["principal", "add", "lead-zed", "--role", "lead"])?;
-    for args in READS {
-        s.same_from(&s.beta, env, &[], args)?;
-    }
-    assert_eq!(s.whoami(&s.beta, &env)?.0, "tester");
+    assert_eq!(s.whoami(&s.beta, &env)?, (Value::Null, json!(subject(ROOT, ROOT))));
     s.same_from(s.dir.path(), env, &[], &["context"])?;
     let there = s.json(&s.beta, &env, &["--project", "alpha", "whoami"])?;
     assert_eq!(there["principal"]["handle"], "lead-zed", "{there}");
@@ -709,7 +680,9 @@ fn a_thread_bound_in_one_project_is_its_principal_there_alone() -> Result<()> {
         Ok(made["record"]["author"].clone())
     };
     assert_eq!(author(&s.beta, &in_alpha)?, s.principal("lead-zed")?["id"]);
-    let person = s.json(&s.beta, &[], &["whoami"])?["principal"]["id"].clone();
-    assert_eq!(author(&s.alpha, &in_beta)?, person);
+    let refused = s.refusal(&env, &["comment", &in_beta, "Noted"])?;
+    assert!(refused.contains("which has not named itself in this project"), "{refused}");
+    let named = printed(&refused, "principal add")?;
+    assert!(named.starts_with("fwd --project 'beta' principal add "), "{refused}");
     Ok(())
 }
