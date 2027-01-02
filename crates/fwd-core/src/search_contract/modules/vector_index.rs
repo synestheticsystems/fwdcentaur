@@ -168,9 +168,10 @@ pub enum ReadBack {
 
 impl PartialEq for ReadBack {
     fn eq(&self, other: &ReadBack) -> bool {
-        let bits = |numbers: &[f32]| -> Vec<u32> { numbers.iter().map(|number| number.to_bits()).collect() };
         match (self, other) {
-            (ReadBack::Numbers(one), ReadBack::Numbers(other)) => bits(one) == bits(other),
+            (ReadBack::Numbers(one), ReadBack::Numbers(other)) => {
+                one.iter().map(|number| number.to_bits()).eq(other.iter().map(|number| number.to_bits()))
+            }
             (ReadBack::CannotBeRead(one), ReadBack::CannotBeRead(other)) => one == other,
             (ReadBack::NotHeld, ReadBack::NotHeld) => true,
             _ => false,
