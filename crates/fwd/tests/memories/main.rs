@@ -14,6 +14,10 @@ mod nudge;
 mod standing;
 mod unreadable;
 
+#[path = "../common/clock.rs"]
+mod clock;
+#[path = "../common/environment.rs"]
+mod environment;
 #[path = "../../../fwd-core/tests/common/relation_of_a_word.rs"]
 mod relation_of_a_word;
 
@@ -21,6 +25,7 @@ use ankurah::EntityId;
 use ankurah_commons::property::Timestamp;
 use ankurah_commons::records::Closed;
 use anyhow::{anyhow, Result};
+use clock::early_in_an_hour;
 use fwd_core::daemon::{self, Autostart, Client};
 use fwd_core::memories::PlacedMemory;
 use fwd_core::project::{NamedProject, Paths};
@@ -80,18 +85,7 @@ impl Scratch {
             .env("FWD_RUNTIME_DIR", self.dir.path().join("run"))
             .env("FWD_DATA_DIR", self.dir.path().join("data"))
             .env("FWD_DEV_RUNNER_DIR", self.dir.path().join("dev-runner"));
-        for name in [
-            "FWD_PROJECT",
-            "FWD_AS",
-            "FWD_SCOPE",
-            "FWD_DAEMON_BIN",
-            "FWD_HANDLE",
-            "FWD_CLAUDE_SESSION",
-            "FWD_CLAUDE_AGENT",
-            "FWD_CLAUDE_APP_SESSION",
-            "CLAUDE_CODE_SESSION_ID",
-            "CLAUDE_CODE_HOST_SESSION_ID",
-        ] {
+        for name in environment::OF_THE_CALLER {
             command.env_remove(name);
         }
         let mut child = command
@@ -188,15 +182,6 @@ fn entity(id: &str) -> Result<EntityId> {
 /// The first characters of `id`, as fwd prints one.
 fn short(id: &str) -> &str {
     &id[..8]
-}
-
-/// Waits for the next hour of the clock where this one ends within a minute, so that what a test touches
-/// twice it touches in one, and what it wrote down is of the day that [`today`] gives after it.
-fn early_in_an_hour() {
-    let left = 3_600_000 - fwd_core::now_ms().rem_euclid(3_600_000);
-    if left < 60_000 {
-        std::thread::sleep(std::time::Duration::from_millis(left as u64));
-    }
 }
 
 /// Today, as fwd dates what was made now.

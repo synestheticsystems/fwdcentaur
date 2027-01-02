@@ -27,7 +27,8 @@ pub mod person;
 mod tools;
 mod transport;
 
-use crate::{runs_in, App, Captured, Command, Format, Output, PrincipalCommand};
+use crate::carried_agent::with_its_own_way_out;
+use crate::{codex, runs_in, App, Captured, Command, Format, Output, PrincipalCommand};
 use ankurah::EntityId;
 use anyhow::{anyhow, bail, Context as _, Result};
 use caller::{Caller, Thread};
@@ -37,8 +38,9 @@ use fwd_core::model::PrincipalView;
 use fwd_core::ops;
 use fwd_core::project::{NamedProject, Paths};
 use fwd_core::project_graph::{ProjectGraph, Whose};
+use fwd_core::search_contract::health::search_health::SearchHealth;
 use fwd_core::signed_in;
-use fwd_core::subject::{self, Agent};
+use fwd_core::subject;
 use rmcp::model::Tool;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -58,6 +60,20 @@ pub trait Hosting: Send + Sync {
     fn projects(&self) -> Vec<(Uuid, String, Option<String>)>;
     /// The project with this id, and its graph, when it is open.
     fn open(&self, id: Uuid) -> Option<(NamedProject, ProjectGraph)>;
+    /// The search index that this host keeps of its projects, and none where it keeps none: a search is refused there.
+    fn search_index(&self) -> Option<KeptSearchIndex>;
+}
+
+/// The search index of a host, as a search that the host runs itself goes by it. The search reads the file that the
+/// host keeps in its data folder ([`Hosting::paths`]), as a command of the CLI does.
+#[derive(Clone)]
+pub struct KeptSearchIndex {
+    /// The id of the daemon that keeps it, which stands in the file.
+    pub instance_id: String,
+    /// The port that the daemon listens on.
+    pub port: u16,
+    /// Says how the daemon's search stands whenever it is called. A search that waited for the file asks anew.
+    pub stands: Arc<dyn Fn() -> SearchHealth + Send + Sync>,
 }
 
 /// What the daemon does for a caller it attributed a call to, beyond the graph: the place where
@@ -121,6 +137,10 @@ fn printed(mut values: Vec<Value>) -> Value {
         _ => Value::Array(values),
     }
 }
+
+/// What a thread whose principal under another session has retired does here to have one under its present
+/// session: nothing but call, since the first call that needs one makes it ([`Operations::attach`]).
+const GETS_ONE_ANEW: &str = "gets one anew under this session";
 
 impl Operations {
     pub fn new(endpoint: Endpoint, seen: Arc<dyn Seen>) -> Operations {
@@ -195,8 +215,9 @@ impl Operations {
                 v["first_write_makes"] =
                     json!({"handle": free_handle(&graph, thread).await?, "role": thread.default_role().to_string()});
                 v["bind_instead"] = json!(format!(
-                    "a lead from before automatic attachment, which worked by --as, is carried over to this thread by a person in a terminal: fwd admin bind <its name> --subject {} --project '{}'. Bind it before this thread's first call that writes or reads its own inbox or tasks, even one that is refused, which makes the thread a principal of its own; if that happened, retire that one first (fwd principal retire <its id>)",
-                    thread.subject, project.name
+                    "a principal this thread worked as by --as, which no agent is bound to, is carried over to it by the thread itself, from its shell, in a Codex not started inside a Claude Code session: fwd --as <its name> {project} principal bind <its name>; or, where it is a lead, by a person in a terminal: fwd admin bind <its name> --subject {} {project}. Bind it before this thread's first call that writes or reads its own inbox or tasks, even one that is refused, which makes the thread a principal of its own; if that happened, retire that one first (fwd principal retire <its id>), and only the person's command then binds",
+                    thread.subject,
+                    project = runs_in::project_flag(&project.name)
                 ));
             }
         }
@@ -220,9 +241,9 @@ impl Operations {
         out: &mut Captured,
     ) -> Result<()> {
         let (started_in, start) = project_named(hosting, args.get(tools::PROJECT).unwrap_or(&Value::Null))?;
-        if let Some(argument) = left_out_for_people(spec.words).filter(|_| self.endpoint == Endpoint::Hosted) {
-            if args.contains_key(argument) {
-                bail!("`{}` takes no `{argument}` here, where it only reads; claim a task with task_start", spec.name);
+        if let Some(left_out) = left_out_for_people(self.endpoint, spec.words) {
+            if args.contains_key(left_out.argument) {
+                bail!("`{}` takes no `{}` here, where {}", spec.name, left_out.argument, left_out.instead);
             }
         }
         let argv = spec.argv(args).map_err(|e| anyhow!(e))?;
@@ -272,7 +293,8 @@ impl Operations {
                 None => None,
             };
             if let Caller::Thread(thread) = caller {
-                refuse_split(&graph, thread).await?;
+                let calling = codex::ISSUER.agent(&thread.session, &thread.thread)?;
+                codex::refuse_split(&ops::principals(&graph).await?, &calling, "", GETS_ONE_ANEW)?;
             }
             // An agent that names itself, or names itself as another's successor, is made by its own
             // command with the name and role it gives, as the CLI makes it, and no principal is made
@@ -315,6 +337,7 @@ impl Operations {
                 checkout: None,
                 graph: graph.clone(),
                 client: None,
+                kept_search_index: hosting.search_index(),
                 daemon_port: None,
                 page: hosting.page(),
                 out: Output::Captured(Default::default()),
@@ -327,16 +350,19 @@ impl Operations {
                 me: acting.unwrap_or_else(EntityId::random),
                 me_handle,
                 acting,
+                person_stands_in: false,
                 subject: match caller {
                     Caller::Thread(thread) => Some(thread.subject.clone()),
                     Caller::Person(_) => None,
                 },
+                codex_thread: None,
                 session_key: None,
                 typed_as: None,
                 scope,
                 scope_typed: scope.is_some(),
                 several: None,
                 format: Format::Json,
+                project_flag_if_needed: String::new(),
                 placed_in: None,
                 typed: placed.typed,
                 moving: placed.moving.take(),
@@ -396,7 +422,7 @@ impl Operations {
 /// thread's subject, or a person's own.
 async fn principal_of(graph: &ProjectGraph, caller: &Caller) -> Result<Option<PrincipalView>> {
     match caller {
-        Caller::Thread(thread) => subject::principal_of(graph, &thread.subject).await,
+        Caller::Thread(thread) => subject::principal_of(graph, &thread.subject).await.map_err(with_its_own_way_out),
         Caller::Person(person) => signed_in::principal(graph, &person.id).await,
     }
 }
@@ -465,36 +491,6 @@ fn help(args: &Map<String, Value>) -> Result<Value> {
     }
     let named = args.get("command").and_then(Value::as_str).context("`command` is a tool's name or its CLI words")?;
     Ok(json!({"help": tools::long_help(named).map_err(|e| anyhow!(e))?}))
-}
-
-/// Refuses a call from a thread that a principal is bound to under another session than the one
-/// this call carries: Codex keeps a thread's session across resumes in the build tested, and should
-/// another build or path report another, the thread would otherwise get a second principal, its
-/// inbox and its work split between two. A retired principal counts for nothing here, so a person
-/// who retires the old one lets the thread be made anew; no command moves a principal to another
-/// session. It is a rule of this door's alone: a thread's id is its own in every session, where the
-/// own thread of another harness's session may have the same id in each (`subject::MAIN`).
-async fn refuse_split(graph: &ProjectGraph, caller: &Thread) -> Result<()> {
-    let calling = caller::ISSUER.agent(&caller.session, &caller.thread)?;
-    for p in ops::principals(graph).await? {
-        // A retired principal does not split the thread: the person retired it.
-        if !p.active().unwrap_or(false) {
-            continue;
-        }
-        let Some(bound) = p.subject().ok().flatten().and_then(|bound| Agent::read(&bound)) else { continue };
-        if calling.has_its_id_in_another_session(&bound) {
-            bail!(
-                "this thread, {}, is bound to @{} as {bound}, under another session than this call's ({}): fwd refuses rather than make the thread a second principal. No command moves a principal to another session; a person can retire @{} in a terminal (`fwd principal retire {}`), and the thread's next call that needs one then makes it anew under this session, its earlier work staying with @{}",
-                caller.thread,
-                p.handle()?,
-                caller.session,
-                p.handle()?,
-                p.id().to_base64(),
-                p.handle()?
-            );
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

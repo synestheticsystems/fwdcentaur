@@ -16,26 +16,26 @@ pub static ISSUER: Issuer = Issuer::new("claude-code");
 
 /// The variable a stamped command carries the id of the session's conversation in, which Claude
 /// Code calls the session's id.
-pub const SESSION_VAR: &str = "FWD_CLAUDE_SESSION";
+pub(super) const SESSION_VAR: &str = "FWD_CLAUDE_SESSION";
 
 /// The variable a stamped command carries the agent's id in: a subagent's own, or [`MAIN`].
-pub const AGENT_VAR: &str = "FWD_CLAUDE_AGENT";
+pub(super) const AGENT_VAR: &str = "FWD_CLAUDE_AGENT";
 
 /// The variable a stamped command carries the Claude desktop app's id for the session in, where the
 /// app hosts it: the stamp copies it from [`CLAUDE_CODE_HOST_SESSION_VAR`] in its own environment,
 /// so that a stamped command carries the three ids its stamp saw together.
-pub const APP_SESSION_VAR: &str = "FWD_CLAUDE_APP_SESSION";
+pub(super) const APP_SESSION_VAR: &str = "FWD_CLAUDE_APP_SESSION";
 
 /// The variable Claude Code itself sets in every command it runs, stamped or not: the id of the
 /// session's conversation, the same for a session's subagents.
-pub const CLAUDE_CODE_SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
+const CLAUDE_CODE_SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
 
 /// The variable Claude Code sets in every process of a session the Claude desktop app hosts, its
 /// hooks and its commands, stamped or not: the app's id for the session (`local_<uuid>`), the same
 /// across the session's conversations. An engine an agent starts from inside the session inherits
 /// it, which is why the app's id is the key only where the app vouches for the conversation
 /// (`fwd_core::session_key`).
-pub const CLAUDE_CODE_HOST_SESSION_VAR: &str = "CLAUDE_CODE_HOST_SESSION_ID";
+const CLAUDE_CODE_HOST_SESSION_VAR: &str = "CLAUDE_CODE_HOST_SESSION_ID";
 
 /// What a command carries of the Claude Code agent that runs it, from which its subject is found
 /// against the graph (`fwd_core::session_key`): the id of the session's conversation, the agent's
@@ -66,6 +66,15 @@ impl AgentIds {
     }
 }
 
+/// What Claude Code itself sets in every command a session runs, stamped or not, which names the
+/// session and none of its agents: the id of its conversation, and the Claude desktop app's id for the
+/// session where the app hosts it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionIds {
+    pub conversation: String,
+    pub app_session: Option<String>,
+}
+
 /// The Claude desktop app's id for a session, as an environment variable gives it: none for an
 /// empty value or one `subject::valid_id` refuses, which no key can be, so that the session is
 /// keyed by its conversation's id, as it is outside the app. The app's ids (`local_<uuid>`) are
@@ -74,11 +83,47 @@ pub fn app_session(value: Option<&str>) -> Option<&str> {
     value.filter(|id| subject::valid_id(id))
 }
 
+/// The value of the variable `name` in this process's environment.
+fn var(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+/// The agent the fwd plugin stamped this command with, from this process's environment
+/// ([`from_env`]).
+pub fn stamped_here() -> Result<Option<AgentIds>> {
+    from_env(var(SESSION_VAR).as_deref(), var(AGENT_VAR).as_deref(), var(APP_SESSION_VAR).as_deref())
+}
+
+/// The session this command runs in, stamped or not, from this process's environment
+/// ([`session_from_env`]): none outside Claude Code.
+pub fn session_ids_here() -> Option<SessionIds> {
+    session_from_env(var(CLAUDE_CODE_SESSION_VAR).as_deref(), host_session_here().as_deref())
+}
+
+/// Whether this command runs in a Claude Code session: whether [`CLAUDE_CODE_SESSION_VAR`] holds
+/// anything in this process's environment, an id or not, where [`session_ids_here`] reads which.
+pub fn in_a_session() -> bool {
+    std::env::var_os(CLAUDE_CODE_SESSION_VAR).is_some_and(|value| !value.is_empty())
+}
+
+/// What [`CLAUDE_CODE_HOST_SESSION_VAR`] holds in this process's environment, a hook's or a command's.
+pub(super) fn host_session_here() -> Option<String> {
+    var(CLAUDE_CODE_HOST_SESSION_VAR)
+}
+
+/// What a command's environment carries of the session it runs in, given the values of
+/// [`CLAUDE_CODE_SESSION_VAR`] and [`CLAUDE_CODE_HOST_SESSION_VAR`]: none where the first is unset or
+/// empty, whatever the second holds.
+fn session_from_env(conversation: Option<&str>, app: Option<&str>) -> Option<SessionIds> {
+    let conversation = conversation.filter(|s| !s.is_empty())?.to_string();
+    Some(SessionIds { conversation, app_session: app_session(app).map(str::to_string) })
+}
+
 /// What a command's environment carries of the agent that runs it, given the values of
 /// [`SESSION_VAR`], [`AGENT_VAR`] and [`APP_SESSION_VAR`] (an empty value counts as unset): none
 /// when neither of the first two is set, whatever the third holds, and refused when only one is,
 /// since the plugin's stamp always sets both, and no command should act as half an agent.
-pub fn from_env(conversation: Option<&str>, agent: Option<&str>, app: Option<&str>) -> Result<Option<AgentIds>> {
+fn from_env(conversation: Option<&str>, agent: Option<&str>, app: Option<&str>) -> Result<Option<AgentIds>> {
     match (conversation.filter(|s| !s.is_empty()), agent.filter(|a| !a.is_empty())) {
         (None, None) => Ok(None),
         (Some(conversation), Some(agent)) => AgentIds::new(conversation, agent, app).map(Some),
@@ -130,6 +175,17 @@ mod tests {
             let ids = from_env(Some("c1"), Some("a1"), Some(not_a_key)).unwrap().expect("an agent");
             assert_eq!(ids.app_session, None, "{not_a_key:?}");
         }
+    }
+
+    /// A command in a session carries its conversation, with the app's id where that is one; the app's
+    /// id alone names no session.
+    #[test]
+    fn the_environment_names_a_session_by_its_conversation() {
+        assert_eq!(session_from_env(None, Some("local_x")), None);
+        assert_eq!(session_from_env(Some(""), Some("local_x")), None, "empty counts as unset");
+        let ids = |app: Option<&str>| SessionIds { conversation: "c1".into(), app_session: app.map(str::to_string) };
+        assert_eq!(session_from_env(Some("c1"), Some("local_x")), Some(ids(Some("local_x"))));
+        assert_eq!(session_from_env(Some("c1"), Some("local x")), Some(ids(None)));
     }
 
     /// The refusal of an unstamped command says what the session's agents run instead, and why

@@ -1,4 +1,5 @@
 use super::*;
+use fwd_core::memories::Attachees;
 use fwd_core::messages::MessageParts;
 
 /// The titles and whom each is attached to, of `principals`, in the order listed.
@@ -98,6 +99,25 @@ async fn a_sessions_memories_are_those_of_its_own_thread_and_its_subagents_the_r
         assert_eq!(listed(&w, &session).await?, expected);
     }
     assert_eq!(w.omar().await?.session(), None, "a person's command is of no session");
+    Ok(())
+}
+
+/// An agent that has written nothing yet, in any project, has no principal a memory could be attached to, so
+/// it has none of its own. Its session is known all the same, and has what the session's other agents have:
+/// the lead's for another subagent of its session, and none for an agent alone in its own. No list is refused.
+#[tokio::test]
+async fn an_agent_no_principal_is_bound_to_has_no_memories_and_is_refused_no_list() -> Result<()> {
+    let w = world().await?;
+    attached_at(&w, "the lead's", &[(w.lead, 10)]).await?;
+    let leads = vec![("the lead's".to_string(), vec![w.lead])];
+    let of_s1 = BTreeSet::from([w.lead, w.lead_in_relay, w.sam]);
+    for (agent, its_session, held) in [("claude-code:s1/a9", of_s1, leads), ("codex:s9/s9", BTreeSet::new(), vec![])] {
+        let whose = Attachees::read(&w.widgets, Holder::Agent(agent)).await?;
+        let session = whose.session().expect("the agent's session");
+        assert_eq!((whose.principals(), session), (&BTreeSet::new(), &its_session), "{agent}");
+        assert_eq!(listed(&w, whose.principals()).await?, [], "{agent}'s own");
+        assert_eq!(listed(&w, session).await?, held, "its session's, as {agent} reads them");
+    }
     Ok(())
 }
 

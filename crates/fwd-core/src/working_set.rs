@@ -27,6 +27,8 @@ use anyhow::{anyhow, Result};
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+pub mod active;
+
 /// Whose working set is read.
 #[derive(Debug, Clone, Copy)]
 pub enum Holder<'a> {
@@ -247,6 +249,9 @@ pub struct Record {
     /// its assignment is a change of the task; for a question, the last edit of its text, none for
     /// one that stands as it was asked. None for any other record.
     pub changed: Option<i64>,
+    /// Who made the last edit of a question's text, where the edit names them, as one made before
+    /// 2026-09-30 does not (`messages::LastEdit`); none for any other record.
+    pub edited_by: Option<EntityId>,
     /// The task it is about, for a question asked about one; none for any other record.
     pub about: Option<EntityId>,
     /// How soon a question wants its answer; none for any other record.
@@ -486,39 +491,18 @@ impl Read<'_> {
         Holding::of(project, p, sections, hold_reasons_read_of)
     }
 
-    /// The open questions asked of `p` and those it asked, each list by the priority it wants its
-    /// answer at, then newest first, as the Questions page lists them, then by id. Only messages
-    /// that ask someone are read: those that ask `p` by its id, wherever they are; in its project,
-    /// those that ask it by its handle, with or without the at-sign routing reads it with, and, for
-    /// a triage agent, those asked of no one in particular, which routing's rule weighs
-    /// (`routing::asked_of`), since only a triage agent answers first for them; and those `p` wrote
-    /// that ask someone, wherever they are. A question two of these find is listed once.
+    /// The open questions asked of `p` and those it asked ([`open_questions`]), each list by the
+    /// priority it wants its answer at, then newest first, as the Questions page lists them, then by id.
     async fn questions(
         &mut self,
         graph: &ProjectGraph,
         p: &PrincipalView,
         principals: &[PrincipalView],
     ) -> Result<(Listed, Listed)> {
-        let me = p.id();
-        let mut asked: Vec<(PlacementView, MessageParts)> = graph.open_questions_to(me).await?;
-        let mut candidates: Vec<(PlacementView, MessageParts)> =
-            graph.fetch(questions_by_name(&p.handle()?, ops::holds(p, AgentRole::Triage))?).await?;
-        candidates.retain(|(m, _)| asked.iter().all(|(a, _)| a.id() != m.id()));
-        let mut asked_of_you = Listed::default();
-        for m in candidates {
-            match MessageContext::from_view(&m) {
-                Ok(mc) => {
-                    if routing::asked_of(graph, principals, &mc).await?.is_some_and(|a| a.recipient() == me) {
-                        asked.push(m);
-                    }
-                }
-                Err(_) => asked_of_you.unreadable.push(m.0.id()),
-            }
-        }
-        let wrote = graph.open_questions_by(me).await?;
-        let mut you_asked = Listed::default();
-        self.questions_as_records(graph, asked, true, &mut asked_of_you).await?;
-        self.questions_as_records(graph, wrote, false, &mut you_asked).await?;
+        let OpenQuestions { asked_of, asked_by, unreadable } = open_questions(graph, p, principals).await?;
+        let (mut asked_of_you, mut you_asked) = (Listed { unreadable, ..Default::default() }, Listed::default());
+        self.questions_as_records(graph, asked_of, true, &mut asked_of_you).await?;
+        self.questions_as_records(graph, asked_by, false, &mut you_asked).await?;
         Ok((asked_of_you, you_asked))
     }
 
@@ -554,7 +538,8 @@ impl Read<'_> {
             };
             let title = reason::first_words(&facts.content, reason::NAME_WORDS);
             let written = Written {
-                changed: facts.edited,
+                changed: facts.edited.map(|(at, _)| at),
+                edited_by: facts.edited.and_then(|(_, by)| by),
                 about: facts.about,
                 priority: Some(facts.priority),
                 ..Written::at(&title, Some(facts.content), facts.created)
@@ -677,6 +662,7 @@ impl Read<'_> {
                 text: None,
                 created: n.created().ok(),
                 changed: None,
+                edited_by: None,
                 about: None,
                 priority: None,
             };
@@ -717,6 +703,7 @@ impl Read<'_> {
                         text: ops::text(what.description()).ok(),
                         created: t.created().ok(),
                         changed: None,
+                        edited_by: None,
                         about: None,
                         priority: None,
                     },
@@ -745,9 +732,9 @@ impl Read<'_> {
             .find(|p| p.record == project)
             .ok_or_else(|| anyhow!("{} is a record of a project the node holds no record of", id.to_base64()))?
             .clone();
-        let Written { title, text, created, changed, about, priority } = written;
+        let Written { title, text, created, changed, edited_by, about, priority } = written;
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-        Ok(Record { id, kind, title, text, created, changed, about, priority, project, route })
+        Ok(Record { id, kind, title, text, created, changed, edited_by, about, priority, project, route })
     }
 
     /// The handle of `principal` as a reader in `graph`'s project is shown it (`ops::handle_of`),
@@ -774,14 +761,52 @@ fn whole(kind: SectionKind, listed: Listed) -> Section {
     }
 }
 
+/// The open questions between a principal and others, in no order.
+struct OpenQuestions {
+    asked_of: Vec<(PlacementView, MessageParts)>,
+    asked_by: Vec<(PlacementView, MessageParts)>,
+    /// Those that may be asked of it, and do not say of whom they are.
+    unreadable: Vec<EntityId>,
+}
+
+/// The open questions asked of `p`, a principal of `graph`'s project, whose `principals` are given, and
+/// those it asked. Only messages that ask someone are read: those that ask `p` by its id, wherever they
+/// are; in its project, those that ask it by its handle, with or without the at-sign routing reads it
+/// with, and, for a triage agent, those asked of no one in particular, which routing's rule weighs
+/// (`routing::asked_of`), since only a triage agent answers first for them; and those `p` wrote that ask
+/// someone, wherever they are. A question asked of it that two of these find is given once.
+async fn open_questions(
+    graph: &ProjectGraph,
+    p: &PrincipalView,
+    principals: &[PrincipalView],
+) -> Result<OpenQuestions> {
+    let me = p.id();
+    let mut asked_of = graph.open_questions_to(me).await?;
+    let mut candidates: Vec<(PlacementView, MessageParts)> =
+        graph.fetch(questions_by_name(&p.handle()?, ops::holds(p, AgentRole::Triage))?).await?;
+    candidates.retain(|(m, _)| asked_of.iter().all(|(a, _)| a.id() != m.id()));
+    let mut unreadable = Vec::new();
+    for m in candidates {
+        match MessageContext::from_view(&m) {
+            Ok(mc) => {
+                if routing::asked_of(graph, principals, &mc).await?.is_some_and(|a| a.recipient() == me) {
+                    asked_of.push(m);
+                }
+            }
+            Err(_) => unreadable.push(m.0.id()),
+        }
+    }
+    Ok(OpenQuestions { asked_of, asked_by: graph.open_questions_by(me).await?, unreadable })
+}
+
 /// What a question is listed by.
 struct QuestionFacts {
     author: EntityId,
     to: Option<String>,
     priority: MessagePriority,
     created: i64,
-    /// When its text was last edited, for one edited since it was asked.
-    edited: Option<i64>,
+    /// The last edit of its text, for one edited since it was asked.
+    edited: Option<messages::LastEdit>,
     content: String,
     /// The task it was asked about.
     about: Option<EntityId>,
@@ -796,7 +821,7 @@ fn question_facts(question: &(PlacementView, MessageParts), edited: Option<&Edit
         to: context.to,
         priority: routing.priority()?,
         created: messages::written_at(written)?,
-        edited: edited.map(messages::last_edit).transpose()?.map(|(at, _)| at),
+        edited: edited.map(messages::last_edit).transpose()?,
         content: ops::text(message.content())?,
         about: context.task_id,
     })
@@ -837,6 +862,7 @@ struct Written<'a> {
     text: Option<String>,
     created: Option<i64>,
     changed: Option<i64>,
+    edited_by: Option<EntityId>,
     about: Option<EntityId>,
     priority: Option<MessagePriority>,
 }
@@ -845,14 +871,14 @@ impl<'a> Written<'a> {
     /// What a record made at `created` says of itself, with no change read, about no task and of no
     /// priority.
     fn at(title: &'a str, text: Option<String>, created: i64) -> Written<'a> {
-        Written { title, text, created: Some(created), changed: None, about: None, priority: None }
+        Written { title, text, created: Some(created), changed: None, edited_by: None, about: None, priority: None }
     }
 }
 
 /// The open questions of a project that ask the principal named `handle` by that name, with or
 /// without the at-sign routing reads it with, and, when it answers for them (`of_no_one`, a triage
 /// agent's), those asked of no one in particular, which routing's rule then weighs
-/// (`routing::asked_of`): what [`Read::questions`] reads beside the questions asked by its id, and
+/// (`routing::asked_of`): what [`open_questions`] reads beside the questions asked by its id, and
 /// the live form of it ([`LiveRead::QuestionsByName`]).
 pub fn questions_by_name(handle: &str, of_no_one: bool) -> Result<Selection<Parsed>> {
     // The browser's IndexedDB engine fails a whole read, a live query as a fetch, on a row that

@@ -3,6 +3,8 @@
 //! settles a tie).
 
 mod common;
+#[path = "common/environment.rs"]
+mod environment;
 
 use anyhow::{anyhow, Result};
 use common::Scratch;
@@ -41,15 +43,17 @@ async fn the_lists_of_scopes_print_the_one_made_first_first() -> Result<()> {
     let expected = json!([ids[1].to_base64(), ids[0].to_base64(), ids[2].to_base64()]);
 
     let printed = |args: &[&str]| -> Result<Value> {
-        let out = Command::new(env!("CARGO_BIN_EXE_fwd"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_fwd"));
+        command
             .current_dir(&checkout)
             .args(["--format", "json", "--as", "ines"])
             .args(args)
             .env("FWD_RUNTIME_DIR", &paths.runtime_dir)
-            .env("FWD_DATA_DIR", &paths.data_dir)
-            .env_remove("FWD_PROJECT")
-            .env_remove("FWD_SCOPE")
-            .output()?;
+            .env("FWD_DATA_DIR", &paths.data_dir);
+        for name in environment::OF_THE_CALLER {
+            command.env_remove(name);
+        }
+        let out = command.output()?;
         if !out.status.success() {
             return Err(anyhow!("fwd {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr)));
         }

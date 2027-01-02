@@ -74,6 +74,19 @@ fn a_session_named_on_the_command_reads_as_its_own_thread_whoever_runs_it_and_wr
     Ok(())
 }
 
+/// A skill runs the command for the session it loads in, so a lead is told on standard error what a lead is to
+/// do, as its own command tells it, where a call of the MCP endpoint that names the session is not (mcp.rs).
+#[test]
+fn a_lead_is_told_to_make_a_triage_agent_by_the_command_that_names_its_session() -> Result<()> {
+    let s = Scratch::new()?;
+    s.json(&s.alpha, Some("main"), &["principal", "add", "lead-ann", "--role", "lead"])?;
+    let said = |agent, args: &[&str]| anyhow::Ok(String::from_utf8(s.command(&s.alpha, agent, args).output()?.stderr)?);
+    let own = said(Some("main"), &["context"])?;
+    assert!(own.contains("no triage agent answers"), "{own}");
+    assert_eq!(said(None, &["context", "--session", SESSION])?, own);
+    Ok(())
+}
+
 /// A Claude Code session named by its key or by its full id is given, to the byte, what its own
 /// thread's command prints, in text and in JSON.
 #[test]

@@ -5,6 +5,9 @@
 //! as the editor anchors them on a revision's side of a diff. Each test runs the CLI against a
 //! scratch daemon of its own.
 
+#[path = "common/environment.rs"]
+mod environment;
+
 use anyhow::{anyhow, Result};
 use fwd_core::anchoring::{blob_exists, git};
 use serde_json::{json, Value};
@@ -39,7 +42,7 @@ impl Scratch {
             .env("FWD_DATA_DIR", self.path("data"))
             // The daemon inherits it: its dev-runner entry goes to a scratch registry.
             .env("FWD_DEV_RUNNER_DIR", self.path("dev-runner"));
-        for name in ["FWD_PROJECT", "FWD_AS", "FWD_SCOPE", "FWD_DAEMON_BIN", "FWD_HANDLE"] {
+        for name in environment::OF_THE_CALLER {
             command.env_remove(name);
         }
         command

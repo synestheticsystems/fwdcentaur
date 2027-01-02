@@ -3,14 +3,14 @@
 //! The data folder holds the only copy of every project's graph on this machine, in the daemon's
 //! one store (`Paths` in `project.rs`). `take` copies it into a new dated folder: each SQLite
 //! database through SQLite's online backup (`copy_database` says why never as a file), every other
-//! file as it is, leaving out logs, locks and files still being written. It checks each copied
-//! database with SQLite's integrity check, writes a manifest naming every file with its size and
-//! SHA-256 last, and then removes the oldest backups of the same data folder, in this build's format,
-//! beyond the number to keep (`prune` says which it never removes). `restore` checks a backup against
-//! its manifest and copies it into a data folder that is empty or does not exist yet, so it never
-//! overwrites a graph, and never into the data folder while this environment's daemon serves it. Both
-//! say when the daemon would refuse the folder they read or wrote (`store_signpost`). See
-//! docs/design/daemon.md, "Backups".
+//! file as it is, leaving out what fwd's search keeps (`Paths::search_dir`), logs, locks and files
+//! still being written. It checks each copied database with SQLite's integrity check, writes a
+//! manifest naming every file with its size and SHA-256 last, and then removes the oldest backups of
+//! the same data folder, in this build's format, beyond the number to keep (`prune` says which it
+//! never removes). `restore` checks a backup against its manifest and copies it into a data folder
+//! that is empty or does not exist yet, so it never overwrites a graph, and never into the data
+//! folder while this environment's daemon serves it. Both say when the daemon would refuse the folder
+//! they read or wrote (`store_signpost`). See docs/design/daemon.md, "Backups".
 
 mod files;
 mod prune;
@@ -766,6 +766,48 @@ mod tests {
         let refused = restore(&paths, &taken.backup, &into).expect_err("a damaged backup is refused");
         assert!(format!("{refused:#}").contains("projects.toml has"), "{refused:#}");
         assert!(!into.exists(), "nothing was written");
+        Ok(())
+    }
+
+    /// Search's folder at the top of the data folder is filled with what a search may keep: a database
+    /// held open with its writes still in the log, a log whose database is gone, and folders of files.
+    /// None of it is copied. A project's own folder has a folder of the same name, which is no such
+    /// thing and is copied.
+    #[test]
+    fn a_backup_passes_over_what_search_keeps_and_no_other_folder_of_that_name() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let (paths, _daemon) = data_folder(root.path())?;
+        let search = paths.search_dir();
+        std::fs::create_dir_all(search.join("index/segments"))?;
+        let words = Connection::open(search.join("words.sqlite"))?;
+        words.pragma_update(None, "journal_mode", "WAL")?;
+        words.pragma_update(None, "wal_autocheckpoint", 0)?;
+        words.execute_batch("CREATE TABLE word (word TEXT); INSERT INTO word VALUES ('retry')")?;
+        for beside in ["words.sqlite-wal", "words.sqlite-shm"] {
+            assert!(search.join(beside).metadata()?.len() > 0, "SQLite keeps {beside} beside the database");
+        }
+        for file in ["gone.sqlite-wal", "index/config.json", "index/segments/1.bin"] {
+            std::fs::write(search.join(file), "search keeps this")?;
+        }
+        let project = NamedProject::from(&Index::load(&paths)?.projects[0]);
+        let of_the_project = paths.storage_dir(&project).join("search");
+        std::fs::create_dir(&of_the_project)?;
+        std::fs::write(of_the_project.join("notes.json"), "[]")?;
+
+        let taken = take(&paths, &root.path().join("backups"), 7)?;
+        let names: Vec<&str> = taken.manifest.files.iter().map(|entry| entry.path.as_str()).collect();
+        let id = &project.id;
+        assert_eq!(
+            names,
+            [
+                format!("projects/{id}/checkouts.json"),
+                format!("projects/{id}/search/notes.json"),
+                "projects.toml".into(),
+                "store-0.10.sqlite".into()
+            ]
+        );
+        assert!(!taken.backup.join("search").exists(), "the folder itself is not in the backup");
+        assert!(taken.backup.join(format!("projects/{id}/search/notes.json")).is_file());
         Ok(())
     }
 

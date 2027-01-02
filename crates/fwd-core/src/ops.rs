@@ -12,7 +12,7 @@ use crate::messages::{self, MessageParts, NewMessage};
 use crate::model::*;
 use crate::naming;
 pub use crate::project_graph::text;
-use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction, RecordViews, Referent, Whose};
+use crate::project_graph::{unread_value, Followed, ProjectGraph, ProjectTransaction, RecordViews, Referent, Whose};
 use crate::query::{with_id, with_ids, with_string};
 use crate::references::Named;
 use crate::rules::{self, DecisionMove, Edge, Readiness, TaskSnapshot, Verb};
@@ -413,16 +413,20 @@ async fn one_lead_per_session(
     let (Some(AgentRole::Lead), Some(agent)) = (role, subject.and_then(Agent::read)) else {
         return Ok(());
     };
-    let leads = holding(graph, AgentRole::Lead).await?;
-    let bound = leads.iter().filter_map(|p| Some((p, Agent::read(&p.subject().ok().flatten()?)?)));
-    if let Some(held) = lead_of_session(bound, agent.session(), besides) {
-        let held = held.handle().unwrap_or_default();
-        bail!(
-            "the session {} has a lead already, @{held}, and a session has one lead, its own thread: an agent a lead dispatches selects implementer, reviewer or triage instead; `@{handle}` may hold lead in this session once @{held} holds another role or is retired",
-            agent.session()
-        );
+    match second_lead(&holding(graph, AgentRole::Lead).await?, agent.session(), handle, besides) {
+        Some(why) => bail!(why),
+        None => Ok(()),
     }
-    Ok(())
+}
+
+/// Why the principal named `handle` may not hold lead in `session`: another of `principals`, at least
+/// those of the project that hold lead, is the session's lead ([`lead_of_session`]). None where it may.
+fn second_lead(principals: &[PrincipalView], session: &Session, handle: &str, besides: &[EntityId]) -> Option<String> {
+    let bound = principals.iter().filter_map(|p| Some((p, Agent::read(&p.subject().ok().flatten()?)?)));
+    let held = lead_of_session(bound, session, besides)?.handle().unwrap_or_default();
+    Some(format!(
+        "the session {session} has a lead already, @{held}, and a session has one lead, its own thread: an agent a lead dispatches selects implementer, reviewer or triage instead; `@{handle}` may hold lead in this session once @{held} holds another role or is retired"
+    ))
 }
 
 /// The lead of the session `session` among `principals`, each given with the agent it is bound to:
@@ -502,13 +506,11 @@ pub async fn add_principal(
     if let Some(p) = existing.as_ref().filter(|p| acting != Some(p.id())) {
         let handle = p.handle()?;
         // Where the command carries a subject, a principal acts as itself by being bound to it, and
-        // an agent from before the plugin is taken over by binding it, not by naming it again.
+        // an agent's that no agent is bound to is taken over by binding it, not by naming it again.
         let (acts_as_itself, bind) = match (subject, acting, p.kind()?, p.subject().ok().flatten()) {
             (Some(_), None, PrincipalKind::Agent, None) => (
                 " (from the agent bound to it)",
-                format!(
-                    "; if it is yours from before the fwd plugin, take it over, once: `fwd --as {handle} principal bind {handle}`"
-                ),
+                format!("; if it is yours, take it over, once: `fwd --as {handle} principal bind {handle}`"),
             ),
             (Some(_), ..) => (" (from the agent bound to it)", String::new()),
             (None, ..) => (" (`--as` or FWD_AS naming it)", String::new()),
@@ -610,17 +612,13 @@ pub async fn add_principal(
     Ok(id)
 }
 
-/// `fwd principal bind`: the agent `subject` takes over the principal `name` names, a principal
-/// from before the fwd plugin that no agent is bound to (`claude`, a pilot's lead), so that the
+/// `fwd principal bind`: the agent `subject` takes over the principal `name` names, one that no agent
+/// is bound to since the agent worked as it by `--as` (`claude`, a pilot's lead), so that the
 /// agent's commands act as it from then on (docs/design/agents-and-inbox.md, "An agent's
 /// identity"). It happens once and deliberately, the agent saying whom it takes over twice: only
 /// when the `--as` typed on the command line names the same principal (`named_by_as`). Refused for
-/// a name no principal has, and for a subject bound already, naming its principal; for a person,
-/// who acts from their own terminal; for a principal a successor took over, naming the successor;
-/// for a principal another agent's subject is bound to, which an agent relaunched to carry on its
-/// job succeeds instead; and for a lead, while another lead is bound to an agent of the subject's
-/// session ([`one_lead_per_session`]). It sets nothing but the subject: a retired principal stays
-/// retired until `fwd principal add`, run as it, brings it back.
+/// a name no principal has, and as [`bind_refusal`] says. It sets nothing but the subject: a retired
+/// principal stays retired until `fwd principal add`, run as it, brings it back.
 pub async fn bind_principal(
     graph: &ProjectGraph,
     name: &str,
@@ -633,40 +631,9 @@ pub async fn bind_principal(
             "no principal of this project is named `{name}`, so there is none to take over: an agent new to the project names itself, `fwd principal add {name} --role {ROLE_WORDS}`"
         );
     };
-    let handle = p.handle()?;
-    if let Some(bound) = subject::principal_of(graph, subject).await? {
-        bail!(
-            "this command runs as {}, which is @{} already, and a subject binds one principal",
-            subject::words(subject),
-            bound.handle()?
-        );
+    if let Some(why) = bind_refusal(graph, &principals(graph).await?, &p, subject, named_by_as).await? {
+        bail!(why);
     }
-    if named_by_as != Some(p.id()) {
-        bail!(
-            "binding makes this agent act as @{handle} from now on, so it is said twice: `fwd --as {handle} principal bind {handle}`"
-        );
-    }
-    if p.kind()? == PrincipalKind::Human {
-        bail!(
-            "`@{handle}` is a person, and a person acts from their own terminal, never as an agent: an agent names itself, `fwd principal add <name> --role {ROLE_WORDS}`"
-        );
-    }
-    if let Some(successor) = p.succeeded_by()?.map(|r| r.id()).transpose()? {
-        let successor = at_handle(graph, successor).await?;
-        bail!(
-            "`@{handle}` was succeeded by {successor}, who carries on its job: an agent relaunched to carry it on names itself as the successor of {successor}, `fwd principal add <name> --succeeds {}`",
-            successor.trim_start_matches('@')
-        );
-    }
-    if let Some(other) = p.subject().ok().flatten() {
-        bail!(
-            "`@{handle}` is bound to another agent ({other}), and a principal is bound to one: an agent relaunched to carry on its job names itself as its successor, `fwd principal add <name> --succeeds {handle}`"
-        );
-    }
-    // A lead bound here counts toward the one lead of the subject's session; a retired one counts
-    // once `fwd principal add` brings it back, which checks it then.
-    let counted = holds(&p, AgentRole::Lead).then_some(AgentRole::Lead);
-    one_lead_per_session(graph, counted, Some(subject), &handle, &[p.id()]).await?;
     let trx = graph.begin();
     let m = trx.edit(&p)?;
     m.subject()?.set(&Some(subject.to_string()))?;
@@ -674,71 +641,141 @@ pub async fn bind_principal(
     Ok(p.id())
 }
 
+/// Why [`bind_principal`] refuses `subject` the principal `p`, which the typed `--as` names where
+/// `named_by_as` is its id, and none where it binds it: asked too by who says that an agent may bind
+/// a principal, so that it is said only where it is so. `principals` are those of `graph`'s project.
+/// Refused for a subject bound already, naming its principal; for a principal not said twice; for a
+/// person, who acts from their own terminal; for a principal a successor took over, naming the
+/// successor; for a principal another agent's subject is bound to, which an agent relaunched to carry
+/// on its job succeeds instead; and for a lead, while another lead is bound to an agent of the
+/// subject's session ([`second_lead`]). A subject that two or more principals at work are bound to is
+/// the error every command that carries it ends with ([`subject::SeveralNotRetired`]).
+pub async fn bind_refusal(
+    graph: &ProjectGraph,
+    principals: &[PrincipalView],
+    p: &PrincipalView,
+    subject: &str,
+    named_by_as: Option<EntityId>,
+) -> Result<Option<String>> {
+    let handle = p.handle()?;
+    if let Some(bound) = subject::principal_among(principals, subject)? {
+        return Ok(Some(format!(
+            "this command runs as {}, which is @{} already, and a subject binds one principal",
+            subject::words(subject),
+            bound.handle()?
+        )));
+    }
+    if named_by_as != Some(p.id()) {
+        return Ok(Some(format!(
+            "binding makes this agent act as @{handle} from now on, so it is said twice: `fwd --as {handle} principal bind {handle}`"
+        )));
+    }
+    if p.kind()? == PrincipalKind::Human {
+        return Ok(Some(format!(
+            "`@{handle}` is a person, and a person acts from their own terminal, never as an agent: an agent names itself, `fwd principal add <name> --role {ROLE_WORDS}`"
+        )));
+    }
+    if let Some(successor) = p.succeeded_by()?.map(|r| r.id()).transpose()? {
+        let successor = at_handle(graph, successor).await?;
+        return Ok(Some(format!(
+            "`@{handle}` was succeeded by {successor}, who carries on its job: an agent relaunched to carry it on names itself as the successor of {successor}, `fwd principal add <name> --succeeds {}`",
+            successor.trim_start_matches('@')
+        )));
+    }
+    if let Some(other) = p.subject().ok().flatten() {
+        return Ok(Some(format!(
+            "`@{handle}` is bound to another agent ({other}), and a principal is bound to one: an agent relaunched to carry on its job names itself as its successor, `fwd principal add <name> --succeeds {handle}`"
+        )));
+    }
+    // A lead bound here counts toward the one lead of the subject's session; a retired one counts
+    // once `fwd principal add` brings it back, which checks it then.
+    let agent = Agent::read(subject).filter(|_| holds(p, AgentRole::Lead));
+    Ok(agent.and_then(|agent| second_lead(principals, agent.session(), &handle, &[p.id()])))
+}
+
 /// `fwd admin bind`: the person at this machine binds the lead `name` names to `subject`, that of
 /// the agent that does the lead's work now, so that what carries the subject acts as that lead from
-/// then on. It is the one, narrow way to carry a lead from before automatic attachment, which
-/// worked by `--as` and is bound to no agent, over to one, keeping its name, its history and its
-/// inbox; an agent never chooses another principal to act as. Which harnesses' agents the person
-/// binds a lead to is the command line's to say, whose recognizers know a subject's issuer. Refused
-/// for a text that is no agent's subject, or that has a part no subject is made of, which no call
-/// would carry ([`crate::subject::Issuer::agent`]), for a name no principal has, for anyone but an
-/// agent that holds lead, is not retired and was not succeeded, for one bound to a subject already,
-/// and for a subject a principal that is not retired is bound to (the one the agent was made as on
-/// its first call that needed one, or named itself as), naming it: nothing is retired or replaced
-/// here. The person retires that one first if it is not the agent's; a retired principal bound to
-/// the subject is unbound as the lead is bound, its work staying attributed to it. Lead is refused
-/// while another lead is bound to an agent of the subject's session ([`one_lead_per_session`]).
+/// then on. It is the person's way to carry a lead that worked by `--as` and is bound to no agent
+/// over to one, keeping its name, its history and its inbox, beside the agent's own ([`bind_principal`]).
+/// Which harnesses' agents the person binds a lead to is the command line's to say, whose recognizers
+/// know a subject's issuer. Refused for a text that is no agent's subject, or that has a part no subject
+/// is made of, which no call would carry ([`crate::subject::Issuer::agent`]), for a name no principal
+/// has, and as [`admin_bind_refusal`] says: nothing that is at work is retired or replaced here. A
+/// retired principal bound to the subject is unbound as the lead is bound, its work staying attributed
+/// to it.
 pub async fn admin_bind(graph: &ProjectGraph, name: &str, subject: &str) -> Result<EntityId> {
     let Some(read) = Agent::read(subject) else {
         bail!("`{subject}` is not an agent's subject, `<issuer>:<key>/<agent>`, and a lead is bound to an agent");
     };
     // A stored subject is read whatever its parts are; one to be stored is made, which checks each.
-    let subject: &str = &read.session().issuer().agent(read.session().key(), read.id())?.to_string();
+    let agent = read.session().issuer().agent(read.session().key(), read.id())?;
+    let subject: &str = &agent.to_string();
     let name = naming::bare(name);
     let Some(p) = naming::principal_named(graph, name, None).await? else {
         bail!("no principal of this project is named `{name}`, so there is none to bind");
     };
-    let handle = p.handle()?;
-    if !holds(&p, AgentRole::Lead) {
-        bail!(
-            "`@{handle}` is not a lead that is at work (an agent that holds lead and is not retired): `fwd admin bind` carries only a lead from before automatic attachment over to its thread; any other agent names itself from its thread, `principal_add <name> --role <role>`, or succeeds another, `principal_add <name> --succeeds <its name>`"
-        );
+    let principals = principals(graph).await?;
+    if let Some(why) = admin_bind_refusal(graph, &principals, &p, &agent).await? {
+        bail!(why);
     }
-    if let Some(successor) = p.succeeded_by()?.map(|r| r.id()).transpose()? {
-        bail!("`@{handle}` was succeeded by {}, who carries on its job", at_handle(graph, successor).await?);
+    if p.subject().ok().flatten().as_deref() == Some(subject) {
+        return Ok(p.id());
     }
-    match p.subject().ok().flatten() {
-        Some(bound) if bound == subject => return Ok(p.id()),
-        Some(other) => {
-            bail!("`@{handle}` is bound to {} already, and a principal is bound to one", subject::words(&other))
-        }
-        None => {}
-    }
-    // Every principal bound to the subject: one at work refuses the bind; a retired one, such as
-    // the stub a thread was made as on its first call and the person then retired, is unbound in
-    // the same transaction, so that the subject names the lead alone afterwards.
-    let held: Vec<PrincipalView> = principals(graph)
-        .await?
-        .into_iter()
-        .filter(|q| q.id() != p.id() && q.subject().ok().flatten().as_deref() == Some(subject))
-        .collect();
-    if let Some(q) = held.iter().find(|q| q.active().unwrap_or(false)) {
-        bail!(
-            "{} is @{} already, and a subject binds one principal: nothing was bound; retire @{} first if it is not the thread's (`fwd principal retire {}`), then bind again",
-            subject::words(subject),
-            q.handle()?,
-            q.handle()?,
-            q.id().to_base64()
-        );
-    }
-    one_lead_per_session(graph, Some(AgentRole::Lead), Some(subject), &handle, &[p.id()]).await?;
     let trx = graph.begin();
-    for q in &held {
+    // A retired principal bound to the subject, such as the stub a thread was made as on its first call
+    // and the person then retired, is unbound in the same transaction, so that the subject names the
+    // lead alone afterwards.
+    for q in subject::bound_to(&principals, subject) {
         trx.edit(q)?.subject()?.set(&None)?;
     }
     trx.edit(&p)?.subject()?.set(&Some(subject.to_string()))?;
     trx.commit().await?;
     Ok(p.id())
+}
+
+/// Why [`admin_bind`] refuses `agent` the principal `p`, and none where it binds it, or has: asked too by
+/// who says that the person may bind a principal, so that it is said only where it is so. `principals`
+/// are those of `graph`'s project. Refused for anyone but an agent that holds lead, is not retired and
+/// was not succeeded; for one bound to another subject; for an agent a principal that is not retired is
+/// bound to (the one it was made as on its first call that needed one, or named itself as), naming it,
+/// which the person retires first if it is not the agent's; and while another lead is bound to an agent
+/// of the same session ([`second_lead`]).
+pub async fn admin_bind_refusal(
+    graph: &ProjectGraph,
+    principals: &[PrincipalView],
+    p: &PrincipalView,
+    agent: &Agent,
+) -> Result<Option<String>> {
+    let handle = p.handle()?;
+    let subject = agent.to_string();
+    if !holds(p, AgentRole::Lead) {
+        return Ok(Some(format!(
+            "`@{handle}` is not a lead that is at work (an agent that holds lead and is not retired): `fwd admin bind` carries only a lead from before automatic attachment over to its thread; any other agent names itself from its thread, `principal_add <name> --role <role>`, or succeeds another, `principal_add <name> --succeeds <its name>`, or is bound by the thread from its shell, `fwd --as <its name> principal bind <its name>`"
+        )));
+    }
+    if let Some(successor) = p.succeeded_by()?.map(|r| r.id()).transpose()? {
+        let successor = at_handle(graph, successor).await?;
+        return Ok(Some(format!("`@{handle}` was succeeded by {successor}, who carries on its job")));
+    }
+    match p.subject().ok().flatten() {
+        Some(bound) if bound == subject => return Ok(None),
+        Some(other) => {
+            return Ok(Some(format!(
+                "`@{handle}` is bound to {} already, and a principal is bound to one",
+                subject::words(&other)
+            )))
+        }
+        None => {}
+    }
+    if let Some(q) = subject::bound_to(principals, &subject).into_iter().find(|q| q.active().unwrap_or(false)) {
+        let other = q.handle()?;
+        return Ok(Some(format!(
+            "{} is @{other} already, and a subject binds one principal: nothing was bound; retire @{other} first if it is not the thread's (`fwd principal retire {}`), then bind again",
+            subject::words(&subject),
+            q.id().to_base64()
+        )));
+    }
+    Ok(second_lead(principals, agent.session(), &handle, &[p.id()]))
 }
 
 /// What `fwd principal succeed`, or `fwd principal add --succeeds`, did: the principal that carries
@@ -3715,13 +3752,37 @@ pub async fn reference_json(graph: &ProjectGraph, id: EntityId) -> Result<Value>
 
 /// A stored message text for reading in a terminal: a person as `@handle`, anything else as its
 /// name in brackets, a file mention with the version it names (`references.rs`,
-/// [`describe_named`]).
+/// [`describe_named`]). One to a record that does not read is an error.
 pub async fn render_references(graph: &ProjectGraph, content: &str) -> Result<String> {
+    render_each_reference(graph, content, |_, error| Err(error)).await
+}
+
+/// [`render_references`] for a reader that shows a text whatever it refers to: a record that has a value
+/// that does not read is named by the start of its id, in brackets. A read that failed is an error.
+pub async fn render_references_or_ids(graph: &ProjectGraph, content: &str) -> Result<String> {
+    let by_its_id = |named: &Named, error: anyhow::Error| match unread_value(&error) {
+        Some(_) => Ok(format!("[{}]", rules::short_id(&named.id))),
+        None => Err(error),
+    };
+    render_each_reference(graph, content, by_its_id).await
+}
+
+/// `content` with each reference in it written out by name, where `not_named` gives what stands for one whose
+/// naming failed.
+async fn render_each_reference(
+    graph: &ProjectGraph,
+    content: &str,
+    not_named: impl Fn(&Named, anyhow::Error) -> Result<String>,
+) -> Result<String> {
     let mut names = Vec::new();
     for (_, named) in crate::references::stored_named(content) {
-        if let Some((kind, name)) = describe_named(graph, &named).await? {
-            names.push((named, if kind == Kind::Principal { name } else { format!("[{name}]") }));
-        }
+        let name = match describe_named(graph, &named).await {
+            Ok(Some((Kind::Principal, name))) => name,
+            Ok(Some((_, name))) => format!("[{name}]"),
+            Ok(None) => continue,
+            Err(error) => not_named(&named, error)?,
+        };
+        names.push((named, name));
     }
     Ok(crate::references::render_named(content, |named| {
         names.iter().find(|(n, _)| n == named).map(|(_, name)| name.clone())

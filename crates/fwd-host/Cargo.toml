@@ -34,7 +34,7 @@ tracing-wasm = "0.2"
 # second copy of every Ankurah crate beside the git ones above. These entries point the two git
 # dependencies (`ankurah` and the WebSocket client) at the same worktree (same commit); inside the
 # worktree every other Ankurah dependency is a path, so the crates named here share one copy of each.
-# fwd-core takes the published 0.10.2, which these entries do not reach, so the graph holds a second
+# fwd-core takes the published 0.10.3, which these entries do not reach, so the graph holds a second
 # Ankurah, whose types are not this one's, and the extension host is out of service. Once a published
 # Ankurah carries the engine, every Ankurah dependency here becomes that version and this section goes
 # away.

@@ -12,7 +12,7 @@ mod rows;
 mod threshold;
 
 pub(super) use lists::one_project;
-pub use rows::{status_words, About, Byline, Row, RowAgent, RowKind, Tag, Tone, TOUCHED};
+pub use rows::{status_words, About, Byline, Row, RowAge, RowAgent, RowKind, Tag, Tone, TOUCHED};
 pub use threshold::{Waiting, WAITING_THRESHOLD};
 
 use crate::model::MessagePriority;

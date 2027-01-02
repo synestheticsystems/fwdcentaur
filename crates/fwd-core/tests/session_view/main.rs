@@ -14,9 +14,13 @@
 //! memories attached to the session, followed as one is attached, touched or detached, on such a
 //! store too, and the counts held against the threshold, read without the view
 //! (`session_view::waiting`), and the view of a session of any harness, by its full id or its key
-//! alone. How a read becomes a document is tested beside it (src/session_view/tests.rs).
+//! alone; and that what the view shows of the session's work is what is given as active for it. How a
+//! read becomes a document is tested beside it (src/session_view/tests.rs).
 
 mod active_intentions;
+mod active_work;
+mod ages;
+mod answers;
 mod any_harness;
 mod conversations;
 mod hold_reasons;
@@ -30,6 +34,7 @@ use ankurah::property::{Json, PropertyAccessError, Ref};
 use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
+use fwd_core::active_hours;
 use fwd_core::durable;
 use fwd_core::intentions;
 use fwd_core::live_read::{Listening, LiveRead};
@@ -38,6 +43,7 @@ use fwd_core::ops::{self, CreateTask, MessageContext};
 use fwd_core::project_graph::{ProjectGraph, ProjectGraphError};
 use fwd_core::rules::Verb;
 use fwd_core::session_view::{self, Document, Held, Reader};
+use fwd_core::subject::Agent;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -49,6 +55,8 @@ use tokio::sync::mpsc;
 mod common;
 #[path = "../common/message.rs"]
 mod message;
+#[path = "../common/peers.rs"]
+mod peers;
 #[path = "../common/relation_of_a_word.rs"]
 mod relation_of_a_word;
 #[path = "../common/unreadable_message.rs"]
@@ -76,7 +84,11 @@ async fn two() -> Result<Two> {
 
 /// [`two`] over `store`.
 async fn two_over(store: SqliteStorageEngine) -> Result<Two> {
-    let node = durable::open(store).await?;
+    two_of(&durable::open(store).await?).await
+}
+
+/// [`two`] on the daemon's node `node`.
+async fn two_of(node: &peers::SqliteNode) -> Result<Two> {
     let ctx = node.context_async(DEFAULT_CONTEXT).await?;
     let alpha = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "alpha").await?;
     let beta = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "beta").await?;
@@ -125,6 +137,14 @@ fn is_of_a_field(error: &anyhow::Error) -> bool {
         cause.is::<PropertyAccessError>()
             || matches!(cause.downcast_ref::<ProjectGraphError>(), Some(ProjectGraphError::Property(_)))
     })
+}
+
+const HOUR: i64 = 3_600_000;
+
+/// The agent `subject` runs a command in `graph`'s project at `at`.
+async fn opens_an_hour(graph: &ProjectGraph, subject: &str, at: i64) -> Result<()> {
+    let agent = Agent::read(subject).expect("an agent's subject");
+    Ok(active_hours::open(graph, agent.session(), at).await?)
 }
 
 fn asking(to: EntityId) -> MessageContext {

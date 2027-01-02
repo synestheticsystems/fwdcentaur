@@ -9,6 +9,8 @@
 //! is shown with its project's name, through the CLI and through the MCP tools alike.
 
 mod common;
+#[path = "common/environment.rs"]
+mod environment;
 
 use ankurah::changes::ChangeSet;
 use ankurah::signals::Subscribe;
@@ -81,18 +83,7 @@ impl Daemon {
             .args(args)
             .env("FWD_RUNTIME_DIR", &self.paths.runtime_dir)
             .env("FWD_DATA_DIR", &self.paths.data_dir);
-        for name in [
-            "FWD_PROJECT",
-            "FWD_AS",
-            "FWD_SCOPE",
-            "FWD_DAEMON_BIN",
-            "FWD_HANDLE",
-            "FWD_CLAUDE_SESSION",
-            "FWD_CLAUDE_AGENT",
-            "FWD_CLAUDE_APP_SESSION",
-            "CLAUDE_CODE_SESSION_ID",
-            "CLAUDE_CODE_HOST_SESSION_ID",
-        ] {
+        for name in environment::OF_THE_CALLER {
             command.env_remove(name);
         }
         Ok(command.envs(env.iter().copied()).output()?)
@@ -346,6 +337,7 @@ async fn every_list_in_one_project_prints_its_own_records_a_typed_id_reaches_the
         vec!["step", "list", &a.retry],
         vec!["whoami"],
         vec!["--as", "impl-alice", "context"],
+        vec!["search", "retry"],
     ];
     for command in &reads {
         let printed = daemon.output(&daemon.alpha, command)?.map_err(|e| anyhow!("fwd {}: {e}", command.join(" ")))?;
@@ -398,6 +390,35 @@ async fn every_list_in_one_project_prints_its_own_records_a_typed_id_reaches_the
     let mut now = records(&beta.graph).await?;
     assert!(now.remove(&asked).is_some() && now.remove(&reached).is_some(), "beta's own question reached her");
     assert_eq!(now, theirs, "nothing alpha's commands wrote, or its routing made of them, changed beta");
+    Ok(())
+}
+
+/// Both projects hold tasks and a decision of the same words. The search index is one for the whole node, so it is the
+/// search that keeps to the project it is asked from. Asked in every project, it gives the other's with its name.
+#[tokio::test]
+async fn a_search_finds_the_look_alike_records_of_the_other_project_only_where_it_is_widened() -> Result<()> {
+    let Two { daemon, a, b, alpha: _, beta } = Two::new().await?;
+    let widened = ["search", "retry", "--limit", "20", "--all-projects"];
+    let (ours, theirs) = ([&a.retry[..8], &a.cap[..8]], [&b.retry[..8], &b.cap[..8]]);
+    let deadline = std::time::Instant::now() + NEVER;
+    let everywhere = loop {
+        // The daemon takes in what was written a moment after it was written, and nothing under 1 GiB free.
+        let printed = daemon.text(&daemon.alpha, &widened)?;
+        if ours.iter().chain(&theirs).all(|id| printed.contains(id)) {
+            break printed;
+        }
+        assert!(std::time::Instant::now() < deadline, "a search in every project finds the four tasks:\n{printed}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let of_theirs: Vec<&str> = everywhere.lines().filter(|line| theirs.iter().any(|id| line.starts_with(id))).collect();
+    let named = of_theirs.iter().filter(|line| line.contains("beta")).count();
+    assert_eq!((of_theirs.len(), named), (2, 2), "each of the other project's is given with its name:\n{everywhere}");
+
+    let here = ["search", "retry", "--limit", "20"];
+    let printed = daemon.text(&daemon.alpha, &here)?;
+    assert!(ours.iter().all(|id| printed.contains(id)), "{printed}");
+    prints_none_of(&spellings(records(&beta.graph).await?.into_keys()), &here, &printed);
+    assert!(!printed.contains("beta"), "{printed}");
     Ok(())
 }
 
@@ -947,14 +968,10 @@ async fn a_watch_held_open_in_one_project_hears_nothing_written_in_the_other() -
             .args(["--format", "json", "--as", "impl-alice", "watch", "--count", "2"])
             .env("FWD_RUNTIME_DIR", &daemon.paths.runtime_dir)
             .env("FWD_DATA_DIR", &daemon.paths.data_dir)
-            .env_remove("FWD_PROJECT")
-            .env_remove("FWD_AS")
-            .env_remove("FWD_CLAUDE_SESSION")
-            .env_remove("FWD_CLAUDE_AGENT")
-            .env_remove("FWD_CLAUDE_APP_SESSION")
-            .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("CLAUDE_CODE_HOST_SESSION_ID")
             .stdout(std::process::Stdio::piped());
+        for name in environment::OF_THE_CALLER {
+            command.env_remove(name);
+        }
         command
     })
     .kill_on_drop(true)

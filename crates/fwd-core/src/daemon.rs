@@ -36,6 +36,7 @@ pub use holder::{lock_holder, LockHolder};
 use crate::daemon_socket;
 use crate::project::{Checkout, NamedProject, Paths};
 use crate::project_graph::ProjectGraph;
+use crate::search_contract::health::search_health::SearchSaid;
 use ankurah::error::NodeReadinessError;
 use ankurah::signals::{Subscribe, SubscriptionGuard};
 use ankurah::{policy::DEFAULT_CONTEXT, Node, PermissiveAgent};
@@ -145,6 +146,8 @@ pub struct Running {
     pub projects: Vec<HostedProject>,
     /// The build the daemon runs, as `/health` names it; none from a daemon older than that.
     pub build: Option<String>,
+    /// How search stands in the daemon, as `/health` said it.
+    pub search: SearchSaid,
 }
 
 pub fn read_port_file(path: &Path) -> Result<Option<PortFile>> {
@@ -219,6 +222,10 @@ pub struct Client {
     pub port: u16,
     /// The port file this client connected through; its port also carries the control routes.
     pub pf: PortFile,
+    /// The build the daemon runs, as [`Running::build`] has it.
+    pub build: Option<String>,
+    /// What the daemon said of search as this client joined it. [`search_said`] asks it again.
+    pub search: SearchSaid,
     /// The project whose socket this client joined, and whose graph it holds.
     pub project: Uuid,
     /// Where the port file lives, read again to find the daemon after the socket closes
@@ -277,8 +284,8 @@ pub enum Lost {
         "the connection to the daemon on port {port} closed while this command ran, so what it wrote may not have reached the daemon; look (fwd task show, fwd message show) before writing it again"
     )]
     Unconfirmed { port: u16 },
-    /// As [`Lost::Unconfirmed`], for a command whose second run finishes what the first began, a
-    /// task's move to another project, which finds made what it made and makes the rest, so that
+    /// As [`Lost::Unconfirmed`], for a command whose second run finishes what the first began, such
+    /// as a task's move to another project, which finds made what it made and makes the rest, so that
     /// running it again is the way on.
     #[error(
         "the connection to the daemon on port {port} closed while this command ran, so what it wrote may not all have reached the daemon; run the same command again, which finishes what this one began"
@@ -329,6 +336,12 @@ impl Client {
         moved(&self.ws, &self.pf, &self.port_file)
     }
 
+    /// The daemon the port file names now, on whichever port and whatever became of this client's socket, and none
+    /// where there is no port file. It is another than the one this client joined once that one was started again.
+    pub fn named_now(&self) -> Result<Option<PortFile>> {
+        read_port_file(&self.port_file)
+    }
+
     /// Runs `work`, a command's use of this client, and ends it with [`Lost`] when the daemon goes
     /// away meanwhile: once the socket has been closed for [`LOST_AFTER`], or as soon as it is
     /// closed and the daemon came back on another port. A daemon that comes back on the same port
@@ -363,7 +376,7 @@ impl Client {
     }
 
     /// Runs `work` as [`Client::while_writing`] does, for a command whose second run finishes what
-    /// the first began (a task's move to another project), which ends with [`Lost::Unfinished`]
+    /// the first began (such as a task's move to another project), which ends with [`Lost::Unfinished`]
     /// where that ends with [`Lost::Unconfirmed`], since running it again is safe.
     pub async fn while_finishing<T>(&self, work: impl Future<Output = Result<T>>) -> Result<T> {
         self.writing(work, Lost::Unfinished { port: self.pf.port }).await
@@ -442,7 +455,8 @@ async fn ephemeral_store() -> Result<SqliteStorageEngine> {
 /// the old port and the queries waited for a daemon that had moved elsewhere, and a command caught
 /// there never ended (task tXSgMMXC). From the moment the node is ready, the client records every
 /// close of its socket, for a command that writes ([`Client::while_writing`]).
-pub async fn connect(paths: &Paths, pf: &PortFile, project: &NamedProject, timeout: Duration) -> Result<Client> {
+pub async fn connect(paths: &Paths, running: &Running, project: &NamedProject, timeout: Duration) -> Result<Client> {
+    let Running { pf, build, search, .. } = running;
     let port = pf.port;
     let storage = ephemeral_store().await?;
     let node = Node::new(Arc::new(storage), PermissiveAgent::new());
@@ -479,7 +493,8 @@ pub async fn connect(paths: &Paths, pf: &PortFile, project: &NamedProject, timeo
     if !ws.is_connected() {
         closed.store(true, Ordering::Release);
     }
-    Ok(Client { node, ws, graph, port, pf: pf.clone(), project: project.id, port_file, closed, _closes })
+    let (pf, build, search) = (pf.clone(), build.clone(), search.clone());
+    Ok(Client { node, ws, graph, port, pf, build, search, project: project.id, port_file, closed, _closes })
 }
 
 /// Waits for `ready`, the readiness of this command's node, for no longer than `bound`: the daemon
@@ -518,7 +533,7 @@ pub async fn ensure_daemon(paths: &Paths, project: &NamedProject, autostart: Aut
     if !running.projects.iter().any(|p| p.id == project.id && p.error.is_none()) {
         host(&running.pf, project).await?;
     }
-    connect(paths, &running.pf, project, CONNECT_TIMEOUT).await
+    connect(paths, &running, project, CONNECT_TIMEOUT).await
 }
 
 /// The daemon answering, spawned first when none is and autostart is on. Serializes launchers on
@@ -652,10 +667,10 @@ async fn probe(paths: &Paths) -> Result<Probe> {
     let Some(pf) = read_port_file(&paths.port_file())? else { return Ok(Probe::Unanswered(Unanswered::NoPortFile)) };
     let answer = async {
         let health = identify(&pf).await?;
-        Ok::<_, anyhow::Error>((health.build, hosted_projects(&pf).await?))
+        Ok::<_, anyhow::Error>((health, hosted_projects(&pf).await?))
     };
     Ok(match answer.await {
-        Ok((build, projects)) => Probe::Answering(Running { pf, projects, build }),
+        Ok((Health { build, search, .. }, projects)) => Probe::Answering(Running { pf, projects, build, search }),
         Err(e) => Probe::Unanswered(Unanswered::Failed { why: format!("{e:#}"), pf }),
     })
 }
@@ -669,34 +684,64 @@ async fn answering(paths: &Paths) -> Result<Option<Running>> {
 }
 
 /// What a daemon says about itself on `/health`: enough to tell the daemon a port file names
-/// from anything else listening on that port.
+/// from anything else listening on that port. A field that this build does not know is passed over, so
+/// that a daemon of a newer one answers too.
 #[derive(Deserialize)]
 struct Health {
     pid: u32,
     instance_id: String,
     /// The build the daemon runs, which a daemon older than the field does not name.
     build: Option<String>,
+    /// How search stands there. A daemon whose field this build cannot read still answers ([`SearchSaid`]).
+    #[serde(default)]
+    search: SearchSaid,
+}
+
+/// Who answers the health check on the port a port file names.
+enum Answered {
+    /// The daemon that the file names.
+    TheOneNamed(Health),
+    /// Another daemon, as after that one ended and another took its port.
+    Another(Health),
+    /// Nothing listens there.
+    NoOne,
+}
+
+/// Asks whoever listens on the port file's port who it is. An error is of one that answers wrongly or not in time.
+async fn health_on_port_of(pf: &PortFile) -> Result<Answered> {
+    let health: Health = match http(pf, "GET", "/health", None, CONNECT_TIMEOUT).await? {
+        Some((200, body)) => serde_json::from_str(&body).context("parsing the daemon's health check")?,
+        Some((status, body)) => bail!("the health check was refused ({status}): {}", first_line(&body)),
+        None => return Ok(Answered::NoOne),
+    };
+    let is_named = health.instance_id == pf.instance_id && health.pid == pf.pid;
+    Ok(if is_named { Answered::TheOneNamed(health) } else { Answered::Another(health) })
 }
 
 /// What the process listening on the port file's port says of itself, when it is the daemon the
 /// file names.
 async fn identify(pf: &PortFile) -> Result<Health> {
-    let health: Health = match http(pf, "GET", "/health", None, CONNECT_TIMEOUT).await? {
-        Some((200, body)) => serde_json::from_str(&body).context("parsing the daemon's health check")?,
-        Some((status, body)) => bail!("the health check was refused ({status}): {}", first_line(&body)),
-        None => bail!("nothing is listening on port {}", pf.port),
-    };
-    if health.instance_id != pf.instance_id || health.pid != pf.pid {
-        bail!(
+    match health_on_port_of(pf).await? {
+        Answered::TheOneNamed(health) => Ok(health),
+        Answered::Another(health) => bail!(
             "port {} answers as daemon {} (pid {}), not as {} (pid {}), which the port file names",
             pf.port,
             health.instance_id,
             health.pid,
             pf.instance_id,
             pf.pid
-        );
+        ),
+        Answered::NoOne => bail!("nothing is listening on port {}", pf.port),
     }
-    Ok(health)
+}
+
+/// What the daemon that `pf` names says of search now, and none when that daemon no longer answers there:
+/// nothing listens on its port, or another daemon does. An error when it answers wrongly, or not in time.
+pub async fn search_said(pf: &PortFile) -> Result<Option<SearchSaid>> {
+    Ok(match health_on_port_of(pf).await? {
+        Answered::TheOneNamed(health) => Some(health.search),
+        Answered::Another(_) | Answered::NoOne => None,
+    })
 }
 
 async fn hosted_projects(pf: &PortFile) -> Result<Vec<HostedProject>> {

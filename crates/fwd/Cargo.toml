@@ -12,6 +12,7 @@ path = "src/bin/fwd.rs"
 
 [dependencies]
 fwd-core = { path = "../fwd-core" }
+fwd-search = { path = "../fwd-search" }
 ankurah = { workspace = true }
 ankurah-commons = { workspace = true }
 ankurah-storage-sqlite = { workspace = true }

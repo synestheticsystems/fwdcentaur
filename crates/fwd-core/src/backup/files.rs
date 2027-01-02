@@ -1,6 +1,7 @@
-//! Which files of a data folder a backup copies.
+//! Which files of a data folder a backup copies: none of what fwd's search keeps there
+//! (`Paths::search_dir`), since all of it can be made again.
 
-use crate::project::STORE_FILE;
+use crate::project::{SEARCH_FOLDER, STORE_FILE};
 use crate::store_signpost::{is_database, SQLITE_FILE_SUFFIXES};
 use anyhow::{Context as _, Result};
 use std::path::{Path, PathBuf};
@@ -13,9 +14,10 @@ pub(super) struct FilesUnder {
     pub(super) beside_the_linked_store: Vec<PathBuf>,
 }
 
-/// The files under `root` as a backup takes them. Folders are walked, and what `left_out` names is
-/// skipped. A symbolic link is followed only where it stands at the store's name and
-/// leads to a file, since the daemon hosts the store it leads to; any other is skipped.
+/// The files under `root` as a backup takes them. Folders are walked, but for the one at the top that
+/// fwd's search keeps, and what `left_out` names is skipped. A symbolic link is followed only where it
+/// stands at the store's name and leads to a file, since the daemon hosts the store it leads to; any
+/// other is skipped.
 ///
 /// The files SQLite keeps beside a database are skipped too, whose committed content the database's own
 /// copy holds. A linked store has its own beside the file the link leads to: one beside the link is not
@@ -23,10 +25,16 @@ pub(super) struct FilesUnder {
 /// moved away, so it is named instead. Where the database is not among the files copied, such a file is
 /// copied as it is: it may hold the only writes of a store that is gone.
 pub(super) fn files_under(root: &Path) -> Result<FilesUnder> {
-    let store = root.join(STORE_FILE);
+    let (store, search) = (root.join(STORE_FILE), root.join(SEARCH_FOLDER));
     let mut files = Vec::new();
     let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
+        // Search's folder, at the top of the data folder alone, is passed over: what it holds can all be
+        // made again. It is passed over before it is listed, so that a file that comes or goes in it
+        // meanwhile fails no backup.
+        if folder == search {
+            continue;
+        }
         for entry in std::fs::read_dir(&folder).with_context(|| format!("listing {}", folder.display()))? {
             let entry = entry?;
             let kind = entry.file_type()?;

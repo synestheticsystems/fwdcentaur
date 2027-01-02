@@ -11,18 +11,12 @@
 //! request's `_meta`, which the model's arguments cannot reach, and an accidental caller that sends
 //! no such metadata, which is refused rather than taken for anyone.
 
+use crate::codex::ISSUER;
 use anyhow::{bail, Result};
 use fwd_core::model::AgentRole;
 use fwd_core::signed_in;
-use fwd_core::subject::{Agent, Issuer};
+use fwd_core::subject::Agent;
 use serde_json::{Map, Value};
-
-/// The issuer of the subjects of Codex's threads (`fwd_core::subject`).
-pub static ISSUER: Issuer = Issuer::new("codex");
-
-/// What the subject of a Codex thread is and where it is read, as the person's bind (`fwd admin
-/// bind`) says it to refuse any other.
-pub const A_THREADS_SUBJECT: &str = "a Codex thread's subject, `codex:<session id>/<thread id>`, which `whoami` over the daemon's MCP endpoint gives the thread that calls it";
 
 /// The `_meta` key Codex puts the thread's turn metadata under: an object, on every call a model
 /// made over stdio and over Streamable HTTP alike. A JSON string of one, which is what the
