@@ -13,10 +13,11 @@
 //! arrives first, after a restart as before it, and an item routed twice is held once
 //! (`routing::apply`).
 
+use super::standing_queries::StandingQueries;
 use ankurah::changes::{ChangeSet, ItemChange};
 use ankurah::component::Views;
 use ankurah::signals::Subscribe;
-use ankurah::{EntityId, LiveQuery};
+use ankurah::EntityId;
 use anyhow::{anyhow, Result};
 use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
@@ -76,38 +77,22 @@ impl Assigned {
 }
 
 /// Keeps the subscriptions and the worker alive; drop to stop routing.
-pub struct Routing {
-    _messages: LiveQuery<(PlacementView, MessageParts)>,
-    _tasks: LiveQuery<TaskView>,
-    _relations: LiveQuery<RelationView>,
-    _decisions: LiveQuery<DecisionView>,
-    _principals: LiveQuery<PrincipalView>,
+pub(super) struct Routing {
     _guards: Vec<ankurah::signals::SubscriptionGuard>,
     _worker: tokio::task::JoinHandle<()>,
 }
 
 /// Starts routing for every project in the node `node` reads: what a record of any project causes
 /// reaches whoever its project's rules name, in whichever project each is.
-pub async fn start(node: NodeGraph) -> Result<Routing> {
+pub(super) async fn start_routing(node: NodeGraph, queries: &StandingQueries) -> Result<Routing> {
     let (tx, rx) = mpsc::unbounded_channel::<Event>();
 
     let statuses = Statuses::seed(&node).await?;
 
-    let messages = node.query_all::<(PlacementView, MessageParts)>()?;
-    let tasks = node.query_all::<TaskView>()?;
-    let relations = node.query_all::<RelationView>()?;
-    let decisions = node.query_all::<DecisionView>()?;
-    let principals = node.query_all::<PrincipalView>()?;
-    messages.wait_initialized().await?;
-    tasks.wait_initialized().await?;
-    relations.wait_initialized().await?;
-    decisions.wait_initialized().await?;
-    principals.wait_initialized().await?;
-
     let mut guards = Vec::new();
     {
         let tx = tx.clone();
-        guards.push(messages.subscribe(move |cs: ChangeSet<(PlacementView, MessageParts)>| {
+        guards.push(queries.messages.subscribe(move |cs: ChangeSet<(PlacementView, MessageParts)>| {
             tracing::debug!(
                 initial = cs.initial().len(),
                 added = cs.added().len(),
@@ -122,7 +107,7 @@ pub async fn start(node: NodeGraph) -> Result<Routing> {
     }
     {
         let tx = tx.clone();
-        guards.push(tasks.subscribe(move |cs: ChangeSet<TaskView>| {
+        guards.push(queries.tasks.subscribe(move |cs: ChangeSet<TaskView>| {
             tracing::debug!(
                 initial = cs.initial().len(),
                 added = cs.added().len(),
@@ -142,7 +127,7 @@ pub async fn start(node: NodeGraph) -> Result<Routing> {
     }
     {
         let tx = tx.clone();
-        guards.push(relations.subscribe(move |cs: ChangeSet<RelationView>| {
+        guards.push(queries.relations.subscribe(move |cs: ChangeSet<RelationView>| {
             for r in made(&cs) {
                 let _ = tx.send(Event::Relation(r));
             }
@@ -150,7 +135,7 @@ pub async fn start(node: NodeGraph) -> Result<Routing> {
     }
     {
         let tx = tx.clone();
-        guards.push(decisions.subscribe(move |cs: ChangeSet<DecisionView>| {
+        guards.push(queries.decisions.subscribe(move |cs: ChangeSet<DecisionView>| {
             for d in made(&cs) {
                 let status = d.status().ok();
                 let _ = tx.send(Event::DecisionAdded(d, status));
@@ -163,7 +148,7 @@ pub async fn start(node: NodeGraph) -> Result<Routing> {
     }
     {
         let tx = tx.clone();
-        guards.push(principals.subscribe(move |cs: ChangeSet<PrincipalView>| {
+        guards.push(queries.principals.subscribe(move |cs: ChangeSet<PrincipalView>| {
             for p in cs.added().into_iter().chain(cs.updated()) {
                 let standing = ops::triage_standing(&p);
                 let _ = tx.send(Event::Principal(p, standing));
@@ -173,15 +158,7 @@ pub async fn start(node: NodeGraph) -> Result<Routing> {
 
     let worker = tokio::spawn(worker(node, rx, statuses));
     info!("routing service started");
-    Ok(Routing {
-        _messages: messages,
-        _tasks: tasks,
-        _relations: relations,
-        _decisions: decisions,
-        _principals: principals,
-        _guards: guards,
-        _worker: worker,
-    })
+    Ok(Routing { _guards: guards, _worker: worker })
 }
 
 /// The records `cs` adds to a standing query that its change made, which routing tells of. A record
@@ -373,7 +350,9 @@ async fn handle(node: &NodeGraph, event: Event, statuses: &mut Statuses) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::start;
     use ankurah::policy::DEFAULT_CONTEXT;
+    use ankurah::LiveQuery;
     use ankurah_storage_sqlite::SqliteStorageEngine;
     use fwd_core::durable;
     use fwd_core::intentions;
