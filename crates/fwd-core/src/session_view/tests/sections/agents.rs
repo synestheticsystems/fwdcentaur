@@ -4,11 +4,6 @@
 
 use super::*;
 
-/// `holding` as one of a principal of beta.
-fn in_beta(holding: Holding) -> Holding {
-    Holding { project: project(1), ..holding }
-}
-
 /// The agents the rows of the section `list` name as those whose rows they are.
 fn agents_named(list: &Value) -> Vec<&Value> {
     list["records"].as_array().unwrap().iter().map(|r| &r["agent"]).collect()
@@ -66,17 +61,22 @@ fn a_session_with_principals_in_two_projects_has_each_section_once_and_one_agent
 /// A principal that holds nothing changes nothing of the document, whichever agent's it is and
 /// though it sorts before those that hold something: not the rows of the session's only agent at
 /// work, which name no project, and not, where several are at work, the place of an agent, its
-/// name, its project or its id, by which a reader knows it from one document to the next.
+/// name, its project or its id, by which a reader knows it from one document to the next; and not
+/// the project the address of the session's page names, though the one that holds nothing is in
+/// another, where nothing else is held. It does decide that project where several hold as many, or
+/// where nothing is held (`document::the_address_names_the_project_where_the_most_is_held`).
 #[test]
-fn a_principal_that_holds_nothing_changes_nothing_of_the_document() {
-    let works = |n: u8| vec![section(SectionKind::Assigned, vec![task(n, TaskStatus::InProgress, "", 0)])];
+fn a_principal_that_holds_nothing_changes_nothing_where_one_project_holds_the_most() {
+    let works = |n: u8| vec![section(SectionKind::Assigned, vec![task(n, TaskStatus::InProgress, "", 1)])];
     let lead = in_beta(holding(20, "lead-sam", "main", works(10)));
-    let (first, second) = (holding(30, "impl-sam", "a1", works(11)), holding(31, "impl-tom", "a2", works(12)));
+    let first = in_beta(holding(30, "impl-sam", "a1", works(11)));
+    let second = in_beta(holding(31, "impl-tom", "a2", works(12)));
     let idle =
         |n: u8, agent| holding(n, "a-name-that-sorts-first", agent, vec![section(SectionKind::YouAsked, Vec::new())]);
     let document = |holdings| printed(&held(holdings, person(&[])).document(PAGE));
 
     let alone = document(vec![lead.clone()]);
+    assert_eq!(alone["companion"], format!("{PAGE}?p={}#/sessions/s1", project(1).uuid));
     assert_eq!(document(vec![idle(21, "main"), lead.clone()]), alone);
     let at_work = document(vec![lead.clone(), first.clone(), second.clone()]);
     assert_eq!(list(&at_work, "active_tasks")["agents"].as_array().map(Vec::len), Some(3));
