@@ -1,4 +1,5 @@
-//! What a disk that is really full makes the database say, each time in words of its own.
+//! What a disk that is really full makes the database say, each time in words of its own, and that the folder is emptied
+//! on one.
 //!
 //! No other test has the database meet one: they stage its error, or hold its words as they were once read.
 
@@ -107,7 +108,8 @@ fn said_for_want_of_room(came_to: Result<(), VectorIndexError>) -> String {
 
 #[test]
 #[ignore = "needs a small volume of its own, whose folder FWD_TEST_SMALL_VOLUME names"]
-fn each_call_that_finds_the_disk_full_says_that_there_is_no_room() -> Result<(), Box<dyn Error>> {
+fn each_call_that_finds_the_disk_full_says_that_there_is_no_room_and_the_folder_is_emptied_without_any(
+) -> Result<(), Box<dyn Error>> {
     let volume = PathBuf::from(std::env::var(SMALL_VOLUME)?);
     let (folder, holds) = (volume.join("index"), Fingerprint::of_model("made-up", "1", MANY_NUMBERS));
     let filled_with = |records: usize| -> Result<FilledIndex, Box<dyn Error>> {

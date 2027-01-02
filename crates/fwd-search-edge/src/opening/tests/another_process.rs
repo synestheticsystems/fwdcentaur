@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::database::staged::{hold_at_next, Place};
-use crate::made_up::everything_in;
+use crate::made_up::{everything_in, LONG_ENOUGH};
 use fwd_core::search_contract::modules::vector_index::NearestVectors;
 use std::env;
 use std::process::Command;
@@ -37,7 +37,7 @@ fn a_second_process_is_refused_during_a_building_and_every_file_stays_as_it_is()
     std::thread::scope(|threads| -> Result<(), Box<dyn Error>> {
         let hold = hold_at_next(folder.path(), Place::Built);
         let building = threads.spawn(|| filled.prepare());
-        assert!(hold.is_reached_within(std::time::Duration::from_secs(60)));
+        assert!(hold.is_reached_within(LONG_ENOUGH));
         let before = everything_in(folder.path())?;
 
         let in_this_program = module_path!().split_once("::").ok_or("a path within the crate")?.1;

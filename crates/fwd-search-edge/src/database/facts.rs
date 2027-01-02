@@ -26,8 +26,8 @@ pub(crate) fn project_and_kind(project: &str, kind: SearchedKind) -> String {
     format!("{project}/{}", kind.word())
 }
 
-/// The facts beside a record's vector as the database holds them. A put and a change of facts both take them from here, so none is
-/// ever written without the others.
+/// The facts beside a record's vector as the database holds them. A put and a change of facts both take them from here,
+/// so none is ever written without the others.
 pub(crate) fn narrowed_by(project: &str, kind: SearchedKind) -> Map<String, Value> {
     Map::from_iter([
         (PROJECT.to_owned(), project.into()),

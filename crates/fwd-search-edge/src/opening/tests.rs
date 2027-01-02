@@ -69,12 +69,13 @@ fn a_folder_with_the_mark_opens_empty_though_the_mark_does_not_read_or_is_a_newe
 #[test]
 fn a_folder_opens_again_only_when_its_store_is_closed() -> Result<(), Box<dyn Error>> {
     use crate::database::staged::{hold_at_next, Call, Place};
+    use crate::made_up::LONG_ENOUGH;
     let folder = MadeUpFolder::new()?;
     let opened = opened_in(folder.path())?;
     std::thread::scope(|threads| {
         let hold = hold_at_next(folder.path(), Place::Before(Call::Close));
         let closing = threads.spawn(|| drop(opened));
-        assert!(hold.is_reached_within(std::time::Duration::from_secs(60)));
+        assert!(hold.is_reached_within(LONG_ENOUGH));
         assert!(matches!(opened_in(folder.path()), Err(OpeningError::OpenElsewhere(_))));
         drop(hold);
         assert!(closing.join().is_ok());
