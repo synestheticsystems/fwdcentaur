@@ -44,12 +44,12 @@ pub(super) fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
         Endpoint::Daemon => (
             "The projects the daemon hosts, by name and id (`fwd project list`). Every other tool but whoami and help takes one as `project`, and an optional `scope` (a scope's id or its first six characters or more: the CLI's --scope; none without it). Makes no principal.",
             "Who this thread is to fwd (`fwd whoami`): its subject and ids, and given a project the principal it acts as there, or the one its first call that writes or reads its own inbox or tasks would make, an implementer named after its thread unless principal_add names it first. Every call acts as the calling thread, from the ids the host attaches; no tool takes an actor. Makes no principal.",
-            "--as, --format and file arguments",
+            "--as, --format, file arguments, context's --timeout and inbox pop's --hook-event",
         ),
         Endpoint::Hosted => (
             "Your projects in fwd, by name and id. Every other tool but whoami and help takes one as `project`, and an optional `scope` (a scope's id or its first six characters or more; none without it). Makes no principal.",
             "Who you are to fwd: the signed-in person, and given a project your principal there, or the one your first write there would make. Every call acts as you, from the sign-in; no tool takes an actor. Makes no principal.",
-            "--as, --format, file arguments and task_next's --claim",
+            "--as, --format, file arguments, context's --timeout, inbox pop's --hook-event and task next's --claim",
         ),
     };
     let mut out = vec![

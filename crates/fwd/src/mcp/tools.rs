@@ -6,13 +6,22 @@
 //! words again ([`Spec::argv`]) and are parsed by the same parser the CLI uses, so a value the CLI
 //! refuses is refused alike, in the CLI's words.
 //!
-//! What the endpoint leaves out, since it has no checkout, no terminal and no process of its own to
-//! give the caller: the commands of the daemon's lifecycle, the machine's data folder and project
-//! index (`init`, `daemon`, `ui`, `project` but `project_list`, `admin`, `checkouts`), the
-//! commands and arguments that read a file in a checkout (`anchor`, `scope attach-dir`, `--path`,
-//! `--lines`, `--against`, `--side`), the watch, which never ends by itself, the hooks' commands
-//! (`session`), `capabilities`, and `principal bind`, which takes over another principal and is the
-//! person's (`fwd admin bind`). No tool takes `--as`: the caller is the thread that calls.
+//! Every command that is an agent's own is to be a tool, whether it writes or reads. The endpoint has no
+//! checkout, no terminal and no process of its own to give the caller, and it leaves out:
+//!
+//! - the daemon's lifecycle, the machine's data folder and its project index: `init`, `daemon`, `ui`,
+//!   `mcp stdio`, `admin`, `checkouts`, and `project`, whose list the endpoint answers itself
+//!   (`project_list`), as it does `whoami`;
+//! - what reads a checkout or a file in it: `anchor`, `scope attach-dir`, and the arguments `--path`,
+//!   `--lines`, `--against` and `--side` ([`LEFT_OUT`]);
+//! - `watch`, which never ends by itself;
+//! - of `session`, the hooks' commands (`stop-check`, `stamp`) and the person's view of a session
+//!   (`view`), which a pane reads;
+//! - `principal bind`, by which a thread takes over a principal from its shell;
+//! - not offered yet: `memory` and `session fading`.
+//!
+//! No tool takes `--as`: the caller is the thread that calls. `context` takes `session`, which names
+//! whose context is read and not who reads it.
 
 use clap::{ArgAction, CommandFactory};
 use serde_json::{json, Map, Value};
