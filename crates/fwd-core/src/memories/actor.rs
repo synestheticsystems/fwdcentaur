@@ -38,8 +38,8 @@ impl Attachees {
         Attachees::of(&Known::read(graph).await?, holder)
     }
 
-    /// Those of `holder`, among the principals `known` holds. An agent no principal is bound to has none,
-    /// and is refused nothing, since it may read before it has one.
+    /// Those of `holder`, among the principals `known` holds. An agent no principal is bound to has none of
+    /// its own, which is no error, so a read of its own is of nobody's.
     pub fn of(known: &Known, holder: Holder<'_>) -> Result<Attachees> {
         let among = |select: &dyn Fn(&[PrincipalView]) -> Vec<&PrincipalView>| -> BTreeSet<EntityId> {
             known.projects.iter().flat_map(|(_, principals)| select(principals)).map(|p| p.id()).collect()

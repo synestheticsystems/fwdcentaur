@@ -146,7 +146,7 @@ pub(crate) async fn memory(app: &App, command: MemoryCommand) -> Result<()> {
     let graph = app.graph();
     match command {
         MemoryCommand::Create { mut title, mut why, mut description } => {
-            let actor = actor(app).await?;
+            let actor = Actor::read(graph, app.me, app.holder()).await?;
             given_texts(app, [Some(&mut title), Some(&mut why), Some(&mut description)])?;
             let new = NewMemory { title: &title, why: &why, description: &description };
             Printer { app, whose: actor.whose() }.made(&memories::create(graph, &actor, new).await?).await
@@ -169,7 +169,7 @@ pub(crate) async fn memory(app: &App, command: MemoryCommand) -> Result<()> {
             Printer { app, whose: &whose }.shown(&followed(app, &id).await?).await
         }
         MemoryCommand::Attach { ids } => {
-            let actor = actor(app).await?;
+            let actor = Actor::read(graph, app.me, app.holder()).await?;
             let memories = all_followed(app, &ids).await?;
             // What an act answers with is read before the act writes, so that no read that fails afterwards
             // has an act that was done answer that it was not.
@@ -178,7 +178,7 @@ pub(crate) async fn memory(app: &App, command: MemoryCommand) -> Result<()> {
             Printer { app, whose: actor.whose() }.attached_now(&titles, &attached)
         }
         MemoryCommand::Touch { occasion, ids } => {
-            let actor = actor(app).await?;
+            let actor = Actor::read(graph, app.me, app.holder()).await?;
             let occasion = given_text(app, occasion)?;
             let memories = all_followed(app, &ids).await?;
             let occasion = Occasion { words: &occasion, scope: app.scope, at: fwd_core::now_ms() };
@@ -187,7 +187,7 @@ pub(crate) async fn memory(app: &App, command: MemoryCommand) -> Result<()> {
             Printer { app, whose: actor.whose() }.touched(&titles, &names, &touches)
         }
         MemoryCommand::Detach { reason, from, ids } => {
-            let actor = actor(app).await?;
+            let actor = Actor::read(graph, app.me, app.holder()).await?;
             let reason = given_text(app, reason)?;
             let mut whom = Vec::with_capacity(from.len());
             for named in &from {
@@ -199,11 +199,6 @@ pub(crate) async fn memory(app: &App, command: MemoryCommand) -> Result<()> {
             Printer { app, whose: actor.whose() }.detached(&titles, &names, &detached)
         }
     }
-}
-
-/// Whoever runs `app`'s command, which writes.
-async fn actor(app: &App) -> Result<Actor> {
-    Actor::read(app.graph(), app.me, app.holder()).await
 }
 
 /// The memory `typed` names, wherever it is: one is attached, touched and detached from whichever
