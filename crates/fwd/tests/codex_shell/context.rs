@@ -4,6 +4,7 @@
 
 use super::bare::{filled, A_PERSON, ROLES};
 use super::*;
+use std::collections::{BTreeMap, BTreeSet};
 
 const STAMP: [(&str, &str); 2] = [("FWD_CLAUDE_SESSION", "c-1"), ("FWD_CLAUDE_AGENT", "main")];
 
@@ -15,35 +16,71 @@ impl Scratch {
         Ok(ended.out)
     }
 
-    /// Adds the agent whose command has `env` to the project of `dir`, and gives it a task in progress there
-    /// whose title is its name.
-    fn works(&self, dir: &Path, env: &[(&str, &str)], name: &str) -> Result<()> {
+    /// Adds the agent whose command has `env` to the project of `dir` as `name`, and gives it what
+    /// [`Scratch::holds`] does, asked by the person.
+    fn works(&self, dir: &Path, env: &[(&str, &str)], name: &str) -> Result<BTreeSet<String>> {
         self.json(dir, env, &["principal", "add", name, "--role", "implementer"])?;
-        let task = self.json(dir, env, &["task", "create", &format!("Held by {name}")])?;
-        let id = task["record"]["id"].as_str().ok_or_else(|| anyhow!("no id in {task}"))?;
-        self.json(dir, env, &["task", "start", id])?;
-        Ok(())
+        self.holds(dir, env, name, &[])
+    }
+
+    /// Gives `name`, whose command has `env`, a task in progress in the project of `dir`, whose title is its
+    /// name, and a question that `asker` asks it, with the unread notification of that one. Their ids.
+    fn holds(&self, dir: &Path, env: &[(&str, &str)], name: &str, asker: &[(&str, &str)]) -> Result<BTreeSet<String>> {
+        let id = |made: &Value| made["id"].as_str().map(str::to_string).ok_or_else(|| anyhow!("no id in {made}"));
+        let task = id(&self.json(dir, env, &["task", "create", &format!("Held by {name}")])?["record"])?;
+        self.json(dir, env, &["task", "start", &task])?;
+        let question = self.json(dir, asker, &["ask", &format!("Asked of {name}"), "--to", name])?;
+        let unread = self.json(dir, &[], &["inbox", "--unread", "--for", name])?;
+        assert_eq!(unread.as_array().map(Vec::len), Some(1), "{unread}");
+        Ok([task, id(&question["record"])?, id(&unread[0])?].into())
+    }
+
+    /// The ids of the records `fwd context` shows in `dir` with `env`, by the name of the principal it says
+    /// holds them.
+    fn shown(&self, dir: &Path, env: &[(&str, &str)]) -> Result<BTreeMap<String, BTreeSet<String>>> {
+        let list = |of: &Value| of.as_array().cloned().ok_or_else(|| anyhow!("no list: {of}"));
+        let text = |of: &Value| of.as_str().map(str::to_string).ok_or_else(|| anyhow!("no text: {of}"));
+        let mut shown = BTreeMap::new();
+        for principal in list(&self.json(dir, env, &["context"])?["principals"])? {
+            let mut records = BTreeSet::new();
+            for section in list(&principal["sections"])? {
+                for record in list(&section["records"])? {
+                    records.insert(text(&record["id"])?);
+                }
+            }
+            shown.insert(text(&principal["name"])?, records);
+        }
+        Ok(shown)
     }
 }
 
 /// An agent is shown what it holds in the one project it is bound in from there, from a project it is not
-/// bound in and from a folder that is no project's; and bound in two, what it holds in both, from each. A
-/// thread is, and so is an agent of Claude Code's.
+/// bound in and from a folder that is no project's; and bound in two, what it holds in both, from each: its
+/// own, and nothing of what the person or another agent holds there. A thread is, and so is an agent of
+/// Claude Code's.
 #[test]
 fn a_thread_is_shown_what_it_holds_in_every_project_from_any_folder_as_a_claude_code_agent_is() -> Result<()> {
     let s = Scratch::new()?;
     let folders = [s.alpha.as_path(), s.beta.as_path(), s.dir.path()];
+    let another = shell(OTHER, OTHER);
+    for dir in [&s.alpha, &s.beta] {
+        s.works(dir, &another, "impl-another")?;
+        s.holds(dir, &[], "tester", &another)?;
+    }
     for (env, name) in [(shell(ROOT, ROOT), "impl-zed"), (STAMP, "impl-claude")] {
-        let holds = |dir: &Path, project: &str| -> Result<bool> {
-            Ok(s.context(dir, &env, &[])?.contains(&format!("Held by {name}-{project}")))
-        };
-        s.works(&s.alpha, &env, &format!("{name}-alpha"))?;
-        for dir in folders {
-            assert!(holds(dir, "alpha")? && !holds(dir, "beta")?, "{name} in {}", dir.display());
-        }
-        s.works(&s.beta, &env, &format!("{name}-beta"))?;
-        for dir in folders {
-            assert!(holds(dir, "alpha")? && holds(dir, "beta")?, "{name} in {}", dir.display());
+        let mut held = BTreeMap::new();
+        for (project, of) in [("alpha", &s.alpha), ("beta", &s.beta)] {
+            let here = format!("{name}-{project}");
+            held.insert(here.clone(), s.works(of, &env, &here)?);
+            for dir in folders {
+                assert_eq!(s.shown(dir, &env)?, held, "{name} in {}", dir.display());
+                let text = s.context(dir, &env, &[])?;
+                assert!(held.keys().all(|name| text.contains(&format!("Held by {name}"))), "{text}");
+                for theirs in ["impl-another", "tester"] {
+                    assert!(!text.contains(&format!("Held by {theirs}")), "{text}");
+                    assert!(!text.contains(&format!("Asked of {theirs}")), "{text}");
+                }
+            }
         }
     }
     Ok(())
@@ -158,29 +195,63 @@ fn an_agent_retired_in_one_project_is_told_how_it_names_itself_in_another() -> R
     Ok(())
 }
 
-/// A retired lead whose session has another lead is told what keeps it from coming back, beside the command
-/// that brings it back: a thread's, and an agent of Claude Code's. The command is refused while the other
-/// holds lead, and does so once that one has retired.
+/// An agent of Claude Code's retired in alpha, whose session may be another's relaunched, is told of beta,
+/// where it has none, how it carries on another's work there too: the command, typed as it is printed but for
+/// the names it leaves to the agent, names it there and succeeds the other.
 #[test]
-fn a_retired_lead_is_told_what_keeps_it_from_coming_back_whichever_its_harness() -> Result<()> {
+fn an_agent_retired_in_one_project_is_told_how_it_succeeds_another_in_a_second() -> Result<()> {
+    let s = Scratch::new()?;
+    for (at, dir) in [s.beta.as_path(), s.dir.path()].into_iter().enumerate() {
+        let (session, gone) = (format!("c-{at}"), format!("impl-gone-{at}"));
+        let (old, new) = (format!("impl-old-{at}"), format!("impl-new-{at}"));
+        let env = [("FWD_CLAUDE_SESSION", session.as_str()), ("FWD_CLAUDE_AGENT", "main")];
+        s.json(&s.alpha, &env, &["principal", "add", &gone, "--role", "implementer"])?;
+        s.json(&s.alpha, &env, &["principal", "retire", &gone])?;
+        s.json(&s.beta, &[], &["--as", &old, "principal", "add", &old, "--role", "implementer"])?;
+        let said = s.context(dir, &env, &[])?;
+        let succeeds = printed(&said, "--succeeds <old name>")?;
+        s.types(dir, &env, &succeeds.replace("<project>", "beta").replace("<name>", &new).replace("<old name>", &old))?;
+        assert_eq!(s.whoami(&s.beta, &env)?.0, new, "{said}");
+        let all = s.json(&s.beta, &[], &["principal", "list", "--all"])?;
+        let old = all.as_array().into_iter().flatten().find(|p| p["handle"] == old.as_str());
+        assert_eq!(old.map(|old| &old["active"]), Some(&json!(false)), "{all}");
+    }
+    Ok(())
+}
+
+/// A retired lead whose session has another lead, and a retired triage agent of a project that another
+/// serves whole by now, are told what keeps them from coming back, beside the command that brings them back:
+/// a thread, and an agent of Claude Code's. The command is refused while the other holds the role, and does
+/// so once that one has retired.
+#[test]
+fn a_retired_agent_whose_role_is_held_is_told_what_keeps_it_from_coming_back_whichever_its_harness() -> Result<()> {
     let s = Scratch::new()?;
     let stamp = |agent| [("FWD_CLAUDE_SESSION", "c-1"), ("FWD_CLAUDE_AGENT", agent)];
-    for (gone, other, name) in
-        [(shell(ROOT, SPAWNED), shell(ROOT, ROOT), "lead-codex"), (stamp("a1"), stamp("main"), "lead-claude")]
-    {
+    let (lead, triage) = (&["lead"][..], &["triage", "--project-wide"][..]);
+    for (gone, other, name, role) in [
+        (shell(ROOT, SPAWNED), shell(ROOT, ROOT), "lead-codex", lead),
+        (stamp("a1"), stamp("main"), "lead-claude", lead),
+        (shell("s-1", "t-1"), shell("s-1", "t-2"), "triage-codex", triage),
+        (stamp("a2"), stamp("a3"), "triage-claude", triage),
+    ] {
         let at_work = format!("{name}-now");
-        s.json(&s.alpha, &gone, &["principal", "add", name, "--role", "lead"])?;
+        s.json(&s.alpha, &gone, &[&["principal", "add", name, "--role"], role].concat())?;
         s.json(&s.alpha, &gone, &["principal", "retire", name])?;
-        s.json(&s.alpha, &other, &["principal", "add", &at_work, "--role", "lead"])?;
+        s.json(&s.alpha, &other, &[&["principal", "add", &at_work, "--role"], role].concat())?;
         let said = s.context(&s.alpha, &gone, &[])?;
-        let told = format!("@{name} in alpha is retired, and comes back with `fwd principal add {name} --role lead`, run as it, unless another holds its role (the lead of its session, or the triage agent of what it serves)");
+        let told = format!("@{name} in alpha is retired, and comes back with `fwd principal add {name} --role {}`, run as it, unless another holds its role (the lead of its session, or the triage agent of what it serves)", role[0]);
         assert!(said.contains(&told), "{said}");
         let come_back = printed(&said, "principal add")?;
         let held = s.typed(&s.alpha, &gone, come_back)?;
-        assert!(held.status != Some(0) && held.err.contains(&format!("has a lead already, @{at_work}")), "{held:?}");
+        let why = match role[0] {
+            "lead" => format!("has a lead already, @{at_work}"),
+            _ => format!("@{at_work} serves the whole project already"),
+        };
+        assert!(held.status != Some(0) && held.err.contains(&why), "{held:?}");
         s.json(&s.alpha, &[], &["principal", "retire", &at_work])?;
         s.types(&s.alpha, &gone, come_back)?;
         assert_eq!(s.principal(name)?["active"], true);
+        s.json(&s.alpha, &[], &["principal", "retire", name])?;
     }
     Ok(())
 }
@@ -240,7 +311,8 @@ fn a_thread_bound_under_another_session_is_told_so_from_any_project() -> Result<
 
 /// A thread whose own principal has retired in alpha, and whose id is bound under another session in beta,
 /// is told of the one its command runs in first, and from no project's folder of the second first, since
-/// what the thread did before is there.
+/// what the thread did before is there. Each command it is told from there, typed as it is printed, does what
+/// the sentence says.
 #[test]
 fn a_thread_retired_in_one_project_and_bound_under_another_session_in_a_second_is_told_of_both() -> Result<()> {
     let s = Scratch::new()?;
@@ -256,6 +328,47 @@ fn a_thread_retired_in_one_project_and_bound_under_another_session_in_a_second_i
         let (at, then) = (said.find(first), said.find(second));
         assert!(at.is_some() && at < then, "{}: {said}", dir.display());
         assert_eq!(said.contains("where you have none"), dir == s.dir.path(), "{said}");
+    }
+    let (dir, said) = (s.dir.path(), s.context(s.dir.path(), &now, &[])?);
+    s.types(dir, &[], printed(&said, "principal retire")?)?;
+    s.types(dir, &now, &filled(printed(&said, "--project 'beta' principal add")?, "impl-new", "implementer"))?;
+    assert_eq!(s.whoami(&s.beta, &now)?.0, "impl-new");
+    s.types(dir, &now, printed(&said, "principal add impl-gone")?)?;
+    assert_eq!(s.principal("impl-gone")?["active"], true);
+    Ok(())
+}
+
+/// A thread two principals at work are bound to in alpha, and one in beta, is shown nothing of any of them,
+/// from either project or from no project's folder: its `fwd context` is refused, as its write in alpha is,
+/// with who retires one of the two. So is an agent of Claude Code's, and each is told how it does so itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_two_at_work_are_bound_to_in_one_project_is_shown_nothing_of_any() -> Result<()> {
+    let s = Scratch::new()?;
+    let threads = "the thread itself does from its shell, where a command given `--as` is not refused, naming the one it is (`fwd --as <its id> principal retire <the other's id>`)";
+    let claudes = "the agent itself does in a command the fwd plugin does not stamp, as one that starts with `env` is not, with `--as` naming the one it is (`env fwd --as <its id> principal retire <the other's id>`)";
+    for (env, agent, name, by_itself) in [
+        (shell(ROOT, ROOT), subject(ROOT, ROOT), "impl-zed", threads),
+        (STAMP, "claude-code:c-1/main".to_string(), "impl-claude", claudes),
+    ] {
+        let (one, two) = (format!("{name}-one"), format!("{name}-two"));
+        s.works(&s.alpha, &env, &one)?;
+        s.works(&s.beta, &env, name)?;
+        s.bind_beside(&two, &agent).await?;
+        let mut listed = Vec::new();
+        for handle in [&one, &two] {
+            let id = s.principal(handle)?["id"].as_str().unwrap_or_default().to_string();
+            listed.push(format!("{} (implementer)", &id[..8]));
+        }
+        listed.sort();
+        let refused = Ended {
+            status: Some(1),
+            out: String::new(),
+            err: format!("Error: 2 principals of this project that are not retired are bound to the agent {agent}, and a command acts as one, so each of its commands is refused, `fwd principal retire` too, until all but one of them are retired: the person or another agent retires the ones it is not (`fwd principal retire <id>`), or {by_itself}: {}\n", listed.join(", ")),
+        };
+        for dir in [s.alpha.as_path(), s.beta.as_path(), s.dir.path()] {
+            assert_eq!(s.ended(dir, "text", &env, &["context"])?, refused, "{}", dir.display());
+        }
+        assert_eq!(s.ended(&s.alpha, "text", &env, &["task", "create", "A task"])?, refused);
     }
     Ok(())
 }
