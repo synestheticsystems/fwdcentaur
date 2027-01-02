@@ -17,11 +17,6 @@ async fn two_people(shared: &SharedNode) -> Result<[Person; 2]> {
     Ok([shared.with_a_project("ada", &checkout).await?, shared.with_a_project("ines", &checkout).await?])
 }
 
-/// The ids of the records that `ctx` lists as `C`, of whichever project.
-async fn listed_as<C: Component>(ctx: &Context) -> Result<BTreeSet<EntityId>> {
-    Ok(ctx.fetch::<C>(selecting(Predicate::True)).await?.iter().map(View::id).collect())
-}
-
 /// Fails unless `person` lists some records as `C`, all of them among `theirs`.
 async fn lists_their_own_alone<C: Component>(person: &Person, theirs: &BTreeSet<EntityId>) -> Result<()> {
     let listed = listed_as::<C>(&person.ctx).await?;
