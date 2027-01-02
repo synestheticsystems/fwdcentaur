@@ -14,7 +14,7 @@ use anyhow::{anyhow, Result};
 use clock::early_in_an_hour;
 use fwd_core::anchoring::git;
 use fwd_core::daemon::{self, Autostart};
-use fwd_core::model::{ActiveHourView, AgentRole};
+use fwd_core::model::{ActiveHourView, AgentRole, PrincipalView};
 use fwd_core::ops;
 use fwd_core::project::{NamedProject, Paths};
 use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorCode, RequestMetaObject};
@@ -359,6 +359,48 @@ async fn a_call_that_names_a_session_is_told_nothing_its_agent_is_to_do() -> Res
     Ok(())
 }
 
+/// A reader that has a principal reads the session of an agent that has one, and nothing of either changes:
+/// not when it was last at work, not what waits for it unread, and not the hours its session was active in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_of_another_sessions_context_changes_nothing_of_its_reader_or_of_its_agent() -> Result<()> {
+    let s = Scratch::new()?;
+    let client = s.client().await?;
+    let (project, paths) = s.project()?;
+    let joined = daemon::ensure_daemon(&paths, &project, Autostart::Never).await?;
+    let reader = Thread::top("019f2d3a-0000-7000-8000-0000000000d3");
+    let agent = Thread::top("019f2d3a-0000-7000-8000-0000000000d4");
+    // Bound here and not by a call of theirs, which would open the hour for their sessions.
+    for (thread, name) in [(&reader, "impl-fay"), (&agent, "impl-gil")] {
+        let (role, subject) = (Some(AgentRole::Implementer), thread.subject());
+        let bound = ops::add_principal(&joined.graph, name, role, None, None, None, Some(&subject));
+        joined.while_writing(bound).await?;
+        s.run(&["--as", "tester", "ask", "Which backoff?", "--to", name])?;
+        until(async || s.json(&["--as", name, "inbox", "--unread"]), |unread| unread[0].is_object()).await?;
+    }
+    let hours = async || {
+        let hours = joined.graph.all::<ActiveHourView>().await?;
+        Ok::<_, anyhow::Error>(hours.iter().map(|hour| hour.session()).collect::<Result<Vec<_>, _>>()?)
+    };
+    let state = async || {
+        let mut stamps = Vec::new();
+        for principal in joined.graph.all::<PrincipalView>().await? {
+            stamps.push((principal.handle()?, principal.last_active()?));
+        }
+        stamps.sort();
+        let inboxes = (s.json(&["--as", "impl-fay", "inbox"])?, s.json(&["--as", "impl-gil", "inbox"])?);
+        Ok::<_, anyhow::Error>((stamps, inboxes, hours().await?))
+    };
+
+    let before = state().await?;
+    assert_eq!(before.2, [""; 0], "no session was active yet");
+    let read = ok(&client, &reader, "context", json!({"session": agent.session})).await?;
+    assert_eq!(read["principals"][0]["name"], "impl-gil", "{read}");
+    assert_eq!(state().await?, before);
+    ok(&client, &reader, "context", json!({})).await?;
+    assert_eq!(hours().await?, [format!("codex:{}", reader.session)], "its own context is its session's work");
+    Ok(())
+}
+
 /// The tools that only read the intentions and the build make the thread that calls them no principal, which
 /// is why they are marked as only reading, and answer what the commands print.
 #[tokio::test(flavor = "multi_thread")]
@@ -430,6 +472,9 @@ async fn a_thread_works_an_intention_through_the_tools_from_its_making_to_its_en
     let other = made(&ok(&client, &t, "intention_create", json!({"title": "Dark pages", "words": "Dark."})).await?);
     let withdrawn = ok(&client, &t, "intention_withdraw", json!({"id": other, "reason": "-", "note": "-"})).await?;
     assert_eq!((&withdrawn["status"], &withdrawn["closed_reason"]), (&json!("withdrawn"), &json!("-")));
+    let said = ok(&client, &t, "message_list", json!({})).await?;
+    let said: Vec<&Value> = said.as_array().into_iter().flatten().map(|message| &message["content"]).collect();
+    assert!(said.contains(&&json!("Withdrawn: -\n\n-")), "the reason, and the note after it: {said:?}");
     assert_eq!(s.bound_to(&t.subject())?.len(), 1, "one principal did all of it");
     Ok(())
 }
