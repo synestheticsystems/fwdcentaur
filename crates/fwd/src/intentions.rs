@@ -27,7 +27,9 @@ pub(crate) enum IntentionCommand {
     Create {
         #[arg(allow_hyphen_values = true)]
         title: String,
-        /// The words, as their speaker gave them; `-` reads them from standard input.
+        /// The words, as their speaker gave them.
+        ///
+        /// `-` reads them from standard input.
         #[arg(long, allow_hyphen_values = true)]
         words: String,
         /// The person whose words they are, when you write them down for them: a name in this
@@ -51,6 +53,8 @@ pub(crate) enum IntentionCommand {
     Respond {
         #[arg(allow_hyphen_values = true)]
         id: String,
+        /// What you say of it.
+        ///
         /// `-` reads it from standard input.
         #[arg(allow_hyphen_values = true)]
         text: String,
@@ -61,16 +65,21 @@ pub(crate) enum IntentionCommand {
     Reword {
         #[arg(allow_hyphen_values = true)]
         id: String,
+        /// Its new title.
+        ///
         /// `-` reads it from standard input.
         #[arg(long, allow_hyphen_values = true)]
         title: Option<String>,
+        /// Its new words, as their speaker gave them.
+        ///
         /// `-` reads them from standard input.
         #[arg(long, allow_hyphen_values = true)]
         words: Option<String>,
         #[arg(long)]
         said_by: Option<String>,
-        /// Words of yours the comment carries after what changed; `-` reads them from standard
-        /// input.
+        /// Words of yours the comment carries after what changed.
+        ///
+        /// `-` reads them from standard input.
         #[arg(long, allow_hyphen_values = true)]
         note: Option<String>,
     },
@@ -79,13 +88,16 @@ pub(crate) enum IntentionCommand {
     Fulfil {
         #[arg(allow_hyphen_values = true)]
         id: String,
+        /// How it was fulfilled.
+        ///
         /// `-` reads it from standard input.
         #[arg(long, allow_hyphen_values = true)]
         reason: Option<String>,
         #[arg(long)]
         said_by: Option<String>,
-        /// Words of yours the comment carries after how it ended; `-` reads them from standard
-        /// input.
+        /// Words of yours the comment carries after how it ended.
+        ///
+        /// `-` reads them from standard input.
         #[arg(long, allow_hyphen_values = true)]
         note: Option<String>,
     },
@@ -94,13 +106,16 @@ pub(crate) enum IntentionCommand {
     Withdraw {
         #[arg(allow_hyphen_values = true)]
         id: String,
+        /// Why it is withdrawn.
+        ///
         /// `-` reads it from standard input.
         #[arg(long, allow_hyphen_values = true)]
         reason: String,
         #[arg(long)]
         said_by: Option<String>,
-        /// Words of yours the comment carries after why it was withdrawn; `-` reads them from
-        /// standard input.
+        /// Words of yours the comment carries after why it was withdrawn.
+        ///
+        /// `-` reads them from standard input.
         #[arg(long, allow_hyphen_values = true)]
         note: Option<String>,
     },
@@ -122,8 +137,9 @@ pub(crate) enum IntentionCommand {
         /// Whom to take it off: yourself, or, for a person, anyone; once for each.
         #[arg(long, allow_hyphen_values = true)]
         to: Vec<String>,
-        /// Words of yours the comment carries after whom it was taken off; `-` reads them from
-        /// standard input.
+        /// Words of yours the comment carries after whom it was taken off.
+        ///
+        /// `-` reads them from standard input.
         #[arg(long, allow_hyphen_values = true)]
         note: Option<String>,
     },
@@ -146,8 +162,13 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
             // The principals `fwd context` reads for the caller, in every project, without their
             // sections.
             let principals = Extent { sections: Vec::new(), ready_in: None, ready: 0, unread: 0, hold_reasons: false };
+            // Who acts as no one and is no agent holds none ([`App::about`]).
+            let held = match (&app.subject, app.acting) {
+                (None, None) => Vec::new(),
+                _ => working_set::read(graph, app.holder(), &principals).await?,
+            };
             let (mut listed, mut active, mut unreadable) = (HashSet::new(), Vec::new(), Vec::new());
-            for h in working_set::read(graph, app.holder(), &principals).await? {
+            for h in held {
                 for Assigned { id, intention: assigned, .. } in intentions::assigned_to(graph, h.principal).await? {
                     if !listed.insert(id) {
                         continue;

@@ -33,8 +33,10 @@ use fwd_core::task_move;
 use fwd_core::working_set::Holder;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::future::Future;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::time::Duration;
 
 mod active_hours;
@@ -2629,17 +2631,7 @@ async fn run_cli(ran_in: &mut Option<runs_in::RanIn>) -> Result<()> {
             return session_view::print(&cli, paths, session, *follow).await
         }
         Command::Capabilities => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&json!({
-                    "protocol": 0,
-                    "build": BUILD,
-                    "features": ["project", "checkouts", "daemon", "tasks", "relations", "scopes", "messages", "inbox", "watch", "hooks", "ui", "decisions", "steps", "assignees", "mentions", "labels", "roles", "principals", "memories"],
-                    "relation_kinds": ["depends_on","subtask_of","motivated_by","discovered_from","relates_to","supersedes","duplicates","anchored_at","worked_in","concerns","cites","step_of","mention","attached_to","touched_by"],
-                    "task_statuses": TaskStatus::all().map(|status| status.to_string()).collect::<Vec<_>>(),
-                    "decision_statuses": ["proposed","accepted","rejected","superseded","repealed"],
-                }))?
-            );
+            println!("{}", serde_json::to_string_pretty(&capabilities())?);
             return Ok(());
         }
         Command::Init { name, handle, display_name, new } => {
@@ -3121,6 +3113,18 @@ async fn pressed(app: &App, command: Command, joining: bool, stamping: bool) -> 
     Ok(())
 }
 
+/// What `fwd capabilities` answers: the protocol and the features of this build.
+fn capabilities() -> Value {
+    json!({
+        "protocol": 0,
+        "build": BUILD,
+        "features": ["project", "checkouts", "daemon", "tasks", "relations", "scopes", "messages", "inbox", "watch", "hooks", "ui", "decisions", "steps", "assignees", "mentions", "labels", "roles", "principals", "memories"],
+        "relation_kinds": ["depends_on","subtask_of","motivated_by","discovered_from","relates_to","supersedes","duplicates","anchored_at","worked_in","concerns","cites","step_of","mention","attached_to","touched_by"],
+        "task_statuses": TaskStatus::all().map(|status| status.to_string()).collect::<Vec<_>>(),
+        "decision_statuses": ["proposed","accepted","rejected","superseded","repealed"],
+    })
+}
+
 /// Refuses, before anything is read or written, a command the CLI refuses for its arguments alone:
 /// `inbox pop --heartbeat` ([`NO_HEARTBEAT`]). The CLI asks before it connects, and the daemon's MCP
 /// endpoint before it runs a call (`mcp`).
@@ -3161,9 +3165,7 @@ pub(crate) async fn run_as_caller(app: &App, command: Command, joining: bool, st
     if joining {
         refuse_without_role(app.graph(), app.me).await?;
     }
-    // On the heap: the dispatcher's future holds every command's state, which in a debug build
-    // outgrows the 2 MiB stack of the tokio worker the daemon runs an MCP call on.
-    let ran = fwd_core::file_mention::reading_files_in(files_in, Box::pin(run(app, command))).await;
+    let ran = fwd_core::file_mention::reading_files_in(files_in, run(app, command)).await;
     // A triage agent that serves nothing is told so after each of its commands, the command
     // that binds it among them, which is why this reads the graph once the command has run.
     say_unbound(app).await?;
@@ -4381,10 +4383,10 @@ fn given_text(app: &App, typed: String) -> Result<String> {
 
 /// Reads standard input whole into the one of the texts a command was given as `-` ([`given_text`]),
 /// leaving each other as typed. Standard input is read once, so two given as `-` are refused rather
-/// than the second read as nothing.
+/// than the second read as nothing, but to an MCP caller, whose `-` is the text itself.
 fn given_texts<const N: usize>(app: &App, texts: [Option<&mut String>; N]) -> Result<()> {
     let mut texts: Vec<&mut String> = texts.into_iter().flatten().collect();
-    if texts.iter().filter(|t| t.as_str() == "-").count() > 1 {
+    if app.client.is_some() && texts.iter().filter(|t| t.as_str() == "-").count() > 1 {
         bail!("standard input is read once, so give `-` to one of the texts alone");
     }
     for text in &mut texts {
@@ -5444,11 +5446,24 @@ async fn notification_with_message(
     Ok((nj, message))
 }
 
-async fn run(app: &App, command: Command) -> Result<()> {
+/// Runs `command`, its state on the heap: the daemon runs an MCP call on a tokio worker's stack of 2 MiB,
+/// which every command's state together outgrows in a debug build. There [`run_any_other`] also takes 1.5 MiB
+/// of stack while any command runs under it, so the intentions' commands, whose reads go deeper than the
+/// rest allows, run beside it.
+fn run<'a>(app: &'a App, command: Command) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+    match command {
+        Command::Intention { command } => Box::pin(intentions::intention(app, command)),
+        command => Box::pin(run_any_other(app, command)),
+    }
+}
+
+/// Runs every command but those [`run`] runs itself.
+async fn run_any_other(app: &App, command: Command) -> Result<()> {
     let graph = app.graph();
     match command {
-        Command::Capabilities
-        | Command::Init { .. }
+        // An MCP call's alone: the command line answers it before connecting.
+        Command::Capabilities => app.print(capabilities()),
+        Command::Init { .. }
         | Command::Daemon { .. }
         | Command::Mcp { .. }
         | Command::Ui { .. }
@@ -6226,7 +6241,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             let posted = ops::post_settling(graph, app.me, &body, routing.priority()?, mc, notification).await?;
             print_reply(app, "forward", posted).await
         }
-        Command::Intention { command } => intentions::intention(app, command).await,
+        Command::Intention { .. } => unreachable!("run by `run`"),
         Command::Memory { command } => memories::memory(app, command).await,
         Command::Cite { entity, decision, note } => {
             let from = app.id(&entity, &[Kind::Task, Kind::Message, Kind::Decision]).await?;

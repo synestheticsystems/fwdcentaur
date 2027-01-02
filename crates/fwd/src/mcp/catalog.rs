@@ -161,6 +161,22 @@ pub(super) mod tests {
         }
     }
 
+    /// A client runs a tool marked read-only without asking its person, so each of these is decided here
+    /// by name: those that only read the graph or the build are marked, `intention_list` with `active`
+    /// too, which reads what the caller's principals hold and makes none.
+    #[test]
+    fn the_reads_of_intentions_and_capabilities_are_annotated_read_only_and_no_write_of_an_intention_is() {
+        for endpoint in [Endpoint::Daemon, Endpoint::Hosted] {
+            let read_only: Vec<String> = catalog(&tools::specs(), endpoint)
+                .into_iter()
+                .filter(|t| t.name.starts_with("intention_") || t.name == "capabilities")
+                .filter(|t| t.annotations.as_ref().and_then(|a| a.read_only_hint) == Some(true))
+                .map(|t| t.name.to_string())
+                .collect();
+            assert_eq!(read_only, ["intention_list", "intention_show", "capabilities"], "{endpoint:?}");
+        }
+    }
+
     #[test]
     fn the_hosted_catalog_offers_task_next_without_its_claim() {
         let takes_claim = |endpoint: Endpoint| {

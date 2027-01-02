@@ -333,6 +333,81 @@ async fn a_thread_reads_another_sessions_context_and_is_made_no_one() -> Result<
     Ok(())
 }
 
+/// The tools that only read the intentions and the build make the thread that calls them no principal, which
+/// is why they are marked as only reading, and answer what the commands print.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_reads_the_intentions_and_what_the_build_can_do_and_is_made_no_one() -> Result<()> {
+    let s = Scratch::new()?;
+    let client = s.client().await?;
+    let t = Thread::top("019f2d3a-0000-7000-8000-0000000000e1");
+    let words = "A reader never loses\nwhere they were.";
+    let id = made(&s.json(&["intention", "create", "Readers keep their place", "--words", words])?);
+
+    let shown = ok(&client, &t, "intention_show", json!({"id": id})).await?;
+    assert_eq!((&shown["id"], &shown["words"]), (&json!(id), &json!(words)));
+    assert_eq!(shown, s.json(&["intention", "show", &id])?);
+    assert_eq!(ok(&client, &t, "intention_list", json!({})).await?, json!([shown]));
+    assert_eq!(ok(&client, &t, "intention_list", json!({"active": true})).await?, json!([]));
+    assert_eq!(ok(&client, &t, "capabilities", json!({})).await?, s.json(&["capabilities"])?);
+    assert!(s.bound_to(&t.subject())?.is_empty(), "no read made a principal");
+
+    let params = CallToolRequestParams::new("help").with_arguments(object(json!({"command": "intention_reword"})));
+    let help = client.call_tool(with_meta(params, t.meta())).await?.structured_content.unwrap_or_default();
+    assert!(help["result"]["help"].as_str().is_some_and(|help| help.contains("--said-by")), "{help}");
+    Ok(())
+}
+
+/// A thread writes down what the person wants, works by it and ends it, through the tools alone, and its
+/// `context` shows after each step what the step did. A text is taken as it is given, `-` among them, which
+/// the command line reads as standard input.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_works_an_intention_through_the_tools_from_its_making_to_its_end() -> Result<()> {
+    let s = Scratch::new()?;
+    let client = s.client().await?;
+    let t = Thread::top("019f2d3a-0000-7000-8000-0000000000e2");
+    ok(&client, &t, "principal_add", json!({"handle": "lead-eve", "role": "lead"})).await?;
+    // The section of the active intentions stands first.
+    let active = async || {
+        let context = ok(&client, &t, "context", json!({})).await?;
+        assert_eq!(context["sections"][0]["section"], "active_intentions", "{context}");
+        Ok::<_, anyhow::Error>(context["sections"][0]["records"].clone())
+    };
+
+    let words = "- a reader never loses\n- where they were";
+    let args = json!({"title": "Readers keep their place", "words": words, "said_by": "tester"});
+    let id = made(&ok(&client, &t, "intention_create", args).await?);
+    assert_eq!(active().await?, json!([]), "made, and assigned to no one");
+
+    ok(&client, &t, "intention_assign", json!({"id": id})).await?;
+    let assigned = active().await?;
+    assert_eq!((&assigned[0]["id"], &assigned[0]["words"]), (&json!(id), &json!(words)), "{assigned}");
+    assert_eq!(assigned[0]["speaker_handle"], "tester", "{assigned}");
+    let listed = ok(&client, &t, "intention_list", json!({"active": true})).await?;
+    assert_eq!(listed, json!([ok(&client, &t, "intention_show", json!({"id": id})).await?]));
+
+    let response = ok(&client, &t, "intention_respond", json!({"id": id, "text": "-"})).await?;
+    assert_eq!(response["content"], "-", "{response}");
+
+    let reworded = json!({"id": id, "title": "Readers find their place", "said_by": "tester", "note": "as you said"});
+    ok(&client, &t, "intention_reword", reworded).await?;
+    let reworded = active().await?;
+    assert_eq!((&reworded[0]["title"], &reworded[0]["words"]), (&json!("Readers find their place"), &json!(words)));
+
+    let ended = json!({"id": id, "reason": "The page keeps it", "said_by": "tester"});
+    assert_eq!(ok(&client, &t, "intention_fulfil", ended).await?["status"], "fulfilled");
+    assert_eq!(active().await?[0]["status"], "fulfilled", "still assigned, and no longer active");
+    assert_eq!(ok(&client, &t, "intention_list", json!({"active": true})).await?, json!([]));
+
+    assert_eq!(ok(&client, &t, "intention_unassign", json!({"id": id})).await?, json!({"retracted": 1}));
+    assert_eq!(active().await?, json!([]));
+
+    let other = made(&ok(&client, &t, "intention_create", json!({"title": "Dark pages", "words": "Dark."})).await?);
+    let withdrawn = ok(&client, &t, "intention_withdraw", json!({"id": other, "reason": "-", "note": "-"})).await?;
+    assert_eq!((&withdrawn["status"], &withdrawn["closed_reason"]), (&json!("withdrawn"), &json!("-")));
+    assert_eq!(s.bound_to(&t.subject())?.len(), 1, "one principal did all of it");
+    Ok(())
+}
+
 /// A call without the thread's metadata, or with metadata that disagrees with itself, is refused
 /// and runs nothing: no principal is made, nothing is written. An unknown tool is a protocol error,
 /// and so is `prime`, the name `fwd context` had before, which only the command line still reads.

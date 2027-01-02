@@ -86,6 +86,15 @@ pub const OFFERED: &[&str] = &[
     "decision repeal",
     "decision supersede",
     "decision export",
+    "intention create",
+    "intention list",
+    "intention show",
+    "intention respond",
+    "intention reword",
+    "intention fulfil",
+    "intention withdraw",
+    "intention assign",
+    "intention unassign",
     "cite",
     "inbox",
     "inbox pop",
@@ -93,6 +102,7 @@ pub const OFFERED: &[&str] = &[
     "dismiss",
     "context",
     "graph",
+    "capabilities",
 ];
 
 /// Which commands an argument is left out of ([`LEFT_OUT`]).
@@ -509,6 +519,20 @@ mod tests {
         for (words, name) in [("watch", "timeout"), ("memory list", "session"), ("context", "session")] {
             let made = spec(&root, words);
             assert!(made.schema["properties"].as_object().unwrap().contains_key(name), "{words}: {name}");
+        }
+    }
+
+    /// What the tools of the intentions say of themselves names nothing that a tool does not take: no
+    /// standard input, which a `-` is on the command line alone, where the full help says so.
+    #[test]
+    fn an_intentions_tools_offer_no_standard_input_and_the_command_lines_help_does() {
+        for spec in specs().iter().filter(|spec| spec.words.starts_with("intention ")) {
+            let said = Value::Object(spec.schema.clone()).to_string() + &spec.description;
+            assert!(!said.contains("standard input") && !said.contains("`-`"), "{}: {said}", spec.name);
+        }
+        for words in ["create", "respond", "reword", "fulfil", "withdraw", "unassign"] {
+            let help = long_help(&format!("intention {words}")).expect("offered");
+            assert!(help.contains("from standard input"), "{words}: {help}");
         }
     }
 

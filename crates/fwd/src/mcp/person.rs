@@ -171,6 +171,7 @@ mod tests {
             ("inbox", json!({}), json!([])),
             ("inbox", json!({"for": "me"}), json!([])),
             ("task_list", json!({"mine": true}), json!([])),
+            ("intention_list", json!({"active": true}), json!([])),
         ] {
             let read = garden.call(&ada, tool, args).await;
             assert_eq!(read.result, Ok(expected), "{tool}");
