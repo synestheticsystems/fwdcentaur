@@ -1,14 +1,14 @@
 //! How old a row is, as the page draws it: how many of the session's active hours have begun since the
 //! session last used what the row shows (`Row::age`), in the colour of how fresh that makes the row, and
-//! on hover the moment of that use. The age is the document's, and the page reads no clock for it: a row
-//! ages when the session's agents open an hour, which the document tells of, and never by the time that
-//! passes while they are idle.
+//! on hover the day and time of that use and the count in full. The age is the document's, and the page
+//! reads no clock for it or its hover: a row ages when the session's agents open an hour, which the
+//! document tells of, and never by the time that passes while they are idle.
 
 use crate::fmt;
 use fwd_core::session_view::{Freshness, RowAge};
 use leptos::prelude::*;
 
-/// A row's age, with the words for the moment it is counted from.
+/// A row's age, with the day and time of the use it is counted from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ShownAge {
     active_hours: usize,
@@ -17,35 +17,43 @@ pub(super) struct ShownAge {
 }
 
 impl ShownAge {
-    /// `age`, whose moment `on_hover` gives the words for.
-    pub(super) fn of(age: &RowAge, on_hover: impl Fn(&str) -> Option<String>) -> ShownAge {
-        ShownAge { active_hours: age.active_hours, last_use: on_hover(&age.last_use) }
+    /// `age`, with the words that `day_and_time` gives for its moment.
+    pub(super) fn of(age: &RowAge, day_and_time: impl Fn(&str) -> Option<String>) -> ShownAge {
+        ShownAge { active_hours: age.active_hours, last_use: day_and_time(&age.last_use) }
+    }
+
+    /// The age in full words, after the use it is counted from; none where that use has no words.
+    fn on_hover(&self) -> Option<String> {
+        let last_use = self.last_use.as_ref()?;
+        let since = match self.active_hours {
+            0 => "No active hour of the session has begun since.".to_string(),
+            1 => "1 active hour of the session has begun since.".to_string(),
+            hours => format!("{hours} active hours of the session have begun since."),
+        };
+        Some(format!("Last used {last_use}. {since}"))
     }
 }
 
-/// `age` in words, the moment it is counted from on hover, in the colour of how fresh it makes its row, the
-/// step the view's one rule gives (`Freshness::of_age`).
+/// `age` in its few words, in full on hover ([`ShownAge::on_hover`]), in the colour of how fresh it makes
+/// its row, the step the view's one rule gives (`Freshness::of_age`).
 #[component]
 pub(super) fn Age(age: ShownAge) -> impl IntoView {
     let freshness = Freshness::of_age(age.active_hours).to_string();
-    view! { <time class=freshness title=age.last_use>{in_words(age.active_hours)}</time> }
+    view! { <time class=freshness title=age.on_hover()>{in_words(age.active_hours)}</time> }
 }
 
 /// An age in words that nobody can take for how long ago something was. 0 is the age of what the session
 /// used in its latest active hour or since, however long ago that is by the clock, and so its words say
 /// nothing of the present.
 fn in_words(active_hours: usize) -> String {
-    match active_hours {
-        1 => "1 active hour".into(),
-        hours => format!("{hours} active hours"),
-    }
+    format!("{active_hours} active h")
 }
 
-/// The words for the moment `at`, which the document gives in UTC (`2026-11-13T21:52:49Z`), as the page
-/// says when something happened (`fmt::clock`); none for one the browser cannot read.
-pub(super) fn moment_on_hover(at: &str) -> Option<String> {
+/// The words for the moment `at`, which the document gives in UTC (`2026-11-13T21:52:49Z`), always with
+/// its day (`fmt::day_and_time`); none for one the browser cannot read.
+pub(super) fn day_and_time(at: &str) -> Option<String> {
     let ms = js_sys::Date::parse(at);
-    ms.is_finite().then(|| fmt::clock(ms as i64))
+    ms.is_finite().then(|| fmt::day_and_time(ms as i64))
 }
 
 #[cfg(test)]
@@ -72,17 +80,35 @@ mod tests {
     #[test]
     fn an_age_is_said_in_the_sessions_active_hours() {
         let said = [0, 1, 2, 9, 60].map(in_words);
-        assert_eq!(said, ["0 active hours", "1 active hour", "2 active hours", "9 active hours", "60 active hours"]);
+        assert_eq!(said, ["0 active h", "1 active h", "2 active h", "9 active h", "60 active h"]);
     }
 
-    /// The colour goes by the age, whenever its last use was, and that moment stands on hover.
+    /// The hover names the last use and counts in full words, one active hour in the singular and none as
+    /// none; with no words for the last use there is no hover, which would date the count from nothing.
+    #[test]
+    fn an_age_on_hover_says_its_last_use_and_the_count_in_full() {
+        let on_hover = |active_hours, last_use: Option<&str>| {
+            ShownAge { active_hours, last_use: last_use.map(str::to_string) }.on_hover()
+        };
+        for (active_hours, said) in [
+            (0, "Last used 2026-11-13 21:52. No active hour of the session has begun since."),
+            (1, "Last used 2026-11-13 21:52. 1 active hour of the session has begun since."),
+            (6, "Last used 2026-11-13 21:52. 6 active hours of the session have begun since."),
+        ] {
+            assert_eq!(on_hover(active_hours, Some("2026-11-13 21:52")).as_deref(), Some(said));
+            assert_eq!(on_hover(active_hours, None), None);
+        }
+    }
+
+    /// The colour goes by the age, whenever its last use was, and the age in full stands on hover.
     #[test]
     fn an_age_has_the_colour_of_its_step_and_its_last_use_on_hover() {
         for (active_hours, step) in [(8, "fresh"), (9, "recent"), (24, "recent"), (25, "old")] {
             let age = RowAge { active_hours, last_use: "2026-11-13T21:52:49Z".into() };
             let html = view! { <Age age=ShownAge::of(&age, as_written)/> }.to_html();
             assert!(html.contains(&format!("class=\"{step}\"")), "{html}");
-            assert!(html.contains("title=\"2026-11-13T21:52:49Z\""), "{html}");
+            let on_hover = format!("title=\"Last used 2026-11-13T21:52:49Z. {active_hours} active hours of");
+            assert!(html.contains(&on_hover), "{html}");
         }
     }
 
@@ -124,12 +150,13 @@ mod tests {
         let (idle, shown_at) = (row(), Instant::now());
         until("the clock runs on", || shown_at.elapsed() > Duration::from_secs(1)).await;
         let later = row();
-        for (hour, age) in [(1, ">1 active hour<"), (2, ">2 active hours<")] {
+        for (hour, age) in [(1, ">1 active h<"), (2, ">2 active h<")] {
             works_at(TEN + hour * HOUR).await?;
             until("the row is an hour older", || row().contains(age)).await;
         }
         follow.stop();
-        assert!(idle.contains("title=\"2026-11-13T10:00:00Z\" class=\"fresh\">0 active hours</time>"), "{idle}");
+        let on_hover = "Last used 2026-11-13T10:00:00Z. No active hour of the session has begun since.";
+        assert!(idle.contains(&format!("title=\"{on_hover}\" class=\"fresh\">0 active h</time>")), "{idle}");
         assert_eq!(later, idle);
         Ok(())
     }

@@ -31,7 +31,7 @@ use super::mark::row_mark;
 use super::markdown;
 use super::this_page::{OpenLink, ThisPage};
 use crate::fmt::{self, CopyId};
-use age::{moment_on_hover, Age, ShownAge};
+use age::{day_and_time, Age, ShownAge};
 use ankurah::EntityId;
 use fwd_core::model::TaskStatus;
 use fwd_core::session_view::{
@@ -141,9 +141,8 @@ pub(super) fn Head(row: Memo<Option<Row>>, section: ListKind, #[prop(into)] hidd
     let about = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.about.clone())));
     let priority = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.priority)));
     let title = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.title.clone()).unwrap_or_default()));
-    let tags = Memo::new(move |_| {
-        row.with(|r| r.as_ref().map(|r| shown_tags(section, r, moment_on_hover)).unwrap_or_default())
-    });
+    let tags =
+        Memo::new(move |_| row.with(|r| r.as_ref().map(|r| shown_tags(section, r, day_and_time)).unwrap_or_default()));
     let reason = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.hold_reason.clone())));
     let cut = Memo::new(move |_| row.with(|r| r.as_ref().is_some_and(|r| r.title_is_cut)));
     // The first line takes the title's place once the record opens, where it holds the title's text.
@@ -325,10 +324,10 @@ enum Shown {
 /// itself: under Waiting On You, that a question waits on the person; under Active Tasks and under
 /// Backlog, a task's usual state there, in progress and open; and of the tag that says when a row was
 /// last touched, its words. The row's age is one, whatever its tags date, and stands once, in the place
-/// of the last that gives a time; `on_hover` gives the words for the moment it is counted from. A tag left
+/// of the last that gives a time; `day_and_time` gives the words for the moment it is counted from. A tag left
 /// with neither words nor the age, as in a row whose age is not known, is not shown, so that no tag
 /// before it is joined to nothing.
-fn shown_tags(section: ListKind, row: &Row, on_hover: impl Fn(&str) -> Option<String>) -> Vec<Shown> {
+fn shown_tags(section: ListKind, row: &Row, day_and_time: impl Fn(&str) -> Option<String>) -> Vec<Shown> {
     let usual = match (section, row.kind) {
         (ListKind::ActiveTasks, RowKind::Task) => Some(status_words(TaskStatus::InProgress)),
         (ListKind::Backlog, RowKind::Task) => Some(status_words(TaskStatus::Open)),
@@ -338,7 +337,7 @@ fn shown_tags(section: ListKind, row: &Row, on_hover: impl Fn(&str) -> Option<St
     // what the mark means.
     let priority = row.priority.map(|priority| Shown::Priority(fmt::question_priority_label(priority)));
     let last_dated = row.tags.iter().rposition(|tag| tag.at.is_some());
-    let age = row.age.as_ref().map(|age| ShownAge::of(age, on_hover));
+    let age = row.age.as_ref().map(|age| ShownAge::of(age, day_and_time));
     let tags = row
         .tags
         .iter()
@@ -578,7 +577,8 @@ mod tests {
         let (words, elsewhere) = (shown(Some("from lead-sam"), false), shown(Some("in beta"), false));
         assert_eq!(tags_shown_in(ListKind::ActiveTasks, &twice_dated), [words, elsewhere, shown(None, true)]);
         let html = tags_drawn_in(ListKind::ActiveTasks, &row(RowKind::Ask, vec![from()]));
-        assert!(html.contains("title=\"2026-11-15T09:30:00Z\" class=\"fresh\">6 active hours</time>"), "{html}");
+        let on_hover = "Last used 2026-11-15T09:30:00Z. 6 active hours of the session have begun since.";
+        assert!(html.contains(&format!("title=\"{on_hover}\" class=\"fresh\">6 active h</time>")), "{html}");
         assert_eq!(html.matches("<time").count(), 1, "{html}");
     }
 
