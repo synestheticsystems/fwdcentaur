@@ -10,12 +10,12 @@ const NO_ID: &str = "is set to what is no id (1 to 128 letters, digits, `.`, `_`
 
 /// The refusal of a command typed where the two variables are as `session` and `thread` say.
 fn told(session: &str, thread: &str) -> String {
-    format!("CODEX_SESSION_ID and CODEX_THREAD_ID name the Codex thread whose shell a command is typed in, and Codex sets both: here CODEX_SESSION_ID {session}, and CODEX_THREAD_ID {thread}, so fwd cannot tell which thread runs this command. Set both, or neither, or give `--as <name>`, which says whom the command acts as\n")
+    format!("CODEX_SESSION_ID and CODEX_THREAD_ID together name the Codex thread whose shell a command is typed in: here CODEX_SESSION_ID {session}, and CODEX_THREAD_ID {thread}, so fwd cannot tell which thread, if any, runs this command. Give `--as <name>`, which says whom the command acts as, or set both variables, or neither\n")
 }
 
 /// Every command that names nobody is refused, a read, a write and a hook's alike, with which variable is
 /// there and which is not or holds no id, and nothing is written. So is one that carries half of Claude
-/// Code's stamp. Each way out the sentence gives is one: both variables, neither, and a name.
+/// Code's stamp. Each way out the sentence gives is one: a name, both variables, and neither.
 #[test]
 fn a_bare_command_of_half_a_thread_is_refused_before_it_runs() -> Result<()> {
     let s = Scratch::new()?;
@@ -59,14 +59,19 @@ fn a_bare_command_of_half_a_thread_is_refused_before_it_runs() -> Result<()> {
     Ok(())
 }
 
-/// What needs nobody who runs it answers there as in any shell: the machine's commands, and a context read
-/// for the session it names.
+/// What needs nobody who runs it answers there as in any shell: the machine's commands, and the two that
+/// read of a session they name, its context and the ages of what it holds.
 #[test]
 fn a_command_that_asks_for_nobody_runs_in_the_shell_of_half_a_thread() -> Result<()> {
     let s = Scratch::new()?;
     s.json(&s.alpha, &shell(ROOT, ROOT), &["principal", "add", "impl-zed", "--role", "implementer"])?;
     let half = [("CODEX_SESSION_ID", ROOT)];
-    for args in [&["project", "show"][..], &["ui", "--no-open"], &["context", "--session", ROOT]] {
+    for args in [
+        &["project", "show"][..],
+        &["ui", "--no-open"],
+        &["context", "--session", ROOT],
+        &["session", "fading", ROOT],
+    ] {
         let (there, anywhere) = (s.ended(&s.alpha, "json", &half, args)?, s.ended(&s.alpha, "json", &[], args)?);
         assert_eq!(there.status, Some(0), "{args:?}: {there:?}");
         assert_eq!(there, anywhere, "{args:?}");

@@ -44,9 +44,10 @@ pub fn thread_here() -> Result<Option<Agent>> {
 }
 
 /// The thread whose shell runs a command, given the values of [`SESSION_VAR`] and [`THREAD_VAR`], by
-/// the subject the daemon's MCP endpoint gives it (an empty value counts as unset): none when neither is
-/// set, and refused when only one is, or when either is no id a subject can hold, since Codex always sets
-/// both, and no command should act as the person because fwd could read but half of the thread that runs it.
+/// the subject the daemon's MCP endpoint gives it: none when neither is set, and refused when only one is,
+/// or when either is no id a subject can hold, since no command should act as the person because fwd could
+/// read but half of the thread that runs it. An empty value counts as unset, as one of Claude Code's stamp
+/// does (`claude_code::agent_ids`).
 fn from_env(session: Option<&str>, thread: Option<&str>) -> Result<Option<Agent>> {
     let [session, thread] = [session, thread].map(|value| value.filter(|value| !value.is_empty()));
     let is = |name: &str, value: Option<&str>| match value {
@@ -60,7 +61,7 @@ fn from_env(session: Option<&str>, thread: Option<&str>) -> Result<Option<Agent>
             ISSUER.agent(session, thread).map(Some)
         }
         _ => bail!(
-            "{SESSION_VAR} and {THREAD_VAR} name the Codex thread whose shell a command is typed in, and Codex sets both: here {}, and {}, so fwd cannot tell which thread runs this command. Set both, or neither, or give `--as <name>`, which says whom the command acts as",
+            "{SESSION_VAR} and {THREAD_VAR} together name the Codex thread whose shell a command is typed in: here {}, and {}, so fwd cannot tell which thread, if any, runs this command. Give `--as <name>`, which says whom the command acts as, or set both variables, or neither",
             is(SESSION_VAR, session),
             is(THREAD_VAR, thread)
         ),
