@@ -58,6 +58,9 @@ mod nudges;
 mod relations;
 mod retired;
 mod runs_in;
+mod search;
+mod search_modules;
+mod search_records;
 mod serve;
 mod services;
 mod session_view;
@@ -527,6 +530,8 @@ enum Command {
         #[arg(long)]
         all: bool,
     },
+    #[command(about = search::ABOUT, long_about = search::long_about(), override_usage = search::USAGE)]
+    Search(search::SearchArgs),
     Session {
         #[command(subcommand)]
         command: SessionCommand,
@@ -1792,6 +1797,13 @@ struct App {
     /// bound, since any of them may have run the command ([`caller`]). Only the principal itself
     /// adds an existing principal again (`ops::add_principal`).
     acting: Option<EntityId>,
+    /// Whether the command acts as the person only because nothing names its caller: it was given no
+    /// `--as` and no FWD_AS, and carries no agent in its project (`subject` is none). One typed in a
+    /// Codex thread's shell carries the thread then, so the person never stands in for it. In a Claude
+    /// Code session, where none of the session's agents is bound in the project, an agent may have run
+    /// such a command as well: a search there goes by the session (`search::who`), and every other
+    /// command by the person.
+    person_stands_in: bool,
     /// The subject (`fwd_core::subject`) of the agent the command carries in the project it runs in
     /// ([`CarriedAgent::here`]), when it carries one: of the Claude Code agent the fwd plugin stamped
     /// it with, or whose hook runs it, or of a Codex thread.
@@ -2441,6 +2453,7 @@ const JOINING: &[(&str, Writes)] = &[
     ("watch", Writes::No),
     ("context", Writes::No),
     ("graph", Writes::No),
+    ("search", Writes::No),
     ("session stop-check", Writes::No),
     ("session stamp", Writes::No),
     ("session view", Writes::No),
@@ -2518,9 +2531,15 @@ async fn run_process() -> Result<()> {
         // that finds no daemon (docs/design/cli.md, the exit codes), and not through the runtime's
         // shutdown: its node, left without the daemon, can leave a thread stuck inside Ankurah,
         // which the shutdown would wait for (`watch::end` says how).
-        Err(error) if error.is::<daemon::Lost>() => fail(error, 7),
+        Err(error) if lost_its_daemon(&error) => fail(error, 7),
         ran => ran,
     }
+}
+
+/// Whether `error` is of a command whose daemon went away while it ran: its connection closed, or a search
+/// found as much where the connection had come back to another daemon.
+fn lost_its_daemon(error: &anyhow::Error) -> bool {
+    error.is::<daemon::Lost>() || error.downcast_ref().is_some_and(search::Ended::lost_its_daemon)
 }
 
 /// Why `--format pane` is refused on a command no action of the session view runs.
@@ -3150,7 +3169,7 @@ fn capabilities() -> Value {
     json!({
         "protocol": 0,
         "build": BUILD,
-        "features": ["project", "checkouts", "daemon", "tasks", "relations", "scopes", "messages", "inbox", "watch", "hooks", "ui", "decisions", "steps", "assignees", "mentions", "labels", "roles", "principals", "memories", "intentions"],
+        "features": ["project", "checkouts", "daemon", "tasks", "relations", "scopes", "messages", "inbox", "watch", "hooks", "ui", "decisions", "steps", "assignees", "mentions", "labels", "roles", "principals", "memories", "intentions", "search"],
         "relation_kinds": ["depends_on","subtask_of","motivated_by","discovered_from","relates_to","supersedes","duplicates","anchored_at","worked_in","concerns","cites","step_of","mention","attached_to","touched_by"],
         "task_statuses": TaskStatus::all().map(|status| status.to_string()).collect::<Vec<_>>(),
         "decision_statuses": ["proposed","accepted","rejected","superseded","repealed"],
@@ -3203,8 +3222,11 @@ pub(crate) async fn run_as_caller(app: &App, command: Command, joining: bool, st
     let ran = fwd_core::file_mention::reading_files_in(files_in, Box::pin(run(app, command))).await;
     // A triage agent that serves nothing is told so after each of its commands, the command
     // that binds it among them, which is why this reads the graph once the command has run.
+    if let Err(error) = ran {
+        say_unbound_after_a_failure(app, &error).await;
+        return Err(error);
+    }
     say_unbound(app).await?;
-    ran?;
     // Once the command has written, the principal it acts as belongs to the project; a
     // command that failed wrote nothing, and makes no one belong.
     if joining {
@@ -3318,7 +3340,7 @@ async fn connect(
     calling: Calling,
     typed: Vec<runs_in::Typed>,
 ) -> Result<App> {
-    let Caller { me, me_handle, acting, subject, scope, several } =
+    let Caller { me, me_handle, acting, person_stands_in, subject, scope, several } =
         client.while_connected(caller(cli, &paths, &client, &resolved, &calling, &typed)).await?;
     let Calling { carried, session_key, typed_as, project_flag_if_needed, scope_typed, .. } = calling;
     let codex_thread = match carried {
@@ -3339,6 +3361,7 @@ async fn connect(
         me,
         me_handle,
         acting,
+        person_stands_in,
         subject,
         codex_thread,
         session_key,
@@ -3365,6 +3388,7 @@ struct Caller {
     me: EntityId,
     me_handle: String,
     acting: Option<EntityId>,
+    person_stands_in: bool,
     /// The subject of the agent the command carries in the project it runs in ([`App::subject`]).
     subject: Option<String>,
     scope: Option<EntityId>,
@@ -3460,6 +3484,7 @@ async fn caller(
             (me, me_handle, acting)
         }
     };
+    let person_stands_in = subject.is_none() && cli.act_as.is_none() && acting.is_some();
     let (scope, several) = match &cli.scope {
         Some(s) => (Some(runs_in::scope_named(graph, typed, s).await?), None),
         None => match scope_for_checkout(client, resolved).await? {
@@ -3468,7 +3493,7 @@ async fn caller(
             rules::ScopeHere::Several { branch, scopes } => (None, Some((branch, scopes))),
         },
     };
-    Ok(Caller { me, me_handle, acting, subject, scope, several })
+    Ok(Caller { me, me_handle, acting, person_stands_in, subject, scope, several })
 }
 
 /// What `fwd whoami` says of the Claude Code session a command runs in: its key; whether the key is
@@ -4336,6 +4361,17 @@ async fn say_unbound(app: &App) -> Result<()> {
         app.note(format!("fwd: {notice}"));
     }
     Ok(())
+}
+
+/// [`say_unbound`] after a command that failed with `error`. It is that error that says what to do, so one of
+/// this read goes into the log alone, and where the command's daemon went away there is nothing to read.
+async fn say_unbound_after_a_failure(app: &App, error: &anyhow::Error) {
+    if lost_its_daemon(error) {
+        return;
+    }
+    if let Err(unread) = say_unbound(app).await {
+        tracing::debug!("whether the command's principal serves anything could not be read either: {unread:#}");
+    }
 }
 
 /// The notice for `principal`, when it holds triage and serves nothing.
@@ -6237,6 +6273,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
         }
         Command::Intention { command } => intentions::intention(app, command).await,
         Command::Memory { command } => memories::memory(app, command).await,
+        Command::Search(asked) => search::search(app, &asked).await,
         Command::Cite { entity, decision, note } => {
             let from = app.id(&entity, &[Kind::Task, Kind::Message, Kind::Decision]).await?;
             let decision = app.id(&decision, &[Kind::Decision]).await?;
@@ -6565,6 +6602,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::search_records::made_up::two::two;
     use clap::CommandFactory;
     use std::collections::HashSet;
 
@@ -6638,6 +6676,11 @@ mod tests {
                 vec![("id", id(A)), ("text", id("- done\n- tested")), ("format", "Some(Json)".into())],
             ),
             ("message priority".into(), vec![A, "later"], vec![("id", id(A)), ("priority", "Later".into())]),
+            (
+                "search".into(),
+                vec!["- lanterns", "--limit", "2", "--kind", "task", "--kind", "scope"],
+                vec![("query", id("- lanterns")), ("limit", "2".into()), ("kinds", "[Task, Scope]".into())],
+            ),
             // `read` and `dismiss` take a list, so their flags go first.
             (
                 "read".into(),
@@ -7389,5 +7432,42 @@ mod tests {
         for sub in cmd.get_subcommands() {
             hyphen_arguments(sub, format!("{path} {}", sub.get_name()).trim(), out);
         }
+    }
+    /// The lines of the log that is kept while this lives, of this thread alone.
+    #[derive(Clone, Default)]
+    struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Log {
+        fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("the log").write(line)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Nothing that is asked about the principal the command acts as can be read, since there is none.
+    #[tokio::test]
+    async fn a_command_that_failed_ends_with_its_own_error_and_that_of_the_read_after_it_goes_into_the_log(
+    ) -> Result<()> {
+        let w = two().await?;
+        let nobody = EntityId::random();
+        let app = App { me: nobody, acting: Some(nobody), ..search::made_up::command(&w.alpha, w.ines).await? };
+        let log = Log::default();
+        let writer = log.clone();
+        let heard = tracing_subscriber::fmt().with_max_level(tracing::Level::DEBUG).with_writer(move || writer.clone());
+        let _heard = tracing::subscriber::set_default(heard.finish());
+        let logged =
+            || String::from_utf8_lossy(&log.0.lock().expect("the log")).matches("could not be read either").count();
+
+        say_unbound_after_a_failure(&app, &search::Ended::Stopped.into()).await;
+        assert_eq!(logged(), 0, "of a daemon that is gone nothing is read");
+
+        let search = Cli::try_parse_from(["fwd", "search", "lanterns"])?.command;
+        let error = run_as_caller(&app, search, false, false).await.expect_err("it has no search index");
+        assert_eq!(error.to_string(), "this host keeps no search index, so nothing can be searched here");
+        assert_eq!(logged(), 1);
+        Ok(())
     }
 }

@@ -12,7 +12,7 @@ use crate::messages::{self, MessageParts, NewMessage};
 use crate::model::*;
 use crate::naming;
 pub use crate::project_graph::text;
-use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction, RecordViews, Referent, Whose};
+use crate::project_graph::{unread_value, Followed, ProjectGraph, ProjectTransaction, RecordViews, Referent, Whose};
 use crate::query::{with_id, with_ids, with_string};
 use crate::references::Named;
 use crate::rules::{self, DecisionMove, Edge, Readiness, TaskSnapshot, Verb};
@@ -3785,13 +3785,37 @@ pub async fn reference_json(graph: &ProjectGraph, id: EntityId) -> Result<Value>
 
 /// A stored message text for reading in a terminal: a person as `@handle`, anything else as its
 /// name in brackets, a file mention with the version it names (`references.rs`,
-/// [`describe_named`]).
+/// [`describe_named`]). One to a record that does not read is an error.
 pub async fn render_references(graph: &ProjectGraph, content: &str) -> Result<String> {
+    render_each_reference(graph, content, |_, error| Err(error)).await
+}
+
+/// [`render_references`] for a reader that shows a text whatever it refers to: a record that has a value
+/// that does not read is named by the start of its id, in brackets. A read that failed is an error.
+pub async fn render_references_or_ids(graph: &ProjectGraph, content: &str) -> Result<String> {
+    let by_its_id = |named: &Named, error: anyhow::Error| match unread_value(&error) {
+        Some(_) => Ok(format!("[{}]", rules::short_id(&named.id))),
+        None => Err(error),
+    };
+    render_each_reference(graph, content, by_its_id).await
+}
+
+/// `content` with each reference in it written out by name, where `not_named` gives what stands for one whose
+/// naming failed.
+async fn render_each_reference(
+    graph: &ProjectGraph,
+    content: &str,
+    not_named: impl Fn(&Named, anyhow::Error) -> Result<String>,
+) -> Result<String> {
     let mut names = Vec::new();
     for (_, named) in crate::references::stored_named(content) {
-        if let Some((kind, name)) = describe_named(graph, &named).await? {
-            names.push((named, if kind == Kind::Principal { name } else { format!("[{name}]") }));
-        }
+        let name = match describe_named(graph, &named).await {
+            Ok(Some((Kind::Principal, name))) => name,
+            Ok(Some((_, name))) => format!("[{name}]"),
+            Ok(None) => continue,
+            Err(error) => not_named(&named, error)?,
+        };
+        names.push((named, name));
     }
     Ok(crate::references::render_named(content, |named| {
         names.iter().find(|(n, _)| n == named).map(|(_, name)| name.clone())

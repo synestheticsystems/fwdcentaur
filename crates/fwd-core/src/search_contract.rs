@@ -7,7 +7,8 @@
 //! that can be taken out and replaced, so what is specific to a model or to a database is in its
 //! module, and here is only what every such module is held to, with what the two halves of a search
 //! must agree on: the text a model is given of a record (`modules/embedded_text.rs`), what a vector is
-//! (`modules/vector.rs`) and what a search may bring forward (`bounds.rs`).
+//! (`modules/vector.rs`) and what a search may bring forward (`bounds.rs`). What a vector index is held to is asked of
+//! each by one suite of tests, which its crate runs (`modules/vector_index/suite.rs`).
 //!
 //! A search does not hold the two modules. It asks whoever does, once, for the records that are like its
 //! query, and the ask and the reply are types of their own (`likeness.rs`). The words that it searches by itself

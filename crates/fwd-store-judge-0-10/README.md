@@ -51,7 +51,7 @@ on the same folders write the same report.
   that nothing puts another folder or a link in that one's place, through which the report could be written into one of
   the two.
 - The old format is read by shapes written out here (`src/store/format/old.rs`), since no published
-  Ankurah reads it. The new one is read by the types that 0.10.2 publishes.
+  Ankurah reads it. The new one is read by the types that 0.10.3 publishes.
 - `--definitions` is the table that gives each definition the Commons minted, by its id in the old store,
   the id it has in the Commons now. The judge knows the table by its SHA-256 and refuses another, and it
   holds every line against what both catalogs say. The table it knows is kept beside its tests, at

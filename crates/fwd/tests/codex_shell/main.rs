@@ -305,7 +305,7 @@ async fn a_thread_two_principals_at_work_are_bound_to_runs_only_with_a_name() ->
     let env = shell(ROOT, ROOT);
     s.json(&s.alpha, &env, &["principal", "add", "impl-one", "--role", "implementer"])?;
     s.bind_beside("impl-two", &subject(ROOT, ROOT)).await?;
-    let bare: [&[&str]; 3] = [&["whoami"], &["context"], &["task", "create", "x"]];
+    let bare: [&[&str]; 4] = [&["whoami"], &["context"], &["search", "lanterns"], &["task", "create", "x"]];
     for args in bare {
         let refused = s.refusal(&env, args)?;
         assert!(refused.contains("2 principals of this project that are not retired are bound to"), "{refused}");
