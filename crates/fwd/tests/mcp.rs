@@ -27,7 +27,7 @@ use fwd_core::daemon::{self, Autostart};
 use fwd_core::model::{ActiveHourView, AgentRole, PrincipalView};
 use fwd_core::ops;
 use fwd_core::project::{NamedProject, Paths};
-use read_only_tools::{CallersOwn, MarkedToolArguments};
+use read_only_tools::{CallersOwn, MarkedToolArguments, COMMENT};
 use records::{differing, records};
 use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorCode, RequestMetaObject};
 use rmcp::service::{RunningService, ServiceError};
@@ -996,6 +996,10 @@ async fn a_tool_marked_read_only_writes_nothing_but_its_sessions_active_hour() -
     };
     let owed = json!([vec![calls.len()], vec![2; calls.len()]].concat());
     until(told, |told| *told == owed).await?;
+    // And it takes what was made into its search index, the comment after the task it is on. The index is files
+    // beside the store, none of whose writes is one of a record.
+    let searched = async || Ok(json!(s.output(&["search", COMMENT, "--kind", "comment"])?.unwrap_or_else(|why| why)));
+    until(searched, |answer| answer.as_str().is_some_and(|lines| lines.contains(COMMENT))).await?;
 
     let store = Connection::open(paths.store_path())?;
     let mut before = records(&store)?;

@@ -12,6 +12,9 @@ use rmcp::model::Tool;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
+const TITLE: &str = "Retry on disconnect";
+/// The comment on the task, by whose words the daemon's search finds it.
+pub const COMMENT: &str = "By Friday.";
 const LABEL: &str = "reads";
 const AREA: &str = "process";
 const DECISION: &str = "Only reads are retried";
@@ -109,10 +112,10 @@ impl MarkedToolCall {
 
 impl MarkedToolArguments {
     pub async fn made(graph: &ProjectGraph, project: &'static str, by: EntityId) -> Result<MarkedToolArguments> {
-        let task = CreateTask { title: "Retry on disconnect".into(), labels: vec![LABEL.into()], ..Default::default() };
+        let task = CreateTask { title: TITLE.into(), labels: vec![LABEL.into()], ..Default::default() };
         let task = ops::create_task(graph, by, task).await?;
         let on_task = MessageContext { task_id: Some(task), ..Default::default() };
-        let message = ops::post_message(graph, by, "By Friday.", MessagePriority::Next, on_task).await?;
+        let message = ops::post_message(graph, by, COMMENT, MessagePriority::Next, on_task).await?;
         ops::add_step(graph, by, task, message).await?;
         let scope = CreateScope {
             title: "Reconnects".into(),
@@ -170,6 +173,8 @@ impl MarkedToolArguments {
         const INTENTION: Own = |own| own.intention.to_base64();
         // A notification, which the context lists by its words.
         const TOLD: Own = |_| format!("asked you “{QUESTION}”");
+        // What a search says it goes by of the caller's own: the questions it has and the intention it holds.
+        const ACTIVE: Own = |_| "with 2 questions and 1 intention active in your session".into();
         // Every tool but these two takes the project the call works in.
         let in_project = !["project_list", "help"].contains(&tool);
         let with = |arguments: Value| {
@@ -242,6 +247,12 @@ impl MarkedToolArguments {
             "graph" => vec![
                 with(json!({})).shows(&[task, scope]).shows_own(&[PRINCIPAL, TASK]),
                 with(json!({"all": true})).shows(&[task, scope]).shows_own(&[PRINCIPAL, TASK]),
+            ],
+            "search" => vec![
+                with(json!({"query": "disconnect"})).shows(&[TITLE]).shows_own(&[ACTIVE]),
+                with(json!({"query": COMMENT, "kind": ["comment"], "limit": 1, "all_projects": true, "explain": true}))
+                    .shows(&[COMMENT, "ranks: words 1"])
+                    .shows_own(&[ACTIVE]),
             ],
             "capabilities" => vec![with(json!({})).shows(&["relation_kinds"])],
             _ => return None,
