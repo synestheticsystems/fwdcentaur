@@ -10,6 +10,8 @@ mod clock;
 
 #[path = "common/codex_thread.rs"]
 mod codex_thread;
+#[path = "mcp/elsewhere.rs"]
+mod elsewhere;
 #[path = "common/environment.rs"]
 mod environment;
 
@@ -38,7 +40,7 @@ use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::{RoleClient, ServiceExt};
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// A scratch directory holding the daemon's runtime and data directories and a checkout of a new
@@ -68,9 +70,19 @@ impl Scratch {
 
     /// `fwd <args>` as [`Scratch::output`] runs it, with `env` set too.
     fn output_with(&self, args: &[&str], env: &[(&str, &str)]) -> Result<std::result::Result<String, String>> {
+        self.output_in(&self.root, args, env)
+    }
+
+    /// `fwd <args>` as [`Scratch::output_with`] runs it, in the folder `dir`.
+    fn output_in(
+        &self,
+        dir: &Path,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> Result<std::result::Result<String, String>> {
         let mut command = Command::new(env!("CARGO_BIN_EXE_fwd"));
         command
-            .current_dir(&self.root)
+            .current_dir(dir)
             .env("FWD_RUNTIME_DIR", self.dir.path().join("run"))
             .env("FWD_DATA_DIR", self.dir.path().join("data"))
             .env("FWD_DEV_RUNNER_DIR", self.dir.path().join("dev-runner"));

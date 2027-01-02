@@ -4,7 +4,8 @@
 //! command is given a name to act as, or is no thread's, it is held to answer, to the byte, as the same
 //! command run from a shell without the variables, but for what the thread is told of itself (told.rs).
 //! What a command given no name meets while the thread is no principal at work is in bare.rs, what a
-//! thread's own `fwd context` shows in context.rs, what its command given `--format hook` does in hook.rs,
+//! thread's own `fwd context` shows in context.rs, what an agent bound in another project alone is answered in
+//! elsewhere.rs, what its command given `--format hook` does in hook.rs,
 //! and what a shell that names but half a thread is refused in half.rs. Each test runs the CLI against a
 //! scratch daemon of its own, which hosts two projects, alpha and beta, that the person `tester` made, and
 //! reads what the command itself says on standard error, not its node's log (node_log.rs). The same threads
@@ -12,6 +13,7 @@
 
 mod bare;
 mod context;
+mod elsewhere;
 #[path = "../common/environment.rs"]
 mod environment;
 mod half;

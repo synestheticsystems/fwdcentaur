@@ -6,7 +6,7 @@ use super::bare::{filled, A_PERSON, ROLES};
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-const STAMP: [(&str, &str); 2] = [("FWD_CLAUDE_SESSION", "c-1"), ("FWD_CLAUDE_AGENT", "main")];
+pub(super) const STAMP: [(&str, &str); 2] = [("FWD_CLAUDE_SESSION", "c-1"), ("FWD_CLAUDE_AGENT", "main")];
 
 impl Scratch {
     /// The text `fwd <options> context` prints in `dir` with `env`, which must succeed.
@@ -18,7 +18,7 @@ impl Scratch {
 
     /// Adds the agent whose command has `env` to the project of `dir` as `name`, and gives it what
     /// [`Scratch::holds`] does, asked by the person.
-    fn works(&self, dir: &Path, env: &[(&str, &str)], name: &str) -> Result<BTreeSet<String>> {
+    pub(super) fn works(&self, dir: &Path, env: &[(&str, &str)], name: &str) -> Result<BTreeSet<String>> {
         self.json(dir, env, &["principal", "add", name, "--role", "implementer"])?;
         self.holds(dir, env, name, &[])
     }
@@ -37,7 +37,7 @@ impl Scratch {
 
     /// The ids of the records `fwd context` shows in `dir` with `env`, by the name of the principal it says
     /// holds them.
-    fn shown(&self, dir: &Path, env: &[(&str, &str)]) -> Result<BTreeMap<String, BTreeSet<String>>> {
+    pub(super) fn shown(&self, dir: &Path, env: &[(&str, &str)]) -> Result<BTreeMap<String, BTreeSet<String>>> {
         let list = |of: &Value| of.as_array().cloned().ok_or_else(|| anyhow!("no list: {of}"));
         let text = |of: &Value| of.as_str().map(str::to_string).ok_or_else(|| anyhow!("no text: {of}"));
         let mut shown = BTreeMap::new();
