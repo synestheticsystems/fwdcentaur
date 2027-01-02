@@ -24,7 +24,7 @@ use fwd_core::daemon::{self, Autostart};
 use fwd_core::model::{ActiveHourView, AgentRole, PrincipalView};
 use fwd_core::ops;
 use fwd_core::project::{NamedProject, Paths};
-use read_only_tools::{CallersOwn, Sample};
+use read_only_tools::{CallersOwn, MarkedToolArguments};
 use records::{differing, records};
 use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorCode, RequestMetaObject};
 use rmcp::service::{RunningService, ServiceError};
@@ -1012,8 +1012,8 @@ async fn a_tool_marked_read_only_writes_nothing_but_its_sessions_active_hour() -
     let joined = daemon::ensure_daemon(&paths, &project, Autostart::Never).await?;
     let graph = &joined.graph;
     let person = ops::principals(graph).await?.first().ok_or_else(|| anyhow!("no one made the project"))?.id();
-    let sample = Sample::made(graph, "mcp", person).await?;
-    let calls = sample.calls(&client.list_all_tools().await?);
+    let called_with = MarkedToolArguments::made(graph, "mcp", person).await?;
+    let calls = called_with.calls(&client.list_all_tools().await?);
 
     // Made from here and not by their threads, whose first calls are still to come.
     let mut callers = Vec::new();
@@ -1039,7 +1039,11 @@ async fn a_tool_marked_read_only_writes_nothing_but_its_sessions_active_hour() -
 
     let store = Connection::open(paths.store_path())?;
     let mut before = records(&store)?;
-    assert!(sample.ids().iter().all(|id| before.contains_key(*id)), "the store is not read: {} records", before.len());
+    assert!(
+        called_with.ids().iter().all(|id| before.contains_key(*id)),
+        "the store is not read: {} records",
+        before.len()
+    );
     for (call, callers) in calls.iter().zip(&callers) {
         let tool = &call.tool;
         early_in_an_hour();

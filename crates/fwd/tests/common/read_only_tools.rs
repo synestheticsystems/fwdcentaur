@@ -17,8 +17,9 @@ const AREA: &str = "process";
 const DECISION: &str = "Only reads are retried";
 const QUESTION: &str = "Which line?";
 
-/// The project the calls are made in, by its name, and a record of each kind they name one of, by its id.
-pub struct Sample {
+/// What the marked tools are called with: the project, by its name, and a record of each kind they name one of,
+/// by its id.
+pub struct MarkedToolArguments {
     project: &'static str,
     task: String,
     /// A comment on the task, which is a step of it too.
@@ -106,8 +107,8 @@ impl MarkedToolCall {
     }
 }
 
-impl Sample {
-    pub async fn made(graph: &ProjectGraph, project: &'static str, by: EntityId) -> Result<Sample> {
+impl MarkedToolArguments {
+    pub async fn made(graph: &ProjectGraph, project: &'static str, by: EntityId) -> Result<MarkedToolArguments> {
         let task = CreateTask { title: "Retry on disconnect".into(), labels: vec![LABEL.into()], ..Default::default() };
         let task = ops::create_task(graph, by, task).await?;
         let on_task = MessageContext { task_id: Some(task), ..Default::default() };
@@ -131,7 +132,7 @@ impl Sample {
         let (intention, _) = intentions::create(graph, by, "Readers keep their place", String::new(), None).await?;
         let [task, message, scope, decision, intention, by] =
             [task, message, scope, decision, intention.id(), by].map(|id| id.to_base64());
-        Ok(Sample { project, task, message, scope, decision, intention, by })
+        Ok(MarkedToolArguments { project, task, message, scope, decision, intention, by })
     }
 
     /// Calls of each of `tools` that is marked read-only, which between them give every argument it offers. A
@@ -161,7 +162,7 @@ impl Sample {
     }
 
     fn calls_of(&self, tool: &str) -> Option<Vec<MarkedToolCall>> {
-        let Sample { project, task, message, scope, decision, intention, by } = self;
+        let MarkedToolArguments { project, task, message, scope, decision, intention, by } = self;
         const PRINCIPAL: Own = |own| own.principal.to_base64();
         const TASK: Own = |own| own.task.to_base64();
         const ASKED_OF_IT: Own = |own| own.asked_of_it.to_base64();

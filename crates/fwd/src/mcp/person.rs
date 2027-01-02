@@ -73,7 +73,7 @@ mod records;
 
 #[cfg(test)]
 mod tests {
-    use super::read_only_tools::{CallersOwn, Sample};
+    use super::read_only_tools::{CallersOwn, MarkedToolArguments};
     use super::records::{differing, records, Records};
     use super::*;
     use crate::mcp::caller::{Caller, Person};
@@ -250,7 +250,7 @@ mod tests {
             let bo = person("bo-record", "bo@example.com", None);
             let graph = &garden.graph;
             let lead = ops::add_principal(graph, "gardener", Some(AgentRole::Lead), None, None, None, None).await?;
-            let sample = Sample::made(graph, "garden", lead).await?;
+            let called_with = MarkedToolArguments::made(graph, "garden", lead).await?;
             garden.answer(&bo, "task_create", json!({"title": "Plant beans"})).await;
             let as_bo = signed_in::principal(graph, "bo-record").await?.expect("made by the first write").id();
             let his = CallersOwn::made(graph, as_bo, lead).await?;
@@ -261,9 +261,9 @@ mod tests {
             assert_eq!(ops::inbox(graph, as_bo, true).await?.len(), 2);
 
             let mut before = garden.records().await?;
-            let ids = sample.ids();
+            let ids = called_with.ids();
             assert!(ids.iter().all(|id| before.contains_key(*id)), "the store is not read: {} records", before.len());
-            let calls = sample.calls(&garden.operations.tools());
+            let calls = called_with.calls(&garden.operations.tools());
             for (caller, own) in [(&bo, Some(&his)), (&ada, None)] {
                 for call in &calls {
                     let (tool, arguments) = (&call.tool, call.arguments(own));
