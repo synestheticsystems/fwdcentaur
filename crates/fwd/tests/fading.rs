@@ -187,7 +187,8 @@ async fn a_caller_of_no_known_session_and_a_name_of_no_one_session_are_refused()
     Ok(())
 }
 
-/// Every record of the project's store but the active hours.
+/// Every record of the project's store but the active hours, which the commands open as they run. The database's
+/// own definitions are among them, and [`differing`] passes over one that is new.
 fn records(project: &Checkout) -> Result<Records> {
     Ok(records_but_active_hours(&Connection::open(project.paths().store_path())?)?)
 }

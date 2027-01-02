@@ -2,8 +2,8 @@
 //! rmcp's Streamable HTTP client, against a scratch daemon of each test's own: the lead's and an
 //! implementer's work through it, each call attributed to the thread whose metadata it carries, and
 //! the same refusals the CLI gives, which the tests compare with the CLI's own where they can; and the
-//! active hour that a thread's first call opens for its session, the one record that a tool marked
-//! read-only writes.
+//! active hour that a thread's first call of an hour opens for its session, the one record of fwd's that
+//! a tool marked read-only may write.
 
 #[path = "common/clock.rs"]
 mod clock;
@@ -1000,10 +1000,10 @@ async fn a_threads_first_call_of_an_hour_opens_it_for_its_session() -> Result<()
 
 /// Each tool the daemon marks read-only is called by a thread that has a principal, with something of its own
 /// for the tool to find, whose stamp or whose notification would show, and by one that has none, whose principal
-/// would: each time by a session that has run nothing in the hour, and then by the same one again. Of all the
-/// records of the store none is changed, and the one that is made is the present hour as an active one of the
-/// calling thread's session, by the first call alone, and by what the endpoint answers of itself not that one
-/// either.
+/// would: each time by a session that has run nothing in the hour, and then by the same one again. No record of
+/// the store is changed, and beside a definition of the database's own one alone is made: the present hour as an
+/// active one of the calling thread's session, by the first call and not the second, and by what the endpoint
+/// answers of itself not even that.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tool_marked_read_only_writes_nothing_but_its_sessions_active_hour() -> Result<()> {
     let s = Scratch::new()?;

@@ -240,8 +240,8 @@ mod tests {
 
     /// Each tool the hosted endpoint marks read-only is called by a person who has a principal, with something of
     /// their own for the tool to find, whose stamp or whose notification would show, and by one who has none,
-    /// whose principal would: no record of the store is changed or made, an active hour no more than any other,
-    /// since a person's call is of no agent's session.
+    /// whose principal would: no record of the store is changed, and none is made but a definition of the
+    /// database's own, an active hour no more than any other, since a person's call is of no agent's session.
     #[test]
     fn a_tool_marked_read_only_writes_nothing_for_a_person() -> Result<()> {
         on_a_worker(async {
