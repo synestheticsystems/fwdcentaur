@@ -2,8 +2,11 @@
 //! subjects, how a person is told what one is, and the refusal to make one thread two agents. The
 //! daemon's MCP endpoint reads the thread that calls a tool from the call's metadata (`mcp::caller`),
 //! and the command line the thread whose shell a command is typed in from the environment ([`shell`]).
+//! What Codex charges for the plugin's tools, and how many it shows, is the tests' (`tool_budget`).
 
 pub(crate) mod shell;
+#[cfg(test)]
+pub(crate) mod tool_budget;
 
 use anyhow::{bail, Result};
 use fwd_core::model::PrincipalView;

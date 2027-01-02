@@ -211,7 +211,7 @@ fn spec(root: &clap::Command, words: &'static str) -> Spec {
             (false, _, true) => Shape::Positionals,
         };
         // The argument's short help, its doc comment's first paragraph; the rest of its help is in
-        // the `help` tool's answer, the CLI's own `--help` (see `CATALOG_BUDGET`).
+        // the `help` tool's answer, the CLI's own `--help` (see `SHARE_OF_CODEX_BUDGET`).
         let description =
             short(arg.get_help().or(arg.get_long_help()).map(|h| h.to_string()).unwrap_or_default(), PROPERTY_CHARS);
         let defaults: Vec<String> = arg.get_default_values().iter().map(|d| d.to_string_lossy().into_owned()).collect();

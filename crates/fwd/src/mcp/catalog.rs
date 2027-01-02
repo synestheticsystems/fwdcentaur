@@ -105,31 +105,36 @@ pub(super) fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::codex::tool_budget;
 
-    /// The most bytes the catalog (`tools/list`, each tool's compact JSON summed) may take. Codex
-    /// 0.159.2 shows the model plugin tools only within one budget of about 60,000 bytes shared by
-    /// every installed plugin (`Server::get_info`), so a compact catalog
-    /// leaves room for the person's other plugins: at 73 KB fwd's alone overflowed it. Each
-    /// description is the CLI's short help, abridged (`tools::short`), and the full help is one
-    /// `help` call away. The installed-plugin harness's visible count is the acceptance check.
-    pub(crate) const CATALOG_BUDGET: usize = 36_000;
-
-    /// The catalog's size as a client receives it: each tool's compact JSON, summed.
-    pub(crate) fn served_bytes(tools: &[Tool]) -> usize {
-        tools.iter().map(|t| serde_json::to_string(t).expect("a tool serializes").len()).sum()
-    }
+    /// The most that the daemon's catalog may take of the budget Codex has for the tools of all
+    /// plugins of the portable form together (`tool_budget::ALL_PLUGINS`, 64,000), in Codex's own
+    /// count. Codex hides a tool past that budget from the model without a word, whichever plugin's
+    /// it is. fwd takes most of it, because each command an agent has is a tool with a schema of its
+    /// own, and leaves 5,000 for the tools of the person's other plugins of that form: raising this
+    /// takes from theirs. Shortening a tool is the other way to make room: its description is the
+    /// CLI's short help, abridged (`tools::short`), and the full help is one `help` call away.
+    pub(crate) const SHARE_OF_CODEX_BUDGET: usize = 59_000;
+    const _: () = assert!(SHARE_OF_CODEX_BUDGET < tool_budget::ALL_PLUGINS);
 
     #[test]
-    fn the_catalog_fits_the_hosts_budget_with_every_tool_in_it() {
+    fn codex_shows_every_tool_of_the_catalog_whole_within_fwds_share() {
         let tools = catalog(&tools::specs(), Endpoint::Daemon);
-        let bytes = served_bytes(&tools);
-        let mut sizes: Vec<(usize, String)> =
-            tools.iter().map(|t| (serde_json::to_string(t).unwrap().len(), t.name.to_string())).collect();
-        sizes.sort();
+        // The server sends no instructions, which `transport`'s test holds.
+        let charged = tool_budget::charge_for_all(&tools, "");
+        let mut charges: Vec<(usize, &str)> = Vec::new();
+        for tool in &tools {
+            let charge = tool_budget::charge(tool, "");
+            assert!(charge.description <= tool_budget::DESCRIPTION, "{}'s description is cut", tool.name);
+            assert!(charge.schema <= tool_budget::SCHEMA, "{}'s schema is compacted", tool.name);
+            assert!(charge.whole <= tool_budget::ONE_TOOL, "{} loses its schema", tool.name);
+            charges.push((charge.whole, &tool.name));
+        }
+        charges.sort();
         assert!(
-            bytes <= CATALOG_BUDGET,
-            "the catalog is {bytes} bytes, over {CATALOG_BUDGET}; the largest: {:?}",
-            &sizes[sizes.len() - 8..]
+            charged <= SHARE_OF_CODEX_BUDGET,
+            "Codex charges the catalog {charged} bytes, over {SHARE_OF_CODEX_BUDGET}; the largest: {:?}",
+            &charges[charges.len() - 8..]
         );
         assert_eq!(tools.len(), tools::OFFERED.len() + 3, "every offered command, project_list, whoami and help");
         for name in ["task_create", "task_start", "task_submit", "reply", "whoami", "scope_list", "step_add", "unlink"]
